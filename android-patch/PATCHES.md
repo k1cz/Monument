@@ -8,6 +8,7 @@ Each is applied by `patch_monument.py` to the decompiled stock apk.
 | # | Smali location | Change | Why |
 |---|----------------|--------|-----|
 | 1 | `l5/e.B()` | return a hard‑coded device IP | App finds the device only via mDNS (`_workstation._tcp`), which many networks/VPNs don't pass. Pin the LAN/VPN IP instead. |
+| 1b | `l5/e.C()` | return a second device IP (`--ip-remote`, optional) | The connection manager tries the "local" (`B()`) and "remote" (`C()`) address in parallel and prefers local. Use it for the device's other interface, e.g. LAN + Wi‑Fi. |
 | 2 | `l5/e.u0()` | return `true` | Makes the app believe it is **already paired**, so it skips the cloud setup flow and the failing `POST /client`. |
 | 3 | `l5/e.j()` | return your `clid` | Client id used in the auth header. Taken from a still‑paired phone. |
 | 4 | `l5/e.N()` | return a dummy secret | Stops the app falling back into setup because the stored secret is empty. The real auth is injected in #9. |

@@ -22,7 +22,7 @@ Usage:
 
 See PATCHES.md for a plain-language description of every change.
 """
-import argparse, glob, os, re, shutil, subprocess, sys
+import argparse, glob, os, re, shutil, subprocess, sys, zipfile
 
 def run(cmd):
     print("+", " ".join(cmd)); subprocess.check_call(cmd)
@@ -39,8 +39,7 @@ def replace_method(text, sig, new_body, required=True):
 
 def must_replace(text, old, new, label):
     if old not in text:
-        print("  WARN: pattern not found (skipping): " + label)
-        return text
+        raise SystemExit("ERROR: pattern not found: " + label)
     return text.replace(old, new)
 
 def ret_int(sig, value):
@@ -64,6 +63,8 @@ def patch(work, args):
     # ---- l5/e.smali : connection / identity ----
     p = smali(work, "l5/e.smali"); s = open(p, encoding="utf-8").read()
     s = replace_method(s, "B()Ljava/lang/String;", ret_str("B()Ljava/lang/String;", args.ip))      # fixed device IP (skip mDNS)
+    if args.ip_remote:
+        s = replace_method(s, "C()Ljava/lang/String;", ret_str("C()Ljava/lang/String;", args.ip_remote))  # second device IP
     s = replace_method(s, "u0()Z", ret_true("u0()Z"))                                                # setup_completed = true
     s = replace_method(s, "j()I", ret_int("j()I", int(args.clid)))                                   # client id
     s = replace_method(s, "N()Ljava/lang/String;", ret_str("N()Ljava/lang/String;", "patched-secret"))
@@ -129,10 +130,32 @@ def patch(work, args):
                 t = t.replace("https://cloud-api.getmonument.com/v", "http://" + args.mock + "/v")
                 open(f, "w", encoding="utf-8").write(t)
 
+def sign_release(args):
+    """Re-sign the aligned debug-signed apk with the release key, using the apksigner bundled in uber-apk-signer.
+
+    With --lineage the apk also proves that the old debug key handed over to the release key
+    (APK Signature Scheme v3), so Android 9+ accepts it as an update of a debug-signed install.
+    """
+    src = os.path.join(args.out, "patched_unsigned-aligned-debugSigned.apk")
+    dst = os.path.join(args.out, "Monument-release.apk")
+    cmd = ["java", "-cp", args.signer, "com.android.apksigner.ApkSignerTool", "sign"]
+    release = ["--ks", args.ks, "--ks-key-alias", args.ks_alias, "--ks-pass", "env:MONUMENT_KS_PASS"]
+    if args.lineage:
+        with zipfile.ZipFile(args.signer) as z:
+            z.extract("debug.keystore", args.out)
+        debug_ks = os.path.join(args.out, "debug.keystore")
+        cmd += ["--lineage", args.lineage, "--rotation-min-sdk-version", "28",
+                "--ks", debug_ks, "--ks-key-alias", "androiddebugkey", "--ks-pass", "pass:android", "--next-signer"]
+    run(cmd + release + ["--out", dst, src])
+    os.remove(src)
+    if args.lineage:
+        os.remove(debug_ks)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apk", required=True, help="stock Monument apk")
     ap.add_argument("--ip", required=True, help="device LAN/VPN IP, e.g. 192.168.1.50")
+    ap.add_argument("--ip-remote", default="", help="second device IP (e.g. its Wi-Fi interface), tried alongside --ip")
     ap.add_argument("--clid", required=True, help="client id from a paired phone (e.g. 19)")
     ap.add_argument("--auth", required=True, help="Authorization header value (hex) from a paired phone")
     ap.add_argument("--serial", default="", help="device serial (optional, cosmetic)")
@@ -141,8 +164,14 @@ def main():
     ap.add_argument("--no-delete", action="store_true", help="do NOT enable delete of shared content")
     ap.add_argument("--apktool", default="apktool.jar")
     ap.add_argument("--signer", default="uber-apk-signer.jar")
+    ap.add_argument("--ks", default="", help="release keystore; without it the apk is debug-signed")
+    ap.add_argument("--ks-alias", default="monument", help="key alias in --ks")
+    ap.add_argument("--lineage", default="", help="rotation lineage from the debug key to --ks (keeps in-place updates)")
     ap.add_argument("--out", default="out")
     args = ap.parse_args()
+
+    if args.ks and not os.environ.get("MONUMENT_KS_PASS"):
+        raise SystemExit("ERROR: --ks needs the keystore password in the MONUMENT_KS_PASS environment variable")
 
     for jar in (args.apktool, args.signer):
         if not os.path.exists(jar):
@@ -156,8 +185,13 @@ def main():
     run(["java", "-jar", args.apktool, "b", "-o", "patched_unsigned.apk", work])
     os.makedirs(args.out, exist_ok=True)
     run(["java", "-jar", args.signer, "-a", "patched_unsigned.apk", "-o", args.out, "--allowResign"])
+    if args.ks:
+        sign_release(args)
     print("\nDONE -> signed apk is in:", args.out)
-    print("Install over your existing build (same debug key) to keep the synced catalog.")
+    if args.ks and not args.lineage:
+        print("New signing key: uninstall the debug-signed build first (this drops the synced catalog).")
+    else:
+        print("Install over your existing build to keep the synced catalog.")
 
 if __name__ == "__main__":
     main()

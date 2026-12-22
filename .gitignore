@@ -6,3 +6,9 @@ dist/
 build/
 *.spec
 *.exe
+*.apk
+*.keystore
+lineage.bin
+*.idsig
+android-patch/out/
+work_monument/

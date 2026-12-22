@@ -69,5 +69,9 @@ thumbnails cache to `cache/thumbs/`.
 - Deleting **shared** content owned by another user is rejected by the device
   server‑side; the client cannot override that.
 
+
+## Also in this repo
+- [`android-patch/`](android-patch/) — rebuild the **cloud‑free patched Android app** from your own stock apk (patcher + documented smali patches + first‑run cloud mock). See [android-patch/PATCHES.md](android-patch/PATCHES.md).
+
 ## License
 MIT. Not affiliated with Monument Labs.

@@ -149,6 +149,146 @@ class StudioTest(unittest.TestCase):
                         ("24. 11. 2021", [2]), ("2021-11", [2]), ("říjen", [1]), ("2021", [2, 1]), ("nic", [])):
             self.assertEqual(ms.search(q), want, q)
 
+    # ---- lide ----
+    def people(self):
+        lib = ms.view_library()
+        return ({p["name"]: (sorted(p["ids"]), p["ask"]) for p in lib["people"]},
+                {g["id"]: sorted(g["ids"]) for g in lib["groups"]})
+
+    def crowd(self):
+        for i in range(1, 9):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        self.dev.person(1, "Alena")
+        self.dev.person(2, "Bořek")
+        self.dev.person(3)
+        self.dev.face(11, [1, 2], 1, 1)
+        self.dev.face(12, [3], 1, 0)        # odhad, ze je to Alena
+        self.dev.face(21, [4], 2, 1)
+        self.dev.face(31, [5, 6], 3)        # nepojmenovana skupina
+        self.dev.face(32, [7], 3)
+        self.dev.face(41, [8])              # nikomu neprirazeny oblicej
+        ms.sync()
+
+    def test_people_groups_and_guesses(self):
+        self.crowd()
+        self.assertEqual(self.people(), ({"Alena": ([1, 2], 1), "Bořek": ([4], 0)}, {3: [5, 6, 7]}))
+        self.assertEqual([(f["f"], f["n"]) for f in ms.guessed_faces(3)], [(31, 2), (32, 1)])
+        ms.run_op({"op": "person_review", "person": 1, "accept": [12], "reject": []})
+        self.assertEqual(self.people()[0]["Alena"], ([1, 2, 3], 0))
+
+    def test_name_group_as_new_person(self):
+        self.crowd()
+        ms.run_op({"op": "person_name", "person": 3, "name": " Cyril ", "accept": [31], "reject": [32]})
+        self.assertEqual(self.dev.calls[-1], ("PUT", "person/3", {"name": "Cyril", "acceptFaceIds": [31],
+                                                                  "rejectFaceIds": [32]}))
+        self.assertEqual(self.people()[0]["Cyril"], ([5, 6], 0))
+        self.assertEqual(self.people()[1], {})
+
+    def test_name_group_as_known_person(self):
+        self.crowd()
+        ms.run_op({"op": "person_name", "person": 3, "name": "alena", "accept": [31, 32], "reject": []})
+        self.assertEqual(self.dev.calls[-1], ("POST", "person/merge", {"pids": [1, 3], "fids": [31, 32]}))
+        self.assertEqual(self.people()[0]["Alena"], ([1, 2, 5, 6, 7], 1))
+
+    def test_name_single_face(self):
+        self.crowd()
+        ms.run_op({"op": "person_name", "person": None, "name": "Bořek", "accept": [41]})
+        self.assertEqual(self.people()[0]["Bořek"][0], [4, 8])
+
+    def test_merge_keeps_chosen_name(self):
+        self.crowd()
+        self.dev.merge_keeps = max          # zarizeni si necha tu druhou osobu
+        out = ms.run_op({"op": "person_merge", "ids": [1, 2]})
+        self.assertEqual(out["person"], 2)
+        self.assertEqual(self.people()[0], {"Alena": ([1, 2, 3, 4], 0)})
+
+    def test_person_edit_and_delete(self):
+        self.crowd()
+        ms.run_op({"op": "person_rename", "person": 2, "name": "Dana"})
+        ms.run_op({"op": "person_cover", "person": 1, "id": 2})
+        ms.run_op({"op": "person_remove", "person": 1, "ids": [1]})
+        self.assertEqual(self.people()[0], {"Alena": ([2], 1), "Dana": ([4], 0)})
+        ms.run_op({"op": "person_delete", "ids": [1]})
+        self.assertEqual(list(self.people()[0]), ["Dana"])
+        self.assertEqual(len(self.ids()), 8)
+        calls = len(self.dev.calls)
+        for p in ({"op": "person_merge", "ids": [2]}, {"op": "person_merge", "ids": [2, 99]},
+                  {"op": "person_review", "person": 2}, {"op": "person_name", "name": "X", "accept": []},
+                  {"op": "person_name", "name": " ", "accept": [41]}):
+            self.assertRaises(ms.OpError, ms.run_op, p)
+        self.assertEqual(len(self.dev.calls), calls)
+
+    # ---- mista, stitky, vylety ----
+    def places(self):
+        self.dev.add("Translation", [{"id": 1, "type": 4, "record_id": 7, "language": "en", "string": "Croatia"},
+                                     {"id": 2, "type": 1, "record_id": 5, "language": "en", "string": "Rovinj"}])
+        self.dev.add("Location", [{"id": 1, "city_id": 5, "country_id": 7}])
+
+    def test_places_are_guessed_nearby_only(self):
+        self.places()
+        self.dev.photo(1, "2020-05-01 10:00:00", location_id=1, geo_lat=45.08, geo_lon=13.64)
+        self.dev.photo(2, "2020-05-02 10:00:00", geo_lat=45.09, geo_lon=13.65)
+        self.dev.photo(3, "2020-05-03 10:00:00", geo_lat=45.50, geo_lon=13.64)
+        self.dev.photo(4, "2020-05-04 10:00:00", geo_lat=0.0, geo_lon=0.0)
+        ms.sync()
+        lib = ms.view_library()
+        by = {i["id"]: i for i in lib["items"]}
+        self.assertEqual(lib["places"], [{"c": "Chorvatsko", "n": "Rovinj"}])
+        self.assertEqual([by[i].get("p") for i in (1, 2, 3, 4)], [0, 0, None, None])
+        self.assertEqual((by[2]["la"], "la" in by[4]), (45.09, False))
+        self.assertEqual(ms.search("chorvatsko"), [2, 1])
+        self.assertIn("poblíž", ms.item_detail(2)["place"])
+
+    def test_czech_tags_are_merged(self):
+        self.dev.add("Tag", [{"id": 1, "name": "bike"}, {"id": 2, "name": "bicycle"}, {"id": 3, "name": "Moje"}])
+        self.dev.add("TagContent", [{"id": 1, "content_id": 1, "tag_id": 1}, {"id": 2, "content_id": 1, "tag_id": 2},
+                                    {"id": 3, "content_id": 1, "tag_id": 3}])
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        ms.sync()
+        lib = ms.view_library()
+        self.assertEqual([lib["tags"][t]["name"] for t in lib["items"][0]["t"]], ["Moje", "kolo"])
+        self.assertEqual((ms.search("kolo"), ms.search("bicycle")), ([1], [1]))
+
+    def test_trips(self):
+        self.places()
+        n = 0
+        for d in range(1, 29):
+            away = d in (10, 11, 13)        # 12. se nefotilo, vylet to neprerusi
+            for k in range(0 if d == 12 else 5):
+                n += 1
+                pos = {} if k == 4 else dict(geo_lat=45.08, geo_lon=13.64, location_id=1) if away else \
+                    dict(geo_lat=49.59, geo_lon=17.25)
+                self.dev.photo(n, "2020-05-{:02d} 1{}:00:00".format(d, k), **pos)
+        ms.sync()
+        trips = ms.view_trips()["items"]
+        self.assertEqual([(t["place"], t["country"], len(t["ids"]), (t["b"] - t["a"]) // 86400) for t in trips],
+                         [("Rovinj", "Chorvatsko", 15, 3)])
+
+    def test_tiles_are_cached_and_checked(self):
+        ms.TILE_DIR = os.path.join(self.tmp.name, "tiles")
+        seen = []
+
+        class Reply:
+            def __init__(self, req, timeout):
+                seen.append(req)
+
+            def read(self):
+                return b"\x89PNGx"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+        real, ms.urllib.request.urlopen = ms.urllib.request.urlopen, Reply
+        try:
+            self.assertEqual([ms.get_tile(3, 1, 2) for _ in range(2)], [b"\x89PNGx"] * 2)
+            self.assertIsNone(ms.get_tile(3, 8, 0))
+        finally:
+            ms.urllib.request.urlopen = real
+        self.assertEqual([r.full_url for r in seen], ["https://tile.openstreetmap.org/3/1/2.png"])
+        self.assertNotIn("Authorization", seen[0].headers)     # klic k zarizeni tam nesmi odejit
+
     def test_export_keeps_names_and_skips_existing(self):
         self.dev.photo(1, "2020-05-01 10:00:00", filename="a.jpg")
         self.dev.photo(2, "2020-05-02 10:00:00", filename="a.jpg")

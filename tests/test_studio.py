@@ -78,6 +78,8 @@ class StudioTest(unittest.TestCase):
         ms.run_op({"op": "album_cover", "album": aid, "id": 3})
         ms.run_op({"op": "album_rename", "album": aid, "name": "Jiny"})
         self.assertEqual((self.album(aid)["name"], self.album(aid)["cover"]), ("Jiny", 3))
+        with self.assertRaisesRegex(ms.OpError, "Not changed"):
+            ms.run_op({"op": "album_rename", "album": aid, "name": "Jiny"})
         ms.run_op({"op": "album_delete", "album": aid})
         self.assertIsNone(self.album(aid))
         self.assertEqual(len(self.ids()), 4)

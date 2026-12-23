@@ -1552,7 +1552,7 @@ a{color:var(--link)}
       <a href="#explorer" title="API Explorer"><svg class="i" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span>API Explorer</span></a>
       <a href="#settings" title="Nastavení"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Nastavení</span></a>
     </nav>
-    <div class="foot"><span class="dot" id="dot"></span><span id="conn">Připojuji</span></div>
+    <div class="foot"><span class="dot" id="dot"></span><span id="conn">Připojuji</span><button class="ghost" id="langBtn" style="margin-left:auto;padding:2px 8px;font-size:12px"></button></div>
   </aside>
 
   <main class="main">
@@ -1602,9 +1602,126 @@ a{color:var(--link)}
 "use strict";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const num=n=>n.toLocaleString('cs-CZ');
-const plural=(n,a,b,c)=>num(n)+' '+(n===1?a:n>=2&&n<=4?b:c);
-const items=n=>plural(n,'položka','položky','položek');
+/* ---- jazyk (cestina + anglictina) ---- */
+const LANG=(()=>{try{const s=localStorage.getItem('lang');if(s==='cs'||s==='en')return s;}catch(e){}return (navigator.language||'').toLowerCase().startsWith('cs')?'cs':'en';})();
+const LOC=LANG==='cs'?'cs-CZ':'en-US';
+document.documentElement.lang=LANG;
+/* EN = preklad; klicem je cesky zdrojovy text. V ceskem rezimu je mapa prazdna a vse zustava cesky. */
+const EN={
+'Knihovna':'Library','Mapa':'Map','Výlety':'Trips','Vzpomínky':'Memories','Alba':'Albums','Lidé':'People',
+'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
+'← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
+'Hledat: místo, 10/2021, osoba, název':'Search: place, 10/2021, person, name','Hledat':'Search',
+'Řazení':'Sorting','Typ':'Type','Seskupení':'Grouping','Velikost náhledů':'Thumbnail size',
+'Nejnovější první':'Newest first','Nejstarší první':'Oldest first','Fotky i videa':'Photos and videos',
+'Jen fotky':'Photos only','Jen videa':'Videos only','Po dnech':'By day','Po měsících':'By month',
+'Malé náhledy':'Small thumbnails','Střední náhledy':'Medium thumbnails','Velké náhledy':'Large thumbnails',
+'Filtry':'Filters','Přiblížit':'Zoom in','Oddálit':'Zoom out','Zobrazit všechny fotky':'Show all photos',
+'✕ Zavřít':'✕ Close','Do alba':'To album','Stáhnout originál':'Download original','Do koše':'To trash',
+'Informace':'Info','Předchozí':'Previous','Další':'Next','Export':'Export',
+'Monument Studio neodpovídá. Běží ještě jeho okno?':'Monument Studio is not responding. Is its window still open?',
+'Vrátit':'Undo','Zrušit':'Cancel','Název alba':'Album name','Nepojmenovaný člověk':'Unnamed person',
+'Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.':'Downloading the photo list from the device. On a large library this takes a few minutes the first time.',
+'Nejdřív vyplň připojení k zařízení.':'First fill in the connection to the device.','Otevřít nastavení':'Open settings',
+'Bez data':'No date','Vybrat vše':'Select all','Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
+'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':'Nothing like that in the library. Try another word or just a year.',
+'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.':'The album is empty. Select photos in the library and use “To album”.',
+'Zatím žádné oblíbené.':'No favorites yet.','Koš je prázdný.':'Trash is empty.',
+'V tyhle dny se v minulých letech nefotilo.':'Nothing was taken on these days in past years.','Filtru nic neodpovídá.':'Nothing matches the filter.',
+'Jsou na ní známí lidé':'Has known people','Není v žádném albu':'Not in any album','Bez polohy':'No location','Skrýt duplicity':'Hide duplicates',
+'Vlastník':'Owner','Výřez mapy':'Map area','Najít další':'Find more','Uložené filtry':'Saved filters','Uložit současný':'Save current',
+'Uložit filtr':'Save filter','Uložit':'Save','Název filtru':'Filter name','Období':'Period','Kdokoli z nich':'Any of them','Všichni najednou':'All together',
+'Od':'From','Do':'To','Místo':'Place','Všechny země':'All countries','Země':'Country','Obec nebo oblast':'Town or area',
+'Co je na fotce':"What's in the photo",'Fotoaparát':'Camera','Všichni':'Everyone','Spolu s':'Together with','Nepojmenovaný':'Unnamed',
+'Vypnout podrobnou mapu':'Turn off detailed map','Zapnout podrobnou mapu':'Turn on detailed map','Zapnout':'Turn on',
+'přispěvatelé OpenStreetMap':'OpenStreetMap contributors','Obrysy států: Natural Earth. Mapa nic neposílá na internet.':'Country outlines: Natural Earth. The map sends nothing to the internet.',
+'Zapnout podrobnou mapu?':'Turn on the detailed map?','Mapový podklad se stáhne ze serverů OpenStreetMap. Ty uvidí tvoji IP adresu a která místa mapy si prohlížíš. Fotky, jména ani přesné polohy fotek se neposílají. Stažené části zůstanou 30 dní na tomto počítači.':'The map background is downloaded from OpenStreetMap servers. They see your IP address and which map areas you view. No photos, names or photo locations are sent. Downloaded parts stay on this computer for 30 days.',
+'Hledám výlety':'Finding trips','Výlety se nepodařilo načíst.':'Trips could not be loaded.','Výlet':'Trip','Neznámé místo':'Unknown place',
+'Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.':'Days spent more than 30 km from where you take most photos that year.',
+'Z polohy fotek se žádný výlet poznat nedá.':'No trip can be detected from photo locations.',
+'Na mapě':'On the map','Vytvořit album':'Create album','Nové album z výletu':'New album from trip','Vytvořit':'Create',
+'Dnes':'Today','← Den zpět':'← Day back','Den dopředu →':'Day forward →',
+'Obnovit':'Restore','Obnoveno':'Restored','Odebrat z alba':'Remove from album','Nastavit jako obal':'Set as cover','Obal alba je nastavený':'Album cover set',
+'Tenhle člověk to není':'This is not this person','Odebrat fotky od člověka?':'Remove photos from this person?','Odebrat':'Remove','Odebráno od člověka':'Removed from person',
+'Titulní fotka':'Profile photo','Titulní fotka je nastavená':'Profile photo set','Zrušit oblíbené':'Remove from favorites',
+'Odebráno z oblíbených':'Removed from favorites','Přidáno do oblíbených':'Added to favorites',
+'Ještě dobíhá předchozí změna.':'The previous change is still finishing.','Zařízení změnu ještě zpracovává, objeví se za chvíli.':'The device is still processing the change, it will show up shortly.',
+'Odebráno z alba':'Removed from album','Vráceno do alba':'Returned to album','Přesunout do koše?':'Move to trash?',
+' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.':' The selection contains another user\'s photos, which the device probably will not let you delete.',
+'Přesunuto do koše':'Moved to trash','Přidat do alba':'Add to album','Najít album nebo napsat název nového':'Find an album or type a new name',
+'Album':'Album','Všechno už v albu je.':'Everything is already in the album.',
+'Podle nejnovější fotky':'By newest photo','Podle názvu':'By name','Podle vytvoření':'By date created','Podle počtu fotek':'By photo count',
+'Řazení alb':'Album sorting','Nezobrazovat skrytá':'Hide hidden','Nové album':'New album',
+'Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.':'There is no album on the device. Select photos in the library and use “To album”, or create an empty one with New album.',
+'Přejmenovat':'Rename','Přejmenovat album':'Rename album','Album je přejmenované':'Album renamed','Smazat':'Delete',
+'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.':'The album is removed from the device and cannot be restored. Its photos stay in the library.',
+'Smazat album':'Delete album','Album je smazané':'Album deleted',
+'Zrušit slučování':'Cancel merging','Sloučit osoby':'Merge people','Všechny jejich fotky budou patřit jednomu člověku. Zařízení neumí sloučení vrátit.':'All their photos will belong to one person. The device cannot undo a merge.',
+'Zůstane jméno':'Keep the name','Sloučit':'Merge','Osoby jsou sloučené':'People merged','Aspoň jeden z vybraných musí mít jméno. Nejdřív někoho pojmenuj.':'At least one of the selected must have a name. Name someone first.',
+'Klikni na všechny dlaždice, které patří jednomu člověku.':'Click all the tiles that belong to one person.','Kdo je to?':'Who is this?',
+'Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.':'Click and type a name. If you type a name that already exists, the photos are added to that person.',
+'Zařízení zatím nikoho nerozpoznalo.':'The device has not recognized anyone yet.','Tady už není co potvrzovat.':'There is nothing left to confirm here.',
+'Jméno':'Name','Klikni na obličeje, které sem nepatří.':'Click the faces that do not belong here.','Obličej':'Face',
+'Neznám, smazat skupinu':'Unknown, delete group','Zobrazit fotky':'Show photos','Pojmenovat':'Name','Potvrdit':'Confirm','Uloženo':'Saved',
+'Nech vybraný aspoň jeden obličej.':'Keep at least one face selected.','Smazat skupinu obličejů?':'Delete this group of faces?',
+'Zrušit osobu':'Remove person','Smazat skupinu':'Delete group','Osoba je zrušená':'Person removed','Skupina je smazaná':'Group deleted',
+'Společné fotky':'Together with','Přejmenovat osobu':'Rename person','Osoba je přejmenovaná':'Person renamed',
+'Video nejde přehrát. Zkus stáhnout originál.':'The video cannot be played. Try downloading the original.','Velký náhled se nepodařilo načíst.':'The large preview could not be loaded.',
+'Soubor':'File','Rozměry a velikost':'Dimensions and size','Datum':'Date','Neznámé':'Unknown',' (podle názvu souboru)':' (from file name)',
+'Ukázat na mapě':'Show on map','Expozice':'Exposure','Na fotce je':'In the photo',
+'Stáhne originály na tento počítač. Soubory, které už ve složce jsou, přeskočí.':'Downloads the originals to this computer. Files already in the folder are skipped.',
+'Cílová složka':'Target folder','Roztřídit do složek rok a měsíc':'Sort into year and month folders','Exportovat':'Export',
+'Zastavit':'Stop','Zavřít okno':'Close window',
+'Načítám údaje ze zařízení':'Loading device info','Zařízení teď neodpovídá. Po zapnutí mu trvá několik minut, než naběhne.':'The device is not responding now. After power-on it takes a few minutes to start.',
+'Firmware':'Firmware','Kabel':'Cable','Aplikace používá':'App uses','Nepřipojeno':'Not connected','Úložiště':'Storage','Uživatelé':'Users',
+'Údržba':'Maintenance','Stáhnout katalog znovu':'Re-download catalog','Restartovat zařízení':'Restart device','Stahuji celý katalog znovu.':'Re-downloading the whole catalog.',
+'Restartovat zařízení?':'Restart the device?','Několik minut nebude dostupné.':'It will be unavailable for a few minutes.','Restartovat':'Restart','Zařízení se restartuje.':'The device is restarting.',
+'Libovolný GET na zařízení':'Any GET to the device','Odeslat':'Send','Cesta':'Path','Odpověď se zobrazí tady.':'The response shows here.','Čekám na odpověď':'Waiting for a response','(prázdné)':'(empty)',
+'Připojení k zařízení':'Connect to the device','IP adresa':'IP address','Port':'Port','Sériové číslo':'Serial number',
+'Najít v síti':'Find on network','Uložit a vyzkoušet':'Save and test',
+'Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.':'Authorization is the key to the device. It stays only in config.json on this computer.',
+'Uloženo, vyplň jen při změně':'Saved, fill only to change','Uloženo, zařízení odpovídá.':'Saved, the device responds.','Uloženo, ale zařízení na této adrese neodpovídá.':'Saved, but the device does not respond at this address.',
+'Studio neběží':'Studio not running','Prázdné':'Empty',
+'Chyba {0}':'Error {0}',' · {0} nemá polohu':' · {0} without location',
+'Náhled není k dispozici: {0}':'Preview not available: {0}',
+'Filtry ({0})':'Filters ({0})','od {0}':'from {0}','do {0}':'to {0}','a dalších {0}':'and {0} more',
+'Smazat filtr {0}':'Delete filter {0}','Zobrazit {0} z výřezu':'Show {0} in view','Bez názvu':'Untitled',
+'Vzpomínky na {0}':'Memories of {0}','Album {0} je vytvořené':'Album {0} created','Přidáno do alba {0}':'Added to album {0}',
+'Vybráno {0}':'Selected {0}','Není to {0}':'Not {0}',
+'{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.':'{0} will no longer belong to {1}. The photos stay in the library. They can be added back only one at a time.',
+'téhle skupině':'this group','Přesune se {0}. Z koše je jde obnovit.':'{0} will be moved. You can restore them from the trash.',
+'Skrytá ({0})':'Hidden ({0})','skryté':'hidden','Smazat album {0}?':'Delete album {0}?',
+'Sloučit vybrané ({0})':'Merge selected ({0})','Sloučit {0}?':'Merge {0}?','{0} ke kontrole':'{0} to review',
+'Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.':'The device found {0} of similar faces. Click and type a name. If you type a name that already exists, the photos are added to that person.',
+'Zobrazit další ({0})':'Show more ({0})','Je to {0}?':'Is this {0}?',
+'Zobrazeno 60 nejčastějších z {0}, potvrdí se jen ty.':'Showing the 60 most frequent of {0}, only those are confirmed.',
+'{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.':'{0} already exists ({1}), the faces will be added to that person. This cannot be undone.',
+'Přidáno k {0}':'Added to {0}','{0} je mezi lidmi':'{0} is now in People',
+'Zrušit osobu {0}?':'Remove person {0}?','Zařízení zapomene, kdo je na {0}. Vrátit to nejde. Fotky v knihovně zůstanou.':'The device will forget who is in {0}. This cannot be undone. The photos stay in the library.',
+'Zkontrolovat návrhy ({0})':'Review suggestions ({0})','{0} už existuje. Použij Sloučit osoby v přehledu lidí.':'{0} already exists. Use Merge people in the People view.',
+'★ Oblíbené':'★ Favorite','☆ Oblíbené':'☆ Favorite',
+'Soubor':'File','Rozměry a velikost':'Dimensions and size','Datum':'Date','Expozice':'Exposure','Na fotce je':'In the photo',
+' (podle názvu souboru)':' (from file name)','Export {0}':'Export {0}',
+'Export {0}: {1} staženo, {2} už tam bylo, {3} chyb.':'Export {0}: {1} downloaded, {2} already there, {3} errors.','zastaven':'stopped','hotov':'done',
+'{0} z {1} · staženo {2}, přeskočeno {3}, chyb {4}':'{0} of {1} · {2} downloaded, {3} skipped, {4} errors',
+' · tvůj účet':' · your account','(prázdné)':'(empty)',
+'Hledám na portu {0}…':'Searching on port {0}…','Tento počítač není v žádné místní síti, zadej IP ručně.':'This computer is not on any local network, enter the IP manually.',
+'Nic jsem nenašel v sítích {0}. Zkontroluj, že je Monument zapnutý a na stejné síti, nebo zadej IP ručně.':'Nothing found on {0}. Make sure the Monument is on and on the same network, or enter the IP manually.',
+'Našel jsem zařízení v {0}. Klikni na adresu:':'Found a device on {0}. Click the address:','Našel jsem zařízení: {0} v {1}. Klikni na adresu:':'Found {0} devices on {1}. Click the address:',
+' · firmware {0}':' · firmware {0}','Nastaveno {0}. Doplň clid a Authorization a ulož.':'Set {0}. Fill in clid and Authorization and save.','Hledání selhalo: {0}':'Search failed: {0}',
+'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
+'Synchronizace se nepovedla, za minutu to zkusím znovu. {0}':'Sync failed, I will try again in a minute. {0}',
+'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
+};
+const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
+const tf=(s,...a)=>t(s).replace(/\{(\d+)\}/g,(_,i)=>a[i]??'');
+const num=n=>n.toLocaleString(LOC);
+/* mnozna cisla: cestina ma tri tvary, anglictina dva. */
+const UNITS={items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
+  albums:[['album','alba','alb'],['album','albums']],people:[['osoba','osoby','osob'],['person','people']],
+  merge:[['osobu','osoby','osob'],['person','people']],groups:[['nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin'],['unnamed group','unnamed groups']]};
+const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0]:n>=2&&n<=4?u[0][1]:u[0][2]):(n===1?u[1][0]:u[1][1]));};
+const items=n=>unit(n,'items');
 const img=(id,size)=>`/api/img?id=${id}&size=${size||'tn'}`;
 async function api(path,body){
   let r,d;
@@ -1612,17 +1729,17 @@ async function api(path,body){
     r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     d=await r.json();
   }catch(e){throw new Error('Monument Studio neodpovídá. Běží ještě jeho okno?');}
-  if(!r.ok)throw new Error(d.error||'Chyba '+r.status);
+  if(!r.ok)throw new Error(d.error||tf('Chyba {0}',r.status));
   return d;
 }
 function toast(text,opt={}){
   const d=document.createElement('div');d.className='toast'+(opt.err?' err':'');
-  d.append(text);
-  if(opt.action){const b=document.createElement('button');b.textContent=opt.action;b.onclick=()=>{d.remove();opt.run();};d.append(b);}
+  d.append(t(text));
+  if(opt.action){const b=document.createElement('button');b.textContent=t(opt.action);b.onclick=()=>{d.remove();opt.run();};d.append(b);}
   while($('#toasts').children.length>2)$('#toasts').firstChild.remove();
   $('#toasts').append(d);setTimeout(()=>d.remove(),opt.err||opt.action?8000:3500);
 }
-const fail=e=>toast(e.message||String(e),{err:true});
+const fail=e=>toast(t(e.message||String(e)),{err:true});
 
 /* ---- dialogy ---- */
 const dlg=$('#dlg');
@@ -1698,7 +1815,7 @@ function buildList(){
   if(HITS&&v!=='trash')a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType)a=a.filter(i=>!!i.v===(PREF.fType==='v'));
   if(v!=='trash'){BASE=a;a=a.filter(i=>passes(i));filterUi();}
-  if(v==='map'){const all=a.length;LIST=a.filter(i=>i.la!=null);$('#sub').textContent=items(LIST.length)+(all>LIST.length?` · dalších ${num(all-LIST.length)} nemá polohu`:'');mapData();return;}
+  if(v==='map'){const all=a.length;LIST=a.filter(i=>i.la!=null);$('#sub').textContent=items(LIST.length)+(all>LIST.length?tf(' · {0} nemá polohu',num(all-LIST.length)):'');mapData();return;}
   if(PREF.fSort==='old'){ // fotky bez data zustavaji vzdy na konci
     const known=a.filter(i=>i.s!=null).reverse();a=known.concat(a.filter(i=>i.s==null));
   }
@@ -1715,8 +1832,8 @@ $('#q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(async()=>{
 
 /* ---- virtualni mrizka ---- */
 let ROWS=[],LIVE=new Map(),COLS=1;
-const DAY=new Intl.DateTimeFormat('cs-CZ',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
-const MON=new Intl.DateTimeFormat('cs-CZ',{month:'long',year:'numeric',timeZone:'UTC'});
+const DAY=new Intl.DateTimeFormat(LOC,{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const MON=new Intl.DateTimeFormat(LOC,{month:'long',year:'numeric',timeZone:'UTC'});
 const cap=s=>s[0].toUpperCase()+s.slice(1);
 const fmt=(s,f)=>cap(f.format(new Date(s*1000)));
 function layout(){
@@ -1728,12 +1845,12 @@ function layout(){
   while(i<LIST.length){
     const k=key(LIST[i]);let j=i+1;while(j<LIST.length&&key(LIST[j])===k)j++;
     const s=LIST[i].s;
-    ROWS.push({y,h:44,head:s==null?'Bez data':fmt(s,PREF.fGroup==='m'?MON:DAY),a:i,b:j,year:s==null?null:new Date(s*1000).getUTCFullYear()});y+=44;
+    ROWS.push({y,h:44,head:s==null?t('Bez data'):fmt(s,PREF.fGroup==='m'?MON:DAY),a:i,b:j,year:s==null?null:new Date(s*1000).getUTCFullYear()});y+=44;
     for(let a=i;a<j;a+=COLS){ROWS.push({y,h:size,a,b:Math.min(j,a+COLS)});y+=size+gap;}
     i=j;
   }
   cv.style.height=y+90+'px';
-  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:'Koš je prázdný.',memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||'Filtru nic neodpovídá.';cv.append(d);}
+  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:'Koš je prázdný.',memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||'Filtru nic neodpovídá.');cv.append(d);}
   yearsBar();draw();
 }
 function rowAt(y){let lo=0,hi=ROWS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ROWS[m].y<=y)lo=m;else hi=m-1;}return lo;}
@@ -1762,7 +1879,7 @@ function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
   d.innerHTML=`<img alt="" data-src="${img(it.id)}">${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
-  m.onerror=()=>{if(m.getAttribute('src')){const e=document.createElement('div');e.className='noimg';e.textContent='Náhled není k dispozici: '+(it.n||it.id);m.replaceWith(e);}};
+  m.onerror=()=>{if(m.getAttribute('src')){const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);}};
   return d;
 }
 $('#canvas').onclick=e=>{
@@ -1810,11 +1927,11 @@ const nameOf={people:id=>who(id)?.name||'Nepojmenovaný',places:id=>CAT.places[i
 let FQ={};
 function filterUi(){
   const n=filterCount(),box=$('#chips');box.innerHTML='';box.hidden=!n;
-  const b=$('#fBtn');b.textContent=n?`Filtry (${n})`:'Filtry';b.classList.toggle('on',PREF.panel||n>0);b.setAttribute('aria-expanded',PREF.panel);
+  const b=$('#fBtn');b.textContent=n?tf('Filtry ({0})',n):t('Filtry');b.classList.toggle('on',PREF.panel||n>0);b.setAttribute('aria-expanded',PREF.panel);
   for(const k in nameOf)F[k].forEach(x=>box.append(button(nameOf[k](x)||'?',()=>setF({[k]:F[k].filter(y=>y!==x)}))));
   if(F.country)box.append(button(F.country,()=>setF({country:'',places:[]})));
-  if(F.from)box.append(button('od '+dm(F.from),()=>setF({from:''})));
-  if(F.to)box.append(button('do '+dm(F.to),()=>setF({to:''})));
+  if(F.from)box.append(button(tf('od {0}',dm(F.from)),()=>setF({from:''})));
+  if(F.to)box.append(button(tf('do {0}',dm(F.to)),()=>setF({to:''})));
   if(F.user)box.append(button(CAT.users.find(u=>u.id===+F.user)?.name||'Vlastník',()=>setF({user:''})));
   if(F.box)box.append(button('Výřez mapy',()=>setF({box:null})));
   if(n)box.append(button('Zrušit filtry',()=>setF(noFilter()),'clear'));
@@ -1831,8 +1948,8 @@ function facet(root,k,title,opts,counts,extra){
     const on=opts.filter(o=>F[k].includes(o.id)),off=opts.filter(o=>!F[k].includes(o.id)&&plain(o.name).includes(q));
     on.concat(off.slice(0,q?40:10)).forEach(o=>{const sel=F[k].includes(o.id),b=button('',()=>setF({[k]:sel?F[k].filter(x=>x!==o.id):F[k].concat(o.id)}));
       b.innerHTML=`${esc(o.name)}<span>${num(counts.get(o.id)||0)}</span>`;b.classList.toggle('on',sel);b.setAttribute('aria-pressed',sel);list.append(b);});
-    if(off.length>10&&!q){const m=document.createElement('span');m.className='muted';m.textContent=`a dalších ${num(off.length-10)}`;list.append(m);}};
-  if(opts.length>10){const i=document.createElement('input');i.placeholder='Najít další';i.setAttribute('aria-label',title+': hledat');i.dataset.k=k;i.value=FQ[k]||'';i.oninput=()=>{FQ[k]=i.value;fill();};root.append(i);}
+    if(off.length>10&&!q){const m=document.createElement('span');m.className='muted';m.textContent=tf('a dalších {0}',num(off.length-10));list.append(m);}};
+  if(opts.length>10){const i=document.createElement('input');i.placeholder='Najít další';i.setAttribute('aria-label',t(title));i.dataset.k=k;i.value=FQ[k]||'';i.oninput=()=>{FQ[k]=i.value;fill();};root.append(i);}
   root.append(list);fill();
 }
 const plain=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1845,7 +1962,7 @@ function panel(){
     const h=head('Uložené filtry');
     if(filterCount()&&!F.box)h.append(button('Uložit současný',()=>askName('Uložit filtr',[...document.querySelectorAll('#chips button:not(.clear)')].map(b=>b.textContent).join(', '),'Uložit',name=>{PREF.saved=PREF.saved.filter(x=>x.name!==name).concat({name,f:portable(F)});savePref();filterUi();},'Název filtru')));
     const o=document.createElement('div');o.className='opts';
-    PREF.saved.forEach(x=>{const b=button(x.name,()=>{setF(unpack(x.f));});const d=button('✕',()=>{PREF.saved=PREF.saved.filter(y=>y!==x);savePref();filterUi();},'ghost');d.setAttribute('aria-label','Smazat filtr '+x.name);o.append(b,d);});P.append(o);
+    PREF.saved.forEach(x=>{const b=button(x.name,()=>{setF(unpack(x.f));});const d=button('✕',()=>{PREF.saved=PREF.saved.filter(y=>y!==x);savePref();filterUi();},'ghost');d.setAttribute('aria-label',tf('Smazat filtr {0}',x.name));o.append(b,d);});P.append(o);
   }
   const mode=F.people.length>1?button(F.any?'Kdokoli z nich':'Všichni najednou',()=>setF({any:!F.any})):null;
   facet(P,'people','Lidé',CAT.people,count('people',i=>OF.get(i.id)),mode);
@@ -1948,7 +2065,7 @@ function pins(){
     };
     box.append(el);return {el,x:c.x,y:c.y};
   });
-  $('#mShow').textContent=`Zobrazit ${items(seen)} z výřezu`;$('#mShow').disabled=!seen;mapDraw();
+  $('#mShow').textContent=tf('Zobrazit {0} z výřezu',items(seen));$('#mShow').disabled=!seen;mapDraw();
 }
 const span=a=>{let lo=Infinity,hi=-Infinity;for(const x of a){if(x<lo)lo=x;if(x>hi)hi=x;}return hi-lo;};
 function goArea(y0,x0,y1,x1){KEEPF=true;F.box=[unmerc(y1),(x0-.5)*360,unmerc(y0),(x1-.5)*360];KEEPM=filterKey();location.hash='library';}
@@ -1987,21 +2104,21 @@ async function loadTrips(){
   $('#photos').hidden=$('#tools').hidden=$('#years').hidden=true;$('#page').hidden=false;$('#page').innerHTML='<div class="empty">Hledám výlety</div>';
   try{const t=(await api('/api/trips')).items;TRIPS=t;if(['trips','trip'].includes(ROUTE.v))render();}catch(e){$('#page').innerHTML='<div class="empty">Výlety se nepodařilo načíst.</div>';fail(e);}
 }
-function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat('cs-CZ',{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
+function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat(LOC,{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
   if(a===b)return f(a,D);return f(a,A.getUTCFullYear()===B.getUTCFullYear()?{day:'numeric',month:'numeric'}:D)+' – '+f(b,D);}
-const tripName=t=>(t.place?t.place+(t.country&&t.country!=='Česko'?', '+t.country:''):'Výlet')+' '+range(t.a,t.b);
+const tripName=t=>(t.place?t.place+(t.country&&t.country!=='Česko'?', '+t.country:''):t('Výlet'))+' '+range(t.a,t.b);
 function tripsPage(){
   if(!TRIPS)return loadTrips();
-  $('#sub').textContent=plural(TRIPS.length,'výlet','výlety','výletů');
+  $('#sub').textContent=unit(TRIPS.length,'trips');
   let h='',year=null;
   for(const t of TRIPS){const y=new Date(t.a*1000).getUTCFullYear();if(y!==year){if(year!==null)h+='</div>';h+=`<h2 class="sect">${y}</h2><p></p><div class="tiles wide">`;year=y;}
-    h+=`<button class="tile" onclick="location.hash='trip/${t.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(t.cover)}"></div><b>${esc(t.place||'Neznámé místo')}${t.country&&t.country!=='Česko'?', '+esc(t.country):''}</b><span>${range(t.a,t.b)} · ${items(t.ids.length)}</span></button>`;}
+    h+=`<button class="tile" onclick="location.hash='trip/${t.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(t.cover)}"></div><b>${esc(t.place||t('Neznámé místo'))}${t.country&&t.country!=='Česko'?', '+esc(t.country):''}</b><span>${range(t.a,t.b)} · ${items(t.ids.length)}</span></button>`;}
   $('#page').innerHTML=TRIPS.length?`<p class="muted" style="margin:0">Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.</p>${h}</div>`:'<div class="empty">Z polohy fotek se žádný výlet poznat nedá.</div>';
 }
 function tripActions(t){
   const act=$('#actions');
   act.append(button('Na mapě',()=>goFilter({from:iso(t.a),to:iso(t.b)},'map')),button('Export',()=>exportDlg(t.ids)));
-  act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(t),'Vytvořit',name=>op({op:'album_create',name,ids:t.ids.filter(i=>BYID.has(i))},`Album ${name} je vytvořené`).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
+  act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(t),'Vytvořit',name=>op({op:'album_create',name,ids:t.ids.filter(i=>BYID.has(i))},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
 }
 const iso=s=>new Date(s*1000).toISOString().slice(0,10);
 let MEM=null; // den, ke kteremu se vzpomina
@@ -2013,7 +2130,7 @@ function memories(){
 }
 function memoryActions(){
   const m=MEM??today(),go=k=>()=>{MEM=m+k*86400;$('#photos').scrollTop=0;render();};
-  $('#title').textContent='Vzpomínky na '+fmt(m,new Intl.DateTimeFormat('cs-CZ',{day:'numeric',month:'long',timeZone:'UTC'}));
+  $('#title').textContent=tf('Vzpomínky na {0}',fmt(m,new Intl.DateTimeFormat(LOC,{day:'numeric',month:'long',timeZone:'UTC'})));
   $('#actions').append(button('← Den zpět',go(-1)),button('Dnes',()=>{MEM=null;render();}),button('Den dopředu →',go(1)));
 }
 
@@ -2023,7 +2140,7 @@ function selChanged(){
   document.body.classList.toggle('sel',SEL.size>0);
   document.querySelectorAll('#canvas .cell').forEach(c=>c.classList.toggle('on',SEL.has(+c.dataset.id)));
   const bar=$('#selbar');bar.hidden=!SEL.size;if(!SEL.size)return;
-  bar.innerHTML=`<b>Vybráno ${num(SEL.size)}</b>`;
+  bar.innerHTML='<b>'+tf('Vybráno {0}',num(SEL.size))+'</b>';
   const ids=[...SEL];
   if(ROUTE.v==='trash')bar.append(button('Obnovit',()=>op({op:'recover',ids},'Obnoveno').then(clearSel,()=>{}),'acc'));
   else{
@@ -2034,7 +2151,7 @@ function selChanged(){
     }
     if(ROUTE.v==='person'&&who(ROUTE.id)){
       const p=who(ROUTE.id);
-      bar.append(button(p.name?`Není to ${p.name}`:'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',`${items(ids.length)} už nebude patřit k ${p.name||'téhle skupině'}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.`,'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
+      bar.append(button(p.name?tf('Není to {0}',p.name):'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',tf('{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.',items(ids.length),p.name||t('téhle skupině')),'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
       if(p.name&&ids.length===1)bar.append(button('Titulní fotka',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Titulní fotka je nastavená').then(clearSel,quiet)));
     }
     const allFav=ids.every(i=>BYID.get(i)?.fav);
@@ -2052,7 +2169,7 @@ async function op(body,done,undo){
   try{
     const r=await api('/api/op',body);
     await refresh();
-    toast(r.stale?done+'. Zařízení změnu ještě zpracovává, objeví se za chvíli.':done+'.',undo?{action:'Vrátit',run:undo}:{});
+    toast(t(done)+'.'+(r.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''),undo?{action:'Vrátit',run:undo}:{});
     return r;
   }catch(e){fail(e);throw e;}
   finally{BUSY=false;document.body.style.cursor='';}
@@ -2061,18 +2178,18 @@ const quiet=()=>{};
 function removeFromAlbum(ids){const id=ROUTE.id;op({op:'album_remove',album:id,ids},'Odebráno z alba',()=>op({op:'album_add',album:id,ids},'Vráceno do alba').catch(quiet)).then(clearSel,quiet);}
 function toTrash(ids,then){
   const foreign=CAT.me!=null&&ids.some(i=>BYID.get(i)?.u!==CAT.me);
-  ask('Přesunout do koše?',`Přesune se ${items(ids.length)}. Z koše je jde obnovit.`+(foreign?' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.':''),'Do koše',
+  ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
     ()=>op({op:'trash',ids},'Přesunuto do koše',()=>op({op:'recover',ids},'Obnoveno').catch(quiet)).then(()=>{clearSel();then?.();},quiet),true);
 }
 function pickAlbum(ids){
   openDlg(`<h2>Přidat do alba</h2><div class="row" style="flex-wrap:nowrap"><input id="pQ" placeholder="Najít album nebo napsat název nového" aria-label="Album"><button class="acc" id="pNew">Vytvořit</button></div><div class="pick" id="pList"></div><div class="btns"><button data-close>Zrušit</button></div>`);
   const add=a=>{dlg.close();const fresh=ids.filter(i=>!a.ids.includes(i));
     if(!fresh.length)return toast('Všechno už v albu je.');
-    op({op:'album_add',album:a.id,ids:fresh},`Přidáno do alba ${a.name}`).then(clearSel,quiet);};
+    op({op:'album_add',album:a.id,ids:fresh},tf('Přidáno do alba {0}',a.name)).then(clearSel,quiet);};
   const list=()=>{const q=$('#pQ').value.trim().toLowerCase(),box=$('#pList');box.innerHTML='';$('#pNew').disabled=!q;
     sortedAlbums(true).filter(a=>a.name.toLowerCase().includes(q)).forEach(a=>{const b=button('',()=>add(a));b.innerHTML=`${a.cover?`<img alt="" src="${img(a.cover)}">`:'<i></i>'}${esc(a.name)}<span>${num(a.ids.length)}</span>`;box.append(b);});};
   $('#pQ').oninput=list;list();$('#pQ').focus();
-  $('#pNew').onclick=()=>{const name=$('#pQ').value.trim();dlg.close();op({op:'album_create',name,ids},`Album ${name} je vytvořené`).then(clearSel,quiet);};
+  $('#pNew').onclick=()=>{const name=$('#pQ').value.trim();dlg.close();op({op:'album_create',name,ids},tf('Album {0} je vytvořené',name)).then(clearSel,quiet);};
 }
 
 /* ---- alba ---- */
@@ -2086,17 +2203,17 @@ function albumsPage(){
   s.innerHTML='<option value="date">Podle nejnovější fotky</option><option value="name">Podle názvu</option><option value="created">Podle vytvoření</option><option value="count">Podle počtu fotek</option>';
   s.value=PREF.albSort;s.onchange=()=>{PREF.albSort=s.value;savePref();render();};act.append(s);
   const hid=CAT.albums.filter(a=>a.hidden).length;
-  if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':`Skrytá (${hid})`,()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
-  act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},`Album ${name} je vytvořené`).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
-  const al=sortedAlbums();$('#sub').textContent=plural(al.length,'album','alba','alb');
-  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · skryté':''}</span></button>`).join('')+'</div>'
+  if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':tf('Skrytá ({0})',hid),()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
+  act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
+  const al=sortedAlbums();$('#sub').textContent=unit(al.length,'albums');
+  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`).join('')+'</div>'
     :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
 function albumActions(a){
   const act=$('#actions');
   if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
-  act.append(button('Smazat',()=>ask('Smazat album '+a.name+'?','Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
+  act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
 
 /* ---- lide ---- */
@@ -2111,13 +2228,13 @@ function placeCrops(root){root.querySelectorAll('.crop').forEach(c=>{const m=c.f
   m.complete&&m.naturalWidth?go():m.onload=go;});}
 let GROUPS=60;
 function peoplePage(){
-  const pp=CAT.people,act=$('#actions');$('#sub').textContent=plural(pp.length,'osoba','osoby','osob');
+  const pp=CAT.people,act=$('#actions');$('#sub').textContent=unit(pp.length,'people');
   if(pp.length+CAT.groups.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
-  if(PICKP)act.append(button(`Sloučit vybrané (${PICKP.length})`,mergeDlg,'acc'));
+  if(PICKP)act.append(button(tf('Sloučit vybrané ({0})',PICKP.length),mergeDlg,'acc'));
   if(PICKP)act.lastChild.disabled=PICKP.length<2;
-  const t=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||'Kdo je to?')}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${num(p.ask)} ke kontrole</span>`:''}</button>`;
+  const t=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
   const gr=CAT.groups,big=gr.slice(0,GROUPS);
-  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>t(p)).join('')}</div>${gr.length?`<h2 class="sect">Kdo je to?</h2><p class="muted">Zařízení našlo ${plural(gr.length,'nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin')} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.</p><div class="tiles round">${big.map(p=>t(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">Zobrazit další (${num(gr.length-GROUPS)})</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
+  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>t(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>t(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const id=+b.dataset.p;
     if(PICKP){PICKP=PICKP.includes(id)?PICKP.filter(x=>x!==id):PICKP.concat(id);const y=$('#page').scrollTop;render();$('#page').scrollTop=y;}
     else if(who(id).name)location.hash='person/'+id;else nameGroup(id);});
@@ -2126,7 +2243,7 @@ function peoplePage(){
 function mergeDlg(){
   const ps=PICKP.map(who).filter(Boolean).sort((a,b)=>!!b.name-!!a.name||b.ids.length-a.ids.length),named=ps.filter(p=>p.name);
   if(!named.length)return toast('Aspoň jeden z vybraných musí mít jméno. Nejdřív někoho pojmenuj.');
-  openDlg(`<h2>Sloučit ${plural(ps.length,'osobu','osoby','osob')}?</h2><p>Všechny jejich fotky budou patřit jednomu člověku. Zařízení neumí sloučení vrátit.</p><label>Zůstane jméno <select id="mKeep" style="margin-top:6px">${named.map(p=>`<option value="${p.id}">${esc(p.name)} (${num(p.ids.length)})</option>`).join('')}</select></label><div class="btns"><button data-close>Zrušit</button><button class="bad" id="mGo">Sloučit</button></div>`);
+  openDlg(`<h2>${tf('Sloučit {0}?',unit(ps.length,'merge'))}</h2><p>Všechny jejich fotky budou patřit jednomu člověku. Zařízení neumí sloučení vrátit.</p><label>Zůstane jméno <select id="mKeep" style="margin-top:6px">${named.map(p=>`<option value="${p.id}">${esc(p.name)} (${num(p.ids.length)})</option>`).join('')}</select></label><div class="btns"><button data-close>Zrušit</button><button class="bad" id="mGo">Sloučit</button></div>`);
   $('#mGo').onclick=()=>{const k=+$('#mKeep').value;dlg.close();op({op:'person_merge',ids:[k,...ps.map(p=>p.id).filter(i=>i!==k)]},'Osoby jsou sloučené').then(()=>{PICKP=null;render();},quiet);};
 }
 async function nameGroup(id,review){
@@ -2135,14 +2252,14 @@ async function nameGroup(id,review){
 /* review = jmeno uz znamého cloveka, kteremu se jen potvrzuji navrhy */
 function nameDlg(pid,faces,review){
   const off=new Set(),many=faces.length>1,shown=faces.slice(0,60);
-  openDlg(`<form><h2>${review?`Je to ${esc(review)}?`:'Kdo je to?'}</h2>${review?'':`<input id="nName" maxlength="100" placeholder="Jméno" aria-label="Jméno" list="nKnown" autocomplete="off"><datalist id="nKnown">${CAT.people.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`}
+  openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':`<input id="nName" maxlength="100" placeholder="Jméno" aria-label="Jméno" list="nKnown" autocomplete="off"><datalist id="nKnown">${CAT.people.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`}
     ${many?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}</button>`).join('')}</div>
-    ${faces.length>60?`<p style="margin:10px 0 0">Zobrazeno 60 nejčastějších z ${num(faces.length)}, potvrdí se jen ty.</p>`:''}<p id="nHint" style="margin:10px 0 0"></p>
+    ${faces.length>60?`<p style="margin:10px 0 0">${tf('Zobrazeno 60 nejčastějších z {0}, potvrdí se jen ty.',num(faces.length))}</p>`:''}<p id="nHint" style="margin:10px 0 0"></p>
     <div class="btns">${pid&&!review?'<button type="button" class="ghost" id="nDrop">Neznám, smazat skupinu</button><button type="button" id="nAll">Zobrazit fotky</button>':''}<button type="button" data-close>Zrušit</button><button class="acc">${review?'Potvrdit':'Uložit'}</button></div></form>`);
   placeCrops(dlg);
   dlg.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(!many)return;const f=+b.dataset.f;off.has(f)?off.delete(f):off.add(f);b.classList.toggle('on',!off.has(f));b.setAttribute('aria-pressed',!off.has(f));});
   const known=()=>CAT.people.find(p=>p.name.toLowerCase()===$('#nName').value.trim().toLowerCase());
-  if(!review){$('#nName').focus();$('#nName').oninput=()=>{const p=known();$('#nHint').textContent=p?`${p.name} už existuje (${items(p.ids.length)}), obličeje se přidají k této osobě. Vrátit to nejde.`:'';};}
+  if(!review){$('#nName').focus();$('#nName').oninput=()=>{const p=known();$('#nHint').textContent=p?tf('{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.',p.name,items(p.ids.length)):'';};}
   if($('#nAll'))$('#nAll').onclick=()=>{dlg.close();if(!$('#viewer').hidden)closeViewer();location.hash='person/'+pid;};
   if($('#nDrop'))$('#nDrop').onclick=()=>dropPerson(who(pid));
   dlg.querySelector('form').onsubmit=e=>{e.preventDefault();
@@ -2150,20 +2267,20 @@ function nameDlg(pid,faces,review){
     if(review){dlg.close();return op({op:'person_review',person:pid,accept,reject},'Uloženo').catch(quiet);}
     const name=$('#nName').value.trim();if(!name)return;
     if(!accept.length)return toast('Nech vybraný aspoň jeden obličej.');
-    const old=known();dlg.close();op({op:'person_name',person:pid,name:old?old.name:name,accept,reject},old?`Přidáno k ${old.name}`:`${name} je mezi lidmi`).catch(quiet);};
+    const old=known();dlg.close();op({op:'person_name',person:pid,name:old?old.name:name,accept,reject},old?tf('Přidáno k {0}',old.name):tf('{0} je mezi lidmi',name)).catch(quiet);};
 }
 function dropPerson(p){if(!p)return;
-  ask(p.name?`Zrušit osobu ${p.name}?`:'Smazat skupinu obličejů?',`Zařízení zapomene, kdo je na ${items(p.ids.length)}. Vrátit to nejde. Fotky v knihovně zůstanou.`,p.name?'Zrušit osobu':'Smazat skupinu',()=>op({op:'person_delete',ids:[p.id]},p.name?'Osoba je zrušená':'Skupina je smazaná').then(()=>{if(ROUTE.v==='person')location.hash='people';},quiet),true);}
+  ask(p.name?tf('Zrušit osobu {0}?',p.name):'Smazat skupinu obličejů?',tf('Zařízení zapomene, kdo je na {0}. Vrátit to nejde. Fotky v knihovně zůstanou.',items(p.ids.length)),p.name?'Zrušit osobu':'Smazat skupinu',()=>op({op:'person_delete',ids:[p.id]},p.name?'Osoba je zrušená':'Skupina je smazaná').then(()=>{if(ROUTE.v==='person')location.hash='people';},quiet),true);}
 function personActions(p){
   const act=$('#actions');
-  if(p.ask)act.append(button(`Zkontrolovat návrhy (${num(p.ask)})`,()=>nameGroup(p.id,p.name),'acc'));
+  if(p.ask)act.append(button(tf('Zkontrolovat návrhy ({0})',num(p.ask)),()=>nameGroup(p.id,p.name),'acc'));
   if(!p.name)act.append(button('Pojmenovat',()=>nameGroup(p.id),'acc'));
   if(p.name){
     const n=new Map();p.ids.forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
     if(n.size){const s=document.createElement('select');s.setAttribute('aria-label','Společné fotky');s.innerHTML='<option value="">Spolu s</option>'+[...n].sort((a,b)=>b[1]-a[1]).map(([o,c])=>`<option value="${o}">${esc(who(o).name)} (${num(c)})</option>`).join('');s.onchange=()=>goFilter({people:[p.id,+s.value]},'library');act.append(s);}
     act.append(button('Na mapě',()=>goFilter({people:[p.id]},'map')));
     act.append(button('Přejmenovat',()=>askName('Přejmenovat osobu',p.name,'Uložit',name=>{if(name===p.name)return;
-      if(CAT.people.some(q=>q.id!==p.id&&q.name.toLowerCase()===name.toLowerCase()))return toast(`${name} už existuje. Použij Sloučit osoby v přehledu lidí.`);
+      if(CAT.people.some(q=>q.id!==p.id&&q.name.toLowerCase()===name.toLowerCase()))return toast(tf('{0} už existuje. Použij Sloučit osoby v přehledu lidí.',name));
       op({op:'person_rename',person:p.id,name},'Osoba je přejmenovaná').catch(quiet);},'Jméno')));
   }
   act.append(button(p.name?'Zrušit osobu':'Smazat skupinu',()=>dropPerson(p)));
@@ -2187,20 +2304,20 @@ function show(){
   $('#vPos').textContent=num(VP+1)+' / '+num(LIST.length);
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
   const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=tr;
-  $('#vFav').textContent=it.fav?'★ Oblíbené':'☆ Oblíbené';$('#vDel').textContent=tr?'Obnovit':'Do koše';
+  $('#vFav').textContent=t(it.fav?'★ Oblíbené':'☆ Oblíbené');$('#vDel').textContent=t(tr?'Obnovit':'Do koše');
   $('#vInfo').hidden=!PREF.info;if(PREF.info)info(it.id);
 }
 async function info(id){
   const box=$('#vInfo');
   try{
     const d=await api('/api/item?id='+id);if(id!==VID)return;
-    const mb=d.size?(d.size/1048576).toLocaleString('cs-CZ',{maximumFractionDigits:1})+' MB':'';
+    const mb=d.size?(d.size/1048576).toLocaleString(LOC,{maximumFractionDigits:1})+' MB':'';
     const exp=[d.aperture&&'f/'+d.aperture,d.exposure&&(d.exposure<1?'1/'+Math.round(1/d.exposure):d.exposure)+' s',d.focal&&d.focal+' mm',d.iso&&'ISO '+d.iso].filter(Boolean).join(' · ');
     const rows=[['Soubor',esc(d.name)],['Rozměry a velikost',[d.w&&`${d.w} × ${d.h}`,mb].filter(Boolean).join(' · ')],
-      ['Datum',d.s==null?'Neznámé':esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?' (podle názvu souboru)':'')],
+      ['Datum',d.s==null?t('Neznámé'):esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?t(' (podle názvu souboru)'):'')],
       ['Místo',esc(d.place)+(d.lat?`<br><a href="#map" data-map>Ukázat na mapě</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:'')],
       ['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
-      ['Lidé',d.faces.length?'<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${f.name?'Zobrazit fotky':'Pojmenovat'}">${crop(f)}${f.name?esc(f.name):'<span class="muted">Kdo je to?</span>'}</button>`).join('')+'</div>':''],
+      ['Lidé',d.faces.length?'<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div>':''],
       ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')]];
     box.innerHTML='<dl style="margin:0">'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
     placeCrops(box);
@@ -2230,7 +2347,7 @@ addEventListener('keydown',e=>{
 /* ---- export ---- */
 let expTimer;
 function exportDlg(ids){
-  openDlg(`<h2>Export ${items(ids.length)}</h2><p>Stáhne originály na tento počítač. Soubory, které už ve složce jsou, přeskočí.</p>
+  openDlg(`<h2>${tf('Export {0}',items(ids.length))}</h2><p>Stáhne originály na tento počítač. Soubory, které už ve složce jsou, přeskočí.</p>
     <input id="eDir" placeholder="D:\\Zaloha\\Monument" aria-label="Cílová složka" value="${esc(PREF.dir||'')}"><div style="margin-top:12px"><label class="check"><input type="checkbox" id="eMon" checked> Roztřídit do složek rok a měsíc</label></div>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="eGo">Exportovat</button></div>`);
   $('#eGo').onclick=async()=>{
@@ -2244,9 +2361,9 @@ function exportRun(job){
   expTimer=setInterval(async()=>{
     try{
       const j=await api('/api/export_status?id='+job),end=j.finished;
-      if(end){clearInterval(expTimer);toast(`Export ${j.cancel?'zastaven':'hotov'}: ${num(j.ok)} staženo, ${num(j.skip)} už tam bylo, ${num(j.fail)} chyb.`,{err:j.fail>0});}
+      if(end){clearInterval(expTimer);toast(tf('Export {0}: {1} staženo, {2} už tam bylo, {3} chyb.',t(j.cancel?'zastaven':'hotov'),num(j.ok),num(j.skip),num(j.fail)),{err:j.fail>0});}
       if(!$('#eBar'))return;
-      $('#eBar').style.width=100*j.done/j.total+'%';$('#eStat').textContent=`${num(j.done)} z ${num(j.total)} · staženo ${num(j.ok)}, přeskočeno ${num(j.skip)}, chyb ${num(j.fail)}`;
+      $('#eBar').style.width=100*j.done/j.total+'%';$('#eStat').textContent=tf('{0} z {1} · staženo {2}, přeskočeno {3}, chyb {4}',num(j.done),num(j.total),num(j.ok),num(j.skip),num(j.fail));
       if(j.errors.length){$('#eErr').hidden=false;$('#eErr').textContent=j.errors.join('\n');}
       if(end)$('#eStop').hidden=true;
     }catch(e){clearInterval(expTimer);fail(e);}
@@ -2262,7 +2379,7 @@ async function devicePage(){
   let h=d.status===200?`<div class="card"><h2>Zařízení</h2><div class="kv">${row('Firmware',esc(f.version)+' (build '+esc(f.build)+')')}${row('Kabel',n.ethernetConnected?esc(n.ethernetIp):'Nepřipojeno')}${row('Wi-Fi',n.wifiConnected?esc(n.wifiIp)+' · '+esc(n.wifiSsid):'Nepřipojeno')}${row('Aplikace používá',esc(CFG.host))}</div></div>`
     :'<div class="card">Zařízení teď neodpovídá. Po zapnutí mu trvá několik minut, než naběhne.</div>';
   if(d.disks.length)h+=`<div class="card"><h2>Úložiště</h2><div class="kv">${d.disks.map(x=>row(esc(x.name||x.kind),esc([x.size,x.where,x.kind,x.state].filter(Boolean).join(' · ')))).join('')}</div></div>`;
-  if(d.users.length)h+=`<div class="card"><h2>Uživatelé</h2><div class="kv">${d.users.map(u=>row(esc(u.name),items(CAT.items.filter(i=>i.u===u.id).length)+(u.me?' · tvůj účet':''))).join('')}</div></div>`;
+  if(d.users.length)h+=`<div class="card"><h2>Uživatelé</h2><div class="kv">${d.users.map(u=>row(esc(u.name),items(CAT.items.filter(i=>i.u===u.id).length)+(u.me?t(' · tvůj účet'):''))).join('')}</div></div>`;
   $('#page').innerHTML=h+'<div class="card"><h2>Údržba</h2><div class="row"><button id="dFull">Stáhnout katalog znovu</button><button id="dRe">Restartovat zařízení</button></div></div>';
   $('#dFull').onclick=()=>api('/api/sync',{full:true}).then(()=>{toast('Stahuji celý katalog znovu.');poll();},fail);
   $('#dRe').onclick=()=>ask('Restartovat zařízení?','Několik minut nebude dostupné.','Restartovat',()=>api('/api/op',{op:'restart'}).then(()=>toast('Zařízení se restartuje.'),fail));
@@ -2270,7 +2387,7 @@ async function devicePage(){
 function explorerPage(){
   const eps=['v2/device/version','v2/settings','v2/events','v2/transactions?since=1'];
   $('#page').innerHTML=`<div class="card" style="max-width:none"><h2>Libovolný GET na zařízení</h2><form class="row" id="xF"><input id="xP" value="v2/settings" style="flex:1;min-width:200px" aria-label="Cesta"><button class="acc">Odeslat</button></form><div class="row" style="margin-top:10px">${eps.map(e=>`<button data-p="${e}">${e}</button>`).join('')}</div><pre id="xO">Odpověď se zobrazí tady.</pre></div>`;
-  $('#xF').onsubmit=async e=>{e.preventDefault();$('#xO').textContent='Čekám na odpověď';try{const r=await api('/api/raw?path='+encodeURIComponent($('#xP').value.trim()));$('#xO').textContent=`HTTP ${r.status} · ${r.content_type}\n\n`+(r.json!=null?JSON.stringify(r.json,null,2):r.text||'(prázdné)');}catch(x){$('#xO').textContent=x.message;}};
+  $('#xF').onsubmit=async e=>{e.preventDefault();$('#xO').textContent='Čekám na odpověď';try{const r=await api('/api/raw?path='+encodeURIComponent($('#xP').value.trim()));$('#xO').textContent=`HTTP ${r.status} · ${r.content_type}\n\n`+(r.json!=null?JSON.stringify(r.json,null,2):r.text||t('(prázdné)'));}catch(x){$('#xO').textContent=x.message;}};
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{$('#xP').value=b.dataset.p;$('#xF').requestSubmit();});
 }
 function settingsPage(){
@@ -2279,17 +2396,17 @@ function settingsPage(){
   $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:12px"><button type="button" id="cScan">Najít v síti</button><span id="cScanMsg" class="muted"></span></div><div id="cScanRes" class="row" style="margin-top:8px"></div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
   $('#cScan').onclick=async()=>{
     const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
-    m.textContent='Hledám na portu '+(+$('#cPort').value||8201)+'…';
+    m.textContent=tf('Hledám na portu {0}…',(+$('#cPort').value||8201));
     try{
       const s=await api('/api/scan?port='+(+$('#cPort').value||8201));
-      if(!s.nets.length){m.textContent='Tento počítač není v žádné místní síti, zadej IP ručně.';}
-      else if(!s.found.length){m.textContent='Nic jsem nenašel v sítích '+s.nets.join(', ')+'. Zkontroluj, že je Monument zapnutý a na stejné síti, nebo zadej IP ručně.';}
+      if(!s.nets.length){m.textContent=t('Tento počítač není v žádné místní síti, zadej IP ručně.');}
+      else if(!s.found.length){m.textContent=tf('Nic jsem nenašel v sítích {0}. Zkontroluj, že je Monument zapnutý a na stejné síti, nebo zadej IP ručně.',s.nets.join(', '));}
       else{
-        m.textContent='Našel jsem '+(s.found.length===1?'zařízení':'zařízení: '+s.found.length)+' v '+s.nets.join(', ')+'. Klikni na adresu:';
-        r.innerHTML=s.found.map(d=>`<button type="button" class="acc" data-h="${esc(d.host)}" data-p="${d.port}">${esc(d.host)}${d.version?' · firmware '+esc(d.version):''}</button>`).join('');
-        r.querySelectorAll('[data-h]').forEach(x=>x.onclick=()=>{$('#cHost').value=x.dataset.h;$('#cPort').value=x.dataset.p;m.textContent='Nastaveno '+x.dataset.h+'. Doplň clid a Authorization a ulož.';r.innerHTML='';});
+        m.textContent=s.found.length===1?tf('Našel jsem zařízení v {0}. Klikni na adresu:',s.nets.join(', ')):tf('Našel jsem zařízení: {0} v {1}. Klikni na adresu:',s.found.length,s.nets.join(', '));
+        r.innerHTML=s.found.map(d=>`<button type="button" class="acc" data-h="${esc(d.host)}" data-p="${d.port}">${esc(d.host)}${d.version?tf(' · firmware {0}',esc(d.version)):''}</button>`).join('');
+        r.querySelectorAll('[data-h]').forEach(x=>x.onclick=()=>{$('#cHost').value=x.dataset.h;$('#cPort').value=x.dataset.p;m.textContent=tf('Nastaveno {0}. Doplň clid a Authorization a ulož.',x.dataset.h);r.innerHTML='';});
       }
-    }catch(x){m.textContent='Hledání selhalo: '+x.message;}
+    }catch(x){m.textContent=tf('Hledání selhalo: {0}',t(x.message));}
     b.disabled=false;
   };
   $('#page form').onsubmit=async e=>{e.preventDefault();try{
@@ -2314,7 +2431,7 @@ async function refresh(){
   if(first||isPhotos()||['albums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
-    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);$('#vFav').textContent=LIST[n].fav?'★ Oblíbené':'☆ Oblíbené';if(PREF.info)info(VID);}
+    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);$('#vFav').textContent=t(LIST[n].fav?'★ Oblíbené':'☆ Oblíbené');if(PREF.info)info(VID);}
     else{VP=Math.min(VP,LIST.length-1);show();}
   }
 }
@@ -2326,7 +2443,7 @@ async function poll(){
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
     $('#syncBtn').disabled=s.running;$('#syncBtn').textContent=s.running?'Synchronizuji':'Synchronizovat';
     n.hidden=!(s.error||(s.running&&s.full));n.classList.toggle('err',!!s.error);
-    n.textContent=s.error?'Synchronizace se nepovedla, za minutu to zkusím znovu. '+s.error:`Stahuji celý katalog: ${pct} %.`+(CAT?' Do té doby vidíš starší stav a alba nejde měnit.':'');
+    n.textContent=s.error?tf('Synchronizace se nepovedla, za minutu to zkusím znovu. {0}',s.error):tf('Stahuji celý katalog: {0} %.',pct)+(CAT?t(' Do té doby vidíš starší stav a alba nejde měnit.'):'');
     if(s.running)wait=1200;
     if(s.rev!==REV&&s.rev>0&&!BUSY)await refresh();
   }catch(e){const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
@@ -2334,9 +2451,25 @@ async function poll(){
 }
 $('#syncBtn').onclick=()=>api('/api/sync',{}).then(poll,fail);
 async function ping(){
-  try{const p=await api('/api/ping'),ok=p.status===200;$('#dot').classList.toggle('on',ok);$('#conn').textContent=(ok?'Připojeno · ':'Nedostupné · ')+CFG.host;}
+  try{const p=await api('/api/ping'),ok=p.status===200;$('#dot').classList.toggle('on',ok);$('#conn').textContent=tf(ok?'Připojeno · {0}':'Nedostupné · {0}',CFG.host);}
   catch(e){$('#dot').classList.remove('on');$('#conn').textContent='Studio neběží';}
   setTimeout(ping,15000);
+}
+/* ---- prepinac jazyka + prekladac DOM (v anglickem rezimu) ---- */
+$('#langBtn').textContent=LANG==='cs'?'EN':'CZ';
+$('#langBtn').title=LANG==='cs'?'Switch to English':'Přepnout do češtiny';
+$('#langBtn').onclick=()=>{try{localStorage.setItem('lang',LANG==='cs'?'en':'cs');}catch(e){}location.reload();};
+const I18N_ATTR=['placeholder','title','aria-label'];
+function i18nNode(node){
+  if(node.nodeType===3){const v=node.nodeValue,k=v.trim();if(k&&EN[k])node.nodeValue=v.replace(k,EN[k]);return;}
+  if(node.nodeType!==1)return;
+  for(const a of I18N_ATTR)if(node.hasAttribute(a)){const v=node.getAttribute(a),k=v.trim();if(k&&EN[k])node.setAttribute(a,v.replace(k,EN[k]));}
+  for(let c=node.firstChild;c;c=c.nextSibling)i18nNode(c);
+}
+if(LANG==='en'){
+  i18nNode(document.body);
+  new MutationObserver(ms=>{for(const m of ms){if(m.type==='characterData')i18nNode(m.target);else m.addedNodes.forEach(i18nNode);}})
+    .observe(document.body,{childList:true,subtree:true,characterData:true});
 }
 (async()=>{
   for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).value=PREF[id];

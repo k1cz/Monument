@@ -9,6 +9,14 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 
 ![status](https://img.shields.io/badge/cloud-not%20required-brightgreen)
 
+## Screenshots
+| | |
+|---|---|
+| ![Library timeline](docs/library.png) | ![Offline map](docs/map.png) |
+| ![Albums](docs/albums.png) | ![Full-screen viewer](docs/viewer.png) |
+
+*Library timeline, the offline map, albums, and the full‑screen viewer. (Screenshots use made‑up demo data — your real photos never leave your device.)*
+
 ## Features
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
   year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date

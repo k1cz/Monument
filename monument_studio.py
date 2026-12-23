@@ -49,7 +49,7 @@ def load_config():
             with open(CONFIG_FILE, encoding="utf-8") as f:
                 CONFIG.update(json.load(f))
         except Exception as e:
-            print("config.json se nepodarilo nacist:", e)
+            print("Could not load config.json:", e)
 
 
 def write_atomic(path, text):
@@ -319,7 +319,7 @@ def load_catalog():
         with open(CATALOG_FILE, encoding="utf-8") as f:
             cat, current = Catalog.loads(f.read())
     except Exception as e:
-        print("Katalog se nepodarilo nacist, stahne se znovu:", e)
+        print("Could not load the catalog, it will be downloaded again:", e)
         return
     NEEDS_FULL = not current
     set_catalog(cat)
@@ -2106,13 +2106,13 @@ async function loadTrips(){
 }
 function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat(LOC,{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
   if(a===b)return f(a,D);return f(a,A.getUTCFullYear()===B.getUTCFullYear()?{day:'numeric',month:'numeric'}:D)+' – '+f(b,D);}
-const tripName=t=>(t.place?t.place+(t.country&&t.country!=='Česko'?', '+t.country:''):t('Výlet'))+' '+range(t.a,t.b);
+const tripName=tp=>(tp.place?tp.place+(tp.country&&tp.country!=='Česko'?', '+tp.country:''):t('Výlet'))+' '+range(tp.a,tp.b);
 function tripsPage(){
   if(!TRIPS)return loadTrips();
   $('#sub').textContent=unit(TRIPS.length,'trips');
   let h='',year=null;
-  for(const t of TRIPS){const y=new Date(t.a*1000).getUTCFullYear();if(y!==year){if(year!==null)h+='</div>';h+=`<h2 class="sect">${y}</h2><p></p><div class="tiles wide">`;year=y;}
-    h+=`<button class="tile" onclick="location.hash='trip/${t.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(t.cover)}"></div><b>${esc(t.place||t('Neznámé místo'))}${t.country&&t.country!=='Česko'?', '+esc(t.country):''}</b><span>${range(t.a,t.b)} · ${items(t.ids.length)}</span></button>`;}
+  for(const tp of TRIPS){const y=new Date(tp.a*1000).getUTCFullYear();if(y!==year){if(year!==null)h+='</div>';h+=`<h2 class="sect">${y}</h2><p></p><div class="tiles wide">`;year=y;}
+    h+=`<button class="tile" onclick="location.hash='trip/${tp.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(tp.cover)}"></div><b>${esc(tp.place||t('Neznámé místo'))}${tp.country&&tp.country!=='Česko'?', '+esc(tp.country):''}</b><span>${range(tp.a,tp.b)} · ${items(tp.ids.length)}</span></button>`;}
   $('#page').innerHTML=TRIPS.length?`<p class="muted" style="margin:0">Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.</p>${h}</div>`:'<div class="empty">Z polohy fotek se žádný výlet poznat nedá.</div>';
 }
 function tripActions(t){
@@ -2232,9 +2232,9 @@ function peoplePage(){
   if(pp.length+CAT.groups.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
   if(PICKP)act.append(button(tf('Sloučit vybrané ({0})',PICKP.length),mergeDlg,'acc'));
   if(PICKP)act.lastChild.disabled=PICKP.length<2;
-  const t=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
+  const ptile=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
   const gr=CAT.groups,big=gr.slice(0,GROUPS);
-  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>t(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>t(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
+  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const id=+b.dataset.p;
     if(PICKP){PICKP=PICKP.includes(id)?PICKP.filter(x=>x!==id):PICKP.concat(id);const y=$('#page').scrollTop;render();$('#page').scrollTop=y;}
     else if(who(id).name)location.hash='person/'+id;else nameGroup(id);});
@@ -2460,16 +2460,31 @@ $('#langBtn').textContent=LANG==='cs'?'EN':'CZ';
 $('#langBtn').title=LANG==='cs'?'Switch to English':'Přepnout do češtiny';
 $('#langBtn').onclick=()=>{try{localStorage.setItem('lang',LANG==='cs'?'en':'cs');}catch(e){}location.reload();};
 const I18N_ATTR=['placeholder','title','aria-label'];
+const I18N_SKIP={SCRIPT:1,STYLE:1,CANVAS:1,TEXTAREA:1};
 function i18nNode(node){
   if(node.nodeType===3){const v=node.nodeValue,k=v.trim();if(k&&EN[k])node.nodeValue=v.replace(k,EN[k]);return;}
   if(node.nodeType!==1)return;
   for(const a of I18N_ATTR)if(node.hasAttribute(a)){const v=node.getAttribute(a),k=v.trim();if(k&&EN[k])node.setAttribute(a,v.replace(k,EN[k]));}
+  if(I18N_SKIP[node.tagName])return;
   for(let c=node.firstChild;c;c=c.nextSibling)i18nNode(c);
 }
 if(LANG==='en'){
-  i18nNode(document.body);
-  new MutationObserver(ms=>{for(const m of ms){if(m.type==='characterData')i18nNode(m.target);else m.addedNodes.forEach(i18nNode);}})
-    .observe(document.body,{childList:true,subtree:true,characterData:true});
+  // Translate in one batched pass per frame, with a busy guard so our own
+  // edits never re-trigger the observer (that feedback + per-mutation
+  // recursion is what froze the UI).
+  let i18nBusy=false;
+  const i18nRun=ns=>{if(i18nBusy)return;i18nBusy=true;try{ns.forEach(i18nNode);}finally{i18nBusy=false;}};
+  i18nRun([document.body]);
+  let pend=null,sched=0;
+  const flush=()=>{sched=0;const ns=pend;pend=null;if(ns)i18nRun([...ns]);};
+  new MutationObserver(ms=>{
+    if(i18nBusy)return;
+    for(const m of ms){
+      if(m.type==='characterData'){const k=(m.target.nodeValue||'').trim();if(k&&EN[k])(pend||(pend=new Set())).add(m.target);}
+      else for(const n of m.addedNodes)(pend||(pend=new Set())).add(n);
+    }
+    if(pend&&!sched)sched=requestAnimationFrame(flush);
+  }).observe(document.body,{childList:true,subtree:true,characterData:true});
 }
 (async()=>{
   for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).value=PREF[id];
@@ -2505,13 +2520,13 @@ def main():
     try:
         srv = Server(("127.0.0.1", UI_PORT), Handler)
     except OSError as e:
-        print("Port {} je obsazeny - Monument Studio uz nejspis bezi. Zavri jeho okno a spust ho znovu.\n({})"
+        print("Port {} is busy - Monument Studio is probably already running. Close its window and start it again.\n({})"
               .format(UI_PORT, e))
         return
     print("=" * 60)
     print(" Monument Studio")
-    print(" Zarizeni: {}:{}".format(CONFIG["host"], CONFIG["port"]))
-    print(" Otevri v prohlizeci:  " + url)
+    print(" Device: {}:{}".format(CONFIG["host"], CONFIG["port"]))
+    print(" Open in your browser:  " + url)
     print("=" * 60)
     load_catalog()
     threading.Thread(target=auto_sync, daemon=True).start()
@@ -2522,7 +2537,7 @@ def main():
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\nKonec.")
+        print("\nDone.")
 
 
 if __name__ == "__main__":

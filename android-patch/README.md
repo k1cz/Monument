@@ -26,10 +26,31 @@ Result: `out/*-debugSigned.apk`. Install it (over your previous patched build �
 debug key — to keep the synced catalog).
 
 Options:
+- `--ip-remote IP` — second device IP (e.g. its Wi‑Fi interface), tried alongside `--ip`.
+- `--ks`, `--ks-alias`, `--lineage` — sign with your own release key, see below.
 - `--mock HOST:PORT` — redirect the dead cloud to `mock_monument.py` (only needed for
   first‑run email verification on a brand‑new install).
 - `--no-m2` — don't force Monument 2 mode.
 - `--no-delete` — don't unblock the delete button for shared content.
+
+## Release signing
+Create a key once and keep it safe; without it you can't update the installed app later.
+```bash
+export MONUMENT_KS_PASS=<password>
+keytool -genkeypair -keystore release.keystore -alias monument -keyalg RSA -keysize 4096 \
+  -validity 10950 -dname "CN=Monument Local Release" -storepass:env MONUMENT_KS_PASS
+```
+Then add `--ks release.keystore` to the build. Result: `out/Monument-release.apk`.
+
+A phone with a debug-signed build refuses an apk signed by a different key. To update it in
+place (Android 9+), prove the key change with a lineage file, created once:
+```bash
+unzip uber-apk-signer.jar debug.keystore
+java -cp uber-apk-signer.jar com.android.apksigner.ApkSignerTool rotate --out lineage.bin \
+  --old-signer --ks debug.keystore --ks-key-alias androiddebugkey --ks-pass pass:android \
+  --new-signer --ks release.keystore --ks-key-alias monument --ks-pass env:MONUMENT_KS_PASS
+```
+and build with `--ks release.keystore --lineage lineage.bin`. Never commit the keystore.
 
 ## Getting clid + Authorization
 From a phone that is still paired (no root needed, the app doesn't pin certs):

@@ -10,24 +10,29 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 ![status](https://img.shields.io/badge/cloud-not%20required-brightgreen)
 
 ## Features
-- **Library** – all photos & videos, infinite scroll, lazy disk‑cached thumbnails, sort & filter
-- **Albums** – browse albums and their contents
-- **People** – face‑recognition person tiles (`/v2/person/{id}/thumbnail`)
-- **Favorites** and offline **Search** (text / year / id, videos‑only, favorites‑only)
-- **Viewer** – large preview, arrow keys, **download original**
-- **Export / backup** – select items → pick a folder on your PC → downloads them (videos too)
-- **Device** – firmware, network, storage usage, users, restart
-- **API Explorer** – fire any GET at the device and inspect the raw JSON; great for
-  discovering endpoints this UI doesn't surface yet
-- **Settings** – device IP, port, clid, serial, Authorization; connection test
+- **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
+  year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date
+  from the file name; the rest go to a "no date" group at the end
+- **Search & filters** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`);
+  photos/videos, owner, hide duplicates
+- **Albums** – create, rename, set cover, delete, add and remove photos
+- **People** – face‑recognition tiles, click one to see their photos
+- **Favorites** and **Trash** – star photos, move them to the trash and restore them
+- **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
+- **Export / backup** – originals with their real file names, optionally in year/month folders;
+  re‑running it only downloads what is missing
+- **Device** – firmware, network, disks, users, restart
+- **API Explorer** – fire any GET at the device and inspect the raw JSON
+
+Click a photo's round check mark to start selecting; Shift+click selects a range.
 
 ## Run (Windows)
 1. Install Python 3.8+ (if you don't have it).
 2. Double‑click **run.bat** (or `python monument_studio.py`).
 3. A browser opens at `http://127.0.0.1:8787`.
 4. Open **Settings**, enter your device IP and credentials (below), **Save**, **Test**.
-5. In **Library** click **Download catalog** once (walks `/v2/transactions`; large
-   libraries take a while, then everything is cached and fast).
+5. The catalog downloads by itself. The first run takes a few minutes on a large library;
+   after that only changes are fetched, automatically once a minute.
 
 Works on macOS/Linux too: `python3 monument_studio.py`.
 
@@ -42,8 +47,7 @@ The device authenticates every request with `clid`, `Authorization` and
    **request headers**: `clid`, `Authorization`, `X-Monument-Serial`
 5. Put the phone's proxy back to **None** afterwards
 
-Enter these in **Settings** (saved to a local, git‑ignored `config.json`), or fill
-the `CONFIG` block at the top of `monument_studio.py`.
+Enter these in **Settings** (saved to a local, git‑ignored `config.json`).
 
 > **Security:** `Authorization` is effectively the key to your device. Keep
 > `config.json` private and never commit it. This repo ships with an empty `CONFIG`.
@@ -59,13 +63,20 @@ Output: `dist/MonumentStudio.exe` — double‑click, no Python needed.
 A local `ThreadingHTTPServer` serves the single‑page UI and proxies `/api/*` to the
 device, adding auth headers and disabling TLS verification (the device cert is for
 the now‑dead `*.device.getmonument.com` domain). The catalog is reconstructed from
-the device's `transactions` change‑log and cached to `cache/catalog.json`;
-thumbnails cache to `cache/thumbs/`.
+the device's `transactions` change‑log (10 = insert/update, 11 = image changed, 20 = delete,
+21 = delete all) and cached to `cache/catalog.json`; thumbnails cache to `cache/thumbs/`.
+The server only answers requests from its own page on this computer.
+
+Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
+
+## Tests
+```bash
+python -m unittest discover tests      # against a fake device, no Monument needed
+python tests/fake_monument.py 20000    # try the UI with a made-up library
+```
 
 ## Notes & limitations
-- Built from reverse‑engineering the Android app; some field names (date, video
-  type, volume usage) are best‑effort — use the **API Explorer** to refine.
-- "Download original" tries several endpoint variants and uses the first that works.
+- Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
 - Deleting **shared** content owned by another user is rejected by the device
   server‑side; the client cannot override that.
 

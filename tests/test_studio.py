@@ -322,5 +322,43 @@ class StudioTest(unittest.TestCase):
             srv.server_close()
 
 
+class ScanTest(unittest.TestCase):
+    def test_subnets_keep_only_private(self):
+        self.addCleanup(setattr, ms.socket, "getaddrinfo", ms.socket.getaddrinfo)
+        self.addCleanup(setattr, ms.socket, "socket", ms.socket.socket)
+        ms.socket.getaddrinfo = lambda *a, **k: [
+            (0, 0, 0, "", ("192.168.1.42", 0)), (0, 0, 0, "", ("10.0.5.9", 0)),
+            (0, 0, 0, "", ("172.16.3.3", 0)), (0, 0, 0, "", ("172.32.0.1", 0)),   # 172.32 neni privatni
+            (0, 0, 0, "", ("8.8.8.8", 0)), (0, 0, 0, "", ("127.0.0.1", 0))]
+        ms.socket.socket = lambda *a, **k: (_ for _ in ()).throw(OSError())  # bez vychoziho rozhrani
+        nets = ms.local_subnets()
+        self.assertCountEqual(nets, ["192.168.1", "10.0.5", "172.16.3"])
+
+    def test_scan_collects_hits(self):
+        self.addCleanup(setattr, ms, "local_subnets", ms.local_subnets)
+        self.addCleanup(setattr, ms, "probe_monument", ms.probe_monument)
+        ms.local_subnets = lambda: ["192.168.9"]
+        ms.probe_monument = lambda ip, port, t: ({"host": ip, "port": port, "version": "3.3.5",
+                                                  "build": 6154} if ip == "192.168.9.50" else None)
+        out = ms.scan_network(8201)
+        self.assertEqual(out["nets"], ["192.168.9.0/24"])
+        self.assertEqual(out["found"], [{"host": "192.168.9.50", "port": 8201, "version": "3.3.5", "build": 6154}])
+
+    def test_probe_accepts_version_rejects_junk(self):
+        class R:
+            def __init__(self, b): self.b = b
+            def read(self, n=-1): return self.b
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        self.addCleanup(setattr, ms.urllib.request, "urlopen", ms.urllib.request.urlopen)
+        ms.urllib.request.urlopen = lambda *a, **k: R(b'{"version":"3.3.5","build":6154}')
+        self.assertEqual(ms.probe_monument("1.2.3.4", 8201, 0.1)["version"], "3.3.5")
+        ms.urllib.request.urlopen = lambda *a, **k: R(b"<html>not a monument</html>")
+        self.assertIsNone(ms.probe_monument("1.2.3.4", 8201, 0.1))
+        def boom(*a, **k): raise OSError("refused")
+        ms.urllib.request.urlopen = boom
+        self.assertIsNone(ms.probe_monument("1.2.3.4", 8201, 0.1))
+
+
 if __name__ == "__main__":
     unittest.main()

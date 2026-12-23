@@ -13,10 +13,17 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
   year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date
   from the file name; the rest go to a "no date" group at the end
-- **Search & filters** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`);
-  photos/videos, owner, hide duplicates
+- **Search** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`)
+- **Filters** – people (all together / any of them), period, country and town, what is in the photo (the
+  device's own tags, in Czech), camera, owner, favorites, not in any album, no location, no date, duplicates.
+  Every option shows how many photos it gives; combinations can be saved
+- **Map** – photos grouped by place; works **offline** on built‑in country outlines, a detailed
+  OpenStreetMap background is opt‑in. Filters and search apply to the map too
+- **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
+- **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos
-- **People** – face‑recognition tiles, click one to see their photos
+- **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
+  profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Export / backup** – originals with their real file names, optionally in year/month folders;
@@ -67,6 +74,14 @@ the device's `transactions` change‑log (10 = insert/update, 11 = image changed
 21 = delete all) and cached to `cache/catalog.json`; thumbnails cache to `cache/thumbs/`.
 The server only answers requests from its own page on this computer.
 
+**What leaves your network:** nothing, unless you turn on the detailed map. Then the local server downloads map
+tiles from `tile.openstreetmap.org` and keeps them in `cache/tiles/` for 30 days. OpenStreetMap sees your IP address
+and which map areas you look at; no photos, names or coordinates of photos are sent. The "Mapy.cz" link in photo
+details opens that photo's position on mapy.cz, only when you click it.
+
+Files: `monument_studio.py` (server and UI), `world_map.py` (country outlines, Natural Earth, public domain),
+`tag_names.py` (Czech names of the device's tags).
+
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
 
 ## Tests
@@ -77,6 +92,8 @@ python tests/fake_monument.py 20000    # try the UI with a made-up library
 
 ## Notes & limitations
 - Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
+- The device cannot undo merging or deleting people. The requests for people follow the Android app; they are
+  tested against the fake device only.
 - Deleting **shared** content owned by another user is rejected by the device
   server‑side; the client cannot override that.
 

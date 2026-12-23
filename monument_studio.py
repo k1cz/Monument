@@ -474,9 +474,11 @@ def view_places(cat):
         if p is not None:
             out[c["id"]] = p
             if pos:
+                # doma jsou tisice fotek na par metrech; staci jeden bod na setinu stupne
+                pos = round(pos[0], 2), round(pos[1], 2)
                 grid.setdefault((int(pos[0] // 0.03), int(pos[1] // 0.05)), {})[pos] = p
         elif pos:
-            unnamed.append((c["id"], pos))
+            unnamed.append((c["id"], (round(pos[0], 3), round(pos[1], 3))))
     known = {}
     for cid, pos in unnamed:
         if pos not in known:
@@ -503,10 +505,11 @@ def view_library(cat):
     # "bike" i "bicycle" je kolo: stitky se slucuji podle ceskeho nazvu
     tag_list = sorted({tag_name(t) for t in T["tag"].values()})
     tag_no = {n: k for k, n in enumerate(tag_list)}
+    tag_no = {i: tag_no[tag_name(t)] for i, t in T["tag"].items()}
     tags_of = {}
     for r in T["tagcontent"].values():
-        if r.get("tag_id") in T["tag"]:
-            tags_of.setdefault(r.get("content_id"), set()).add(tag_no[tag_name(T["tag"][r["tag_id"]])])
+        if r.get("tag_id") in tag_no:
+            tags_of.setdefault(r.get("content_id"), set()).add(tag_no[r["tag_id"]])
     for c in live:
         it = _item(c, favs)
         pos = gps(c)
@@ -1820,7 +1823,7 @@ function mapData(){
   if(!WORLD&&!loadWorld.on){loadWorld.on=true;loadWorld().catch(()=>{loadWorld.on=false;});}
   PTS=LIST.map((i,n)=>({x:mx(i.lo),y:merc(i.la),n}));
   if(MAPGO){M={x:mx(MAPGO.lo),y:merc(MAPGO.la),z:15};MAPGO=null;}
-  else if(!M||KEEPM!==filterKey())fit(PTS);
+  else if(!M||KEEPM!==filterKey())fit(PTS,PTS.length>200?.03:0); // par dalekych cest nema oddalit mapu na cely svet
   KEEPM=filterKey();mapShow();
 }
 let KEEPM='';const filterKey=()=>JSON.stringify([F.people,F.country,F.places,F.from,F.to,F.box]);
@@ -1829,10 +1832,10 @@ function mapShow(){
   $('#mapCredit').innerHTML=PREF.tiles?'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">přispěvatelé OpenStreetMap</a>':'Obrysy států: Natural Earth. Mapa nic neposílá na internet.';
   mapDraw();pins();
 }
-function fit(pts){
+function fit(pts,trim=0){
   const W=$('#map').clientWidth||900,H=$('#map').clientHeight||600;
   if(!pts.length){M=M||{x:mx(15.5),y:merc(49.8),z:6};return;}
-  const xs=pts.map(p=>p.x).sort((a,b)=>a-b),ys=pts.map(p=>p.y).sort((a,b)=>a-b),a=xs[0],b=xs[xs.length-1],c=ys[0],d=ys[ys.length-1];
+  const xs=pts.map(p=>p.x).sort((a,b)=>a-b),ys=pts.map(p=>p.y).sort((a,b)=>a-b),q=Math.floor(xs.length*trim),e=xs.length-1-q,a=xs[q],b=xs[e],c=ys[q],d=ys[e];
   M={x:(a+b)/2,y:(c+d)/2,z:Math.max(1.5,Math.min(16,Math.log2(Math.min((W-140)/Math.max(b-a,1e-9),(H-140)/Math.max(d-c,1e-9))/256)))};
 }
 function mapDraw(){

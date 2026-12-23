@@ -22,7 +22,7 @@ Usage:
 
 See PATCHES.md for a plain-language description of every change.
 """
-import argparse, glob, os, re, shutil, subprocess, sys, zipfile
+import argparse, glob, hashlib, os, re, shutil, subprocess, sys, zipfile
 
 def run(cmd):
     print("+", " ".join(cmd)); subprocess.check_call(cmd)
@@ -41,6 +41,18 @@ def must_replace(text, old, new, label):
     if old not in text:
         raise SystemExit("ERROR: pattern not found: " + label)
     return text.replace(old, new)
+
+def replace_hex_by_hash(text, want_sha256, new, label):
+    """Find the 64-hex token in `text` whose SHA-256 is `want_sha256` and
+    replace it with `new`. Lets us locate a value baked into the stock app
+    without shipping that literal value in this repo."""
+    hits = [t for t in set(re.findall(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])', text))
+            if hashlib.sha256(t.encode()).hexdigest() == want_sha256]
+    if not hits:
+        raise SystemExit("ERROR: pattern not found: " + label)
+    for t in hits:
+        text = text.replace(t, new)
+    return text
 
 def ret_int(sig, value):
     return ".method public %s\n    .locals 1\n\n    const v0, %d\n\n    return v0\n.end method" % (sig, value)
@@ -94,8 +106,11 @@ def patch(work, args):
 
     # ---- z4/a.smali : inject real clid + Authorization, send mduid always ----
     p = smali(work, "z4/a.smali"); s = open(p, encoding="utf-8").read()
-    s = must_replace(s, "6c392f66abf5e52a8840164cd643e981ba5789e032337ca62807952d17521218",
-                     args.auth, "z4/a Authorization")
+    # The stock app hardcodes a 64-hex Authorization placeholder here. We locate
+    # it by its SHA-256 (not by the literal, which we don't keep in this repo) and
+    # overwrite it with the user's own token.
+    s = replace_hex_by_hash(s, "23de1eb7028f3206efe717efd19e3ee459e5b6beb6820732419c461665b94a40",
+                            args.auth, "z4/a Authorization")
     s = must_replace(s,
         '    if-eqz v1, :cond_4\n\n    .line 121\n    .line 122\n    invoke-interface {v0, v5, v2}',
         '    const/4 v1, 0x0\n\n    if-nez v1, :cond_4\n\n    .line 121\n    .line 122\n    const-string v2, "%s"\n\n    invoke-interface {v0, v5, v2}' % args.clid,

@@ -74,6 +74,13 @@ class FakeMonument:
                 for c in body:
                     self.add("AlbumContent", [{"id": self.links.pop((aid, c))}], 20)
         elif m and method == "PUT":
+            # skutecne zarizeni odmita hodnotu, ktera se nemeni
+            now = {}
+            for t in self.log:
+                if t["table"] == "Album" and t["type"] == 10 and t["rows"][0]["id"] == int(m[1]):
+                    now.update(t["rows"][0])
+            if any(now.get(k) == v for k, v in body.items()):
+                return 400
             self.add("Album", [dict(body, id=int(m[1]))])
         elif m and method == "DELETE":
             self.add("Album", [{"id": int(m[1])}], 20)
@@ -139,7 +146,7 @@ class FakeMonument:
                 fake.calls.append((self.command, path, body))
                 with fake.lock:
                     code = fake.write(self.command, path, body)
-                self.reply(code, {} if code == 200 else {"message": "Not found"})
+                self.reply(code, {} if code == 200 else {"ui": {"message": "Not changed"}})
             do_POST = do_PUT = do_DELETE = mutate
 
         srv = ThreadingHTTPServer(("127.0.0.1", port), H)

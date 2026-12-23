@@ -263,8 +263,7 @@ def dev_retry(path, attempts=5):
             break
         if i < attempts - 1:
             time.sleep(min(2 ** i, 10))
-    msg = data.get("message") if isinstance(data, dict) else None
-    raise RuntimeError("{} (HTTP {})".format(msg or "Zařízení vrátilo chybu", st))
+    raise RuntimeError("{} (HTTP {})".format(dev_message(data) or "Zařízení vrátilo chybu", st))
 
 
 def sync(full=False):
@@ -600,7 +599,6 @@ OPS = {
                                                     "folder_id": 0}),
     "album_rename": lambda p: ("PUT", "v2/album/{}".format(_id(p, "album")), {"name": _name(p)}),
     "album_cover": lambda p: ("PUT", "v2/album/{}".format(_id(p, "album")), {"cover_photo_id": _id(p, "id")}),
-    "album_hide": lambda p: ("PUT", "v2/album/{}".format(_id(p, "album")), {"hidden": bool(p.get("hidden"))}),
     "album_delete": lambda p: ("DELETE", "v2/album/{}".format(_id(p, "album")), None),
     "album_add": lambda p: ("POST", "v2/album/{}/content".format(_id(p, "album")), _ids(p)),
     "album_remove": lambda p: ("DELETE", "v2/album/{}/content".format(_id(p, "album")), _ids(p)),
@@ -610,6 +608,14 @@ OPS = {
     "recover": lambda p: ("POST", "v2/content/recover", _ids(p)),
     "restart": lambda p: ("POST", "v2/device/restart", None),
 }
+
+
+def dev_message(data):
+    """Text chyby ze zarizeni: bud {"message"}, nebo dialog pro mobilni appku {"ui": {"message"}}."""
+    if not isinstance(data, dict):
+        return None
+    ui = data.get("ui")
+    return data.get("message") or (ui.get("message") if isinstance(ui, dict) else None)
 
 
 def run_op(p):
@@ -622,8 +628,7 @@ def run_op(p):
         before, rev = set(CAT.tables["album"]) if CAT else set(), REV
     st, data = dev_json(path, method, body, timeout=120)
     if not 200 <= st < 300:
-        msg = data.get("message") if isinstance(data, dict) else None
-        raise OpError("{} (HTTP {})".format(msg or "Zařízení akci odmítlo", st))
+        raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))
     out = {"ok": True}
     if p["op"] == "restart":
         return out
@@ -1320,7 +1325,7 @@ function selChanged(){
     bar.append(button('Do alba',()=>pickAlbum(ids),'acc'));
     if(ROUTE.v==='album'){
       bar.append(button('Odebrat z alba',()=>removeFromAlbum(ids)));
-      if(ids.length===1)bar.append(button('Nastavit jako obal',()=>op({op:'album_cover',album:ROUTE.id,id:ids[0]},'Obal alba je nastavený').then(clearSel,()=>{})));
+      if(ids.length===1&&ids[0]!==album(ROUTE.id).cover)bar.append(button('Nastavit jako obal',()=>op({op:'album_cover',album:ROUTE.id,id:ids[0]},'Obal alba je nastavený').then(clearSel,()=>{})));
     }
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
@@ -1374,13 +1379,12 @@ function albumsPage(){
   act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},`Album ${name} je vytvořené`).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
   const al=sortedAlbums();$('#sub').textContent=plural(al.length,'album','alba','alb');
   $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · skryté':''}</span></button>`).join('')+'</div>'
-    :'<div class="empty">Zatím tu není žádné album.</div>';
+    :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
 function albumActions(a){
   const act=$('#actions');
   if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
-  act.append(button(a.hidden?'Zobrazit v albech':'Skrýt',()=>op({op:'album_hide',album:a.id,hidden:!a.hidden},a.hidden?'Album je zase vidět':'Album je skryté').catch(quiet)));
   act.append(button('Smazat',()=>ask('Smazat album '+a.name+'?','Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
 

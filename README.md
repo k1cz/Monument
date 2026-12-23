@@ -15,7 +15,7 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   from the file name; the rest go to a "no date" group at the end
 - **Search & filters** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`);
   photos/videos, owner, hide duplicates
-- **Albums** – create, rename, set cover, hide, delete, add and remove photos
+- **Albums** – create, rename, set cover, delete, add and remove photos
 - **People** – face‑recognition tiles, click one to see their photos
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**

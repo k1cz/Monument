@@ -37,11 +37,22 @@ Click a photo's round check mark to start selecting; Shift+click selects a range
 1. Install Python 3.8+ (if you don't have it).
 2. Double‑click **run.bat** (or `python monument_studio.py`).
 3. A browser opens at `http://127.0.0.1:8787`.
-4. Open **Settings**, enter your device IP and credentials (below), **Save**, **Test**.
+4. Open **Settings**. Click **Find on network** to scan your local network for the device and fill in
+   its IP automatically, or type the IP yourself. Then enter your credentials (below), **Save**, **Test**.
 5. The catalog downloads by itself. The first run takes a few minutes on a large library;
    after that only changes are fetched, automatically once a minute.
 
 Works on macOS/Linux too: `python3 monument_studio.py`.
+
+## Finding the device's IP
+The **Find on network** button in Settings scans the private networks this computer is on
+(`10.x`, `172.16–31.x`, `192.168.x`) for anything answering the Monument API on the chosen port,
+and lists what it finds with the firmware version. Pick one and the IP is filled in for you.
+It only probes your own local network, never the internet, and it only finds the **address** —
+you still need the `clid` + `Authorization` below. If the scan finds nothing, make sure the device
+is powered on and on the same network, then enter the IP by hand (your router's device list, or a tool
+like Advanced IP Scanner, will show it). The IP can change when the device reconnects; a fixed/reserved
+IP in your router avoids re‑scanning.
 
 ## Credentials (clid + Authorization)
 The device authenticates every request with `clid`, `Authorization` and

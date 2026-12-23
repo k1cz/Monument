@@ -11,7 +11,8 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import calendar, collections, gzip, json, math, os, re, ssl, threading, time, unicodedata, webbrowser
+import calendar, collections, concurrent.futures, gzip, json, math, os, re, socket, ssl
+import threading, time, unicodedata, webbrowser
 import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -120,6 +121,68 @@ def dev_json(path, method="GET", body=None, timeout=30):
         return st, json.loads(txt)
     except Exception:
         return st, {"_raw": txt[:2000]}
+
+
+# ======================= hledani zarizeni v mistni siti =======================
+def local_subnets():
+    """Soukrome /24 site, na kterych je tento pocitac (kde ma smysl hledat zarizeni)."""
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))   # nic se neposila, jen zjisti vychozi rozhrani
+            ips.add(s.getsockname()[0])
+        finally:
+            s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    nets = []
+    for ip in ips:
+        o = ip.split(".")
+        if len(o) != 4 or ip.startswith("127."):
+            continue
+        private = (o[0] == "10" or (o[0] == "192" and o[1] == "168") or
+                   (o[0] == "172" and o[1].isdigit() and 16 <= int(o[1]) <= 31))
+        prefix = ".".join(o[:3])
+        if private and prefix not in nets:
+            nets.append(prefix)
+    return nets
+
+
+def probe_monument(ip, port, timeout):
+    """Vrati popis zarizeni, pokud na ip:port odpovida Monument, jinak None.
+
+    Monument na zaznam /v2/device/version odpovi i bez prihlaseni (napr. {"version":"3.3.5"}).
+    """
+    try:
+        req = urllib.request.Request("https://{}:{}/v2/device/version".format(ip, port),
+                                     headers={"Connection": "close", "X-Monument-Client-Type": "android"})
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
+            data = json.loads(r.read(4096).decode("utf-8", "replace"))
+        if isinstance(data, dict) and ("version" in data or "build" in data):
+            return {"host": ip, "port": port, "version": str(data.get("version") or ""),
+                    "build": data.get("build")}
+    except Exception:
+        pass
+    return None
+
+
+def scan_network(port=8201, timeout=1.0):
+    """Projde soukrome /24 site tohoto pocitace a najde Monument na danem portu."""
+    nets = local_subnets()
+    targets = ["{}.{}".format(n, h) for n in nets for h in range(1, 255)]
+    found = []
+    if targets:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=100) as ex:
+            for res in ex.map(lambda ip: probe_monument(ip, port, timeout), targets):
+                if res:
+                    found.append(res)
+    return {"nets": [n + ".0/24" for n in nets], "found": found}
 
 
 # ======================= katalog (transactions -> stav DB) =======================
@@ -1173,6 +1236,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/ping":
             st, data = dev_json("v2/device/version", timeout=10)
             return self._send(200, {"status": st, "data": data})
+        if p == "/api/scan":
+            port = int(q.get("port") or CONFIG["port"] or 8201)
+            return self._send(200, scan_network(port))
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
@@ -2210,7 +2276,22 @@ function explorerPage(){
 function settingsPage(){
   const f=(id,l,v,ph,t)=>`<label for="${id}">${l}</label><input id="${id}" type="${t||'text'}" value="${esc(v)}" placeholder="${ph||''}" autocomplete="off">`;
   const keep=CFG.configured?'Uloženo, vyplň jen při změně':'';
-  $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
+  $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:12px"><button type="button" id="cScan">Najít v síti</button><span id="cScanMsg" class="muted"></span></div><div id="cScanRes" class="row" style="margin-top:8px"></div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
+  $('#cScan').onclick=async()=>{
+    const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
+    m.textContent='Hledám na portu '+(+$('#cPort').value||8201)+'…';
+    try{
+      const s=await api('/api/scan?port='+(+$('#cPort').value||8201));
+      if(!s.nets.length){m.textContent='Tento počítač není v žádné místní síti, zadej IP ručně.';}
+      else if(!s.found.length){m.textContent='Nic jsem nenašel v sítích '+s.nets.join(', ')+'. Zkontroluj, že je Monument zapnutý a na stejné síti, nebo zadej IP ručně.';}
+      else{
+        m.textContent='Našel jsem '+(s.found.length===1?'zařízení':'zařízení: '+s.found.length)+' v '+s.nets.join(', ')+'. Klikni na adresu:';
+        r.innerHTML=s.found.map(d=>`<button type="button" class="acc" data-h="${esc(d.host)}" data-p="${d.port}">${esc(d.host)}${d.version?' · firmware '+esc(d.version):''}</button>`).join('');
+        r.querySelectorAll('[data-h]').forEach(x=>x.onclick=()=>{$('#cHost').value=x.dataset.h;$('#cPort').value=x.dataset.p;m.textContent='Nastaveno '+x.dataset.h+'. Doplň clid a Authorization a ulož.';r.innerHTML='';});
+      }
+    }catch(x){m.textContent='Hledání selhalo: '+x.message;}
+    b.disabled=false;
+  };
   $('#page form').onsubmit=async e=>{e.preventDefault();try{
     await api('/api/config',{host:$('#cHost').value.trim(),port:+$('#cPort').value,serial:$('#cSer').value.trim(),clid:$('#cClid').value.trim(),auth:$('#cAuth').value.trim()});
     CFG=await api('/api/config');const p=await api('/api/ping');

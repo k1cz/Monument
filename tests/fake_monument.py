@@ -33,6 +33,7 @@ class FakeMonument:
         self.next_id = 1000000
         self.links = {}     # (album, content) -> id vazby
         self.faves = {}
+        self.persons, self.faces, self.facecontent = {}, {}, {}
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
 
@@ -52,6 +53,69 @@ class FakeMonument:
         row.update(kw)
         self.add("Content", [row])
 
+    # ---- lide: skutecne zarizeni si pamatuje obliceje (face), jejich vyskyty (facecontent) a osoby ----
+    def put(self, table, store, rid, **kw):
+        store.setdefault(rid, {"id": rid}).update(kw)
+        self.add(table, [dict(kw, id=rid)])
+
+    def drop(self, table, store, rid):
+        store.pop(rid, None)
+        self.add(table, [{"id": rid}], 20)
+
+    def person(self, pid, name=""):
+        self.put("Person", self.persons, pid, name=name, verified=int(bool(name)))
+
+    def face(self, fid, cids, pid=0, status=0):
+        self.put("Face", self.faces, fid, person_id=pid, status=status)
+        for c in cids:
+            self.put("FaceContent", self.facecontent, self.new_id(), content_id=c, face_id=fid, posx=3000, posy=2000,
+                     width=2500, height=3000, person_id=pid if status == 1 else None)
+
+    def assign(self, fid, pid, status):
+        self.put("Face", self.faces, fid, person_id=pid, status=status)
+        for k, r in list(self.facecontent.items()):
+            if r["face_id"] == fid:
+                self.put("FaceContent", self.facecontent, k, person_id=pid if status == 1 else None)
+
+    def write_person(self, method, path, body):
+        m = re.fullmatch(r"person/(\d+)(/content)?", path)
+        if (method, path) == ("POST", "person"):
+            pid = self.new_id()
+            self.person(pid, body["name"])
+            self.assign(body["fid"], pid, 1)
+        elif (method, path) == ("POST", "person/merge"):
+            keep = self.merge_keeps(body["pids"])
+            for f in body["fids"]:
+                self.assign(f, keep, 1)
+            for p in body["pids"]:
+                if p != keep:
+                    self.drop("Person", self.persons, p)
+        elif (method, path) == ("DELETE", "person"):
+            for p in body:
+                for f, row in list(self.faces.items()):
+                    if row["person_id"] == p:
+                        self.assign(f, 0, 0)
+                self.drop("Person", self.persons, p)
+        elif m and int(m[1]) not in self.persons:
+            return 404
+        elif m and m[2]:
+            for k, row in list(self.facecontent.items()):
+                if row["content_id"] in body and self.faces[row["face_id"]]["person_id"] == int(m[1]):
+                    self.drop("FaceContent", self.facecontent, k)
+        elif m:
+            pid = int(m[1])
+            if body.get("name"):
+                self.person(pid, body["name"])
+            for f in body.get("acceptFaceIds", ()):
+                self.assign(f, pid, 1)
+            for f in body.get("rejectFaceIds", ()):
+                self.assign(f, 0, 100)
+            if "profilePhotoContentId" in body:
+                self.add("Person", [{"id": pid}], 11)
+        return 200
+
+    merge_keeps = staticmethod(min)
+
     def link(self, album, cids):
         for c in cids:
             if (album, c) not in self.links:
@@ -60,6 +124,8 @@ class FakeMonument:
                                            "added_by": ME}])
 
     def write(self, method, path, body):
+        if path.startswith("person"):
+            return self.write_person(method, path, body)
         m = re.fullmatch(r"album/(\d+)(/content)?", path)
         if (method, path) == ("POST", "album"):
             aid = self.new_id()
@@ -155,24 +221,59 @@ class FakeMonument:
         return srv
 
 
+# vymyslena mista: (nazev, zeme, sirka, delka)
+PLACES = [("Olomouc", "Czechia", 49.594, 17.251), ("Praha", "Czechia", 50.087, 14.421),
+          ("Brno", "Czechia", 49.195, 16.607), ("Rovinj", "Croatia", 45.081, 13.640),
+          ("Hallstatt", "Austria", 47.562, 13.649), ("Zakopane", "Poland", 49.299, 19.949)]
+PEOPLE = ["Alena", "Bořek", "Cyril", "Dana", "Emil"]
+
+
 def demo(count):
     """Velka vymyslena knihovna pro zkouseni rychlosti UI."""
     f, rows, start = FakeMonument(), [], 1009836000
+    countries = sorted({p[1] for p in PLACES})
+    f.add("Translation", [{"id": i + 1, "type": 4, "record_id": i + 1, "language": "en", "string": c}
+                          for i, c in enumerate(countries)] +
+          [{"id": 50 + i, "type": 1, "record_id": i + 1, "language": "en", "string": p[0]} for i, p in enumerate(PLACES)])
+    f.add("Location", [{"id": i + 1, "city_id": i + 1, "country_id": countries.index(p[1]) + 1}
+                       for i, p in enumerate(PLACES)])
+    f.add("Camera", [{"id": 1, "display_name": "Pixel 8"}, {"id": 2, "display_name": "Canon EOS 80D"}])
+    f.add("Tag", [{"id": i + 1, "name": n} for i, n in enumerate(("dog", "beach", "mountain", "bike", "bicycle", "cake"))])
+    tags = []
     for i in range(1, count + 1):
         at = start + int(i * (780000000 / count)) // 7200 * 7200 + i % 600
         t = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(at))
-        rows.append({"id": i, "type": 2 if i % 17 == 0 else 1, "status": 7, "user_id": OTHER if i % 3 == 0 else ME,
-                     "taken": t, "taken_at": at, "filename": "IMG_{}.jpg".format(i), "duration": 75.4 if i % 17 == 0
-                     else None, "checksum": "c{}".format(i - (i % 10 == 0)), "deleted_at": 5 if i % 50 == 0 else None})
+        week = at // 604800
+        place = 0 if week % 9 else 1 + week // 9 % (len(PLACES) - 1)
+        row = {"id": i, "type": 2 if i % 17 == 0 else 1, "status": 7, "user_id": OTHER if i % 3 == 0 else ME,
+               "taken": t, "taken_at": at, "filename": "IMG_{}.jpg".format(i), "duration": 75.4 if i % 17 == 0
+               else None, "checksum": "c{}".format(i - (i % 10 == 0)), "deleted_at": 5 if i % 50 == 0 else None,
+               "camera_id": 1 + (i % 4 == 0), "width": 64, "height": 64, "stored_at": at}
+        if i % 5 < 3:
+            row.update(geo_lat=PLACES[place][2] + (i * 37 % 100 - 50) / 2500,
+                       geo_lon=PLACES[place][3] + (i * 53 % 100 - 50) / 2000)
+            if i % 5 < 2:
+                row["location_id"] = place + 1
+        rows.append(row)
+        if i % 4 == 0:
+            tags.append({"id": i, "content_id": i, "tag_id": 1 + i // 4 % 6})
         if i % 200 == 0:
             f.add("Content", rows)
             rows = []
     f.add("Content", rows)
+    f.add("TagContent", tags)
     for i, cid in enumerate((7, 8, 9)):
         f.photo(count + 1 + i, filename="bez data {}.jpg".format(cid))
-    f.add("Person", [{"id": 1, "name": "Jana"}, {"id": 2, "name": None}])
-    f.add("FaceContent", [{"id": i, "content_id": i * 11, "person_id": 1 + i % 2} for i in range(1, 60)])
-    for name, a in (("Beskydy", 100), ("Vánoce", 4000), ("Kola", 900)):
+    for n in range(30):
+        f.person(n + 1, PEOPLE[n] if n < len(PEOPLE) else "")
+    fid = 0
+    for n in range(30):
+        for k in range(4 if n < 5 else 3):
+            fid += 1
+            guess = n >= len(PEOPLE) or (n == 0 and k == 3)
+            f.face(fid, range(1 + n + k, count, count // 30 + n // 3), n + 1, 0 if guess else 1)
+    f.face(999, [5, 6])
+    for name, a in (("Beskydy", 100), ("Vánoce", 400), ("Kola", 900)):
         f.write("POST", "album", {"name": name, "cids": list(range(a, a + 45))})
     return f
 
@@ -183,7 +284,7 @@ if __name__ == "__main__":
     import monument_studio as ms
     port = demo(int(sys.argv[1]) if len(sys.argv) > 1 else 3000).serve().server_address[1]
     tmp = tempfile.mkdtemp()
-    ms.CACHE_DIR, ms.THUMB_DIR = tmp, os.path.join(tmp, "thumbs")
+    ms.CACHE_DIR, ms.THUMB_DIR, ms.TILE_DIR = tmp, os.path.join(tmp, "thumbs"), os.path.join(tmp, "tiles")
     ms.CATALOG_FILE, ms.CONFIG_FILE = os.path.join(tmp, "catalog.json"), os.path.join(tmp, "config.json")
     ms.CONFIG.update(host="demo", clid="1", auth="x")
     ms.dev_url = lambda p: "http://127.0.0.1:{}/v2/{}".format(port, p.lstrip("/").split("v2/", 1)[-1])

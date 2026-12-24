@@ -135,7 +135,7 @@ class Copier:
     def status(self):
         with self.lock:
             by = {s: [j for j in self.jobs.values() if j["state"] == s] for s in (QUEUED, WAITING, ERROR, DONE)}
-            return {"n": {s: len(v) for s, v in by.items()}, "errors": [{k: j.get(k) for k in ("id", "name", "error")} for j in by[ERROR][:SHOWN]],
+            return {"n": {s: len(v) for s, v in by.items()}, "noplace": sum(bool(j.get("noplace")) for j in by[DONE]), "errors": [{k: j.get(k) for k in ("id", "name", "error")} for j in by[ERROR][:SHOWN]],
                     "now": self.now and dict(self.now, name=self.jobs[self.now["id"]]["name"]),
                     "resting": self.resting > time.time()}
 
@@ -205,8 +205,12 @@ class Copier:
             raise Unavailable("Zařízení neodpovídá: {}".format(e)) from e
 
     def put(self, body):
-        self.app.backup_send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
-                             json.dumps(body).encode("ascii"), "PUT")
+        """Zapis udaje, vrati, jestli ho zarizeni prijalo."""
+        st, _, data = self.app.backup_send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
+                                           json.dumps(body).encode("ascii"), "PUT")
+        if st != 200:
+            print("Copying photos: HTTP {} {}".format(st, self.app.dev_message(data) or ""))
+        return st == 200
 
     def read(self, cid, progress, out=None):
         """Stahne original, vrati (velikost, SHA-1) a pripadne ho zapise do out."""
@@ -300,29 +304,35 @@ class Copier:
         return None
 
     def details(self, job, old):
-        """Datum a misto kopie musi sedet s originalem. Udaje polozky, kterou uz mam, se nemeni."""
+        """Doplni datum a misto. Udaje polozky, kterou uz mam, se nemeni.
+
+        Souradnice jsou v souboru, takze je kopie ma sama. Nazev mista (location_id) na skutecnem zarizeni
+        chybel i po 15 minutach a jeho zapis zarizeni odmitlo (HTTP 400); proc, se nevi. Rucne se misto zapisuje jen fotce bez souradnic
+        a kdyz to nejde, kopie je i tak v poradku a jen se to ohlasi.
+        """
         if job.get("existing"):
             return
         app, cid = self.app, job["new_id"]
         when = app.shot_time(old) if (old.get("taken_at") or 0) > 86400 else None
+        if not self.settle("taken_at", when, cid, lambda new: when is None or app.shot_time(new) == when):
+            raise CopyError("Na kopii se nepodařilo přenést datum")
+        place = old.get("location_id")
+        placed = self.settle("location_id", place, cid, lambda new: app.gps(new) or not (place or app.gps(old))
+                             or place and new.get("location_id") == place)
+        self.update(job, noplace=not placed)
 
-        def missing():
-            new, out = self.row(cid), {}
-            if when is not None and app.shot_time(new) != when:
-                out["taken_at"] = when
-            if old.get("location_id") and new.get("location_id") != old["location_id"]:
-                out["location_id"] = old["location_id"]
-            return out
-        for delay in (0, 1, 2, 4):
-            left = missing()
-            if not left:
-                return
-            for key, value in left.items():     # Android appka meni vzdy jen jeden udaj
-                self.put({"cids": [cid], key: value})
+    def settle(self, key, value, cid, good):
+        """Zapise jeden udaj, pokud uz na kopii neni, a pocka, az se objevi v katalogu. Vrati, jestli tam je."""
+        if good(self.row(cid)):
+            return True
+        if not value or not self.put({"cids": [cid], key: value}):
+            return False
+        for delay in (0, 1, 2, 4):      # zmena se do logu transakci muze propsat se zpozdenim
             time.sleep(delay)
             self.sync()
-        if missing():
-            raise CopyError("Na kopii se nepodařilo přenést datum nebo místo")
+            if good(self.row(cid)):
+                return True
+        return False
 
 
 COPIER = None

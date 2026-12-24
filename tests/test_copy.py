@@ -107,12 +107,30 @@ class CopyTest(unittest.TestCase):
 
     def test_retry_does_not_upload_twice(self):
         write, self.dev.write = self.dev.write, lambda method, *a: 403 if method == "PUT" else write(method, *a)
+        photo = self.dev.photo
+        self.dev.photo = lambda cid, *a, **kw: photo(cid, *a, **dict(kw, taken_at=0, taken=""))    # nahrano bez data
         m = self.copy()
-        self.assertFails(m, "místo")
+        self.assertFails(m, "datum")
         self.dev.write = write
         m.retry()
         self.run_all()
         self.assertEqual((m.jobs[1]["state"], self.uploads()), (cm.DONE, 1))
+
+    def test_refused_place_does_not_spoil_the_copy(self):
+        """Skutecne zarizeni zapis mista hned po nahrani odmita."""
+        write = self.dev.write
+        self.dev.write = lambda method, path, body: 400 if method == "PUT" and "location_id" in body else write(method, path, body)
+        m = self.copy()
+        self.assertEqual((m.jobs[1]["state"], m.status()["noplace"]), (cm.DONE, 1))
+
+    def test_copy_with_coordinates_needs_no_place(self):
+        self.file(1, location_id=7, geo_lat=49.6, geo_lon=17.2)
+        ms.sync()
+        photo = self.dev.photo
+        self.dev.photo = lambda cid, *a, **kw: photo(cid, *a, **dict(kw, geo_lat=49.6, geo_lon=17.2))
+        m = self.copy()
+        self.assertEqual((m.jobs[1]["state"], m.status()["noplace"]), (cm.DONE, 0))
+        self.assertFalse([c for c in self.dev.calls if c[0] == "PUT" and "location_id" in c[2]])
 
     def test_outage_pauses_the_queue_which_survives_a_restart(self):
         m = cm.copier(ms)

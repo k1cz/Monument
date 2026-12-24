@@ -187,6 +187,15 @@ def _orientation(tiff):
 TURN = {2: "hflip,", 3: "hflip,vflip,", 4: "vflip,", 5: "transpose=0,", 6: "transpose=1,", 7: "transpose=3,", 8: "transpose=2,"}
 
 
+def face_box(faces):
+    """Ramecek kolem vsech obliceju i s vlasy a bradou (x0, y0, x1, y1), nebo None. faces viz framing()."""
+    if not faces:
+        return None
+    box = (min(f[0] for f in faces), min(f[1] - 0.25 * f[3] for f in faces),
+           max(f[0] + f[2] for f in faces), max(f[1] + 1.15 * f[3] for f in faces))
+    return tuple(min(1.0, max(0.0, v)) for v in box)
+
+
 def framing(w, h, faces=()):
     """Jak fotku dostat do sirokeho obrazu.
 
@@ -194,11 +203,7 @@ def framing(w, h, faces=()):
     fotka na vysku, necha se cela pred rozmazanym pozadim. faces = [(x, y, sirka, vyska)] v podilech fotky.
     """
     ratio, want = w / h, W / H
-    box = None
-    if faces:
-        box = (min(f[0] for f in faces), min(f[1] - 0.25 * f[3] for f in faces),
-               max(f[0] + f[2] for f in faces), max(f[1] + 1.15 * f[3] for f in faces))
-        box = tuple(min(1.0, max(0.0, v)) for v in box)
+    box = face_box(faces)
     cx, cy = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) if box else (0.5, 0.45)
     see_x, see_y = min(1, want / ratio), min(1, ratio / want)      # kolik z fotky bude pri vyplneni videt
     if 1.2 <= ratio <= 2.3 and not (box and (box[2] - box[0] > see_x or box[3] - box[1] > see_y)):
@@ -589,12 +594,12 @@ class Film:
 MUSIC = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".wma"}
 
 
-def free_name(folder, name):
-    """Cesta k novemu souboru; hotovy film se nikdy neprepise."""
-    path, n = os.path.join(folder, name + ".mp4"), 1
+def free_name(folder, name, ext=".mp4"):
+    """Cesta k novemu souboru; hotovy soubor se nikdy neprepise."""
+    path, n = os.path.join(folder, name + ext), 1
     while os.path.exists(path):
         n += 1
-        path = os.path.join(folder, "{} ({}).mp4".format(name, n))
+        path = os.path.join(folder, "{} ({}){}".format(name, n, ext))
     return path
 
 

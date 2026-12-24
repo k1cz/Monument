@@ -65,6 +65,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   video clips (favorites, people, sharpness, every day represented, no near-identical shots), you can swap any of them,
   add a title and your own music, and get a 1080p MP4 in a folder on the PC. Needs [ffmpeg](https://ffmpeg.org); on Windows
   the app offers to download it. Uses an NVIDIA card when there is one, otherwise the processor
+- **Collages and GIFs** – from memories, a trip, an album, a person or any selected photos. The app picks good photos and
+  finds a layout that crops as little as possible and keeps faces whole; swap, replace or remove photos, move the crop, add
+  a caption. A burst becomes a GIF and/or a short MP4, with hand shake evened out. Saved to a folder on the PC; a copy goes
+  to the Monument only when you tick it. GIF and MP4 need ffmpeg
 - **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
   folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
   overwrites a different file, and re‑running it only downloads what is missing
@@ -177,7 +181,7 @@ use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://gith
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
 (photo restoration), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
-`highlights_page.py` (highlight videos), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
+`highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
 

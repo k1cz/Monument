@@ -248,7 +248,7 @@ def demo(count):
         row = {"id": i, "type": 2 if i % 17 == 0 else 1, "status": 7, "user_id": OTHER if i % 3 == 0 else ME,
                "taken": t, "taken_at": at, "filename": "IMG_{}.jpg".format(i), "duration": 75.4 if i % 17 == 0
                else None, "checksum": "c{}".format(i - (i % 10 == 0)), "deleted_at": 5 if i % 50 == 0 else None,
-               "camera_id": 1 + (i % 4 == 0), "width": 64, "height": 64, "stored_at": at}
+               "camera_id": 1 + (i % 4 == 0), "width": 64, "height": 64, "stored_at": at, "filesize": len(png(i))}
         if i % 5 < 3:
             row.update(geo_lat=PLACES[place][2] + (i * 37 % 100 - 50) / 2500,
                        geo_lon=PLACES[place][3] + (i * 53 % 100 - 50) / 2000)

@@ -34,8 +34,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
-- **Export / backup** – originals with their real file names, optionally in year/month folders;
-  re‑running it only downloads what is missing
+- **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
+  folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
+  overwrites a different file, and re‑running it only downloads what is missing
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

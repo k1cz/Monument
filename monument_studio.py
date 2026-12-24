@@ -53,6 +53,7 @@ TILE_DIR = os.path.join(CACHE_DIR, "tiles")
 SAFE_DIR = os.path.join(CACHE_DIR, "originals")     # pojistka po dobu, nez se overi ulozene otoceni
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 CATALOG_FILE = os.path.join(CACHE_DIR, "catalog.json")
+COVERS_FILE = os.path.join(APP_DIR, "covers.json")      # vybrane fotky vyletu; git ho ignoruje
 
 SSL_CTX = ssl.create_default_context()
 SSL_CTX.check_hostname = False
@@ -844,6 +845,46 @@ def view_trips(cat, user=None):
                     "country": top["c"] if top else None, "cover": cover["id"], "ids": [i["id"] for i in its]})
     out.sort(key=lambda t: t["a"], reverse=True)
     return {"items": out}
+
+
+# Vylety se pokazde pocitaji znovu a zarizeni o nich nevi. Pamatuji se proto jen vybrane fotky, od nejstarsi volby:
+# plati ta posledni, ktera ve vylete prave je. Volba tak prezije posun vyletu, a kdyz fotka zmizi, vybere se zase sama.
+def trip_covers():
+    try:
+        with open(COVERS_FILE, encoding="utf-8") as f:
+            ids = json.load(f)["trips"]
+        if not isinstance(ids, list):
+            raise ValueError
+        return ids
+    except FileNotFoundError:
+        return []
+    except (ValueError, KeyError, TypeError) as e:      # poskozeny soubor neprepsat
+        raise OpError("Soubor covers.json je poškozený, fotky výletů nejde změnit") from e
+
+
+def trips_shown(user=None):
+    """Vylety s fotkami, ktere si clovek vybral."""
+    items = view_trips(user)["items"] if user else view_trips()["items"]
+    try:
+        chosen = trip_covers()
+    except OpError as e:
+        print("Trips:", e)
+        chosen = []
+    out = []
+    for t in items:
+        ids = set(t["ids"]) if chosen else ()
+        out.append(dict(t, cover=next((i for i in reversed(chosen) if i in ids), t["cover"])))
+    return {"items": out}
+
+
+def set_trip_cover(p):
+    trip, cid, user = _id(p, "trip"), _id(p, "id"), p.get("user")
+    with LOCK:
+        items = trips_shown(_id(p, "user") if user else None)["items"] if CAT else []
+        ids = next((set(t["ids"]) for t in items if t["id"] == trip), ())
+        if cid not in ids:
+            raise OpError("Tahle fotka už ve výletu není")
+        write_atomic(COVERS_FILE, json.dumps({"trips": [i for i in trip_covers() if i not in ids] + [cid]}))
 
 
 # ------- lide -------
@@ -2689,7 +2730,7 @@ class Handler(BaseHTTPRequestHandler):
             known = CAT is not None and user.isdecimal() and int(user) in CAT.tables["user"]
             if CAT is None or (user and not known):
                 return self._send(200, {"items": []})
-            return self._send(200, view_trips(int(user)) if user else view_trips())
+            return self._send(200, trips_shown(int(user) if user else None))
         if p == "/api/world":
             return self._send(200, WORLD, "text/plain", {"Cache-Control": "private, max-age=86400"})
         if p == "/api/tile":
@@ -2821,6 +2862,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/trip_cover":
+            set_trip_cover(payload)
+            return self._send(200, {"ok": True})
         if p == "/api/compress":
             if payload.get("action") == "install":
                 ffmpeg_install()
@@ -3084,6 +3128,7 @@ a{color:var(--link)}
 .faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;max-height:44vh;overflow:auto;margin-top:12px;padding:3px}
 .faces button{padding:0;border:0;border-radius:10px;overflow:hidden;aspect-ratio:1;position:relative;opacity:.35}
 .faces.pick button{opacity:1}
+.faces.big{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}.faces.big img{display:block;width:100%;height:100%;object-fit:cover}
 .faces button.on{opacity:1;box-shadow:0 0 0 2px var(--acc)}
 .faces button em{position:absolute;right:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .crop{display:block;position:relative;width:100%;height:100%;overflow:hidden;background:var(--panel2)}
@@ -3282,6 +3327,8 @@ const EN={
 'Tenhle člověk to není':'This is not this person','Odebrat fotky od člověka?':'Remove photos from this person?','Odebrat':'Remove','Odebráno od člověka':'Removed from person',
 'Nastavit jako fotku osoby':'Set as profile photo','Fotka osoby je změněná':'Profile photo changed','Změnit fotku':'Change photo',
 'Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.':'Click the photo that should represent this person. Photos where they are alone come first.','Žádná fotka s touhle osobou tu není.':'There is no photo of this person here.',
+'Klikni na fotku, která má výlet zastupovat.':'Click the photo that should represent this trip.','Fotka':'Photo','Nahoře jsou oblíbené.':'Favorites come first.','Fotka výletu je změněná':'Trip photo changed',
+'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, fotky výletů nejde změnit':'The file covers.json is damaged, trip photos cannot be changed',
 'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
 'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
 'Jméno je uložené, ale fotku osoby se nepodařilo nastavit. Vyber ji na stránce osoby přes Změnit fotku':'The name is saved, but the profile photo could not be set. Pick it on the person page with Change photo',
@@ -3956,8 +4003,20 @@ function tripsPage(){
     h+=`<button class="tile" onclick="location.hash='trip/${tp.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(tp.cover)}"></div><b>${esc(tp.place||t('Neznámé místo'))}${tp.country&&tp.country!=='Česko'?', '+esc(tp.country):''}</b><span>${range(tp.a,tp.b)} · ${items(tp.ids.length)}</span></button>`;}
   $('#page').innerHTML=TRIPS.length?`<p class="muted" style="margin:0">Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.</p>${h}</div>`:'<div class="empty">Z polohy fotek se žádný výlet poznat nedá.</div>';
 }
+async function setTripCover(tp,id){
+  try{await api('/api/trip_cover',{trip:tp.id,user:+PREF.user||null,id});}catch(e){return fail(e);}
+  tp.cover=id;const now=TRIPS?.find(x=>x.id===tp.id);if(now)now.cover=id;
+  clearSel();toast(t('Fotka výletu je změněná')+'.');
+}
+const tripPhotos=tp=>tp.ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);
+function tripCoverDlg(tp){
+  const all=tripPhotos(tp),photos=[...all.filter(i=>i.fav),...all.filter(i=>!i.fav)];
+  openDlg(`<h2>${t('Změnit fotku')}</h2><p>${t('Klikni na fotku, která má výlet zastupovat.')}${all.some(i=>i.fav)?' '+t('Nahoře jsou oblíbené.'):''}</p><div class="faces pick big"></div><div class="btns"><button type="button" id="fMore"></button><button type="button" data-close>${t('Zrušit')}</button></div>`);
+  faceGrid(photos.map(i=>({id:i.id,name:i.n})),i=>{dlg.close();setTripCover(tp,i.id);},(i,b)=>{b.setAttribute('aria-label',i.name||t('Fotka'));if(i.id===tp.cover){b.classList.add('on');b.setAttribute('aria-current','true');}return `<img alt="" loading="lazy" src="${img(i.id)}">`;});
+}
 function tripActions(tp){
   const act=$('#actions');
+  if(tripPhotos(tp).length>1)act.append(button('Změnit fotku',()=>tripCoverDlg(tp)));
   act.append(button('Na mapě',()=>goFilter({from:iso(tp.a),to:iso(tp.b)},'map')),button('Export',()=>exportDlg(tp.ids,iso(tp.a)+' '+(tp.place||t('Výlet')))));
   act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(tp),'Vytvořit',name=>op({op:'album_create',name,ids:tp.ids.filter(i=>BYID.has(i))},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
 }
@@ -3994,6 +4053,10 @@ function selChanged(){
       const p=who(ROUTE.id);
       bar.append(button(p.name?tf('Není to {0}',p.name):'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',tf('{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.',items(ids.length),p.name||t('téhle skupině')),'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
       if(p.name&&ids.length===1)bar.append(button('Nastavit jako fotku osoby',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Fotka osoby je změněná').then(clearSel,quiet)));
+    }
+    if(ROUTE.v==='trip'&&ids.length===1&&!BYID.get(ids[0])?.v){
+      const tp=TRIPS?.find(x=>x.id===ROUTE.id);
+      if(tp&&tp.cover!==ids[0])bar.append(button('Nastavit jako fotku výletu',()=>setTripCover(tp,ids[0])));
     }
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
@@ -4350,11 +4413,11 @@ function mergeDlg(){
 async function nameGroup(id,review){
   try{const f=(await api('/api/faces?person='+id)).faces;if(!f.length)return toast('Tady už není co potvrzovat.');nameDlg(id,f,review);}catch(e){fail(e);}
 }
-/* mrizka obliceju po 60; click(oblicej, tlacitko) */
-function faceGrid(faces,click){
+/* mrizka obliceju (nebo fotek, kdyz je face vykresli jinak) po 60; click(oblicej, tlacitko) */
+function faceGrid(faces,click,face=crop){
   const grid=dlg.querySelector('.faces'),more=$('#fMore');let shown=0;
   const add=()=>{const part=faces.slice(shown,shown+60);shown+=part.length;
-    part.forEach(f=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',t('Obličej'));b.innerHTML=crop(f)+(f.n>1?`<em>${f.n}×</em>`:'');b.onclick=()=>click(f,b);grid.append(b);});
+    part.forEach(f=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',t('Obličej'));b.innerHTML=face(f,b)+(f.n>1?`<em>${f.n}×</em>`:'');b.onclick=()=>click(f,b);grid.append(b);});
     placeCrops(grid);more.hidden=shown>=faces.length;more.textContent=tf('Zobrazit další ({0})',num(faces.length-shown));};
   more.onclick=add;add();
 }

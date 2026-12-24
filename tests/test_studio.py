@@ -538,6 +538,7 @@ class StudioTest(unittest.TestCase):
 
     def test_rejected_faces_can_be_named(self):
         self.crowd()
+        ms.run_op({"op": "person_rename", "person": 3, "name": "Dana"})
         ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [32]})
         ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [31]})
         self.assertEqual([f["f"] for f in ms.rejected_faces()], [31, 32])       # posledni zamitnuty prvni
@@ -545,6 +546,13 @@ class StudioTest(unittest.TestCase):
         ms.run_op({"op": "person_name", "person": None, "name": "Cyril", "accept": [31, 32], "reject": []})
         self.assertEqual(self.people()[0]["Cyril"], ([5, 6, 7], 0))
         self.assertEqual((ms.rejected_faces(), ms.view_library()["rejected"]), ([], 0))
+
+    def test_refused_reject_does_not_stop_naming(self):
+        self.crowd()
+        self.dev.fail_reject = True
+        out = ms.run_op({"op": "person_name", "person": 3, "name": "Alena", "accept": [31], "reject": [32]})
+        self.assertIn("warning", out)
+        self.assertEqual(self.people()[0]["Alena"][0], [1, 2, 5, 6])
 
     def test_only_guess_can_be_rejected(self):
         self.crowd()
@@ -555,7 +563,7 @@ class StudioTest(unittest.TestCase):
     def test_reject_survives_known_name(self):
         self.crowd()
         ms.run_op({"op": "person_name", "person": 3, "name": "Alena", "accept": [31], "reject": [32]})
-        self.assertEqual(self.dev.calls[-2:], [("PUT", "person/3", {"rejectFaceIds": [32]}),
+        self.assertEqual(self.dev.calls[-2:], [("PUT", "person/3", {"acceptFaceIds": [31], "rejectFaceIds": [32]}),
                                                ("POST", "person/merge", {"pids": [1, 3], "fids": [31]})])
         self.assertEqual(self.people()[0]["Alena"], ([1, 2, 5, 6], 1))
         self.assertEqual([f["f"] for f in ms.rejected_faces()], [32])

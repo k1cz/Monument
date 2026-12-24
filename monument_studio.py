@@ -18,7 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
 import ffmpeg_tool
+import highlights
 import video_compress
+from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
@@ -1945,6 +1947,120 @@ def list_folders(path):
     return {"path": path, "parent": up if up != path else ("" if os.name == "nt" else None), "dirs": dirs}
 
 
+# ======================= sestrih =======================
+FILMS = None
+
+
+def get_films():
+    global FILMS
+    with LOCK:
+        if FILMS is None:
+            FILMS = highlights.Studio(os.path.join(CACHE_DIR, "films"))
+        return FILMS
+
+
+def film_shots(p):
+    """Podklady pro vyber: polozky z pozadavku (ids, nebo cely rok) a co o nich vime."""
+    with LOCK:
+        if CAT is None:
+            raise OpError("Katalog ještě není stažený")
+        lib, content = view_library(), CAT.tables["content"]
+        items = lib["items"]
+        if p.get("year"):
+            year = int(p["year"])
+            a, b = _wall(year, 1, 1), _wall(year + 1, 1, 1)
+            items = [i for i in items if i["s"] is not None and a <= i["s"] < b]
+        else:
+            ids = set(_ids(p))
+            items = [i for i in items if i["id"] in ids]
+        if not p.get("others", True) and lib["me"] is not None:
+            items = [i for i in items if i["u"] == lib["me"]]
+        want = {i["id"] for i in items}
+        faces, known = collections.Counter(), {}
+        names = {pid for pid, r in CAT.tables["person"].items() if r.get("name")}
+        for r, pid, _ in face_links(CAT):
+            if r.get("content_id") in want:
+                faces[r["content_id"]] += 1
+                if pid in names:
+                    known.setdefault(r["content_id"], set()).add(pid)
+        albums = {i for a in lib["albums"] for i in a["ids"]}
+        out = []
+        for i in items:
+            c = content[i["id"]]
+            if not is_screenshot(c):
+                out.append(highlights.Shot(
+                    i["id"], i["s"], bool(i.get("v")), c.get("duration"), c.get("width"), c.get("height"), "fav" in i,
+                    i["id"] in albums, faces[i["id"]], len(known.get(i["id"], ())), LOOKS.get(i["id"]),
+                    lib["places"][i["p"]]["n"] if "p" in i else None))
+        return out
+
+
+def film_plan(p):
+    """Navrh vyberu. check = fotky, u kterych prohlizec jeste ma zjistit ostrost, nez je vyber konecny."""
+    shots, seconds = film_shots(p), min(1200, max(20, int(p.get("seconds") or 120)))
+    args = dict(clips=bool(p.get("clips", True)), skip=p.get("skip") or (), blur=BLUR_LIMIT)
+    chosen = highlights.pick(shots, seconds, **args)
+    wide = highlights.pick(shots, min(3 * seconds, 1800), **args)
+    texts = highlights.captions(chosen, p.get("lang"))
+    return {"picks": [{"id": k.id, "v": int(k.video), "text": texts.get(k.id, "")} for k in chosen], "of": len(shots),
+            "seconds": round(highlights.film_seconds(chosen)),
+            "check": [k.id for k in {k.id: k for k in chosen + wide}.values() if not k.video and k.look is None]}
+
+
+def film_faces(cid):
+    with LOCK:
+        return [tuple((r.get(k) or 0) / 10000 for k in ("posx", "posy", "width", "height"))
+                for r in CAT.tables["facecontent"].values() if r.get("content_id") == cid and r.get("width")]
+
+
+def film_photo(cid):
+    for n in range(EXPORT_TRIES):
+        st, hd, raw = dev_request(image_path(cid, "fs"), timeout=60)
+        # po zahlceni vraci zarizeni chvili 400 nebo stranku s chybou, i kdyz fotka v poradku je
+        if st == 200 and raw and hd.get("content-type", "").startswith("image/"):
+            return raw
+        if st == 404:
+            break
+        time.sleep(2 * n + 1)
+    return None
+
+
+def film_start(p):
+    if not ffmpeg_tool.find():
+        raise OpError("Chybí program ffmpeg")
+    out_dir = str(p.get("dir") or "").strip()
+    if not os.path.isabs(out_dir):
+        raise OpError("Zadej celou cestu ke složce, třeba D:\\Zaloha")
+    if existing_parent(out_dir) is None:
+        raise OpError("Tenhle disk tu není")
+    shots = sorted((k for k in film_shots(p) if k.s is not None), key=lambda k: (k.s, k.id))
+    if len(shots) < 2:
+        raise OpError("Na sestřih je tu málo fotek")
+    title, sub = (str(p.get(k) or "").strip()[:120] for k in ("title", "subtitle"))
+    return {"job": get_films().start(
+        shots, os.path.normpath(out_dir), safe_folder(" ".join(filter(None, (title, sub)))) or "Film",
+        music=bool(p.get("music")), title=title, subtitle=sub,
+        texts=highlights.captions(shots, p.get("lang")) if p.get("texts", True) else {},
+        get_photo=film_photo, faces=film_faces,
+        # ffmpeg cte video pres tenhle server: klic k zarizeni tak nejde na prikazovou radku a stahne se jen potrebny kus
+        video_urls=lambda cid: ["http://127.0.0.1:{}/api/img?id={}&size={}".format(UI_PORT, cid, s) for s in FILM_SIZES])}
+
+
+FILM_SIZES = ("orig", "fs")      # mala verze videa na vysku ma jen 406x720, proto se strihaji originaly
+
+
+def film_status():
+    f, pair = get_films(), ffmpeg_tool.find()
+    return {"job": f.job, "now": time.time(), "ffmpeg": bool(pair), "can_install": ffmpeg_tool.can_install(),
+            "setup": f.setup, "music": f.music(), "films": f.films(), "dir": os.path.join(os.path.expanduser("~"), "Videos")}
+
+
+def film_open(p):
+    """Otevre hotovy film nebo jeho slozku; jen soubory ze seznamu, ne libovolnou cestu z pozadavku."""
+    path = next((r["path"] for r in get_films().films() if r["path"] == p.get("path")), None)
+    if not path:
+        raise OpError("Tenhle film už na disku není")
+    open_folder(os.path.dirname(path) if p.get("folder") else path)
 # ======================= zaloha slozek z pocitace =======================
 BACKUP_FILE = os.path.join(APP_DIR, "backup.json")      # slozky a otisky souboru; git ho ignoruje
 BACKUP = None
@@ -2365,6 +2481,8 @@ class Handler(BaseHTTPRequestHandler):
                               else {"error": "Export nenalezen"})
         if p == "/api/export_running":
             return self._send(200, {"job": next((k for k, j in list(EXPORT_JOBS.items()) if not j["finished"]), None)})
+        if p == "/api/film":
+            return self._send(200, film_status())
         if p == "/api/folders":
             return self._send(200, list_folders(q.get("path", "")))
         if p == "/ai.js":
@@ -2388,8 +2506,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/rotate":     # telo je primo otoceny JPEG
                 q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(u.query).items()}
                 return self._send(200, save_rotation(q["id"], q["deg"], body, (q.get("w", 0), q.get("h", 0))))
+            if u.path == "/api/film_music":     # telo je primo hudebni soubor; prazdne = bez hudby
+                name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
+                return self._send(200, {"music": get_films().set_music(name, body)})
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
-        except (OpError, BackupError, video_compress.CompressError, ValueError) as e:
+        except (OpError, BackupError, ValueError, video_compress.CompressError, highlights.FilmError,
+                ffmpeg_tool.FfmpegError) as e:
             self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -2435,6 +2557,20 @@ class Handler(BaseHTTPRequestHandler):
             if not job or not os.path.isdir(job["dir"]):
                 raise OpError("Tuhle složku nejde otevřít")
             open_folder(job["dir"])
+            return self._send(200, {"ok": True})
+        if p == "/api/film_plan":
+            return self._send(200, film_plan(payload))
+        if p == "/api/film":
+            return self._send(200, film_start(payload))
+        if p == "/api/film_cancel":
+            if get_films().job:
+                get_films().job["cancel"] = True
+            return self._send(200, {"ok": True})
+        if p == "/api/film_open":
+            film_open(payload)
+            return self._send(200, {"ok": True})
+        if p == "/api/ffmpeg_install":
+            get_films().install()
             return self._send(200, {"ok": True})
         if p == "/api/export_cancel":
             if payload.get("id") in EXPORT_JOBS:
@@ -2715,6 +2851,7 @@ input::placeholder{color:#7f8798}
       <a href="#map" title="Mapa"><svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500A7 7 0 005 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg><span>Mapa</span><em class="badge" id="nMap"></em></a>
       <a href="#trips" title="Výlety"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V4h6v3M4 13h16"/></svg><span>Výlety</span></a>
       <a href="#memories" title="Vzpomínky"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></svg><span>Vzpomínky</span></a>
+      <a href="#films" title="Sestřihy"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg><span>Sestřihy</span></a>
       <a href="#albums" title="Alba"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M6 3.5h12"/></svg><span>Alba</span><em class="badge" id="nAlb"></em></a>
       <a href="#people" title="Lidé"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg><span>Lidé</span><em class="badge" id="nPpl"></em></a>
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
@@ -3118,9 +3255,9 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
-  if(isPhotos()||['albums','deletedalbums','people','trips'].includes(v)){
+  if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
     if(v==='album'){const a=album(ROUTE.id);if(!a){location.hash='albums';return;}$('#title').textContent=a.name;albumActions(a);}
     if(v==='deletedalbum'){const a=deletedAlbum(ROUTE.id);if(!a){location.hash='deletedalbums';return;}$('#title').textContent=a.name;$('#actions').append(button('Obnovit album',()=>restoreAlbum(a),'acc'));}
@@ -3129,8 +3266,9 @@ function render(){
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
+    if(isPhotos()&&!['trash','map','cleanup','library'].includes(v))filmAction();
     if(v==='cleanup')cleanActions();
-    if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
+    if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
   }else({backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
@@ -3530,6 +3668,7 @@ function selChanged(){
     bar.append(button('Export',()=>exportDlg(ids)));
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
     if(vids.length)bar.append(button('Zkomprimovat',()=>compressDlg(vids)));
+    if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
   if(SEL.size<LIST.length)bar.append(button('Vybrat vše',()=>{LIST.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
@@ -4116,6 +4255,7 @@ function exportWatch(job){
   expTimer=setInterval(tick,700);tick();
 }
 
+/*@film*/
 /* ---- zaloha slozek z pocitace ---- */
 let BAK=null,BAKTAB='missing',bakT,bakAt=Date.now();
 const BSTATE={missing:'Chybí v Monumentu',waiting:'Monument zpracovává',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
@@ -4425,6 +4565,7 @@ if(LANG==='en'){
   for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).value=PREF[id];
   try{CFG=await api('/api/config');}catch(e){fail(e);}
   route();ping();poll();
+  filmWatch();
   api('/api/export_running').then(r=>r.job&&exportWatch(r.job),()=>{});
   if(!CMP)api('/api/compress').then(r=>{if(!CMP){CMP=r;compressDraw();compressPoll();}},()=>{});
 })();
@@ -4433,6 +4574,9 @@ if(LANG==='en'){
 <script src="/repair.js"></script>
 </body>
 </html>"""
+
+
+INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE)
 
 
 def auto_sync():

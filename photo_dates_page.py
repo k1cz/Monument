@@ -22,6 +22,7 @@ Object.assign(EN,{
 'Žádné další jasné případy tu nejsou.':'There are no more clear cases.','z názvu souboru':'from the file name','den z názvu, čas z vedlejší fotky':'day from the name, time from a neighboring photo','z téměř stejné fotky':'from a near-identical photo','ze sousedních čísel souborů':'from neighboring file numbers','hodina jen odhadem':'the hour is a guess',
 'Opravit vybrané ({0})':'Fix selected ({0})','Opravit {0}?':'Fix {0}?','Zapíše se datum, které u nich vidíš. Fotkám bez data už Monument prázdné datum nejspíš nevrátí, opravit je na jiné půjde.':'The date shown on each will be written. The Monument probably cannot bring back an empty date, but it can be changed to another one.',
 'Zobrazeno {0} z {1}, další se ukážou po potvrzení.':'Showing {0} of {1}, more appear after you confirm.','Návrhy se mezitím změnily, zkontroluj je znovu':'The suggestions have changed meanwhile, check them again',
+'Nové datum zná zatím jen Monument.':'Only the Monument knows the new date so far.','Zapsat opravy přímo do souborů':'Write the fixes into the files',
 'Návrh':'Suggestion','nebo':'or','Den a měsíc jsou v názvu nejisté, vyber správné datum.':'Day and month in the name are uncertain, pick the right date.','Podobná fotka má jiný den než název, zkontroluj datum.':'The similar photo is from another day than the name says, check the date.',
 'původně {0}':'was {0}','bez data':'no date','Monument má teď jiné datum':'The Monument has a different date now','Předchozí':'Previous','Další':'Next','bez náhledu':'no preview',
 'Zadej datum':'Enter a date','Datum musí být od roku 1970 do dneška':'The date must be between 1970 and today','Tahle fotka už opravu nepotřebuje':'This photo no longer needs fixing',
@@ -208,11 +209,11 @@ function dDone(r){
 function dFixed(list){
   const m=$('#dMain');
   if(!list.length){m.innerHTML='<div class="empty">Zatím není nic opravené.</div>';return;}
-  m.innerHTML='<div class="dgrid"></div>';
+  m.innerHTML=`<p class="muted" style="margin:0 0 12px">${t('Nové datum zná zatím jen Monument.')} <a href="#filefix">${t('Zapsat opravy přímo do souborů')}</a></p><div class="dgrid"></div>`;
   list.slice(0,300).forEach(f=>{
     const d=document.createElement('div');d.className='card';d.style.cssText='padding:0;margin:0;overflow:hidden';
     d.innerHTML=`<img alt="" loading="lazy" src="${img(f.id)}"><span title="${esc(f.n||'')}">${dWhen(f.s)}<small>${esc(tf('původně {0}',dWhen(f.old)))}${f.wait?'<br>'+t('Monument má teď jiné datum'):''}</small></span>`;
-    const b=button('Vrátit',()=>{b.disabled=true;dUndo([f.id]).then(()=>{b.disabled=false;});});b.style.cssText='margin:0 8px 8px;padding:3px 11px';d.append(b);m.firstChild.append(d);});
+    const b=button('Vrátit',()=>{b.disabled=true;dUndo([f.id]).then(()=>{b.disabled=false;});});b.style.cssText='margin:0 8px 8px;padding:3px 11px';d.append(b);m.lastChild.append(d);});
 }
 if(dHere())render();
 """

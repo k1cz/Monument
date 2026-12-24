@@ -1775,10 +1775,11 @@ def film_faces(cid):
 
 def film_photo(cid):
     for n in range(EXPORT_TRIES):
-        st, _, raw = dev_request(image_path(cid, "fs"), timeout=60)
-        if st == 200 and raw:
+        st, hd, raw = dev_request(image_path(cid, "fs"), timeout=60)
+        # po zahlceni vraci zarizeni chvili 400 nebo stranku s chybou, i kdyz fotka v poradku je
+        if st == 200 and raw and hd.get("content-type", "").startswith("image/"):
             return raw
-        if 400 <= st < 500:
+        if st == 404:
             break
         time.sleep(2 * n + 1)
     return None
@@ -1805,7 +1806,7 @@ def film_start(p):
         video_urls=lambda cid: ["http://127.0.0.1:{}/api/img?id={}&size={}".format(UI_PORT, cid, s) for s in FILM_SIZES])}
 
 
-FILM_SIZES = ("fs", "orig")      # mensi verze napred, original az kdyz nejde precist
+FILM_SIZES = ("orig", "fs")      # mala verze videa na vysku ma jen 406x720, proto se strihaji originaly
 
 
 def film_status():

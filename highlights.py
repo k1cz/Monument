@@ -374,7 +374,9 @@ class Film:
     def clip_from(self, k, url):
         net = ["-rw_timeout", "60000000"] if url.startswith("http") else []
         info = ff.probe(url, 120)
-        v = next((s for s in info["streams"] if s["codec_type"] == "video"), None)
+        # telefony Samsung pridavaji do videa jeste nahledovy obrazek jako dalsi stopu
+        v = next((s for s in info["streams"] if s["codec_type"] == "video" and
+                  not s.get("disposition", {}).get("attached_pic")), None)
         if not v:
             raise ff.FfmpegError("Soubor nemá obraz")
         sound = any(s["codec_type"] == "audio" for s in info["streams"])
@@ -382,13 +384,16 @@ class Film:
         frames = min(CLIP, int(dur * FPS) - 2)
         if frames < CLIP_MIN:
             raise FilmError("Video je moc krátké")
-        start = self.best_start(k, url, net, dur, frames / FPS)
+        # misto se hleda v male verzi, aby se z originalu cetl jen vysledny kousek
+        start = self.best_start(k, self.video_urls(k.id)[-1], net, dur, frames / FPS)
         w, h = v["width"], v["height"]
         turn = next((abs(int(float(d["rotation"]))) for d in v.get("side_data_list", ()) if "rotation" in d), 0)
         if turn % 180 == 90:
             w, h = h, w
-        tone = ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
-                "zscale=t=bt709:m=bt709:r=tv,format=yuv420p,") if v.get("color_transfer") in HDR else ""
+        tone = ""
+        if v.get("color_transfer") in HDR:      # i mala verze ze zarizeni zustava v barvach HDR
+            tone = ("zscale=tin={}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,"
+                    "tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,").format(v["color_transfer"])
         out, wav = "v{}.mkv".format(k.id), "v{}.wav".format(k.id)
         args = net + ["-ss", "{:.3f}".format(start), "-i", url, "-filter_complex",
                       "[0:{}]fps={},{}{},{},{},setsar=1,format=yuv420p[v]".format(

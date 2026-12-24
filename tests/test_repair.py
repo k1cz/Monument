@@ -209,6 +209,10 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(im.size, (16, 32))
         self.assertGreater(im.getpixel((8, 4))[0], 200)     # po otoceni doprava je nahore
 
+    def test_tiles_fit_the_free_memory(self):
+        self.assertEqual([self.w.tile_size("swinir", mb) for mb in (7000, 4000, 2000, 900)], [256, 192, 128, 96])
+        self.assertEqual([self.w.tile_size("scunet", mb) for mb in (7000, 900)], [384, 192])
+
     def test_revive_stretches_levels_only_as_needed(self):
         ramp = np.repeat(np.linspace(80, 180, 256).astype(np.uint8)[None, :, None], 3, 2).repeat(8, 0)
         out = self.w.revive(ramp)

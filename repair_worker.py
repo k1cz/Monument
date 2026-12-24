@@ -135,8 +135,23 @@ def enlarge(model, src, scale, tile, progress):
     return out
 
 
+# Kolik pameti karty (MB) model potrebuje pro dlazdici, zmereno na RTX 5060 a zaokrouhleno nahoru. Spolehnout se
+# na chybu "malo pameti" nejde: Windows misto ni presunou zbytek do RAM a vypocet je i desetkrat pomalejsi.
+SWINIR_MB = ((256, 4900), (192, 3000), (128, 1700))
+
+
+def tile_size(name, free):
+    """Velikost dlazdice podle modelu a volne pameti karty v MB (0 = pocita procesor)."""
+    if not free:
+        return 192
+    if name != "swinir":
+        return 384 if free > 1500 else 192
+    return next((tile for tile, need in SWINIR_MB if free >= need), 96)
+
+
 def compute(job, src):
-    path = weights(pick_model(job["mode"], job["scale"]), job["models"])
+    name = pick_model(job["mode"], job["scale"])
+    path = weights(name, job["models"])
     import ai_env
     say(phase="wait", part=0)
     with ai_env.gpu():
@@ -145,7 +160,7 @@ def compute(job, src):
         torch.set_grad_enabled(False)
         cuda = torch.cuda.is_available()
         model = ModelLoader(device="cuda" if cuda else "cpu").load_from_file(path).eval()
-        tile = 384 if cuda else 192
+        tile = tile_size(name, torch.cuda.mem_get_info()[0] >> 20 if cuda else 0)
         while True:
             try:
                 out = enlarge(model, src, job["scale"], tile, lambda p: say(phase="run", part=p))

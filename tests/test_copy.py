@@ -80,6 +80,32 @@ class CopyTest(unittest.TestCase):
         with self.assertRaises(cm.CopyError):
             cm.copier(ms).add([1, 2])
 
+    def have(self):
+        return {i["id"] for i in ms.view_library()["items"] if i.get("have")}
+
+    def test_library_remembers_what_i_already_have(self):
+        self.file(2)
+        ms.sync()
+        self.assertEqual(self.have(), set())
+        m = self.copy(1)
+        self.assertEqual(self.have(), {1})
+        copy = m.jobs[1]["new_id"]
+        m.clear()       # seznam hotovych na tom nic nemeni
+        self.dev.add("Content", [{"id": copy, "edited": 1, "taken_at": 86400 * 400, "filename": "jiny.jpg"}])
+        ms.sync()
+        self.assertEqual((self.have(), cm.plan(ms, [1, 2])["have"]), ({1}, 1))
+        ms.run_op({"op": "trash", "ids": [copy]})
+        self.assertEqual((self.have(), cm.plan(ms, [1, 2])["have"]), (set(), 0))
+
+    def test_same_video_is_recognised_by_either_kind_of_checksum(self):
+        self.file(5, 3500, "V.mp4", type=2)                                                 # otisk obsahu
+        self.file(6, 3500, "v.mp4", type=2, user_id=ME, checksum=pb.name_key("v.mp4", 3500))  # otisk nazvu
+        self.file(7, 3500, "w.mp4", type=2)
+        self.file(8, 300, "p1.jpg")         # fotka se stejnym nazvem a velikosti jako moje, ale jiny obsah
+        self.file(9, 300, "p1.jpg", user_id=ME)
+        ms.sync()
+        self.assertEqual(self.have(), {5})
+
     def test_damaged_copy_is_reported(self):
         store = self.dev.store
         self.dev.store = lambda name, raw, *a, **kw: store(name, raw[:-1] + b"!", *a, **kw)

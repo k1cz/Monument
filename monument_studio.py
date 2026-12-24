@@ -627,6 +627,7 @@ def view_library(cat):
     live = [c for c in T["content"].values() if c.get("type") and not c.get("deleted_at")]
     live.sort(key=lambda c: c["id"])
     items, seen = [], set()
+    have = copy_to_me.owned(sys.modules[__name__], cat)
     places, place_of = view_places()
     # "bike" i "bicycle" je kolo: stitky se slucuji podle ceskeho nazvu
     tag_list = sorted({tag_name(t) for t in T["tag"].values()})
@@ -638,6 +639,8 @@ def view_library(cat):
             tags_of.setdefault(r.get("content_id"), set()).add(tag_no[r["tag_id"]])
     for c in live:
         it = _item(c, favs)
+        if c["id"] in have:
+            it["have"] = 1      # cizi polozka, kterou uz mam zkopirovanou
         pos = gps(c)
         if pos:
             it["la"], it["lo"] = pos
@@ -2719,6 +2722,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .cell .hit{position:absolute;left:0;right:0;bottom:0;padding:14px 7px 5px;font-size:11px;line-height:1.3;max-height:52px;overflow:hidden;background:linear-gradient(transparent,#000c 45%);z-index:1}
 .cell .hit~.tag{bottom:auto;top:6px}
 .cell .fav{position:absolute;right:6px;top:4px;color:var(--acc);font-size:16px;text-shadow:0 1px 3px #000}
+.cell .have{position:absolute;left:6px;bottom:6px;z-index:2;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
 .cell .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--dim);font-size:11px;overflow-wrap:anywhere}
 .cell .chk{position:absolute;left:6px;top:6px;width:24px;height:24px;padding:0;border-radius:50%;background:#0008;border:2px solid #fffc;color:transparent;font-size:13px;line-height:1;opacity:0}
 .cell:hover .chk,.cell .chk:focus-visible,body.sel .chk{opacity:1}
@@ -3005,7 +3009,9 @@ const EN={
 'Vrátit':'Undo','Zrušit':'Cancel','Název alba':'Album name','Nepojmenovaný člověk':'Unnamed person',
 'Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.':'Downloading the photo list from the device. On a large library this takes a few minutes the first time.',
 'Nejdřív vyplň připojení k zařízení.':'First fill in the connection to the device.','Otevřít nastavení':'Open settings',
-'Bez data':'No date','Vybrat vše':'Select all','Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
+'Bez data':'No date','Vybrat vše':'Select all','Vybrat nezkopírované':'Select not copied yet','Už mám':'Have it','Tuhle fotku už máš ve své knihovně':'You already have this photo in your library',
+'Skrýt zkopírované ({0})':'Hide copied ({0})','Zobrazit i zkopírované ({0})':'Show copied too ({0})','Všechno, co tu je, už máš zkopírované.':'You have already copied everything here.',
+'Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
 'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':'Nothing like that in the library. Try another word or just a year.',
 'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.':'The album is empty. Select photos in the library and use “To album”.',
 'Zatím žádné oblíbené.':'No favorites yet.','Koš je prázdný.':'Trash is empty.',
@@ -3331,6 +3337,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
+    if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
   }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
@@ -3359,6 +3366,7 @@ function buildList(){
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
   if(v!=='deletedalbum')a=a.filter(shown); // smazane album se obnovuje cele, tak je i cele videt
+  const hid=a.length;if(hidingMine())a=a.filter(i=>!i.have);const allMine=hid>0&&!a.length;
   const ai=FOUND&&HITS&&v!=='trash'&&v!=='cleanup';SECS=null; // vysledky hledani podle obsahu, viz ai_search.js
   if(HITS&&v!=='trash'&&!ai)a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
@@ -3370,6 +3378,7 @@ function buildList(){
   }
   LIST=a;$('#sub').textContent=items(a.length)+(ai&&FOUND.wait?t(' · hledám podle obrazu…'):'');
   layout();
+  if(allMine)$('#canvas .empty').textContent=t('Všechno, co tu je, už máš zkopírované.');
 }
 for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
 let qTimer,qSeq=0;
@@ -3422,7 +3431,8 @@ function rowEl(r){
   if(r.head){
     d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>`;
     if(cleanPick(d,r))return d;
-    d.append(button('Vybrat vše',()=>{const ids=LIST.slice(r.a,r.b).map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+    const all0=LIST.slice(r.a,r.b),pick=notMine(all0);
+    d.append(button(pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
     return d;
   }
   d.className='gr';d.style.height=r.h+'px';d.style.gridTemplateColumns=`repeat(${COLS},1fr)`;
@@ -3433,7 +3443,7 @@ function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).
 const hitText=h=>h.x||h.t>0?`<span class="hit">${h.t>0?`<b>${dur(Math.floor(h.t))}</b> `:''}${esc(h.x||'')}</span>`:'';
 function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
-  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
+  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}<button class="chk" aria-label="Vybrat">✓</button>`;
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
   m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
@@ -3736,6 +3746,7 @@ function selChanged(){
     if(window.copyDlg&&CAT.me!=null&&ids.some(i=>BYID.has(i)&&BYID.get(i).u!==CAT.me))bar.append(button('Zkopírovat ke mně',()=>copyDlg(ids)));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
+  const fresh=notMine(LIST);if(fresh.length<LIST.length&&!fresh.every(i=>SEL.has(i.id)))bar.append(button('Vybrat nezkopírované',()=>{fresh.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
   if(SEL.size<LIST.length)bar.append(button('Vybrat vše',()=>{LIST.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
   bar.append(button('Zrušit výběr',clearSel,'ghost'));
 }
@@ -4597,6 +4608,14 @@ function settingsPage(){
 }
 
 /* ---- prepinac uzivatele ---- */
+/* U druheho uzivatele hromadny vyber vynecha, co uz mam; kdyz mam vsechno, vybere vsechno. */
+const notMine=l=>{const n=foreignView()&&ROUTE.v!=='trash'?l.filter(i=>!i.have):l;return n.length?n:l;};
+const hidingMine=()=>PREF.newOnly&&foreignView()&&!['trash','cleanup','deletedalbum'].includes(ROUTE.v);
+function haveAction(){
+  const n=foreignView()?CAT.items.filter(i=>i.have&&shown(i)).length:0;if(!n)return;
+  const b=button(PREF.newOnly?tf('Zobrazit i zkopírované ({0})',num(n)):tf('Skrýt zkopírované ({0})',num(n)),()=>{PREF.newOnly=!PREF.newOnly;savePref();clearSel();$('#photos').scrollTop=0;render();});
+  b.setAttribute('aria-pressed',!!PREF.newOnly);$('#actions').prepend(b);
+}
 const foreignView=()=>PREF.user&&CAT.me!=null&&+PREF.user!==CAT.me;
 function userSwitch(){
   const us=CAT.users.filter(u=>u.has).sort((a,b)=>b.me-a.me),s=$('#user');

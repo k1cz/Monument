@@ -1507,8 +1507,10 @@ def _person_name(p):
         same = [q["id"] for q in CAT.tables["person"].values()
                 if q["id"] != pid and (q.get("name") or "").casefold() == name.casefold()]
     if same and pid:
-        # slouceni zamitnute obliceje neprijima, musi od skupiny pryc jeste pred nim
-        first = [("PUT", "v2/person/{}".format(pid), {"rejectFaceIds": reject})] if reject else []
+        # Slouceni zamitnute obliceje neprijima, musi od skupiny pryc jeste pred nim. Zarizeni je bere jen spolu
+        # s prijatymi (jako potvrzeni navrhu v Android appce). Kdyz to odmitne, pojmenovani tim neskonci.
+        first = [("PUT", "v2/person/{}".format(pid), {"acceptFaceIds": accept, "rejectFaceIds": reject},
+                  "Jméno je uložené, ale zamítnuté obličeje si zařízení nezapamatovalo")] if reject else []
         return first + [("POST", "v2/person/merge", {"pids": [same[0], pid], "fids": accept})]
     if same:
         return "PUT", "v2/person/{}".format(same[0]), {"acceptFaceIds": accept}
@@ -1542,7 +1544,13 @@ def _person_review(p):
     for k in ("accept", "reject"):
         if p.get(k):
             _ids(p, k)
-    return "PUT", "v2/person/{}".format(_id(p, "person")), {"acceptFaceIds": lists[0], "rejectFaceIds": lists[1]}
+    pid, body = _id(p, "person"), {"acceptFaceIds": lists[0], "rejectFaceIds": lists[1]}
+    if not lists[0]:        # bez jmena i prijatych obliceju zarizeni pozadavek odmitne
+        with LOCK:
+            name = CAT.tables["person"].get(pid, {}).get("name")
+        if name:
+            body["name"] = name
+    return "PUT", "v2/person/{}".format(pid), body
 
 
 def _person_merge(p):
@@ -1600,11 +1608,13 @@ def run_op(p):
     with LOCK:
         before, rev = set(CAT.tables["album"]) if CAT else set(), REV
         kept = CAT.tables["person"].get(p["ids"][0], {}).get("name") if p["op"] == "person_merge" else None
-    for method, path, body in steps:
+    out = {"ok": True}
+    for method, path, body, *problem in steps:      # krok s popisem problemu je nepovinny
         st, data = dev_json(path, method, body, timeout=120)
         if not 200 <= st < 300:
-            raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))
-    out = {"ok": True}
+            if not problem:
+                raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))
+            out["warning"] = problem[0]
     if p["op"] == "restart":
         return out
     if p["op"] == "person_name":
@@ -3332,6 +3342,7 @@ const EN={
 'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
 'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
 'Jméno je uložené, ale fotku osoby se nepodařilo nastavit. Vyber ji na stránce osoby přes Změnit fotku':'The name is saved, but the profile photo could not be set. Pick it on the person page with Change photo',
+'Jméno je uložené, ale zamítnuté obličeje si zařízení nezapamatovalo':'The name is saved, but the device did not remember the rejected faces',
 'Vyber aspoň jeden obličej.':'Select at least one face.','Žádné zamítnuté obličeje tu nejsou.':'There are no rejected faces.','Zrušit oblíbené':'Remove from favorites',
 'Odebráno z oblíbených':'Removed from favorites','Přidáno do oblíbených':'Added to favorites',
 'Ještě dobíhá předchozí změna.':'The previous change is still finishing.','Zařízení změnu ještě zpracovává, objeví se za chvíli.':'The device is still processing the change, it will show up shortly.',

@@ -50,7 +50,7 @@ class FakeMonument:
         self.edit_lag, self.redraw = 0, {}  # kolik dotazu na nahled jeste vrati stary obrazek
         self.persons, self.faces, self.facecontent = {}, {}, {}
         self.covers = {}        # osoba -> fotka, ze ktere je jeji nahled
-        self.fail_cover = False
+        self.fail_cover = self.fail_reject = False
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
 
@@ -126,6 +126,10 @@ class FakeMonument:
             pid = int(m[1])
             if "profilePhotoContentId" in body and self.fail_cover:
                 return 400
+            if self.fail_reject and body.get("rejectFaceIds"):
+                return 400
+            if not (body.get("name") or body.get("acceptFaceIds") or "profilePhotoContentId" in body):
+                return 400      # skutecne zarizeni: No name or no acceptFaceIds provided
             if body.get("name"):
                 self.person(pid, body["name"])
             for f in body.get("acceptFaceIds", ()):

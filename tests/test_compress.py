@@ -114,7 +114,7 @@ class CompressTest(unittest.TestCase):
         self.assertLess(job["new_size"], 4000)
         self.assertEqual(self.writes(), [])
         self.assertFalse(self.send())
-        self.assertEqual(os.listdir(self.c.home(1)), ["VID_1.mp4"])     # stazeny original uz nezabira misto
+        self.assertEqual(os.listdir(self.c.home(1)), ["VID_1_komprese.mp4"])     # stazeny original uz nezabira misto
 
     def test_confirmed_video_replaces_original_with_date_album_and_favourite(self):
         album = ms.run_op({"op": "album_create", "name": "A", "ids": [1]})["album"]
@@ -174,6 +174,19 @@ class CompressTest(unittest.TestCase):
         new = self.c.jobs[1]["new_id"]
         self.c.undo(1)
         self.assertEqual((self.ids(), self.trashed(), self.c.jobs), ([1], [new], {}))
+
+    def test_undo_never_trashes_item_that_was_there_before(self):
+        self.dev.add("Content", [{"id": 1, "geo_lat": 49.5, "geo_lon": 17.2}])
+        ms.sync()
+        self.make()
+        with open(self.c.output(1), "rb") as f:
+            self.dev.store("VID_1_komprese.mp4", f.read(), True)        # stejny obsah uz v Monumentu je
+        self.c.replace([1])
+        self.send()
+        job = self.c.jobs[1]
+        self.assertEqual((job["state"], job["existing"]), (vc.REVIEW, True))
+        self.c.undo(1)
+        self.assertEqual((sorted(self.ids()), self.trashed()), ([1, job["new_id"]], []))
 
     def test_device_still_processing_then_drops_file(self):
         self.dev.hold = True

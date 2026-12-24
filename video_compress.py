@@ -73,8 +73,9 @@ def duration(info):
 
 
 def output_name(name):
+    """Jiny nazev nez original: video se stejnym nazvem skutecne zarizeni pri zkousce prijalo a pak zahodilo."""
     base, ext = os.path.splitext(name)
-    return name if ext[1:].lower() in KEEP_CONTAINER else base + ".mp4"
+    return base + "_komprese" + (ext if ext[1:].lower() in KEEP_CONTAINER else ".mp4")
 
 
 def encode_args(info, src, out, cq):
@@ -303,10 +304,11 @@ class Compressor:
         self.wake[SEND if again else QUEUED].set()
 
     def undo(self, cid):
-        """Necha original a novou verzi da do kose."""
+        """Necha original a novou verzi da do kose, pokud tam nebyla uz predtim."""
         with self.lock:
             job = self.job(cid, REVIEW)
-        self.dev.op({"op": "trash", "ids": [job["new_id"]]})
+        if not job.get("existing"):
+            self.dev.op({"op": "trash", "ids": [job["new_id"]]})
         self.forget(cid)
 
     def discard(self, cid):
@@ -481,10 +483,11 @@ class Compressor:
             if not path or checksum(path, stop) != job["sha1"]:
                 raise CompressError("Převedené video už na disku není, spusť převod znovu")
             self.update(job, confirmed_upload=True)
-            new_id = self.upload(path, job, old, stop)
+            new_id, fresh = self.upload(path, job, old, stop)
             if type(new_id) is not int or new_id == cid:
                 raise CompressError("Zařízení nové video nepřijalo jako samostatný soubor")
-            self.update(job, new_id=new_id, since=time.time())
+            # stejny obsah zarizeni pozna a vrati uz existujici polozku; ta nemusi byt nase
+            self.update(job, new_id=new_id, existing=not fresh, since=time.time())
         new = self.arrived(job)
         if new is None:
             return
@@ -505,7 +508,7 @@ class Compressor:
         progress = self._phase(SEND, "upload", job["new_size"])
         for attempt in range(3):
             try:
-                return upload(path, job["new_size"], max(0, int(old.get("taken_at") or 0)), self.dev.send, progress, stop)[0]
+                return upload(path, job["new_size"], max(0, int(old.get("taken_at") or 0)), self.dev.send, progress, stop)
             except BackupError:
                 if attempt == 2:
                     raise

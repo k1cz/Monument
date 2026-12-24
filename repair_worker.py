@@ -12,7 +12,7 @@ Modely (vsechny dovoluji i komercni pouziti):
 Varianta PSNR je ucena na co nejmensi odchylku od skutecnosti. Neostre misto necha neostre, kdezto modely ucene na
 "hezky vzhled" (GAN) nebo primo na obliceje si rysy domysli a z babicky udelaji nekoho jineho.
 """
-import hashlib, json, os, sys, threading, time, urllib.request
+import hashlib, json, os, subprocess, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = {
@@ -135,8 +135,34 @@ def enlarge(model, src, scale, tile, progress):
     return out
 
 
+# Kolik pameti karty (MB) model potrebuje pro dlazdici, zmereno na RTX 5060 a zaokrouhleno nahoru. Spolehnout se
+# na chybu "malo pameti" nejde: Windows misto ni presunou zbytek do RAM a vypocet je i desetkrat pomalejsi.
+SWINIR_MB = ((256, 4900), (192, 3000), (128, 1700))
+
+
+def free_memory(torch_mb):
+    """Volna pamet karty v MB. PyTorch na Windows nevidi, co zabraly jine programy, proto se pta i ovladace."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], timeout=10,
+                             stdin=subprocess.DEVNULL, capture_output=True, check=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return max(1, min(torch_mb, int(out.split()[0])))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return torch_mb
+
+
+def tile_size(name, free):
+    """Velikost dlazdice podle modelu a volne pameti karty v MB (0 = pocita procesor)."""
+    if not free:
+        return 192
+    if name != "swinir":
+        return 384 if free > 1500 else 192
+    return next((tile for tile, need in SWINIR_MB if free >= need), 96)
+
+
 def compute(job, src):
-    path = weights(pick_model(job["mode"], job["scale"]), job["models"])
+    name = pick_model(job["mode"], job["scale"])
+    path = weights(name, job["models"])
     import ai_env
     say(phase="wait", part=0)
     with ai_env.gpu():
@@ -145,7 +171,7 @@ def compute(job, src):
         torch.set_grad_enabled(False)
         cuda = torch.cuda.is_available()
         model = ModelLoader(device="cuda" if cuda else "cpu").load_from_file(path).eval()
-        tile = 384 if cuda else 192
+        tile = tile_size(name, free_memory(torch.cuda.mem_get_info()[0] >> 20) if cuda else 0)
         while True:
             try:
                 out = enlarge(model, src, job["scale"], tile, lambda p: say(phase="run", part=p))
@@ -220,14 +246,38 @@ def save(job):
     say(phase="done", w=after.width, h=after.height)
 
 
-def main():
-    def parent_gone():      # aplikace drzi stdin otevreny; kdyz skonci, nesmi vypocet zustat viset na karte
-        while os.read(0, 1024):
+def wait_for_exit(pid):
+    """Vrati se, az proces s timto cislem skonci."""
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        handle = k.OpenProcess(0x00100000, False, pid)      # SYNCHRONIZE
+        if handle:
+            k.WaitForSingleObject(handle, 0xFFFFFFFF)
+        return
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
             pass
-        os._exit(1)
-    threading.Thread(target=parent_gone, daemon=True).start()
+        time.sleep(1)
+
+
+def main():
     with open(sys.argv[2], encoding="utf-8") as f:
         job = json.load(f)
+
+    # Kdyz aplikace skonci, nesmi vypocet zustat viset na karte. Cekat se musi na proces: vlakno, ktere by
+    # cetlo stdin, na Windows navzdy zablokuje import numpy.
+    def parent_gone():
+        wait_for_exit(job["parent"])
+        os._exit(1)
+    if job.get("parent"):
+        threading.Thread(target=parent_gone, daemon=True).start()
     {"run": run, "save": save}[sys.argv[1]](job)
 
 

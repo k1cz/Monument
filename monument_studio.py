@@ -12,7 +12,7 @@ Authorization je klic k zarizeni - nesdilej ho.
 """
 
 import base64, calendar, collections, concurrent.futures, gzip, hashlib, itertools, json, math, os, re, shutil, socket, ssl
-import string, subprocess, sys, threading, time, unicodedata, webbrowser
+import string, subprocess, sys, threading, time, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1264,7 +1264,10 @@ def edit_rotation(header):
     if not header:
         return 0
     try:
-        ops = json.loads(base64.b64decode(header).decode("utf-8")).get("operations") or []
+        raw = base64.b64decode(header)
+        if raw.startswith(b"\x1f\x8b"):     # zarizeni popis uprav komprimuje
+            raw = gzip.decompress(raw)
+        ops = json.loads(raw.decode("utf-8")).get("operations") or []
         deg = 0
         for o in ops:
             opt = o.get("options") or {}
@@ -1272,7 +1275,7 @@ def edit_rotation(header):
                 return None
             deg += int(opt.get("rotation") or 0)
         return deg % 360 if ops and deg % 90 == 0 else None
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, EOFError, OSError, zlib.error):
         return None
 
 
@@ -1343,6 +1346,9 @@ def save_rotation(cid, deg, jpeg, size):
     def untouched():
         return (get_original(cid)[1] == before or
                 hashlib.sha256(get_original(cid, True)[1]).digest() == source)
+    with LOCK:
+        old_rv = CAT.tables["content"].get(cid, {}).get("rv")
+    old_view = dev_request(image_path(cid, "fs"), timeout=60)[2]
     st, _, raw = send_rotation(cid, deg, jpeg, size)
     try:
         safe = untouched()
@@ -1353,26 +1359,40 @@ def save_rotation(cid, deg, jpeg, size):
         raise OpError("Zařízení po otočení nevrátilo původní originál, změnu jsem zrušil. "
                       "Záloha originálu je v {}".format(backup))
     os.remove(backup)
-    if not 200 <= st < 300:
+    if not 200 <= st < 300 and edit_rotation(get_original(cid, True)[0].get("x-monument-edits")) != deg:
         try:
             msg = dev_message(json.loads(raw.decode("utf-8", "replace")))
         except ValueError:
             msg = None
         raise OpError("Zařízení otočení odmítlo: {} (HTTP {})".format(msg or "bez vysvětlení", st))
-    try:
-        sync()
-    except Exception as e:
-        print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+    # Zarizeni odpovi hned, ale obrazky prekresli az za par sekund a teprve pak zapise zmenu do logu.
+    # Bez cekani by si prohlizec ulozil jeste neotoceny obrazek pod novou verzi.
+    drawn, rv = False, old_rv
+    for _ in range(40):
+        try:
+            if not drawn:
+                now = dev_request(image_path(cid, "fs"), timeout=60)
+                drawn = now[0] == 200 and now[2] != old_view
+            if drawn:
+                sync()
+                with LOCK:
+                    rv = CAT.tables["content"].get(cid, {}).get("rv")
+                if rv != old_rv:
+                    break
+        except Exception as e:
+            print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+        time.sleep(0.5)
     forget_thumb(cid)
     global REV
     with LOCK:
-        rv = int(time.time() * 1000)
-        if cid in CAT.tables["content"]:
-            CAT.tables["content"][cid]["rv"] = rv
-        REV += 1
-        VIEWS.clear()
+        if rv == old_rv:
+            rv = int(time.time() * 1000)
+            if cid in CAT.tables["content"]:
+                CAT.tables["content"][cid]["rv"] = rv
+            REV += 1
+            VIEWS.clear()
     save_catalog_soon()
-    return {"ok": True, "r": rv}
+    return {"ok": True, "r": rv, "stale": not drawn}
 
 
 # ======================= obrazky =======================
@@ -3104,12 +3124,12 @@ function personActions(p){
 }
 
 /* ---- prohlizec ---- */
-let VP=-1,VID=null;
+let VP=-1,VID=null,VSHOWN; // VSHOWN = verze obrazku, ktera je prave videt
 function openViewer(n){VP=n;$('#viewer').hidden=false;$('#vClose').focus();show();}
 function closeViewer(){$('#viewer').hidden=true;$('#vMedia').innerHTML='';if(ROUTE.v!=='map')scrollIfAway(VP);VP=-1;}
 function scrollIfAway(n){const r=ROWS.find(r=>!r.head&&r.b>n),s=$('#photos');if(r&&(r.y<s.scrollTop||r.y+r.h>s.scrollTop+s.clientHeight))scrollToItem(n);}
 function show(){
-  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;
+  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;VSHOWN=VER.get(VID);
   const M=$('#vMedia');M.innerHTML='';
   if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.src=img(it.id,'fs');v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);}
   else{
@@ -3204,8 +3224,8 @@ async function saveRotations(){
     if(!s.ok)throw new Error(d.error);
     const pre=new Image();pre.src=`/api/img?id=${id}&size=fs&v=${d.r}`;await pre.decode().catch(quiet); // at neprobliknou obe verze
     const left=ROT.get(id)-deg;left?ROT.set(id,left):ROT.delete(id);
-    await refresh();if(VID===id&&!$('#viewer').hidden&&!SHOW)show();
-    toast('Otočení je uložené.');
+    await refresh();
+    toast(t('Otočení je uložené.')+(d.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''));
   }catch(e){ROT.delete(id);turn();fail(e instanceof TypeError||e.name==='InvalidStateError'?new Error('Otočení se nepodařilo uložit.'):e);}
   finally{BUSY=false;if(ROT.size)rotT=setTimeout(saveRotations,300);}
 }
@@ -3444,7 +3464,8 @@ async function refresh(){
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
-    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
+    if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
+    else if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
     else{VP=Math.min(VP,LIST.length-1);if(!SHOW)show();}
   }
 }

@@ -51,7 +51,7 @@ class RepairTest(unittest.TestCase):
                                     MODEL_DIR=os.path.join(self.tmp.name, "models"))
         self.photo = jpeg(10, 5)
         for p in (mock.patch.object(photo_repair, "WORKER", worker), mock.patch.object(photo_repair, "JOB", None),
-                  mock.patch.dict(sys.modules, ai_env=env),
+                  mock.patch.object(photo_repair, "ai_env", env),
                   mock.patch.object(fake_monument, "image", lambda cid, size="tn": self.photo)):
             p.start()
             self.addCleanup(p.stop)
@@ -106,8 +106,11 @@ class RepairTest(unittest.TestCase):
                 photo_repair.start(ms, dict({"id": 1, "mode": "faithful", "scale": 1}, **bad))
         self.photo = jpeg(6000, 4000)
         self.assertIn("moc velký", self.run_job()[1]["error"])
-        sys.modules["ai_env"].ai_ready = lambda *m: False
-        self.assertFalse(photo_repair.info(ms, 1)["ready"])
+        photo_repair.ai_env.ai_ready = lambda *m: False
+        with mock.patch.object(photo_repair, "HERE", self.tmp.name):        # neposilat na soubor, ktery tu neni
+            self.assertEqual([photo_repair.info(ms, 1)[k] for k in ("ready", "installer")], [False, False])
+            open(os.path.join(self.tmp.name, "install-ai.bat"), "w").close()
+            self.assertTrue(photo_repair.info(ms, 1)["installer"])
         with self.assertRaises(ValueError):
             photo_repair.start(ms, {"id": 1, "mode": "faithful", "scale": 1})
 

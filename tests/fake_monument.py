@@ -43,6 +43,7 @@ class FakeMonument:
         self.faves, self.files = {}, {}
         self.parts, self.stored = {}, {}        # rozdelane a hotove nahrane soubory
         self.unsupported, self.chunk_fail = (), 0
+        self.reads = []         # casti originalu, o ktere si nekdo rekl
         self.hold, self.held, self.gone = False, {}, set()        # prijate soubory, ktere se jeste zpracovavaji
         self.edits = {}     # content -> (upraveny obrazek, popis uprav)
         self.loses_original = False
@@ -319,10 +320,11 @@ class FakeMonument:
                     return self.reply(404, b"", "text/html")
                 if m and int(m[1]) in fake.held:
                     return self.reply(400, {"message": "Please wait"})
-                if m and int(m[1]) in fake.files and m[2] == "orig":
-                    return self.reply(200, fake.files[int(m[1])], "video/mp4")
                 if m:
-                    raw, extra = fake.picture(int(m[1]), m[2])
+                    stored = fake.files.get(int(m[1])) if m[2] == "orig" else None
+                    raw, extra = (stored, []) if stored is not None else fake.picture(int(m[1]), m[2])
+                    if m[2] == "orig" and not m[3]:
+                        fake.reads.append(self.headers.get("Range"))
                     kind = "image/png" if raw.startswith(b"\x89PNG") else "video/mp4" if raw[4:8] == b"ftyp" else "image/jpeg"
                     r = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
                     if r:

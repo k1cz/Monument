@@ -22,6 +22,7 @@ import collage
 import copy_to_me
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
+import original_read
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
@@ -1672,6 +1673,12 @@ def fetch_thumb(cid, kind, scan, gone):
     return st, hd, raw
 
 
+def open_original(cid, start=0, end=None, stop=lambda: False):
+    """Original po malych kouscich; velky soubor v jednom kuse zarizeni zahlti."""
+    return original_read.OriginalReader(lambda headers, timeout: dev_open(
+        image_path(cid, "orig"), extra_headers=headers, timeout=timeout), start, end, stop)
+
+
 def get_thumb(cid, kind="tn", store=True, gone=None):
     """Nahled fotky (tn) nebo vyrez obliceje osoby (person). Kdyz zarizeni neodpovida, vyhodi DeviceDown."""
     cache = thumb_path(cid, kind)
@@ -1827,18 +1834,16 @@ def export_one(cid, job, by_month, used):
             raise ExportStop("Do složky nejde zapisovat") from e
         part = os.path.join(folder, "{}.part".format(cid))
         try:
-            with dev_open(image_path(cid, "orig"), timeout=120) as r:
+            with open_original(cid, stop=lambda: job["cancel"]) as r:
                 if not re.match(r"image/|video/|application/octet", r.headers.get("Content-Type", "")):
                     raise RuntimeError("zařízení nevrátilo soubor")
-                expected = int(r.headers.get("Content-Length") or 0)
-                if expected and expected != size and out_size == size:  # velikost v katalogu nesedi, plati skutecna
+                expected = r.total
+                if expected != size and out_size == size:  # velikost v katalogu nesedi, plati skutecna
                     path, here = export_target(folder, name, cid, expected, used)
                 if not here:
                     got = export_save(r, part, job)
-                    if expected and got != expected:
+                    if got != expected:
                         raise ConnectionError("stahování se přerušilo")
-                    if not expected and got != size and out_size == size:
-                        path, here = export_target(folder, name, cid, got, used)
                     if not here:
                         photo_dates.stamp(sys.modules[__name__], c, part)
                         try:
@@ -1890,6 +1895,8 @@ def export_retry(cid, job, by_month, used):
     for n in range(1, EXPORT_TRIES + 1):
         try:
             return export_one(cid, job, by_month, used)
+        except InterruptedError as e:
+            raise ExportStop() from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             gone = isinstance(e, urllib.error.HTTPError) and e.code < 500
             if gone or n == EXPORT_TRIES or job["cancel"]:
@@ -2126,6 +2133,8 @@ def backup_send(path, headers, body, method=None):
         with r:
             raw, hdrs = r.read(), {k.lower(): v for k, v in r.headers.items()}
             st = r.code
+        if path == "v2/content/chunk":
+            time.sleep(1)       # velke soubory jdou po 10 MB, at si zarizeni mezi nimi odpocine
     except (OSError, http.client.HTTPException) as e:
         raise BackupError("Zařízení neodpovídá: {}".format(e))
     try:
@@ -2142,7 +2151,7 @@ def get_backup():
     with LOCK:
         if BACKUP is None:
             BACKUP = Backup(BACKUP_FILE, backup_rows, backup_send,
-                            lambda cid: dev_open(image_path(cid, "orig"), timeout=120), date_from_name)
+                            open_original, date_from_name)
         return BACKUP
 
 
@@ -2205,8 +2214,8 @@ class CompressDevice:
     def safe_name(self, row):
         return safe_name(row.get("filename"), row["id"])
 
-    def open(self, cid):
-        return dev_open(image_path(cid, "orig"), timeout=120)
+    def open(self, cid, start=0, stop=lambda: False):
+        return open_original(cid, start, stop=stop)
 
     def is_gone(self, cid):
         return dev_request("v2/content/{}?size=tn&format=jpeg".format(cid))[0] == 404
@@ -2334,12 +2343,47 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return True
 
+    def _stream_original(self, cid, rng, download):
+        """Prohlizec si rekne o cely zbytek souboru, ze zarizeni se ale cte po kouscich."""
+        m = re.fullmatch(r"bytes=(\d+)-(\d*)", rng or "")
+        try:
+            r = open_original(cid, int(m[1]) if m else 0, int(m[2]) if m and m[2] else None, self._gone)
+        except urllib.error.HTTPError as e:
+            return self._send(e.code, b"", "text/plain")
+        except Exception:
+            return self._send(502, b"", "text/plain")
+        a = int(m[1]) if m else 0
+        with r:
+            self.send_response(206 if m else 200)
+            self.send_header("Content-Type", r.headers.get("Content-Type") or "application/octet-stream")
+            self.send_header("Content-Length", str(r.end - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if m:
+                self.send_header("Content-Range", "bytes {}-{}/{}".format(a, r.end, r.total))
+            if download:
+                c = CAT.tables["content"].get(cid, {}) if CAT else {}
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" +
+                                 urllib.parse.quote(safe_name(c.get("filename"), cid)))
+            else:
+                self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+
     def _stream(self, cid, size, download, bulk=False):
         """Preposle soubor po castech; Range kvuli pretaceni videa. bulk = hromadne cteni na pozadi: deli se
         o omezeni s porovnavanim nahledu a kdyz zarizeni mlci, dostane 503."""
         if bulk and REST.resting():
             return self._send(503, b"", "text/plain")
         rng = self.headers.get("Range")
+        if size == "orig":
+            return self._stream_original(cid, rng, download)
         try:
             r = dev_open(image_path(cid, size), extra_headers={"Range": rng} if rng else None, timeout=60)
         except urllib.error.HTTPError as e:

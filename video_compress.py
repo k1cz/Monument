@@ -17,7 +17,6 @@ QUALITY = {"high": 24, "normal": 26, "small": 30}      # -cq: vetsi cislo = mens
 MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
 LEAN = 3                    # Mbit/s na milion bodu obrazu; videa pod touhle hranici se na vzorcich zmensila jen o 17-19 %
 PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
-SPEED = 15 * 1024 * 1024    # nejvyssi rychlost stahovani (B/s); plnou rychlosti po sobe zarizeni prestavalo odpovidat
 REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3                   # kolikrat se stahovani po vypadku zopakuje
 DROPS = 3                   # kolikrat se nahraje znovu soubor, ktery zarizeni zahodilo
@@ -33,20 +32,6 @@ class CompressError(Exception):
 
 class Unavailable(Exception):
     """Zarizeni neodpovida, prace se odlozi."""
-
-
-def paced(read, size=1 << 20):
-    """Vydava casti souboru nejvyse rychlosti SPEED."""
-    start, got = time.monotonic(), 0
-    while True:
-        part = read(size)
-        if not part:
-            return
-        yield part
-        got += len(part)
-        ahead = got / SPEED - (time.monotonic() - start)
-        if ahead > 0:
-            time.sleep(ahead)
 
 
 # ======================= prevod =======================
@@ -299,8 +284,6 @@ class Compressor:
             job = self.job(cid, ERROR)
             again = bool(job.get("confirmed_upload") and self.output(cid))
             self.update(job, state=SEND if again else QUEUED, error=None, since=None)
-            if not again:
-                self.clean(cid)
         self.wake[SEND if again else QUEUED].set()
 
     def undo(self, cid):
@@ -405,13 +388,15 @@ class Compressor:
             raise CompressError("Na počítači chybí program ffmpeg")
         if not self.tool.has_encoder("hevc_nvenc"):
             raise CompressError("Grafická karta převod videa neumí, nebo potřebuje novější ovladač")
-        self.clean(cid)
         home, size = self.home(cid), row["filesize"]
-        os.makedirs(home)
+        os.makedirs(home, exist_ok=True)
         if shutil.disk_usage(home).free < 2 * size + (1 << 30):
             raise CompressError("Na disku není dost místa")
         name = output_name(self.dev.safe_name(row))
         src, out = os.path.join(home, "source" + os.path.splitext(row.get("filename") or "")[1]), os.path.join(home, name)
+        for f in os.listdir(home):      # rozdelane stahovani se nezahazuje, pokracuje se v nem
+            if f != os.path.basename(src):
+                os.remove(os.path.join(home, f))
         self.download(cid, src, size, self._phase(QUEUED, "download", size), stop)
         try:
             before = self.tool.probe(src)
@@ -455,12 +440,18 @@ class Compressor:
 
     def download(self, cid, path, size, progress, stop):
         try:
-            with self.dev.open(cid) as r, open(path, "wb") as f:
-                for part in paced(r.read):
-                    if stop():
-                        raise InterruptedError
-                    f.write(part)
-                    progress(f.tell())
+            with open(path, "ab") as f:
+                have = f.seek(0, 2)
+                if have > size:
+                    have = f.truncate(0)
+                if have < size:
+                    with self.dev.open(cid, have, stop) as r:
+                        f.seek(0, 2)
+                        for part in iter(lambda: r.read(1 << 20), b""):
+                            f.write(part)
+                            f.flush()
+                            os.fsync(f.fileno())    # po padu pocitace nesmi na konci zustat dira
+                            progress(f.tell())
                 got = f.tell()
         except InterruptedError:
             raise
@@ -542,10 +533,8 @@ class Compressor:
         if same:
             h = hashlib.sha1()
             try:
-                with self.dev.open(new["id"]) as r:
-                    for part in paced(r.read):
-                        if stop():
-                            raise InterruptedError
+                with self.dev.open(new["id"], stop=stop) as r:
+                    for part in iter(lambda: r.read(1 << 20), b""):
                         h.update(part)
                         got += len(part)
                         progress(got)

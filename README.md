@@ -174,6 +174,11 @@ comparing it. Uploads follow the Android app (`POST v2/content`, or 10 MB parts 
 backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
 it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
 
+**Reading originals:** the device stopped answering when a large video was downloaded in one piece, so every original
+(compression, export, backup check, highlights, viewer) is read in 4 MB parts, one at a time, with a pause of at least one
+second between them. That is about 3 MB/s, so a 4 GB video takes roughly 20 minutes. An interrupted download for compression continues where
+it stopped.
+
 **Video compression:** the converted file must match the original in length, resolution, sound, HDR and location, and decode
 from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
@@ -187,7 +192,7 @@ use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://gith
 [SCUNet](https://github.com/cszn/SCUNet) (Apache 2.0) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `original_read.py` (gentle reading of originals), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

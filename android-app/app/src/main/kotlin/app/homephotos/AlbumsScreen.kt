@@ -61,9 +61,9 @@ fun AlbumsScreen(model: Model) = Column {
                     Shortcut(model, Page.Memories, R.string.memories, R.drawable.ic_memories, Modifier.weight(1f))
                     Shortcut(model, Page.Trips, R.string.trips, R.drawable.ic_trips, Modifier.weight(1f))
                 }
-                FilledTonalButton({ model.pages += Page.Folders }, Modifier.fillMaxWidth()) {
-                    Icon(painterResource(R.drawable.ic_phone), null, Modifier.padding(end = 8.dp))
-                    Text(stringResource(R.string.phone_folders))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Shortcut(model, Page.Map(), R.string.map, R.drawable.ic_map, Modifier.weight(1f))
+                    Shortcut(model, Page.Folders, R.string.phone_folders, R.drawable.ic_phone, Modifier.weight(1f))
                 }
             }
         }

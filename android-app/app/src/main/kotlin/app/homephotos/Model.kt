@@ -13,8 +13,10 @@ import app.homephotos.core.Filter
 import app.homephotos.core.Item
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Shelf
+import app.homephotos.core.Spot
 import app.homephotos.core.Stopped
 import app.homephotos.core.identify
+import app.homephotos.core.restart
 import app.homephotos.core.search
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +48,9 @@ sealed interface Page {
     data object Search : Page
     data object Memories : Page
     data object Trips : Page
+    /** [focus] is where to look first, otherwise all the photos fit in. */
+    data class Map(val filter: Filter = Filter(), val focus: Spot? = null) : Page
+    data object AboutDevice : Page
     data object Folders : Page
     data class PhoneFolder(val path: String) : Page
 }
@@ -86,6 +91,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
+    fun say(message: Int) = _messages.tryEmit(message)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
     val found = MutableStateFlow<List<String>?>(null)
@@ -117,6 +123,17 @@ class Model(app: Application) : AndroidViewModel(app) {
             _messages.emit(R.string.change_failed)
         }
         home.changed()
+    }
+
+    fun restart() = viewModelScope.launch(Dispatchers.IO) {
+        val device = home.link.value?.device ?: return@launch
+        _messages.emit(try {
+            device.wake()
+            device.restart()
+            R.string.restarting
+        } catch (e: DeviceException) {
+            if (e.status == 0) R.string.restart_silent else R.string.change_failed
+        })
     }
 
     // ---- pairing ----

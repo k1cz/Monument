@@ -73,6 +73,35 @@
     <string name="unknown_place">Unknown place</string>
     <string name="make_album">Create an album</string>
     <string name="adding_details">Adding places and details to the list: %1$d %%</string>
+    <string name="map">Map</string>
+    <string name="map_found">Found on the map</string>
+    <string name="show_on_map">Show on the map</string>
+    <string name="other_map">Other map app</string>
+    <string name="no_map_app">There is no map app in this phone</string>
+    <string name="map_empty">None of these photos has a position</string>
+    <string name="map_all">Show all</string>
+    <string name="map_credit">Borders: Natural Earth. The map downloads nothing from the internet.</string>
+    <string name="map_area">Area on the map</string>
+    <string name="unnamed">Unnamed place</string>
+    <string name="about_device">About the device</string>
+    <string name="firmware">Firmware</string>
+    <string name="firmware_build">%1$s (build %2$s)</string>
+    <string name="cable">Cable</string>
+    <string name="wifi">Wi-Fi</string>
+    <string name="not_connected">Not connected</string>
+    <string name="storage">Storage</string>
+    <string name="users">Users</string>
+    <string name="you">you</string>
+    <string name="about_app">App</string>
+    <string name="version">Version</string>
+    <string name="asking_device">Asking the device</string>
+    <string name="try_again">Try again</string>
+    <string name="restart">Restart</string>
+    <string name="restart_title">Restart the device?</string>
+    <string name="restart_text">It will not be available for a few minutes, to other phones and computers either. The app leaves it alone for the first three.</string>
+    <string name="restart_busy">Not while a backup is running</string>
+    <string name="restarting">The device is restarting</string>
+    <string name="restart_silent">The device did not confirm the restart. Wait a few minutes to see whether it starts.</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>
@@ -180,6 +209,10 @@
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>
         <item quantity="other">Upload %1$d files</item>
+    </plurals>
+    <plurals name="show_items">
+        <item quantity="one">Show %d item from here</item>
+        <item quantity="other">Show %d items from here</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d item</item>

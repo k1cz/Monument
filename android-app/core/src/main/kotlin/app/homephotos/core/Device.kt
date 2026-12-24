@@ -180,6 +180,9 @@ class Device internal constructor(
     /** The user asks for something right now, see [Calm.wake]. */
     fun wake() = calm.wake()
 
+    /** Leaves the device alone for a while, for example when it is starting. */
+    fun rest(time: Long) = calm.rest(time)
+
     /** For small pictures and playing videos. Waits while anything else is being sent. */
     val pictures: OkHttpClient = client.newBuilder()
         .dispatcher(Dispatcher().apply { maxRequests = Calm.PICTURES; maxRequestsPerHost = Calm.PICTURES })

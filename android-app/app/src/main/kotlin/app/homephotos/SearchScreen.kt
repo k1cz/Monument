@@ -84,7 +84,7 @@ fun SearchScreen(model: Model) {
                 style = MaterialTheme.typography.bodySmall)
             if (!filter.empty) TextButton({ model.filter.value = Filter() }) { Text(stringResource(R.string.clear)) }
         }
-    })
+    }) { Action(R.drawable.ic_map, R.string.show_on_map) { model.pages += Page.Map(filter) } }
     open?.let { k -> found?.let { Choice(k, filter, it.options, { f -> model.filter.value = f }) { open = null } } }
 }
 

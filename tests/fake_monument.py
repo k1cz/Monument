@@ -229,6 +229,8 @@ class FakeMonument:
         elif (method, path) == ("POST", "content/recover"):
             for c in body:
                 self.add("Content", [{"id": c, "deleted_at": None}])
+        elif (method, path) == ("POST", "device/restart"):
+            pass
         else:
             return 404
         return 200
@@ -323,6 +325,10 @@ class FakeMonument:
                     return self.reply(200, {"deviceFirmware": {"build": 6154, "version": "3.3.5"},
                                             "networkInformation": {"ethernetConnected": True,
                                                                    "ethernetIp": "127.0.0.1"}})
+                if path == "mss/volumes_content":
+                    return self.reply(200, {"html": '<a class="row" href="#"><div class="icon ok">M.2</div><div class="type">Main</div>'
+                                                    '<div class="title">Photos &amp; videos</div><div class="title">1.2 TB of 2 TB</div>'
+                                                    '<div class="subtitle">Healthy</div></a>'})
                 m = re.fullmatch(r"content/(\d+)\?size=(tn|fs|orig)(&format=jpeg)?", path)
                 if m and int(m[1]) in fake.gone:
                     return self.reply(404, b"", "text/html")

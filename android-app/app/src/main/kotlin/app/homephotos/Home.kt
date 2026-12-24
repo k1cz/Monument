@@ -179,7 +179,7 @@ class Home(private val context: Application, private val vault: Vault) {
         }
     }
 
-    private fun trouble(e: DeviceException) = when {
+    fun trouble(e: DeviceException) = when {
         e is DifferentDevice -> Trouble.DIFFERENT_DEVICE
         e.status in 400..499 -> Trouble.REJECTED
         else -> Trouble.UNREACHABLE

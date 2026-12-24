@@ -95,6 +95,8 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Search -> saved.SaveableStateProvider("search") { SearchScreen(model) }
             Page.Memories -> saved.SaveableStateProvider("memories") { MemoriesScreen(model) }
             Page.Trips -> saved.SaveableStateProvider("trips") { TripsScreen(model) }
+            is Page.Map -> saved.SaveableStateProvider("$page") { MapScreen(model, page) }
+            Page.AboutDevice -> DeviceScreen(model)
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             is Page.PhoneFolder -> FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {

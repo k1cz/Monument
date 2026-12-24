@@ -50,7 +50,7 @@ class FakeMonument:
         return self.next_id
 
     def photo(self, cid, taken="", **kw):
-        at = int(time.mktime(time.strptime(taken, "%Y-%m-%d %H:%M:%S"))) if taken else 0
+        at = int(time.mktime(time.strptime(taken, "%Y-%m-%d %H:%M:%S"))) if taken and "taken_at" not in kw else 0
         row = {"id": cid, "type": 1, "status": 7, "user_id": ME, "taken": taken, "taken_at": at,
                "filename": "p{}.jpg".format(cid), "filesize": len(png(cid)), "checksum": "c{}".format(cid),
                "deleted_at": None, "width": 64, "height": 64}

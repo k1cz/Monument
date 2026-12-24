@@ -80,6 +80,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash
+- **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
+  changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
+  compares it. Date and coordinates carry over; albums, favorites, names of people and edits do not. The other user's items are
+  only read, so deleting the originals is up to them
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

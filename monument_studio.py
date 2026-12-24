@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ai_search
 import ffmpeg_tool
 import collage
+import copy_to_me
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
 import video_compress
@@ -2500,7 +2501,8 @@ class Handler(BaseHTTPRequestHandler):
             data = ai_search.get(p, q)
             if data is not None:
                 return self._send(200, data)
-        found = photo_repair.get(sys.modules[__name__], p, q) or photo_dates.get(sys.modules[__name__], p, q)
+        app = sys.modules[__name__]
+        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2588,7 +2590,8 @@ class Handler(BaseHTTPRequestHandler):
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
         app = sys.modules[__name__]
-        done = photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
+        done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
+                or copy_to_me.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -2870,6 +2873,7 @@ input::placeholder{color:#7f8798}
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
       <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
+      <a href="#copies" title="Kopie ke mně"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.500"/><path d="M2 20a6 6 0 0112 0M22 9h-6M18.500 5.500L15 9l3.500 3.500"/></svg><span>Kopie ke mně</span><em class="badge" id="nCopy"></em></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
       <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
       <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
@@ -3277,7 +3281,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',copies:'Kopie ke mně',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -3291,7 +3295,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({dates:()=>window.datesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -3692,6 +3696,7 @@ function selChanged(){
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
     if(vids.length)bar.append(button('Zkomprimovat',()=>compressDlg(vids)));
     if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
+    if(window.copyDlg&&CAT.me!=null&&ids.some(i=>BYID.has(i)&&BYID.get(i).u!==CAT.me))bar.append(button('Zkopírovat ke mně',()=>copyDlg(ids)));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
   if(SEL.size<LIST.length)bar.append(button('Vybrat vše',()=>{LIST.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
@@ -4640,6 +4645,7 @@ if(LANG==='en'){
 <script src="/ai.js"></script>
 <script src="/repair.js"></script>
 <script src="/dates.js"></script>
+<script src="/copies.js"></script>
 </body>
 </html>"""
 
@@ -4685,6 +4691,7 @@ def main():
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()
+    copy_to_me.copier(sys.modules[__name__]).start()
     try:
         webbrowser.open(url)
     except Exception:

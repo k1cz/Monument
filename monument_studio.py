@@ -11,8 +11,8 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import base64, calendar, collections, concurrent.futures, gzip, hashlib, itertools, json, math, os, re, shutil, socket, ssl
-import string, subprocess, sys, threading, time, unicodedata, webbrowser
+import base64, calendar, collections, concurrent.futures, gzip, hashlib, io, itertools, json, math, os, re, shutil, socket, ssl
+import string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -303,11 +303,13 @@ VIEWS = {}                      # odvozena data platna pro aktualni REV
 SYNC = {"running": False, "full": False, "tid": 0, "target": 0, "error": None}
 _save_timer = None
 LOOKS = {}                      # content_id -> otisk nahledu, viz Uklid
+FACES = {}                      # content_id -> posouzene obliceje, viz Uklid
 
 
 def forget_thumb(cid, kind="tn"):
     if kind == "tn":
         LOOKS.pop(cid, None)
+        FACES.pop(cid, None)
     try:
         os.remove(thumb_path(cid, kind))
     except OSError:
@@ -820,7 +822,7 @@ COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych f
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
 BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
-CLEANUP = {"key": None, "data": None}
+CLEANUP = {"key": None, "data": None, "faces": {}}
 CLEANUP_LOCK = threading.Lock()
 LOOKS_REV = 0
 _looks_timer = None
@@ -831,6 +833,10 @@ def looks_file():
     return os.path.join(CACHE_DIR, "looks.json")
 
 
+def faces_file():
+    return os.path.join(CACHE_DIR, "faces.json")
+
+
 def load_looks():
     try:
         with open(looks_file(), encoding="utf-8") as f:
@@ -839,25 +845,49 @@ def load_looks():
         pass
     except Exception as e:
         print("Could not load looks.json, photos will be compared again:", e)
+    try:
+        with open(faces_file(), encoding="utf-8") as f:
+            FACES.update((int(k), v) for k, v in json.load(f).items())
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Could not load faces.json, faces will be judged again:", e)
 
 
 def save_looks():
     with LOCK:
-        text = json.dumps(LOOKS, separators=(",", ":"))
+        text, faces = (json.dumps(d, separators=(",", ":")) for d in (LOOKS, FACES))
     write_atomic(looks_file(), text)
+    write_atomic(faces_file(), faces)
 
 
 def add_looks(rows):
     """Ulozi otisky spocitane v prohlizeci."""
-    global LOOKS_REV, _looks_timer
     good = {}
     for k, v in rows.items():
         if not (isinstance(v, list) and len(v) == 5 and re.fullmatch(r"[0-9a-f]{32}", str(v[0])) and
                 re.fullmatch(r"[0-9a-f]{6}", str(v[1])) and all(type(x) in (int, float) and x >= 0 for x in v[2:])):
             raise OpError("Neplatný otisk fotky")
         good[int(k)] = v
+    _keep(LOOKS, good)
+
+
+def add_faces(rows):
+    """Ulozi obliceje posouzene v prohlizeci: [stred x, stred y, velikost, ostrost, zavrene oci] v podilech fotky.
+    Oci -1 = oblicej zna jen zarizeni, model v nem oci nenasel (z profilu, moc rozmazany)."""
+    good = {}
+    for k, v in rows.items():
+        if not (isinstance(v, list) and all(isinstance(f, list) and len(f) == 5 and
+                all(type(x) in (int, float) and math.isfinite(x) for x in f) and f[2] > 0 for f in v)):
+            raise OpError("Neplatný popis obličejů")
+        good[int(k)] = v
+    _keep(FACES, good)
+
+
+def _keep(store, good):
+    global LOOKS_REV, _looks_timer
     with LOCK:
-        LOOKS.update((k, v) for k, v in good.items() if CAT and k in CAT.tables["content"])
+        store.update((k, v) for k, v in good.items() if CAT and k in CAT.tables["content"])
         LOOKS_REV += 1
         if _looks_timer:
             _looks_timer.cancel()
@@ -935,6 +965,111 @@ def join_far_copies(looks, groups):
     return list({id(g): g for g in of.values()}.values())
 
 
+# ------- nejlepsi ze serie -------
+# Oci a ostrost obliceju posoudi v prohlizeci model MediaPipe Face Landmarker. Hodnoti se jen rozdily mezi snimky
+# jedne serie: kdo ma oci privrene vsude (smich, bryle, spici dite), nikde se neoznaci.
+EYES_SHUT, EYES_GAP = 0.4, 0.2      # od kolika jsou oci zavrene a o kolik musi byt jinde otevrenejsi
+FACE_BLUR = 0.35                    # oblicej je rozmazany, kdyz ma min nez tolik ostrosti tehoz obliceje jinde
+FACE_MINOR = 0.4                    # mensi obliceje (vuci nejvetsimu ve skupine) jsou lide v pozadi
+# Verze 0.10.14 schvalne: novejsi posilaji Googlu statistiky o pouziti.
+MODEL_DIR = os.path.join(CACHE_DIR, "mediapipe")
+MODEL_PACK = ("https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.14.tgz",
+              "3122ba7a70d414ffbb3a1bd194c370594a1bf1c90e467c375a5b8bd25be2c004")
+MODEL_TASK = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff")
+MODEL_FILES = {"vision_bundle.mjs": "text/javascript", "vision_wasm_internal.js": "text/javascript",
+               "vision_wasm_internal.wasm": "application/wasm", "face_landmarker.task": "application/octet-stream"}
+MODEL_LOCK = threading.Lock()
+
+
+def fetch_checked(url, sha256):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            raw = r.read()
+    except OSError as e:
+        raise OpError("Model pro obličeje se nepodařilo stáhnout. Zkontroluj připojení k internetu.") from e
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise OpError("Stažený model pro obličeje je poškozený, zkus to znovu.")
+    return raw
+
+
+def get_face_model():
+    """Jednou stahne model (10 MB) do cache. Fotky nikam neposila, model bezi v prohlizeci."""
+    with MODEL_LOCK:
+        if all(os.path.exists(os.path.join(MODEL_DIR, n)) for n in MODEL_FILES):
+            return
+        files = {"face_landmarker.task": fetch_checked(*MODEL_TASK)}
+        with tarfile.open(fileobj=io.BytesIO(fetch_checked(*MODEL_PACK)), mode="r:gz") as tar:
+            for m in tar:
+                name = m.name.rsplit("/", 1)[-1]
+                if m.isfile() and name in MODEL_FILES:
+                    files[name] = tar.extractfile(m).read()
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        for name, raw in files.items():
+            tmp = os.path.join(MODEL_DIR, name + ".tmp")
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, os.path.join(MODEL_DIR, name))
+
+
+def face_apart(a, b, ratio):
+    """Vzdalenost dvou obliceju v nasobcich jejich velikosti."""
+    return math.hypot((a[0] - b[0]) * math.sqrt(ratio), (a[1] - b[1]) / math.sqrt(ratio)) / max(a[2], b[2])
+
+
+def face_boxes(ids, boxes):
+    """Kde na fotkach skupiny hledat obliceje. Zarizeni nektere prehledne, zkusi se proto i mista z ostatnich snimku."""
+    def hits(a, b):     # 5. udaj = jen odhad mista, oblicej tu byt nemusi
+        return abs(a[0] + a[2] / 2 - b[0] - b[2] / 2) < max(a[2], b[2]) / 2 and \
+               abs(a[1] + a[3] / 2 - b[1] - b[3] / 2) < max(a[3], b[3]) / 2
+    if not any(boxes.get(i) for i in ids):
+        return {}
+    out = {}
+    for i in ids:
+        out[i] = list(boxes.get(i, ()))
+        for j in ids:
+            for x, y, w, h in boxes.get(j, ()) if j != i else ():
+                if len(out[i]) < 30 and not any(hits((x, y, w, h), o) for o in out[i]):
+                    out[i].append([x - w / 4, y - h / 4, w * 1.5, h * 1.5, 1])  # vetsi okoli, clovek se mohl pohnout
+    return out
+
+
+def judge_faces(ids, faces, ratio):
+    """Porovna obliceje ve skupine. Vrati {id: (vady, jakost, [zavrene oci, rozmazane, chybejici])}."""
+    top = max((f[2] for i in ids for f in faces[i]), default=0)
+    main = {i: [f for f in faces[i] if f[2] >= FACE_MINOR * top] for i in ids}
+    most = max(map(len, main.values()))
+    out = {}
+    for i in ids:
+        shut = blur = 0
+        good = []
+        for f in main[i]:
+            same = [f]
+            for j in ids:
+                near = min(main[j], key=lambda o: face_apart(f, o, ratio), default=None) if j != i else None
+                if near and max(f[2], near[2]) < 2 * min(f[2], near[2]) and \
+                        (len(main[i]) == len(main[j]) == 1 or face_apart(f, near, ratio) < 0.6):
+                    same.append(near)
+            sharp = f[3] / (max(o[3] for o in same) or 1)
+            # koho jinde nenasel, u toho neni s cim porovnavat a rozhoduji oci samy
+            eyes = [o[4] for o in same if o[4] >= 0]
+            shut += f[4] >= EYES_SHUT and (len(eyes) == 1 or f[4] - min(eyes) >= EYES_GAP)
+            blur += sharp < FACE_BLUR
+            good.append(sharp - max(f[4], 0))
+        gone = most - len(main[i])
+        # chybejici oblicej vazi min, model ho mohl jen prehlednout
+        out[i] = (shut + blur + gone / 2, sum(good) / len(good) if good else 0, [shut, blur, gone])
+    return out
+
+
+def faces_todo():
+    """Fotky ze skupin, kde jeste nejsou posouzene obliceje, a mista, kde je hledat."""
+    view_cleanup()
+    with CLEANUP_LOCK:
+        todo = CLEANUP["faces"]
+    return [[i, b] for i, b in todo.items() if i not in FACES]
+
+
 def is_screenshot(c):
     name = unicodedata.normalize("NFC", c.get("filename") or "")
     if _SHOT_NAME.search(name):
@@ -954,11 +1089,16 @@ def view_cleanup():
             own = {c["id"]: dict(c) for c in own_items(CAT)}
             looks = {i: LOOKS[i] for i in own if i in LOOKS}
             lib = view_library()
-        CLEANUP["data"], CLEANUP["key"] = build_cleanup(own, looks, lib, key), key
+            faces, boxes = dict(FACES), {}
+            for r in CAT.tables["facecontent"].values():
+                if r.get("content_id") in looks and r.get("width") and r.get("height"):
+                    boxes.setdefault(r["content_id"], []).append([v / 10000 for v in face_box(r)["box"]])
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes)
+        CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key):
+def build_cleanup(own, looks, lib, key, faces, boxes):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -966,15 +1106,31 @@ def build_cleanup(own, looks, lib, key):
     def size(i):
         return own[i].get("filesize") or 0
 
+    look_at = {}
+
+    def pixels(i):
+        return (own[i].get("width") or 0) * (own[i].get("height") or 0)
+
     def group(ids):
-        # prvni je navrh, co nechat: v albu nebo oblibena, pak vetsi, ostrejsi
-        ids = sorted(ids, key=lambda i: (i not in kept, -(own[i].get("width") or 0) * (own[i].get("height") or 0),
-                                         -looks[i][4] if i in looks else 0, -size(i), i))
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
         # jista = shodny soubor nebo fotky z jedne chvile; jen ty jde vybrat hromadne
         sure = same or (None not in when and max(when) - min(when) <= SERIES_GAP)
-        return {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        judged = {}
+        if sure and not same:
+            for i, b in face_boxes(ids, boxes).items():
+                look_at.setdefault(i, b)
+            if any(i in look_at for i in ids) and all(i in faces for i in ids):
+                judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
+        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
+        # pak vetsi a ostrejsi
+        big = max(map(pixels, ids))
+        ids = sorted(ids, key=lambda i: (i not in kept, pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+                                         -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
+        out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        if any(any(j[2]) for j in judged.values()):
+            out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
+        return out
 
     exact = {}
     for i, c in own.items():
@@ -1001,7 +1157,8 @@ def build_cleanup(own, looks, lib, key):
     used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos)
     return {"rev": key[0], "copies": copies, "series": series, "blurry": blurry, "shots": shots, "videos": videos,
             "info": {i: [size(i), own[i].get("width") or 0, own[i].get("height") or 0] for i in used},
-            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values())}
+            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()),
+            "faces": [sum(i in faces for i in look_at), len(look_at)]}, look_at
 
 
 # ------- hledani -------
@@ -1803,6 +1960,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, view_cleanup() if CAT else {})
         if p == "/api/looks_todo":
             return self._send(200, {"ids": looks_todo() if CAT else []})
+        if p == "/api/faces_todo":
+            return self._send(200, {"items": faces_todo() if CAT else []})
+        if p.startswith("/api/face_model/") and p.rsplit("/", 1)[1] in MODEL_FILES:
+            name = p.rsplit("/", 1)[1]
+            with open(os.path.join(MODEL_DIR, name), "rb") as f:
+                return self._send(200, f.read(), MODEL_FILES[name], {"Cache-Control": "private, max-age=86400"})
         if p == "/api/trips":
             return self._send(200, view_trips() if CAT else {"items": []})
         if p == "/api/world":
@@ -1888,6 +2051,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, run_op(payload))
         if p == "/api/looks":
             add_looks(payload.get("rows") or {})
+            return self._send(200, {"ok": True})
+        if p == "/api/faces":
+            add_faces(payload.get("rows") or {})
+            return self._send(200, {"ok": True})
+        if p == "/api/face_model":
+            get_face_model()
             return self._send(200, {"ok": True})
         if p == "/api/export":
             return self._send(200, export_start(payload))
@@ -2052,6 +2221,7 @@ a{color:var(--link)}
 ::-webkit-scrollbar{width:11px;height:11px}
 ::-webkit-scrollbar-thumb{background:#353b49;border-radius:6px;border:3px solid var(--bg)}
 .cell .keep{position:absolute;left:36px;top:8px;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
+.cell .flaw{position:absolute;left:8px;top:34px;background:#000a;color:#ffc9ce;border-radius:5px;padding:1px 6px;font-size:11px}
 .cleanup .gh button{opacity:1}
 #cScanBox{margin-left:auto;display:flex;gap:9px;align-items:center;font-variant-numeric:tabular-nums}
 #cScanBox .bar{width:110px;margin:0}
@@ -2328,6 +2498,12 @@ const EN={
 'Porovnáno {0} z {1}':'Compared {0} of {1}','zbývá asi {0} min':'about {0} min left','Pozastavit':'Pause','Porovnat fotky':'Compare photos','Pokračovat':'Continue',
 'Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.':'The device stopped sending thumbnails. Try comparing again later.',
 'Porovnání je hotové, {0} se nepodařilo načíst.':'Comparison finished, {0} could not be loaded.','Porovnání je hotové.':'Comparison finished.',
+'Obličeje: {0} z {1}':'Faces: {0} of {1}','Posoudit obličeje':'Judge faces','zavřené oči':'eyes closed','rozmazaný obličej':'blurry face','chybí obličej':'missing face',
+'Najde snímky, kde jsou všichni ostří a mají otevřené oči. Při prvním spuštění stáhne model (10 MB), fotky zůstávají v počítači.':'Finds the shots where everyone is sharp and has open eyes. The first run downloads a model (10 MB); photos stay on this computer.',
+'Zařízení přestalo posílat fotky. Posouzení zkus spustit později.':'The device stopped sending photos. Try judging again later.',
+'Obličeje jsou posouzené, {0} se nepodařilo načíst.':'Faces are judged, {0} could not be loaded.','Obličeje jsou posouzené.':'Faces are judged.',
+'Model pro obličeje se nepodařilo stáhnout. Zkontroluj připojení k internetu.':'The face model could not be downloaded. Check the internet connection.',
+'Stažený model pro obličeje je poškozený, zkus to znovu.':'The downloaded face model is damaged, try again.',
 'Studio neběží':'Studio not running','Prázdné':'Empty',
 'Chyba {0}':'Error {0}',' · {0} nemá polohu':' · {0} without location',
 'Náhled není k dispozici: {0}':'Preview not available: {0}',
@@ -2900,6 +3076,8 @@ function cleanCell(d,it){
   d.querySelector('.tag')?.remove();
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
+  const m=g?.marks?.[it.id];
+  if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', ')}</span>`);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -2922,11 +3100,14 @@ function cleanActions(){
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;
-  const done=CSCAN?CSCAN.base+CSCAN.done:CLEAN.seen,all=CLEAN.photos,left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
+  const wait=!CSCAN&&!!cleanGroups()&&CLEAN.faces[0]<CLEAN.faces[1],faces=CSCAN?CSCAN.faces:wait&&CLEAN.seen>=CLEAN.photos;
+  const done=CSCAN?CSCAN.base+CSCAN.done:faces?CLEAN.faces[0]:CLEAN.seen,all=CSCAN?.all??(faces?CLEAN.faces[1]:CLEAN.photos),left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
   s.innerHTML='';
-  if(!CSCAN&&done>=all)return;
-  s.insertAdjacentHTML('beforeend',`<span class="muted">${tf('Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
-  s.append(CSCAN?button('Pozastavit',()=>{CSCAN.stop=true;}):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  if(!CSCAN&&done>=all&&!wait)return;
+  s.insertAdjacentHTML('beforeend',`<span class="muted">${tf(faces?'Obličeje: {0} z {1}':'Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
+  s.append(CSCAN?button('Pozastavit',()=>{CSCAN.stop=true;}):faces?button('Posoudit obličeje',faceScan,'acc'):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  if(wait&&!faces)s.append(button('Posoudit obličeje',faceScan)); // porovnani jeste neskoncilo, hotove skupiny uz posoudit jde
+  if(wait)s.lastChild.title=t('Najde snímky, kde jsou všichni ostří a mají otevřené oči. Při prvním spuštění stáhne model (10 MB), fotky zůstávají v počítači.');
 }
 /* Otisk nahledu: jas v mrizce 9x9 (rozdily sousedu = 128 bitu), prumerna barva, pomer stran, kontrast, ostrost. */
 function lookOf(px,W,H){
@@ -2977,6 +3158,57 @@ async function cleanScan(){
     else if(!job.stop)toast(job.bad?tf('Porovnání je hotové, {0} se nepodařilo načíst.',items(job.bad)):'Porovnání je hotové.');
   }catch(e){fail(e);}
   CSCAN=null;
+  if(ROUTE.v==='cleanup'&&!SEL.size)cleanLoad();else{CLEAN=ROUTE.v==='cleanup'?CLEAN:null;cleanStatus();}
+}
+
+/* Obliceje v serii: vyrez kolem kazdeho z plne fotky, model v nem najde oci. Vraci [stred x, stred y, velikost, ostrost, zavrene oci 0-1 nebo -1 = oci nenalezeny]. */
+function facesAt(lm,bmp,boxes,cv,small){
+  const W=bmp.width,H=bmp.height,out=[],g=cv.getContext('2d',{willReadFrequently:true}),s=small.getContext('2d',{willReadFrequently:true});
+  for(const [x,y,w,h,guess] of boxes){
+    const cx=(x+w/2)*W,cy=(y+h/2)*H,side=2*Math.max(w*W,h*H);if(side<40)continue;
+    const n=cv.width=cv.height=Math.round(Math.min(512,Math.max(256,side)));
+    g.drawImage(bmp,cx-side/2,cy-side/2,side,side,0,0,n,n);
+    const r=lm.detect(cv);let best=null;
+    r.faceLandmarks.forEach((p,k)=>{
+      let x0=1,x1=0,y0=1,y1=0;for(const q of p){x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y);}
+      const off=Math.hypot((x0+x1)/2-.5,(y0+y1)/2-.5);if(off<.25&&(!best||off<best.off))best={off,k,x0,x1,y0,y1};});
+    if(!best&&guess)continue;
+    best=best||{x0:.5-w*W/side/2,x1:.5+w*W/side/2,y0:.5-h*H/side/2,y1:.5+h*H/side/2};
+    const c=best.k==null?null:Object.fromEntries(r.faceBlendshapes[best.k].categories.map(q=>[q.categoryName,q.score])),fx=cx-side/2+best.x0*side,fy=cy-side/2+best.y0*side,fw=(best.x1-best.x0)*side,fh=(best.y1-best.y0)*side;
+    const N=96;small.width=small.height=N;s.imageSmoothingQuality='high';s.drawImage(bmp,fx,fy,fw,fh,0,0,N,N);
+    const px=s.getImageData(0,0,N,N).data,G=new Float32Array(N*N);for(let i=0;i<N*N;i++)G[i]=.299*px[4*i]+.587*px[4*i+1]+.114*px[4*i+2];
+    let L=0,S=0,Q=0,m=0;for(let j=1;j<N-1;j++)for(let i=1,p=j*N+1;i<N-1;i++,p++){const l=4*G[p]-G[p-1]-G[p+1]-G[p-N]-G[p+N];L+=l*l;S+=G[p];Q+=G[p]*G[p];m++;}
+    const r4=v=>Math.round(v*1e4)/1e4;
+    const mx=(fx+fw/2)/W,my=(fy+fh/2)/H,sz=Math.sqrt(fw*fh/(W*H));
+    if(out.some(o=>Math.hypot((o[0]-mx)*Math.sqrt(W/H),(o[1]-my)/Math.sqrt(W/H))<sz/2))continue; // tentyz oblicej z jineho mista
+    out.push([r4(mx),r4(my),r4(sz),r4(L/m/(Q/m-(S/m)**2+30)),c?r4((c.eyeBlinkLeft+c.eyeBlinkRight)/2):-1]);
+  }
+  return out;
+}
+async function faceScan(){
+  if(CSCAN)return;const job=CSCAN={faces:true,stop:false,done:0,base:CLEAN.faces[0],all:CLEAN.faces[1],rate:0,bad:0},start=Date.now();cleanStatus();
+  let rows={},n=0,down=0,lm=null;
+  const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/faces',{rows:out});};
+  try{
+    await api('/api/face_model',{});
+    const at='/api/face_model/',mp=await import(at+'vision_bundle.mjs');
+    lm=await mp.FaceLandmarker.createFromOptions({wasmLoaderPath:at+'vision_wasm_internal.js',wasmBinaryPath:at+'vision_wasm_internal.wasm'},{baseOptions:{modelAssetPath:at+'face_landmarker.task',delegate:'CPU'},numFaces:3,outputFaceBlendshapes:true});
+    const todo=(await api('/api/faces_todo')).items,cv=document.createElement('canvas'),small=document.createElement('canvas');let next=0;job.base=job.all-todo.length;
+    const worker=async()=>{
+      while(next<todo.length&&!job.stop){
+        const [id,boxes]=todo[next++];
+        try{const r=await fetch(img(id,'fs'),{cache:'no-store'});if(!r.ok)throw new Error(r.status);
+          const bmp=await createImageBitmap(await r.blob());try{rows[id]=facesAt(lm,bmp,boxes,cv,small);}finally{bmp.close();}
+          n++;job.done++;down=0;}
+        catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
+        if(n>=50)await send();
+        if(job.done&&job.done%10===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
+      }};
+    await Promise.all([1,2,3,4].map(worker));await send();
+    if(job.down)toast('Zařízení přestalo posílat fotky. Posouzení zkus spustit později.',{err:true});
+    else if(!job.stop)toast(job.bad?tf('Obličeje jsou posouzené, {0} se nepodařilo načíst.',items(job.bad)):'Obličeje jsou posouzené.');
+  }catch(e){fail(e);}
+  lm?.close();CSCAN=null;
   if(ROUTE.v==='cleanup'&&!SEL.size)cleanLoad();else{CLEAN=ROUTE.v==='cleanup'?CLEAN:null;cleanStatus();}
 }
 

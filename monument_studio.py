@@ -24,6 +24,7 @@ from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
+import photo_dates
 import photo_repair
 
 # ======================= CONFIG (vychozi hodnoty) =======================
@@ -1762,7 +1763,7 @@ def export_plan(ids, out_dir, by_month):
         here = False
         if root:
             path, here = export_target(export_folder(out_dir, shot_time(c), by_month),
-                                       safe_name(c.get("filename"), cid), cid, c.get("filesize"), used)
+                                       safe_name(c.get("filename"), cid), cid, photo_dates.export_size(c), used)
             used.add(path.lower())
         if here:
             have += 1
@@ -1778,7 +1779,8 @@ def export_one(cid, job, by_month, used):
         raise RuntimeError("položka už v katalogu není")
     ts = shot_time(c)
     folder, name, size = export_folder(job["dir"], ts, by_month), safe_name(c.get("filename"), cid), c.get("filesize")
-    path, here = export_target(folder, name, cid, size, used)
+    out_size = photo_dates.export_size(c)       # opravene datum se dopisuje do EXIF, soubor je pak jinak velky
+    path, here = export_target(folder, name, cid, out_size, used)
     if not here:
         try:
             os.makedirs(folder, exist_ok=True)
@@ -1790,15 +1792,16 @@ def export_one(cid, job, by_month, used):
                 if not re.match(r"image/|video/|application/octet", r.headers.get("Content-Type", "")):
                     raise RuntimeError("zařízení nevrátilo soubor")
                 expected = int(r.headers.get("Content-Length") or 0)
-                if expected and expected != size:       # velikost v katalogu nesedi, plati skutecna
+                if expected and expected != size and out_size == size:  # velikost v katalogu nesedi, plati skutecna
                     path, here = export_target(folder, name, cid, expected, used)
                 if not here:
                     got = export_save(r, part, job)
                     if expected and got != expected:
                         raise ConnectionError("stahování se přerušilo")
-                    if not expected and got != size:
+                    if not expected and got != size and out_size == size:
                         path, here = export_target(folder, name, cid, got, used)
                     if not here:
+                        photo_dates.stamp(sys.modules[__name__], c, part)
                         try:
                             os.replace(part, path)
                         except OSError as e:
@@ -2492,7 +2495,7 @@ class Handler(BaseHTTPRequestHandler):
             data = ai_search.get(p, q)
             if data is not None:
                 return self._send(200, data)
-        found = photo_repair.get(sys.modules[__name__], p, q)
+        found = photo_repair.get(sys.modules[__name__], p, q) or photo_dates.get(sys.modules[__name__], p, q)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2576,7 +2579,7 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("id") in EXPORT_JOBS:
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
-        done = photo_repair.post(sys.modules[__name__], p, payload)
+        done = photo_repair.post(sys.modules[__name__], p, payload) or photo_dates.post(sys.modules[__name__], p, payload)
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -2857,6 +2860,7 @@ input::placeholder{color:#7f8798}
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
+      <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
       <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
       <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
@@ -3255,7 +3259,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -3269,7 +3273,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v))filmAction();
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({dates:()=>window.datesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -4572,6 +4576,7 @@ if(LANG==='en'){
 </script>
 <script src="/ai.js"></script>
 <script src="/repair.js"></script>
+<script src="/dates.js"></script>
 </body>
 </html>"""
 

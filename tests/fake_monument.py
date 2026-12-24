@@ -202,9 +202,13 @@ class FakeMonument:
                 else:
                     self.add("Fave", [{"id": self.faves.pop(c)}], 20)
         elif (method, path) == ("PUT", "content"):
+            # Android appka posila u nemeneneho udaje 0, prazdne datum tedy nejspis zapsat nejde
             for c in body["cids"]:
-                self.add("Content", [{"id": c, "taken_at": body["taken_at"], "tzo": None, "taken": time.strftime(
-                    "%Y-%m-%d %H:%M:%S", time.gmtime(body["taken_at"]))}])
+                if body.get("taken_at"):
+                    self.add("Content", [{"id": c, "taken_at": body["taken_at"], "tzo": None, "taken": time.strftime(
+                        "%Y-%m-%d %H:%M:%S", time.gmtime(body["taken_at"]))}])
+                if body.get("location_id"):
+                    self.add("Content", [{"id": c, "location_id": body["location_id"]}])
         elif (method, path) == ("DELETE", "content"):
             for c in body:
                 self.add("Content", [{"id": c, "deleted_at": int(time.time())}])

@@ -16,6 +16,7 @@ import select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading,
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import ai_search
 import ffmpeg_tool
 import highlights
 from highlights_page import PAGE as FILM_PAGE
@@ -1233,6 +1234,16 @@ def search(q):
     return [cid for cid, blob in view_search_index() if all(t in blob for t in tokens)]
 
 
+def ai_items():
+    """Co ma prohledavat mistni AI: ([(id, je_video, verze obrazku)], [vsechna id i z kose])."""
+    if CAT is None:
+        raise OpError("Katalog ještě není stažený")
+    with LOCK:
+        content = CAT.tables["content"]
+        return ([(i["id"], i.get("v", 0), "{}:{}".format(str(content[i["id"]].get("checksum"))[:12], i.get("r", 0)))
+                 for i in view_library()["items"]], list(content))
+
+
 def item_detail(cid):
     with LOCK:
         T = CAT.tables
@@ -2163,16 +2174,26 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return True
 
-    def _stream(self, cid, size, download):
-        """Preposle soubor po castech; Range kvuli pretaceni videa."""
+    def _stream(self, cid, size, download, bulk=False):
+        """Preposle soubor po castech; Range kvuli pretaceni videa. bulk = hromadne cteni na pozadi: deli se
+        o omezeni s porovnavanim nahledu a kdyz zarizeni mlci, dostane 503."""
+        if bulk and REST.resting():
+            return self._send(503, b"", "text/plain")
         rng = self.headers.get("Range")
         try:
             r = dev_open(image_path(cid, size), extra_headers={"Range": rng} if rng else None, timeout=60)
         except urllib.error.HTTPError as e:
             e.close()
-            return self._send(e.code, b"", "text/plain")
+            silent = bulk and e.code in (502, 503, 504)
+            if bulk:
+                REST.note(not silent)
+            return self._send(503 if silent else e.code, b"", "text/plain")
         except Exception:
-            return self._send(502, b"", "text/plain")
+            if bulk:
+                REST.note(False)
+            return self._send(503 if bulk else 502, b"", "text/plain")
+        if bulk:
+            REST.note(True)
         with r:
             self.send_response(r.status)
             for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
@@ -2282,7 +2303,8 @@ class Handler(BaseHTTPRequestHandler):
             if size not in SIZES:
                 return self._send(400, {"error": "Neznámá velikost"})
             if size != "tn":
-                return self._stream(cid, size, "dl" in q)
+                with SCAN_SLOTS if "bulk" in q else contextlib.nullcontext():
+                    return self._stream(cid, size, "dl" in q, "bulk" in q)
             try:
                 raw = get_thumb(cid, store="nc" not in q, gone=self._gone)
             except DeviceDown:
@@ -2325,6 +2347,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, film_status())
         if p == "/api/folders":
             return self._send(200, list_folders(q.get("path", "")))
+        if p == "/ai.js":
+            with open(os.path.join(APP_DIR, "ai_search.js"), encoding="utf-8") as f:
+                return self._send(200, f.read(), "text/javascript; charset=utf-8")
+        if p.startswith("/api/ai"):
+            data = ai_search.get(p, q)
+            if data is not None:
+                return self._send(200, data)
         found = photo_repair.get(sys.modules[__name__], p, q)
         if found:
             return self._send(200, found[1], found[0])
@@ -2360,6 +2389,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/ai":
+            ai_search.control(payload.get("do"))
+            return self._send(200, {"ok": True})
         if p == "/api/backup":
             return self._send(200, backup_action(payload))
         if p == "/api/looks":
@@ -2491,6 +2523,8 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .cell img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .2s}
 .cell img.ld{opacity:1}
 .cell .tag{position:absolute;right:6px;bottom:6px;background:#000b;border-radius:5px;padding:1px 6px;font-size:11px;font-variant-numeric:tabular-nums}
+.cell .hit{position:absolute;left:0;right:0;bottom:0;padding:14px 7px 5px;font-size:11px;line-height:1.3;max-height:52px;overflow:hidden;background:linear-gradient(transparent,#000c 45%);z-index:1}
+.cell .hit~.tag{bottom:auto;top:6px}
 .cell .fav{position:absolute;right:6px;top:4px;color:var(--acc);font-size:16px;text-shadow:0 1px 3px #000}
 .cell .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--dim);font-size:11px;overflow-wrap:anywhere}
 .cell .chk{position:absolute;left:6px;top:6px;width:24px;height:24px;padding:0;border-radius:50%;background:#0008;border:2px solid #fffc;color:transparent;font-size:13px;line-height:1;opacity:0}
@@ -2939,7 +2973,7 @@ function askName(title,value,ok,run,label='Název alba'){
 }
 
 /* ---- stav ---- */
-let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,SHOWHIDDEN=false,CFG={};
+let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,FOUND=null,SECS=null,HIT=new Map(),SHOWHIDDEN=false,CFG={};
 const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
@@ -2956,7 +2990,7 @@ function route(){
   // filtr prezije prepnuti knihovna/mapa a cilene otevreni, jinak by mátl
   const both=['library','map'].includes(v)&&['library','map'].includes(ROUTE.v);
   if(!both&&!KEEPF)F=noFilter();
-  if(!both){HITS=null;$('#q').value='';qSeq++;}
+  if(!both){HITS=FOUND=null;$('#q').value='';qSeq++;}
   KEEPF=false;ROUTE={v,id:id?+id:null};clearSel();PICKP=null;
   if(v==='cleanup'&&CLEAN&&CLEAN.rev!==REV)cleanLoad();
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
@@ -3014,15 +3048,16 @@ function buildList(){
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
   if(v!=='deletedalbum')a=a.filter(shown); // smazane album se obnovuje cele, tak je i cele videt
-  if(HITS&&v!=='trash')a=a.filter(i=>HITS.has(i.id));
+  const ai=FOUND&&HITS&&v!=='trash'&&v!=='cleanup';SECS=null; // vysledky hledani podle obsahu, viz ai_search.js
+  if(HITS&&v!=='trash'&&!ai)a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
-  if(v!=='trash'){BASE=a;a=a.filter(i=>passes(i));filterUi();}
+  if(v!=='trash'){const S=l=>aiSections(l,l.filter(i=>HITS.has(i.id)));BASE=ai?S(a).flatMap(x=>x.list):a;a=a.filter(i=>passes(i));if(ai){SECS=S(a);a=SECS.flatMap(x=>x.list);}filterUi();}
   if(v==='cleanup')a=cleanWhole(a);
   if(v==='map'){const all=a.length;LIST=a.filter(i=>i.la!=null);$('#sub').textContent=items(LIST.length)+(all>LIST.length?tf(' · {0} nemá polohu',num(all-LIST.length)):'');mapData();return;}
-  if(PREF.fSort==='old'&&v!=='cleanup'){ // fotky bez data zustavaji vzdy na konci
+  if(PREF.fSort==='old'&&v!=='cleanup'&&!SECS){ // fotky bez data zustavaji vzdy na konci
     const known=a.filter(i=>i.s!=null).reverse();a=known.concat(a.filter(i=>i.s==null));
   }
-  LIST=a;$('#sub').textContent=items(a.length);
+  LIST=a;$('#sub').textContent=items(a.length)+(ai&&FOUND.wait?t(' · hledám podle obrazu…'):'');
   layout();
 }
 for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
@@ -3030,7 +3065,7 @@ let qTimer,qSeq=0;
 $('#q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(async()=>{
   const q=$('#q').value.trim(),seq=++qSeq;
   try{const r=q?new Set((await api('/api/search?q='+encodeURIComponent(q))).ids):null;
-    if(seq!==qSeq)return;HITS=r;$('#photos').scrollTop=0;buildList();}catch(e){fail(e);}
+    if(seq!==qSeq)return;HITS=r;FOUND=null;$('#photos').scrollTop=0;buildList();if(q&&window.aiFind)await aiFind(q,seq);}catch(e){fail(e);}
 },250);};
 
 /* ---- virtualni mrizka ---- */
@@ -3045,6 +3080,11 @@ function layout(){
   const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF.fSize+gap)));
   const size=(w-gap*(COLS-1))/COLS;let y=0,i=0;
   const clean=ROUTE.v==='cleanup',key=clean?it=>CGROUP.get(it.id)??0:PREF.fGroup==='m'?it=>it.s==null?null:new Date(it.s*1000).toISOString().slice(0,7):it=>it.s==null?null:Math.floor(it.s/86400);
+  for(const x of SECS||[]){
+    const j=i+x.list.length;ROWS.push({y,h:44,head:x.title,a:i,b:j,year:null});y+=44;
+    for(;i<j;i+=COLS){ROWS.push({y,h:size,a:i,b:Math.min(j,i+COLS)});y+=size+gap;}
+    i=j;
+  }
   while(i<LIST.length){
     const k=key(LIST[i]);let j=i+1;while(j<LIST.length&&key(LIST[j])===k)j++;
     const s=LIST[i].s;
@@ -3079,9 +3119,10 @@ function rowEl(r){
   return d;
 }
 function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`;}
+const hitText=h=>h.x||h.t>0?`<span class="hit">${h.t>0?`<b>${dur(Math.floor(h.t))}</b> `:''}${esc(h.x||'')}</span>`:'';
 function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
-  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
+  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
   m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
@@ -3174,7 +3215,7 @@ function facet(root,k,title,opts,counts,extra){
 const plain=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function panel(){
   const P=$('#filt'),top=P.scrollTop,foc=document.activeElement?.dataset?.k;P.innerHTML='';
-  const src=BASE.filter(i=>(!HITS||HITS.has(i.id))&&(!PREF.fType||!!i.v===(PREF.fType==='v')));
+  const src=BASE.filter(i=>(!HITS||FOUND||HITS.has(i.id))&&(!PREF.fType||!!i.v===(PREF.fType==='v')));
   const count=(skip,get)=>{const m=new Map();for(const i of src)if(passes(i,skip)){const v=get(i);if(Array.isArray(v))for(const x of v)m.set(x,(m.get(x)||0)+1);else if(v!=null)m.set(v,(m.get(v)||0)+1);}return m;};
   const head=t=>{const h=document.createElement('h2');h.textContent=t;P.append(h);return h;};
   if(PREF.saved.length||filterCount()){
@@ -4183,6 +4224,7 @@ if(LANG==='en'){
   api('/api/export_running').then(r=>r.job&&exportWatch(r.job),()=>{});
 })();
 </script>
+<script src="/ai.js"></script>
 <script src="/repair.js"></script>
 </body>
 </html>"""
@@ -4225,6 +4267,7 @@ def main():
     print("=" * 60)
     load_catalog()
     load_looks()
+    ai_search.start(url, CACHE_DIR, ai_items)
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     try:

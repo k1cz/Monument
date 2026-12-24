@@ -1,0 +1,13 @@
+# Balicky volitelne mistni AI, instaluje je install-ai.bat do ai-env/.
+# PyTorch pro CUDA 12.8: umi karty RTX 50 a prinasi i knihovny, ktere potrebuje prepis reci.
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+numpy>=2.1
+pillow>=11
+transformers>=5.0,<6
+faster-whisper>=1.2.1,<2
+sentencepiece>=0.2.1
+rapidocr>=3.10,<4
+onnxruntime>=1.20
+spandrel==0.4.2

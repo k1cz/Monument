@@ -188,7 +188,7 @@ def scan_network(port=8201, timeout=1.0):
 # ======================= katalog (transactions -> stav DB) =======================
 # Zarizeni nevydava seznam fotek, ale log zmen. Typy transakci (overeno v Android appce):
 TX_UPSERT, TX_RESOURCE, TX_DELETE, TX_DELETE_ALL = 10, 11, 20, 21
-CATALOG_VERSION = 3
+CATALOG_VERSION = 4
 
 # Sloupce, ktere aplikace pouziva; zbytek by jen nafukoval cache. None = vsechny.
 KEEP = {
@@ -209,6 +209,7 @@ class Catalog:
 
     def __init__(self):
         self.tables = {t: {} for t in KEEP}
+        self.deleted_albums = {}    # posledni znama podoba smazanych alb: id -> radek + "cids"
         self.last_tid = 0
         self.built = 0
 
@@ -221,6 +222,14 @@ class Catalog:
         if table not in KEEP:
             return
         t = self.tables[table]
+        if table == "album":
+            if kind == TX_DELETE_ALL:
+                self.deleted_albums.clear()     # reset zarizeni: fotky zmizely taky a cisla se muzou opakovat
+            elif kind == TX_DELETE:
+                self.remember_albums([row.get("id") for row in rows])
+            elif kind == TX_UPSERT:
+                for row in rows:
+                    self.deleted_albums.pop(row.get("id"), None)
         if kind == TX_DELETE_ALL:
             t.clear()
             return
@@ -243,6 +252,14 @@ class Catalog:
             elif kind == TX_RESOURCE and table == "person":
                 forget_thumb(rid, "person")
 
+    def remember_albums(self, ids):
+        """Ulozi si nazev a obsah alb tesne pred smazanim, aby sla v aplikaci obnovit."""
+        for aid in ids:
+            row = self.tables["album"].get(aid)
+            if row:
+                cids = {r.get("content_id") for r in self.tables["albumcontent"].values() if r.get("album_id") == aid}
+                self.deleted_albums[aid] = dict(row, cids=sorted(cids - {None}))
+
     def prune(self):
         """Zahodi vazby na uz neexistujici fotky (po uplnem stazeni jich jsou desetitisice)."""
         content = self.tables["content"]
@@ -251,7 +268,8 @@ class Catalog:
 
     def dumps(self):
         return json.dumps({"version": CATALOG_VERSION, "built": self.built, "last_tid": self.last_tid,
-                           "tables": {t: list(v.values()) for t, v in self.tables.items()}},
+                           "tables": {t: list(v.values()) for t, v in self.tables.items()},
+                           "deleted_albums": list(self.deleted_albums.values())},
                           separators=(",", ":"))
 
     @classmethod
@@ -263,6 +281,7 @@ class Catalog:
         for t, rows in data.get("tables", {}).items():
             if t in KEEP:
                 c.tables[t] = {r["id"]: r for r in rows if r.get("id") is not None}
+        c.deleted_albums = {r["id"]: r for r in data.get("deleted_albums", [])}
         current = data.get("version") == CATALOG_VERSION
         if current:
             c.last_tid = data.get("last_tid") or 0
@@ -555,6 +574,26 @@ def view_places(cat):
     return places, out
 
 
+def deleted_album_rows(cat, albums, in_album, order):
+    """Smazana alba, ze kterych na zarizeni zbyly fotky.
+
+    Zarizeni po smazani alba nemaze vazby na fotky. Album, ktere v logu zmen nema ani nazev, se pozna jen podle nich.
+    Obnova zaklada nove album, proto se uz obnovene (stejny nazev a vsechny fotky) znovu nenabizi.
+    """
+    alive, out = {a["id"] for a in albums}, []
+    for aid in (set(cat.deleted_albums) | set(in_album)) - alive - {None}:
+        a = cat.deleted_albums.get(aid, {})
+        found = (set(a.get("cids", ())) | in_album.get(aid, set())) & order.keys()
+        name = a.get("name") or "Album {}".format(aid)
+        if not found or any(b["name"] == name and found <= set(b["ids"]) for b in albums):
+            continue
+        ids = sorted(found, key=order.get)
+        cover = a.get("cover_photo_id")
+        out.append({"id": aid, "name": name, "ids": ids, "cover": cover if cover in found else ids[0],
+                    "created": a.get("created_at") or 0})
+    return out
+
+
 @cached_view
 def view_library(cat):
     T = cat.tables
@@ -607,6 +646,7 @@ def view_library(cat):
                        "cover": cover if cover in order else (ids[0] if ids else None),
                        "hidden": bool(a.get("hidden")), "created": a.get("created_at") or 0,
                        "u": a.get("user_id"), "folder": folder.get("name")})
+    deleted_albums = deleted_album_rows(cat, albums, in_album, order)
     sure, maybe = {}, {}
     for r, pid, ok in face_links(cat):
         if pid and r.get("content_id") in order:
@@ -625,7 +665,8 @@ def view_library(cat):
              for u in T["user"].values()]
     cameras = [{"id": k, "name": camera_name(v)} for k, v in T["camera"].items()]
     tags = [{"id": k, "name": n} for k, n in enumerate(tag_list)]
-    return {"built": cat.built, "items": items, "albums": albums, "people": people, "groups": groups, "users": users,
+    return {"built": cat.built, "items": items, "albums": albums, "deleted_albums": deleted_albums,
+            "people": people, "groups": groups, "users": users,
             "places": places, "cameras": cameras, "tags": tags,
             "me": me, "trash": len(trash_rows(cat, me))}
 
@@ -1654,7 +1695,10 @@ const EN={
 'Řazení alb':'Album sorting','Nezobrazovat skrytá':'Hide hidden','Nové album':'New album',
 'Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.':'There is no album on the device. Select photos in the library and use “To album”, or create an empty one with New album.',
 'Přejmenovat':'Rename','Přejmenovat album':'Rename album','Album je přejmenované':'Album renamed','Smazat':'Delete',
-'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.':'The album is removed from the device and cannot be restored. Its photos stay in the library.',
+'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.':'The album is removed from the device. Its photos stay in the library and you can restore the album under Albums → Deleted.',
+'Smazaná alba':'Deleted albums','Smazaná ({0})':'Deleted ({0})','Obnovit album':'Restore album','Album {0} je obnovené':'Album {0} restored',
+'Žádné smazané album s fotkami tu není.':'There are no deleted albums with photos.',
+'Alba, která už na zařízení nejsou. Obnovení založí nové album se stejným názvem a fotkami, které jsou pořád v knihovně.':'Albums that are no longer on the device. Restoring creates a new album with the same name and the photos that are still in the library.',
 'Smazat album':'Delete album','Album je smazané':'Album deleted',
 'Zrušit slučování':'Cancel merging','Sloučit osoby':'Merge people','Všechny jejich fotky budou patřit jednomu člověku. Zařízení neumí sloučení vrátit.':'All their photos will belong to one person. The device cannot undo a merge.',
 'Zůstane jméno':'Keep the name','Sloučit':'Merge','Osoby jsou sloučené':'People merged','Aspoň jeden z vybraných musí mít jméno. Nejdřív někoho pojmenuj.':'At least one of the selected must have a name. Name someone first.',
@@ -1759,7 +1803,8 @@ let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new 
 const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date'},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
-const isPhotos=()=>['library','album','person','favorites','trash','trip','memories','map'].includes(ROUTE.v);
+const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
+const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','map'].includes(ROUTE.v);
 const who=id=>CAT.people.find(p=>p.id===id)||CAT.groups.find(p=>p.id===id);
 
 /* ---- navigace ---- */
@@ -1773,26 +1818,27 @@ function route(){
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
 addEventListener('hashchange',route);
-$('#back').onclick=()=>{location.hash={person:'people',trip:'trips'}[ROUTE.v]||'albums';};
+$('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 function render(){
-  const v=ROUTE.v,nav={album:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
+  const v=ROUTE.v,nav={album:'albums',deletedalbum:'albums',deletedalbums:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+nav));
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=$('#fSize').hidden=map;
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
-  $('#back').hidden=!['album','person','trip'].includes(v);
+  $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',people:'Lidé',favorites:'Oblíbené',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
-  if(isPhotos()||['albums','people','trips'].includes(v)){
+  if(isPhotos()||['albums','deletedalbums','people','trips'].includes(v)){
     if(!CAT){firstRun();return;}
     if(v==='album'){const a=album(ROUTE.id);if(!a){location.hash='albums';return;}$('#title').textContent=a.name;albumActions(a);}
+    if(v==='deletedalbum'){const a=deletedAlbum(ROUTE.id);if(!a){location.hash='deletedalbums';return;}$('#title').textContent=a.name;$('#actions').append(button('Obnovit album',()=>restoreAlbum(a),'acc'));}
     if(v==='person'){const p=who(ROUTE.id);if(!p){location.hash='people';return;}$('#title').textContent=p.name||'Nepojmenovaný člověk';personActions(p);}
     if(v==='trip'&&!TRIPS){loadTrips();return;}
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
-    if(v==='albums')albumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
+    if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
   }else({device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
@@ -1807,6 +1853,7 @@ function buildList(){
   const v=ROUTE.v;let a;
   if(v==='trash')a=TRASH.slice();
   else if(v==='album')a=album(ROUTE.id).ids.map(i=>BYID.get(i));
+  else if(v==='deletedalbum')a=deletedAlbum(ROUTE.id).ids.map(i=>BYID.get(i));
   else if(v==='person')a=who(ROUTE.id).ids.map(i=>BYID.get(i));
   else if(v==='trip')a=TRIPS.find(t=>t.id===ROUTE.id).ids.map(i=>BYID.get(i)).filter(Boolean);
   else if(v==='memories')a=memories();
@@ -2204,16 +2251,24 @@ function albumsPage(){
   s.value=PREF.albSort;s.onchange=()=>{PREF.albSort=s.value;savePref();render();};act.append(s);
   const hid=CAT.albums.filter(a=>a.hidden).length;
   if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':tf('Skrytá ({0})',hid),()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
+  const del=CAT.deleted_albums.length;
+  if(del)act.append(button(tf('Smazaná ({0})',num(del)),()=>{location.hash='deletedalbums';}));
   act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
   const al=sortedAlbums();$('#sub').textContent=unit(al.length,'albums');
   $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`).join('')+'</div>'
     :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
+function deletedAlbumsPage(){
+  const al=CAT.deleted_albums.slice().sort((a,b)=>newest(b)-newest(a));$('#sub').textContent=unit(al.length,'albums');
+  $('#page').innerHTML=al.length?`<p>${t('Alba, která už na zařízení nejsou. Obnovení založí nové album se stejným názvem a fotkami, které jsou pořád v knihovně.')}</p><div class="tiles">`+al.map(a=>`<button class="tile" onclick="location.hash='deletedalbum/${a.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(a.cover)}"></div><b>${esc(a.name)}</b><span>${items(a.ids.length)}</span></button>`).join('')+'</div>'
+    :`<div class="empty">${t('Žádné smazané album s fotkami tu není.')}</div>`;
+}
+function restoreAlbum(a){op({op:'album_create',name:a.name,ids:a.ids},tf('Album {0} je obnovené',a.name)).then(r=>{location.hash=r.album?'album/'+r.album:'albums';},quiet);}
 function albumActions(a){
   const act=$('#actions');
   if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
-  act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
+  act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
 
 /* ---- lide ---- */
@@ -2428,7 +2483,7 @@ async function refresh(){
   $('#nFav').textContent=num(c.items.filter(i=>i.fav).length);$('#nTrash').textContent=num(c.trash);
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
-  if(first||isPhotos()||['albums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
+  if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
     if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);$('#vFav').textContent=t(LIST[n].fav?'★ Oblíbené':'☆ Oblíbené');if(PREF.info)info(VID);}

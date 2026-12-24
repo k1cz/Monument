@@ -79,12 +79,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash
-- **Move between users** – select photos or videos and move them to another user of the same device. The device has no
-  call for changing the owner, so Studio downloads the original, uploads it as the new owner, downloads the copy back and
-  compares it, and only then moves the original to its owner's trash. Date and place carry over; albums, favorites and
-  names of people do not, and edited or rotated photos are skipped. It needs the other user's `clid` and `Authorization`,
-  obtained [the same way](#credentials-clid--authorization) from their own phone with their consent and entered in
-  Settings (kept only in the git‑ignored `config.json`). Without them you can only copy their photos to yourself
+- **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
+  changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
+  compares it. Date and place carry over; albums, favorites, names of people and edits do not. The other user's items are
+  only read, so deleting the originals is up to them
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

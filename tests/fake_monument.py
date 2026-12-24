@@ -46,8 +46,6 @@ class FakeMonument:
         self.hold, self.held, self.gone = False, {}, set()        # prijate soubory, ktere se jeste zpracovavaji
         self.edits = {}     # content -> (upraveny obrazek, popis uprav)
         self.loses_original = False
-        self.logins = {}    # clid -> (uzivatel, klic) dalsich prihlaseni; ostatni clid patri ME
-        self.shared_store = False       # True = stejny soubor smi mit na zarizeni jen jeden uzivatel
         self.edit_lag, self.redraw = 0, {}  # kolik dotazu na nahled jeste vrati stary obrazek
         self.persons, self.faces, self.facecontent = {}, {}, {}
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
@@ -171,8 +169,8 @@ class FakeMonument:
         return next((r["user_id"] for t in reversed(self.log) if t["table"] == "Content" and t["type"] == 10
                      for r in t["rows"] if r["id"] == cid and "user_id" in r), None)
 
-    def write(self, method, path, body, user=ME):
-        if path == "content" and any(self.owner(c) not in (user, None) for c in (body["cids"] if method == "PUT" else body)):
+    def write(self, method, path, body):
+        if path == "content" and any(self.owner(c) == OTHER for c in (body["cids"] if method == "PUT" else body)):
             return 403
         if re.fullmatch(r"content/\d+/edit", path):
             return self.write_edit(method, int(path.split("/")[1]), body)
@@ -228,17 +226,16 @@ class FakeMonument:
         return 200
 
     # ---- nahravani ----
-    def store(self, name, raw, chunked, taken=0, tzo=0, user=ME):
+    def store(self, name, raw, chunked, taken=0, tzo=0):
         """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
         if name.rsplit(".", 1)[-1].lower() in self.unsupported:
             return 400, {"status": 6}
         video = chunked and name.lower().endswith(".mp4")
         value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video else raw).hexdigest()
-        key = value if user == ME or self.shared_store else (user, value)
-        if key in self.stored:
-            return 409, {"status": 3, "contentId": self.stored[key]}
-        cid = self.stored[key] = self.new_id()
-        row = dict(user_id=user, filename=name, filesize=len(raw), checksum=value, type=2 if video else 1,
+        if value in self.stored:
+            return 409, {"status": 3, "contentId": self.stored[value]}
+        cid = self.stored[value] = self.new_id()
+        row = dict(filename=name, filesize=len(raw), checksum=value, type=2 if video else 1,
                    taken_at=taken, tzo=tzo, taken=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(taken + 60 * tzo)) if taken else "")
         self.held[cid] = row, raw
         if not self.hold:
@@ -250,13 +247,13 @@ class FakeMonument:
         for cid, (row, raw) in list(self.held.items()):
             del self.held[cid]
             if drop:
-                self.stored = {k: v for k, v in self.stored.items() if v != cid}
+                del self.stored[row["checksum"]]
                 self.gone.add(cid)
             else:
                 self.photo(cid, **row)
                 self.files[cid] = raw
 
-    def receive(self, path, headers, raw, user=ME):
+    def receive(self, path, headers, raw):
         form = {}
         mark = b"--" + headers["Content-Type"].split("boundary=")[1].encode()
         for part in raw.split(mark)[1:-1]:
@@ -269,7 +266,7 @@ class FakeMonument:
         size = int(mark.rsplit(".", 1)[1])
         if path == "content":
             assert int(form["filesize"]) == len(form["file"]) == size
-            return self.store(name, form["file"], False, int(form["taken_at"]), int(form["tzo"]), user)
+            return self.store(name, form["file"], False, int(form["taken_at"]), int(form["tzo"]))
         have = self.parts.setdefault(mark, b"")
         assert int(headers["Content-Offset"]) == len(have)
         if self.chunk_fail:
@@ -278,7 +275,7 @@ class FakeMonument:
         have = self.parts[mark] = have + form["file"]
         if len(have) < size:
             return 200, {"status": 2, "nextOffset": len(have)}
-        return self.store(name, self.parts.pop(mark), True, user=user)
+        return self.store(name, self.parts.pop(mark), True)
 
     def serve(self, port=0):
         fake = self
@@ -286,11 +283,6 @@ class FakeMonument:
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
-
-            def user(self):
-                """Kdo je prihlaseny; None = neplatny klic."""
-                who, key = fake.logins.get(self.headers.get("clid"), (ME, None))
-                return who if key in (None, self.headers.get("Authorization")) else None
 
             def reply(self, code, body, ctype="application/json", extra=()):
                 if not isinstance(body, bytes):
@@ -308,8 +300,6 @@ class FakeMonument:
                 if fake.fail_next:
                     fake.fail_next -= 1
                     return self.reply(502, b"", "text/html")
-                if self.user() is None:
-                    return self.reply(401, {})
                 if path == "events":
                     return self.reply(200, {"apiSpec": 12, "events": [], "lastTransactionId": len(fake.log)})
                 if path.startswith("transactions?since="):
@@ -346,13 +336,11 @@ class FakeMonument:
 
             def mutate(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                path, user = self.path.split("/v2/", 1)[1], self.user()
-                if user is None:
-                    return self.reply(401, {})
+                path = self.path.split("/v2/", 1)[1]
                 if path in ("content", "content/chunk") and self.command == "POST":
                     with fake.lock:
                         fake.calls.append(("UPLOAD", path, None))
-                        code, out = fake.receive(path, self.headers, raw, user)
+                        code, out = fake.receive(path, self.headers, raw)
                     return self.reply(code, out)
                 kind = self.headers.get("Content-Type", "")
                 if kind.startswith("multipart/"):
@@ -361,7 +349,7 @@ class FakeMonument:
                     body = json.loads(raw) if raw else None
                 fake.calls.append((self.command, path, body))
                 with fake.lock:
-                    code = fake.write(self.command, path, body, user)
+                    code = fake.write(self.command, path, body)
                 self.reply(code, {} if code == 200 else {"ui": {"message": "Not changed"}})
             do_POST = do_PUT = do_DELETE = mutate
 

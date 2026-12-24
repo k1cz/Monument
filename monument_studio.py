@@ -2263,6 +2263,7 @@ const EN={
 'Knihovna':'Library','Mapa':'Map','Výlety':'Trips','Vzpomínky':'Memories','Alba':'Albums','Lidé':'People',
 'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
 '← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
+'Pozastavuji':'Pausing',
 'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Uživatel {0}':'User {0}','(ty)':'(you)',
 'Od tohohle uživatele tu nic není.':'Nothing here from this user.',
 'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Studio only shows your own trash. Another user\'s trash is visible only from their account.',
@@ -2965,7 +2966,7 @@ function cleanStatus(){
   s.innerHTML='';
   if(!CSCAN&&done>=all)return;
   s.insertAdjacentHTML('beforeend',`<span class="muted">${tf('Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
-  s.append(CSCAN?button('Pozastavit',()=>{CSCAN.stop=true;}):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  s.append(CSCAN?CSCAN.stop?t('Pozastavuji'):button('Pozastavit',()=>{CSCAN.stop=true;CSCAN.ac.abort();cleanStatus();}):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
 }
 /* Otisk nahledu: jas v mrizce 9x9 (rozdily sousedu = 128 bitu), prumerna barva, pomer stran, kontrast, ostrost. */
 function lookOf(px,W,H){
@@ -2989,24 +2990,27 @@ function lookOf(px,W,H){
   const h2=v=>Math.round(v/n).toString(16).padStart(2,'0'),r4=v=>Math.round(v*1e4)/1e4;
   return [hex,h2(R)+h2(Gr)+h2(B),r4(W/H),r4(con),r4(sharp[Math.floor(sharp.length*.1)]||0)];
 }
-async function lookAt(id,cv){
-  const r=await fetch(img(id)+'&nc=1');if(!r.ok)throw new Error(r.status);
+async function lookAt(id,cv,signal){
+  const r=await fetch(img(id)+'&nc=1',{signal});if(!r.ok)throw new Error(r.status);
   const bmp=await createImageBitmap(await r.blob()),W=cv.width=bmp.width,H=cv.height=bmp.height,g=cv.getContext('2d',{willReadFrequently:true});
   g.drawImage(bmp,0,0);bmp.close();return lookOf(g.getImageData(0,0,W,H).data,W,H);
 }
+/* Prohlizec drzi k serveru jen 6 spojeni a zarizeni je pomale: nahledy, na ktere clovek ceka, maji prednost. */
+const imgsWaiting=()=>[...document.querySelectorAll('#canvas img,#vMedia img,#sStage img')].some(m=>m.getAttribute('src')&&!m.complete);
 /* Bezi, i kdyz se clovek v aplikaci prepne jinam; hotove otisky zustavaji ulozene, takze jde kdykoli pokracovat. */
 async function cleanScan(){
-  if(CSCAN)return;const job=CSCAN={stop:false,done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
+  if(CSCAN)return;const job=CSCAN={stop:false,ac:new AbortController(),done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
   let rows={},n=0,last=0,down=0;
   const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/looks',{rows:out});};
   try{
     const todo=(await api('/api/looks_todo')).ids;let next=0;job.base=CLEAN.photos-todo.length;
     const worker=async()=>{const cv=document.createElement('canvas');
       while(next<todo.length&&!job.stop){
+        if(imgsWaiting()){await new Promise(ok=>setTimeout(ok,150));continue;}
         const id=todo[next++];
-        try{const look=await lookAt(id,cv);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
+        try{const look=await lookAt(id,cv,job.ac.signal);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
           job.done++;down=0;}
-        catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
+        catch(e){if(job.stop)break;job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
         if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden)cleanLoad();}

@@ -9,6 +9,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 ## What it does
 - **Photos** by day, by month, as a mosaic or as an overview of years, with a fast scroll handle; pinching changes the size of
   the thumbnails and the choice is remembered. **Albums**, **people**, **favorites**, **trash**; full screen with zoom, video
+- **Search** by place, person, thing in the photo, camera, file name or date (`2021`, `10/2021`, `24. 10. 2021`), and **filters** with
+  the number of photos each option gives. **Memories** from around this day in earlier years. **Trips**, which can be kept as an album
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -16,7 +18,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
-People can be viewed, not renamed. Search, map, trips, clean-up and everything that needs the PC stay in Monument Studio.
+People can be viewed, not renamed. The map, clean-up and everything that needs the PC stay in Monument Studio for now.
+Search, memories and trips are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
+before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 
 ## Connecting the phone
 In Monument Studio open **Settings → Connect a phone → Show code** and scan it in the app; or type the credentials by hand.

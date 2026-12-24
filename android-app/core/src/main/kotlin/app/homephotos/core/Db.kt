@@ -11,6 +11,7 @@ interface Db {
 
 interface Row {
     fun long(i: Int): Long?
+    fun double(i: Int): Double?
     fun text(i: Int): String?
 }
 

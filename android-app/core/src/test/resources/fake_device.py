@@ -12,7 +12,7 @@ import zlib
 
 sys.path.insert(0, os.path.join(sys.argv[1], "tests"))
 import fake_monument  # noqa: E402
-from fake_monument import FakeMonument, demo  # noqa: E402
+from fake_monument import PLACES, FakeMonument, demo  # noqa: E402
 
 SHAPES = ((128, 96), (96, 128), (128, 72), (128, 96), (96, 96))
 
@@ -52,6 +52,9 @@ if len(sys.argv) > 3:
                     day = back // 25 * 9 + (0 if back % 25 < 14 else back % 25 - 12)
                     row["taken_at"] = 1790000000 - day * 86400 - back % 25 * 300
                     row["taken"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(row["taken_at"]))
+                    if back % 25 < 14:          # taken together, so at one place
+                        place = 0 if back // 25 % 3 else 1 + back // 75 % 5
+                        row.update(location_id=place + 1, geo_lat=PLACES[place][2] + back % 7 / 900, geo_lon=PLACES[place][3] + back % 5 / 900)
 else:
     fake = FakeMonument()
 server = fake.serve()

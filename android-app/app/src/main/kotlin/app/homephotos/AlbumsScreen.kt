@@ -54,8 +54,12 @@ fun AlbumsScreen(model: Model) = Column {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut(model, Shelf.Favorites, R.string.favorites, R.drawable.ic_star, Modifier.weight(1f))
-                    Shortcut(model, Shelf.Trash, R.string.trash, R.drawable.ic_trash, Modifier.weight(1f))
+                    Shortcut(model, Page.Photos(Shelf.Favorites, stringResource(R.string.favorites)), R.string.favorites, R.drawable.ic_star, Modifier.weight(1f))
+                    Shortcut(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Shortcut(model, Page.Memories, R.string.memories, R.drawable.ic_memories, Modifier.weight(1f))
+                    Shortcut(model, Page.Trips, R.string.trips, R.drawable.ic_trips, Modifier.weight(1f))
                 }
                 FilledTonalButton({ model.pages += Page.Folders }, Modifier.fillMaxWidth()) {
                     Icon(painterResource(R.drawable.ic_phone), null, Modifier.padding(end = 8.dp))
@@ -73,11 +77,10 @@ fun AlbumsScreen(model: Model) = Column {
 }
 
 @Composable
-private fun Shortcut(model: Model, shelf: Shelf, title: Int, icon: Int, modifier: Modifier) {
-    val name = stringResource(title)
-    FilledTonalButton({ model.pages += Page.Photos(shelf, name) }, modifier) {
+private fun Shortcut(model: Model, page: Page, title: Int, icon: Int, modifier: Modifier) {
+    FilledTonalButton({ model.pages += page }, modifier) {
         Icon(painterResource(icon), null, Modifier.padding(end = 8.dp))
-        Text(name)
+        Text(stringResource(title))
     }
 }
 

@@ -1,5 +1,6 @@
 package app.homephotos.core
 
+import java.time.LocalDate
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -10,12 +11,15 @@ import kotlinx.serialization.json.longOrNull
 
 /** [ratio] is width to height, kept within limits so that a panorama stays visible in a row. */
 data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: Long, val name: String, val version: Long,
-                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f)
+                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f) {
+    val date: LocalDate? get() = shot?.let { LocalDate.ofEpochDay(Math.floorDiv(it, 86400L)) }
+}
 
 data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
 data class Person(val id: Long, val name: String, val count: Long)
 data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
-                   val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>)
+                   val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>, val aperture: Double?, val exposure: Double?,
+                   val focal: Double?, val iso: Long?)
 
 /** Which photos to show. */
 sealed interface Shelf {
@@ -24,6 +28,11 @@ sealed interface Shelf {
     data object Trash : Shelf
     data class InAlbum(val id: Long) : Shelf
     data class OfPerson(val id: Long) : Shelf
+
+    // these three are worked out by Library
+    data class Matching(val filter: Filter) : Shelf
+    data class Memories(val day: LocalDate) : Shelf
+    data class OfTrip(val id: Long) : Shelf
 }
 
 /**
@@ -38,6 +47,15 @@ class Catalog(private val db: Db, private val clid: String) {
             val extra = if (table == "content") ", shot INTEGER, rv INTEGER NOT NULL DEFAULT 0" else ""
             db.exec("CREATE TABLE IF NOT EXISTS c_$table(id INTEGER PRIMARY KEY, ${columns.joinToString()}$extra)")
         }
+        if (meta("layout") < LAYOUT) {
+            for ((table, columns) in ADDED) {
+                val now = db.query("SELECT name FROM pragma_table_info('c_$table')") { it.text(0) }
+                columns.filter { it !in now }.forEach { db.exec("ALTER TABLE c_$table ADD COLUMN $it") }
+            }
+            // A copy made by an older version lacks what it did not know about. The log has to be read once more for that.
+            if (meta("tid") > 0) setMeta("refill", 1)
+            setMeta("layout", LAYOUT)
+        }
         db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
         db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
         db.exec("CREATE INDEX IF NOT EXISTS c_size ON c_content(filesize)")
@@ -46,6 +64,7 @@ class Catalog(private val db: Db, private val clid: String) {
         db.exec("CREATE INDEX IF NOT EXISTS c_fv ON c_fave(content_id)")
         db.exec("CREATE INDEX IF NOT EXISTS c_fc ON c_facecontent(face_id)")
         db.exec("CREATE INDEX IF NOT EXISTS c_fcc ON c_facecontent(content_id)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_tc ON c_tagcontent(content_id)")
         db.exec("CREATE INDEX IF NOT EXISTS c_fp ON c_face(person_id)")
     }
 
@@ -54,6 +73,12 @@ class Catalog(private val db: Db, private val clid: String) {
 
     /** False until the whole log was read once. Before that nothing can be said about what is missing on the device. */
     val complete get() = meta("complete") == 1L
+
+    /** False while places, things in photos and details of the camera are still being added to an older copy. */
+    val detailed get() = meta("refill") == 0L
+
+    /** Changes with every change of the copy. */
+    internal val stamp: List<Any?> get() = listOf(meta("tid"), meta("refill"), resets)
 
     /** Grows when the device was reset and its numbering started again. */
     val resets get() = meta("resets")
@@ -72,6 +97,7 @@ class Catalog(private val db: Db, private val clid: String) {
                 TABLES.keys.forEach { db.exec("DELETE FROM c_$it") }
                 setMeta("tid", 0)
                 setMeta("complete", 0)
+                setMeta("refill", 0)
                 setMeta("resets", resets + 1)
             }
             changed = true
@@ -91,6 +117,47 @@ class Catalog(private val db: Db, private val clid: String) {
         }
         if (!complete) setMeta("complete", 1)
         return changed
+    }
+
+    /**
+     * Reads the log once more and takes from it only what an older copy lacks, page by page, so that it can go on another day.
+     * Everything else stays as it is and the backup can run on. It ends when it catches up with [sync].
+     */
+    fun refill(device: Device, stop: () -> Boolean, progress: (Long, Long) -> Unit = { _, _ -> }) {
+        while (!detailed && !stop()) {
+            val last = meta("refill") - 1
+            val target = meta("tid")
+            progress(last, target)
+            if (last >= target) return setMeta("refill", 0)
+            val page = device.get("transactions?since=${last + 1}") as? JsonArray ?: throw DeviceException("Unexpected answer")
+            synchronized(this) {
+                if (meta("refill") != last + 1) return      // the device was reset in the meantime
+                db.tx {
+                    page.forEach { add(it as JsonObject) }
+                    val next = page.maxOfOrNull { (it as JsonObject).long("tid") ?: 0 } ?: target
+                    if (next <= last) throw DeviceException("The list of changes does not move on")
+                    setMeta("refill", next + 1)
+                }
+            }
+        }
+    }
+
+    private fun add(tx: JsonObject) {
+        val table = tx.text("table")?.lowercase() ?: return
+        val columns = ADDED[table] ?: return
+        if (columns == TABLES[table]) return apply(tx)      // the whole table is new
+        val kind = tx.long("type") ?: UPSERT
+        val none = columns.joinToString { "$it=NULL" }
+        if (kind == DELETE_ALL) return db.exec("UPDATE c_$table SET $none")
+        for (row in tx["rows"] as? JsonArray ?: return) {
+            val id = (row as? JsonObject)?.long("id") ?: continue
+            if (kind == DELETE) db.exec("UPDATE c_$table SET $none WHERE id=?", id)
+            else if (kind == UPSERT) {
+                val now = columns.filter { it in row }
+                if (now.isNotEmpty()) db.exec("UPDATE c_$table SET ${now.joinToString { "$it=?" }} WHERE id=?",
+                    *now.map { value(row.getValue(it) as? JsonPrimitive) }.toTypedArray(), id)
+            }
+        }
     }
 
     private fun apply(tx: JsonObject) {
@@ -139,6 +206,7 @@ class Catalog(private val db: Db, private val clid: String) {
             Shelf.Trash -> "c.deleted_at IS NOT NULL AND c.user_id=$mine" to null
             is Shelf.InAlbum -> "c.deleted_at IS NULL AND c.id IN (SELECT content_id FROM c_albumcontent WHERE album_id=?)" to shelf.id
             is Shelf.OfPerson -> "c.deleted_at IS NULL AND c.id IN ($OF_PERSON)" to shelf.id
+            is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip -> error("A question for Library")
         }
         val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
         // GROUP BY: a photo must appear once even if the device lists a favorite twice
@@ -175,10 +243,10 @@ class Catalog(private val db: Db, private val clid: String) {
         val people = db.query("SELECT DISTINCT p.name FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id AND f.status=1 " +
             "JOIN c_person p ON p.id=f.person_id WHERE fc.content_id=? AND p.name<>'' ORDER BY p.name", id) { it.text(0)!! }
         return db.query("SELECT c.filename, c.filesize, c.width, c.height, c.shot, c.stored_at, u.name, " +
-            "COALESCE(k.display_name, k.model) FROM c_content c LEFT JOIN c_user u ON u.id=c.user_id " +
+            "COALESCE(k.display_name, k.model), c.aperture, c.exposure_time, c.focal_length, c.iso FROM c_content c LEFT JOIN c_user u ON u.id=c.user_id " +
             "LEFT JOIN c_camera k ON k.id=c.camera_id WHERE c.id=?", id) {
             Details(it.text(0).orEmpty(), it.long(1) ?: 0, it.long(2) ?: 0, it.long(3) ?: 0, it.long(4), it.long(5),
-                it.text(6), it.text(7), albums, people)
+                it.text(6), it.text(7), albums, people, it.double(8), it.double(9), it.double(10), it.long(11))
         }.firstOrNull()
     }
 
@@ -204,18 +272,32 @@ class Catalog(private val db: Db, private val clid: String) {
         const val OF_PERSON = "SELECT fc.content_id FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id " +
             "WHERE f.status=1 AND f.person_id=?"
         val DATED = setOf("taken_at", "taken", "tzo", "filename")
+        const val LAYOUT = 2L
+        val MORE_CONTENT = listOf("location_id", "geo_lat", "geo_lon", "aperture", "exposure_time", "focal_length", "iso", "status", "edited")
+        val MORE_FACE = listOf("person_id", "posx", "posy", "width", "height")
+        val NEW = mapOf(
+            "location" to listOf("name", "district", "city_id", "county_id", "state_id", "country_id"),
+            "translation" to listOf("type", "record_id", "language", "string"),
+            "tag" to listOf("name"),
+            "tagcontent" to listOf("content_id", "tag_id"),
+            "albumfolder" to listOf("name"),
+            "albumfolderalbum" to listOf("album_id", "folder_id"),
+        )
         val TABLES = mapOf(
             "content" to listOf("type", "user_id", "camera_id", "stored_at", "taken_at", "taken", "tzo", "width", "height",
-                "checksum", "filename", "filesize", "deleted_at", "duration"),
+                "checksum", "filename", "filesize", "deleted_at", "duration") + MORE_CONTENT,
             "album" to listOf("name", "hidden", "created_at", "cover_photo_id", "user_id"),
             "albumcontent" to listOf("album_id", "content_id"),
             "fave" to listOf("content_id", "user_id"),
             "person" to listOf("name"),
             "face" to listOf("person_id", "status"),
-            "facecontent" to listOf("content_id", "face_id"),
+            "facecontent" to listOf("content_id", "face_id") + MORE_FACE,
             "camera" to listOf("display_name", "model"),
             "client" to listOf("user_id"),
             "user" to listOf("name"),
-        )
+        ) + NEW
+
+        /** What version 0.5 added. All that later versions may need is here at once, so that the log is not read again for each. */
+        val ADDED = NEW + mapOf("content" to MORE_CONTENT, "facecontent" to MORE_FACE)
     }
 }

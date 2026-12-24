@@ -65,6 +65,41 @@ class AiTest(unittest.TestCase):
         ix.save("text", self.items[0], texts=[(-1, "novy napis")])
         self.assertEqual((self.found("stary"), self.found("novy")), ([], [1]))
 
+    def test_two_stages_may_ask_what_is_left_at_once(self):
+        self.items[:] = [[n, n % 2, "a"] for n in range(3000)]
+        ix = self.indexer()
+        with ix.db:
+            ix.db.executemany("INSERT INTO done VALUES(?,?,'a',1,1)", [(n, "speech" if n % 2 else "text") for n in range(2000)])
+        bad = []
+
+        def ask(kind, video):
+            try:
+                for _ in range(60):
+                    if len(ix.todo(kind, lambda r: r[1] == video)) != 500:
+                        bad.append("wrong list")
+            except Exception as e:
+                bad.append(repr(e))
+        ths = [threading.Thread(target=ask, args=a) for a in (("text", 0), ("speech", 1))]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+        self.assertEqual(bad, [])
+
+    def test_failed_text_stage_ends_the_run(self):
+        ix = self.indexer()
+        with mock.patch.object(aw, "STOP", threading.Event()), mock.patch.object(ix, "forget_deleted"), mock.patch.object(ix, "looks"), \
+                mock.patch.object(ix, "reads", side_effect=RuntimeError("text")), \
+                mock.patch.object(ix, "videos", lambda: self.assertTrue(aw.STOP.wait(5))):
+            with self.assertRaisesRegex(RuntimeError, "text"):
+                ix.run()
+
+    def test_pause_after_pictures_does_not_start_the_next_stage(self):
+        ix = self.indexer()
+        with mock.patch.object(aw, "STOP", threading.Event()), mock.patch.object(ix, "forget_deleted"), \
+                mock.patch.object(ix, "looks", lambda: aw.STOP.set()), mock.patch.object(ix, "reads") as reads, \
+                mock.patch.object(ix, "videos") as videos:
+            ix.run()
+        self.assertFalse(reads.called or videos.called)
+
     def test_unreadable_photo_is_given_up_after_three_tries(self):
         ix = self.indexer()
         for left in ([1, 2], [1, 2], [2]):

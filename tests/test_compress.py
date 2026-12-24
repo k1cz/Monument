@@ -1,0 +1,344 @@
+"""Komprese videi proti falesnemu zarizeni. Prevod dela nahradni nastroj, skutecny ffmpeg jen v TestRealFfmpeg."""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import ffmpeg_tool                      # noqa: E402
+import monument_studio as ms            # noqa: E402
+import pc_backup as pb                  # noqa: E402
+import test_studio                      # noqa: E402
+import video_compress as vc             # noqa: E402
+from fake_monument import OTHER         # noqa: E402
+
+PLACE = "+49.5940+017.2510/"
+
+
+def box(kind, body):
+    return struct.pack(">I4s", 8 + len(body), kind) + body
+
+
+def mp4(size):
+    """Nejmensi soubor se stavbou MP4 a moov na konci."""
+    moov = box(b"moov", box(b"mvhd", b"\0" * 100) + box(b"udta", box(b"name", b"x")))
+    head = box(b"ftyp", b"isom")
+    return head + box(b"mdat", b"v" * (size - len(head) - len(moov) - 8)) + moov
+
+
+class FakeTool:
+    """Misto ffmpegu zapise soubor dane velikosti a tvrdi o nem to, co test potrebuje."""
+
+    def __init__(self):
+        self.new_size, self.runs = 3000, []
+        self.source, self.result = self.info(), self.info(codec_name="hevc")
+        self.during = lambda: None
+
+    @staticmethod
+    def info(length=10.0, place=PLACE, **video):
+        return {"format": {"duration": str(length), "tags": {"location": place} if place else {}},
+                "streams": [dict({"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080,
+                                  "pix_fmt": "yuv420p"}, **video), {"index": 1, "codec_type": "audio", "codec_name": "aac"}]}
+
+    def find(self):
+        return "ffmpeg", "ffprobe"
+
+    def has_encoder(self, name):
+        return True
+
+    def probe(self, path):
+        return self.source if os.path.basename(path).startswith("source") else self.result
+
+    def run(self, args, on_progress=None, cancelled=None):
+        self.runs.append(args)
+        self.during()
+        if cancelled and cancelled():
+            raise InterruptedError
+        if args[-1] != "-":
+            with open(args[-1], "wb") as f:
+                f.write(mp4(self.new_size))
+            on_progress(10)
+
+
+class CompressTest(unittest.TestCase):
+    ids, setUpDevice, tearDownDevice = (test_studio.StudioTest.ids, test_studio.StudioTest.setUp,
+                                        test_studio.StudioTest.tearDown)
+
+    def setUp(self):
+        self.setUpDevice()
+        ms.BACKUP, ms.BACKUP_FILE, ms.COMPRESS = None, os.path.join(self.tmp.name, "backup.json"), None
+        self.addCleanup(setattr, pb, "CHUNK", pb.CHUNK)
+        pb.CHUNK = 1000
+        self.video(1)
+        ms.sync()
+        self.c = ms.get_compress()
+        self.tool = self.c.tool = FakeTool()
+
+    def tearDown(self):
+        ms.COMPRESS = None
+        self.tearDownDevice()
+
+    def video(self, cid, size=9000, **kw):
+        raw = mp4(size)
+        self.dev.files[cid] = raw
+        self.dev.photo(cid, "2024-05-01 10:00:00", **dict(dict(type=2, filename="VID_{}.mp4".format(cid), filesize=size,
+                                                               checksum="v{}".format(cid), duration=10.0), **kw))
+
+    def make(self, *ids):
+        self.c.add(list(ids or (1,)), "normal")
+        while self.c.work(vc.QUEUED, self.c.make):
+            pass
+
+    def send(self):
+        return self.c.work(vc.SEND, self.c.send)
+
+    def state(self, cid=1):
+        return self.c.jobs[cid]["state"]
+
+    def trashed(self):
+        return [i["id"] for i in ms.view_trash()["items"]]
+
+    def writes(self):
+        return [c for c in self.dev.calls]
+
+    def test_conversion_changes_nothing_on_the_device(self):
+        self.make()
+        job = self.c.jobs[1]
+        self.assertEqual((job["state"], job["size"]), (vc.READY, 9000))
+        self.assertLess(job["new_size"], 4000)
+        self.assertEqual(self.writes(), [])
+        self.assertFalse(self.send())
+        self.assertEqual(os.listdir(self.c.home(1)), ["VID_1.mp4"])     # stazeny original uz nezabira misto
+
+    def test_confirmed_video_replaces_original_with_date_album_and_favourite(self):
+        album = ms.run_op({"op": "album_create", "name": "A", "ids": [1]})["album"]
+        ms.run_op({"op": "album_cover", "album": album, "id": 1})
+        ms.run_op({"op": "fav_add", "ids": [1]})
+        self.make()
+        self.c.replace([1])
+        self.send()
+        self.assertEqual((self.state(), self.c.jobs[1].get("error")), (vc.DONE, None))
+        new = self.c.jobs[1]["new_id"]
+        self.assertEqual((self.ids(), self.trashed()), ([new], [1]))
+        rows = ms.CAT.tables["content"]
+        self.assertEqual(ms.shot_time(rows[new]), ms.shot_time(rows[1]))
+        a = next(a for a in ms.view_library()["albums"] if a["id"] == album)
+        self.assertEqual((a["ids"], a["cover"]), ([new], new))
+        self.assertTrue(ms.view_library()["items"][0]["fav"])
+        self.assertFalse(os.path.exists(self.c.home(1)))
+
+    def test_order_original_goes_last(self):
+        self.make()
+        self.c.replace([1])
+        self.send()
+        calls = [(m, p) for m, p, _ in self.dev.calls]
+        self.assertEqual(calls[-1], ("DELETE", "content"))
+        self.assertEqual(calls.count(("DELETE", "content")), 1)
+
+    def test_damaged_upload_keeps_original(self):
+        self.make()
+        self.c.replace([1])
+        store = self.dev.store
+        self.dev.store = lambda name, raw, *a, **k: store(name, raw[:-1] + b"?", *a, **k)
+        self.send()
+        self.assertEqual(self.state(), vc.ERROR)
+        self.assertIn("liší", self.c.jobs[1]["error"])
+        self.assertEqual(self.trashed(), [])
+
+    def test_missing_place_or_people_waits_for_user(self):
+        self.dev.add("Content", [{"id": 1, "geo_lat": 49.5, "geo_lon": 17.2}])
+        self.dev.person(5, "Alena")
+        self.dev.face(9, [1], 5, 1)
+        ms.sync()
+        self.make()
+        self.c.replace([1])
+        self.send()
+        self.assertEqual((self.state(), self.c.jobs[1]["lost"]), (vc.REVIEW, ["place", "people"]))
+        self.assertEqual(self.trashed(), [])
+        self.c.accept_loss(1)
+        self.send()
+        self.assertEqual((self.state(), self.trashed()), (vc.DONE, [1]))
+
+    def test_undo_keeps_original(self):
+        self.dev.add("Content", [{"id": 1, "geo_lat": 49.5, "geo_lon": 17.2}])
+        ms.sync()
+        self.make()
+        self.c.replace([1])
+        self.send()
+        new = self.c.jobs[1]["new_id"]
+        self.c.undo(1)
+        self.assertEqual((self.ids(), self.trashed(), self.c.jobs), ([1], [new], {}))
+
+    def test_device_still_processing_then_drops_file(self):
+        self.dev.hold = True
+        self.make()
+        self.c.replace([1])
+        self.send()
+        job = self.c.jobs[1]
+        self.assertEqual((job["state"], self.trashed()), (vc.SEND, []))
+        self.assertFalse(self.send())           # dalsi pokus az za chvili
+        self.dev.release(drop=True)
+        job["next"] = 0
+        self.send()
+        self.assertIsNone(job["new_id"])
+        self.dev.hold, job["next"] = False, 0
+        self.send()
+        self.assertEqual((job["state"], self.trashed()), (vc.DONE, [1]))
+
+    def test_small_gain_and_bad_results_are_refused(self):
+        self.tool.new_size = 8500
+        self.make()
+        self.assertEqual(self.state(), vc.NOGAIN)
+        self.tool.new_size = 3000
+        for bad, text in ((dict(length=5.0), "délku"), (dict(width=1280, height=720), "rozlišení"), (dict(place=None), "polohu")):
+            self.tool.result = FakeTool.info(**bad)
+            self.make()
+            self.assertEqual(self.state(), vc.ERROR)
+            self.assertIn(text, self.c.jobs[1]["error"])
+            self.assertFalse(os.path.exists(self.c.home(1)))
+        self.assertEqual(self.writes(), [])
+
+    def test_only_own_unedited_library_videos(self):
+        self.video(2, user_id=OTHER)
+        self.video(3, edited=1)
+        self.video(4, deleted_at=5)
+        self.dev.photo(5, "2024-05-01 10:00:00")
+        ms.sync()
+        for cid in (2, 3, 4, 5, 99):
+            with self.assertRaises(vc.CompressError):
+                self.c.add([1, cid], "normal")
+        self.assertEqual(self.c.jobs, {})
+
+    def test_original_changed_or_deleted_meanwhile(self):
+        self.make()
+        self.dev.add("Content", [{"id": 1, "filesize": 9001}])
+        self.c.replace([1])
+        self.send()
+        self.assertIn("změnil", self.c.jobs[1]["error"])
+        self.assertEqual(self.writes(), [])
+
+    def test_stop_and_restart(self):
+        self.tool.during = lambda: self.c.discard(1)
+        self.make()
+        self.assertEqual((self.c.jobs, os.path.exists(self.c.home(1))), ({}, False))
+        self.tool.during = lambda: None
+        self.make()
+        again = vc.Compressor(self.c.folder, self.c.dev, self.tool)     # Studio se restartovalo
+        self.assertEqual(again.jobs[1]["state"], vc.READY)
+        self.assertTrue(again.output(1))
+
+    def test_compressed_original_does_not_come_back_from_pc_backup(self):
+        self.make()
+        self.c.replace([1])
+        self.send()
+        self.dev.add("Content", [{"id": 1}], 20)        # kos se vysypal
+        ms.sync()
+        pc = os.path.join(self.tmp.name, "pc")
+        os.makedirs(pc)
+        path = os.path.join(pc, "VID_1.mp4")
+        with open(path, "wb") as f:
+            f.write(mp4(9000))
+        os.utime(path, (1, 1))
+        b = ms.get_backup()
+        b.add(pc)
+        b.check()
+        self.assertEqual(b.files[path][0], pb.REMOVED)
+
+    def test_interlaced_hdr_and_exotic_audio(self):
+        with self.assertRaises(vc.CompressError):
+            vc.encode_args(FakeTool.info(field_order="tt"), "a", "b.mp4", 28)
+        args = vc.encode_args(FakeTool.info(pix_fmt="yuv420p10le", color_transfer="arib-std-b67"), "a", "b.mov", 28)
+        self.assertEqual(args[args.index("-pix_fmt") + 1], "p010le")
+        self.assertEqual(args[args.index("-color_trc") + 1], "arib-std-b67")
+        self.assertEqual(args[args.index("-f") + 1], "mov")
+        for fmt in ("yuv420p", "yuvj420p", "nv12"):
+            self.assertIn("yuv420p", vc.encode_args(FakeTool.info(pix_fmt=fmt), "a", "b.mp4", 28))
+        info = FakeTool.info()
+        info["streams"][1]["codec_name"] = "amr_nb"
+        self.assertIn("192k", vc.encode_args(info, "a", "b.mp4", 28))
+
+    def test_ranges_for_seeking(self):
+        self.make()
+        srv = ms.Server(("127.0.0.1", 0), ms.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(setattr, ms, "UI_PORT", ms.UI_PORT)
+        ms.UI_PORT = srv.server_address[1]
+        ms.threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with open(self.c.output(1), "rb") as f:
+            raw = f.read()
+        for rng, code, body in ((None, 200, raw), ("bytes=100-", 206, raw[100:]), ("bytes=5-9", 206, raw[5:10]),
+                                ("bytes=99999-", 416, b"")):
+            c = ms.http.client.HTTPConnection("127.0.0.1", ms.UI_PORT)
+            c.request("GET", "/api/compress_file?id=1", headers={"Range": rng} if rng else {})
+            r = c.getresponse()
+            self.assertEqual((r.status, r.read()), (code, body))
+            c.close()
+
+
+class SoftTool:
+    """Skutecny ffmpeg, jen misto graficke karty koduje procesor."""
+    find, probe = staticmethod(ffmpeg_tool.find), staticmethod(ffmpeg_tool.probe)
+
+    def has_encoder(self, name):
+        return True
+
+    def run(self, args, on_progress=None, cancelled=None):
+        if "hevc_nvenc" in args:
+            a, b = args.index("-c:v"), args.index("-tag:v")
+            args = args[:a] + ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "32", "-x265-params", "log-level=none"] + args[b:]
+            args = ["yuv420p10le" if x == "p010le" else x for x in args]
+        ffmpeg_tool.run(args, on_progress, cancelled)
+
+
+@unittest.skipUnless(ffmpeg_tool.find() and ffmpeg_tool.has_encoder("libx265"), "chybi ffmpeg s libx265")
+class TestRealFfmpeg(unittest.TestCase):
+    def convert(self, name, *args):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, "source" + os.path.splitext(name)[1]), os.path.join(d, name)
+            subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2", "-f",
+                            "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                            "-metadata", "creation_time=2024-05-01T08:00:00Z", *args, src], check=True)
+            info = ffmpeg_tool.probe(src)
+            SoftTool().run(vc.encode_args(info, src, out, 28), lambda s: None)
+            if vc.location(info):
+                vc.add_location(out, vc.location(info))
+            after = ffmpeg_tool.probe(out)
+            vc.check(info, after)
+            SoftTool().run(["-xerror", "-i", out, "-f", "null", "-"])
+            with open(out, "rb") as f:
+                return info, after, f.read()
+
+    def test_phone_video_keeps_place_and_time(self):
+        before, after, raw = self.convert("a.mov", "-metadata", "location=" + PLACE, "-pix_fmt", "yuv420p")
+        self.assertEqual(vc.location(before), PLACE)
+        self.assertEqual(vc.location(after), PLACE)
+        self.assertIn("2024-05-01T08:00:00", vc.tags(after)["creation_time"])
+        self.assertEqual(vc.video_stream(after)["codec_name"], "hevc")
+        self.assertEqual(vc.video_stream(after)["codec_tag_string"], "hvc1")
+
+    def test_mp4_gets_android_style_place(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.mp4")
+            subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=1",
+                            "-c:v", "libx264", path], check=True)
+            self.assertIsNone(vc.location(ffmpeg_tool.probe(path)))
+            vc.add_location(path, PLACE)
+            vc.add_location(path, PLACE)            # podruhe uz nic neprida
+            self.assertEqual(vc.location(ffmpeg_tool.probe(path)), PLACE)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read().count(b"\xa9xyz"), 1)
+            SoftTool().run(["-xerror", "-i", path, "-f", "null", "-"])
+
+    def test_hdr_stays_hdr(self):
+        _, after, _ = self.convert("a.mp4", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc",
+                                   "arib-std-b67", "-colorspace", "bt2020nc")
+        v = vc.video_stream(after)
+        self.assertEqual((v["pix_fmt"], v["color_transfer"], v["color_primaries"]), ("yuv420p10le", "arib-std-b67", "bt2020"))
+
+
+if __name__ == "__main__":
+    unittest.main()

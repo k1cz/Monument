@@ -1,0 +1,505 @@
+# -*- coding: utf-8 -*-
+"""
+Zmenseni velkych videi na graficke karte NVIDIA (HEVC pres NVENC) a vymena za original.
+
+Postup u jednoho videa:
+  1. original se stahne do cache/compress/<id>, prevede a vysledek se cely zkontroluje; na zarizeni se nic nemeni
+  2. ceka se na uzivatele: porovna obe verze a vymenu potvrdi, nebo vysledek zahodi
+  3. nova verze se nahraje, stahne zpatky a porovna, prenesou se datum, alba a oblibene
+  4. teprve potom jde original do kose. Kdyz se neco prenest nepodarilo, zustanou obe a rozhodne uzivatel.
+"""
+import json, os, re, shutil, struct, threading, time
+
+from ffmpeg_tool import FfmpegError
+from pc_backup import BackupError, checksum, upload
+
+QUALITY = {"high": 24, "normal": 28, "small": 32}      # -cq: vetsi cislo = mensi soubor
+MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
+PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
+DROPS = 3                   # kolikrat se nahraje znovu soubor, ktery zarizeni zahodilo
+KEEP_CONTAINER = ("mov", "m4v", "mp4")
+
+# stavy
+QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE = "queued", "ready", "nogain", "error", "send", "review", "done"
+
+
+class CompressError(Exception):
+    pass
+
+
+# ======================= prevod =======================
+def video_stream(info):
+    """Hlavni obrazova stopa (ne vlozeny nahled)."""
+    for s in info.get("streams", ()):
+        if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic"):
+            return s
+    raise CompressError("Soubor neobsahuje video")
+
+
+def tags(info):
+    return {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()}
+
+
+def location(info):
+    """Poloha ve tvaru ISO 6709 (+49.5940+017.2510/), nebo None."""
+    t = tags(info)
+    return t.get("com.apple.quicktime.location.iso6709") or t.get("location")
+
+
+def duration(info):
+    return float((info.get("format") or {}).get("duration") or 0)
+
+
+def output_name(name):
+    base, ext = os.path.splitext(name)
+    return name if ext[1:].lower() in KEEP_CONTAINER else base + ".mp4"
+
+
+def encode_args(info, src, out, cq):
+    v = video_stream(info)
+    if v.get("field_order") in ("tt", "bb", "tb", "bt"):
+        raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
+    deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
+    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0",
+            "-movflags", "use_metadata_tags", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+            "-cq", str(cq), "-b:v", "0", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
+    args += ["-profile:v", "main10", "-pix_fmt", "p010le"] if deep else ["-pix_fmt", "yuv420p"]
+    # bez techto udaju by HDR video vypadalo vybledle
+    for key, opt in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"),
+                     ("color_space", "-colorspace"), ("color_range", "-color_range")):
+        if v.get(key) not in (None, "unknown", "reserved"):
+            args += [opt, v[key]]
+    audio = {s.get("codec_name") for s in info["streams"] if s.get("codec_type") == "audio"}
+    args += ["-c:a", "copy"] if audio <= {"aac", "mp3", "ac3", "eac3", "alac"} else ["-c:a", "aac", "-b:a", "192k"]
+    return args + ["-f", "mov" if out.lower().endswith(".mov") else "mp4", "-y", out]
+
+
+def losses(info):
+    """Co prevod ze souboru zahodi; uzivatel to vidi pred potvrzenim."""
+    out = []
+    for s in info["streams"]:
+        if any("dovi" in (d.get("side_data_type") or "").lower() for d in s.get("side_data_list") or ()):
+            out.append("dolby")
+        if (s.get("codec_tag_string") or "") in ("gpmd", "camm", "djmd", "dbgi"):
+            out.append("telemetry")
+    return sorted(set(out))
+
+
+def add_location(path, place):
+    """Doplni polohu jako moov/udta/©xyz, jak ji zapisuji telefony; ffmpeg ji do MP4 pise jen jinak.
+
+    Soubor ma moov na konci, takze pridani bajtu neposune zadna data videa.
+    """
+    raw = place.encode("ascii", "ignore")
+    box = struct.pack(">I4sHH", 12 + len(raw), b"\xa9xyz", len(raw), 0x15C7) + raw
+    with open(path, "r+b") as f:
+        end, pos = f.seek(0, 2), 0
+        while pos + 8 <= end:
+            f.seek(pos)
+            size, kind = struct.unpack(">I4s", f.read(8))
+            if size == 1:
+                size = struct.unpack(">Q", f.read(8))[0]
+            if kind == b"moov":
+                break
+            pos += size or end
+        else:
+            raise CompressError("Převedené video je poškozené")
+        if pos + size != end:
+            raise CompressError("Převedené video je poškozené")
+        f.seek(pos)
+        moov = f.read()
+        at, udta = 8, b""
+        while at + 8 <= len(moov):
+            n, kind = struct.unpack(">I4s", moov[at:at + 8])
+            if n < 8:
+                raise CompressError("Převedené video je poškozené")
+            if kind == b"udta":
+                udta = moov[at + 8:at + n]
+                moov = moov[:at] + moov[at + n:]
+                break
+            at += n
+        if b"\xa9xyz" in udta:
+            return
+        moov += struct.pack(">I4s", 8 + len(udta) + len(box), b"udta") + udta + box
+        f.seek(pos)
+        f.write(struct.pack(">I", len(moov)) + moov[4:])
+
+
+def check(before, after):
+    """Vyhodi CompressError, kdyz vysledek neodpovida originalu."""
+    a, b = video_stream(before), video_stream(after)
+    length = duration(before)
+    if abs(length - duration(after)) > max(0.5, length * 0.005):
+        raise CompressError("Převedené video má jinou délku než originál")
+    if sorted((a["width"], a["height"])) != sorted((b["width"], b["height"])):
+        raise CompressError("Převedené video má jiné rozlišení než originál")
+    sound = [sum(s.get("codec_type") == "audio" for s in i["streams"]) for i in (before, after)]
+    if sound[0] != sound[1]:
+        raise CompressError("V převedeném videu chybí zvuk")
+    hdr = ("smpte2084", "arib-std-b67")
+    if a.get("color_transfer") in hdr and a["color_transfer"] != b.get("color_transfer"):
+        raise CompressError("Převedené video ztratilo HDR")
+    if location(before) and not location(after):
+        raise CompressError("Převedené video ztratilo polohu")
+
+
+# ======================= fronta =======================
+class Compressor:
+    """Fronta videi. dev je rozhrani na zarizeni (viz CompressDevice v monument_studio.py), tool je ffmpeg_tool."""
+
+    def __init__(self, folder, dev, tool):
+        self.folder, self.dev, self.tool = folder, dev, tool
+        self.file = os.path.join(folder, "jobs.json")
+        self.lock = threading.RLock()
+        self.wake = {QUEUED: threading.Event(), SEND: threading.Event()}
+        self.now = {}           # stav fronty -> {"id", "phase", "part"}
+        self.stopped = set()    # id, ktera uzivatel zastavil uprostred prace
+        self.jobs = {}
+        try:
+            with open(self.file, encoding="utf-8") as f:
+                self.jobs = {j["id"]: j for j in json.load(f)}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print("Could not load the compression queue:", e)
+
+    def save(self):
+        with self.lock:
+            os.makedirs(self.folder, exist_ok=True)
+            tmp = self.file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(list(self.jobs.values()), f, ensure_ascii=False)
+            os.replace(tmp, self.file)
+
+    def update(self, job, **kw):
+        with self.lock:
+            job.update(kw)
+            self.save()
+
+    def home(self, cid):
+        return os.path.join(self.folder, str(int(cid)))
+
+    def output(self, cid):
+        """Cesta k prevedenemu videu, ktere ceka na rozhodnuti."""
+        job = self.jobs.get(cid)
+        path = os.path.join(self.home(cid), job["out"]) if job and job.get("out") else None
+        return path if path and os.path.isfile(path) else None
+
+    def clean(self, cid):
+        shutil.rmtree(self.home(cid), ignore_errors=True)
+
+    # ---- pokyny uzivatele ----
+    def add(self, ids, quality):
+        if quality not in QUALITY:
+            raise CompressError("Neznámá kvalita")
+        rows = [self.dev.row(i) for i in ids]
+        for r in rows:
+            self.allowed(r)
+        with self.lock:
+            for r in rows:
+                old = self.jobs.get(r["id"])
+                if old and old["state"] in (QUEUED, SEND, REVIEW):
+                    continue
+                self.clean(r["id"])
+                self.jobs[r["id"]] = {"id": r["id"], "state": QUEUED, "quality": quality, "name": r.get("filename") or "",
+                                      "size": r["filesize"], "checksum": r.get("checksum"), "at": time.time()}
+            self.save()
+        self.wake[QUEUED].set()
+
+    def allowed(self, row):
+        if not row or row.get("type") != 2 or row.get("deleted_at"):
+            raise CompressError("Zmenšit jde jen video z knihovny")
+        if not self.dev.mine(row):
+            raise CompressError("Zmenšit jde jen vlastní videa")
+        if row.get("edited"):
+            raise CompressError("Video je upravené v mobilu, úprava by se ztratila")
+        if not row.get("filesize"):
+            raise CompressError("Zařízení neuvádí velikost videa")
+
+    def job(self, cid, *states):
+        job = self.jobs.get(cid)
+        if not job or job["state"] not in states:
+            raise CompressError("Video už je v jiném stavu, obnov stránku")
+        return job
+
+    def replace(self, ids):
+        """Uzivatel potvrdil vymenu techto videi."""
+        with self.lock:
+            jobs = [self.job(i, READY) for i in ids]
+            for j in jobs:
+                if not self.output(j["id"]):
+                    raise CompressError("Převedené video už na disku není, spusť převod znovu")
+            for j in jobs:
+                self.stopped.discard(j["id"])
+                j.update(state=SEND, error=None)
+            self.save()
+        self.wake[SEND].set()
+
+    def accept_loss(self, cid):
+        """Uzivatel vi, co se neprenslo, a presto chce original do kose."""
+        with self.lock:
+            self.update(self.job(cid, REVIEW), state=SEND, accepted=True, error=None)
+        self.wake[SEND].set()
+
+    def retry(self, cid):
+        with self.lock:
+            job = self.job(cid, ERROR)
+            again = bool(job.get("confirmed_upload") and self.output(cid))
+            self.update(job, state=SEND if again else QUEUED, error=None, since=None)
+            if not again:
+                self.clean(cid)
+        self.wake[SEND if again else QUEUED].set()
+
+    def undo(self, cid):
+        """Necha original a novou verzi da do kose."""
+        with self.lock:
+            job = self.job(cid, REVIEW)
+        self.dev.op({"op": "trash", "ids": [job["new_id"]]})
+        self.forget(cid)
+
+    def discard(self, cid):
+        """Zahodi praci na tomto pocitaci; na zarizeni se nic nemeni."""
+        with self.lock:
+            job = self.job(cid, QUEUED, READY, NOGAIN, ERROR, SEND, DONE)
+            if any(n.get("id") == cid for n in self.now.values()):
+                self.stopped.add(cid)       # uklidi vlakno, ktere na nem prave pracuje
+                return
+            if job["state"] == SEND:
+                self.update(job, state=REVIEW if job.get("new_id") else READY)
+                return
+        self.forget(cid)
+
+    def forget(self, cid):
+        with self.lock:
+            self.jobs.pop(cid, None)
+            self.stopped.discard(cid)
+            self.save()
+        self.clean(cid)
+
+    def status(self):
+        with self.lock:
+            return {"jobs": sorted((dict(j) for j in self.jobs.values()), key=lambda j: j["at"]),
+                    "now": [dict(n) for n in self.now.values()]}
+
+    # ---- prace na pozadi ----
+    def start(self):
+        for state, step in ((QUEUED, self.make), (SEND, self.send)):
+            threading.Thread(target=self._loop, args=(state, step), daemon=True).start()
+
+    def _loop(self, state, step):
+        while True:
+            busy = False
+            try:
+                busy = self.dev.ready() and self.work(state, step)
+            except Exception as e:
+                print("Compression:", e)
+            if not busy:
+                self.wake[state].wait(15)
+                self.wake[state].clear()
+
+    def work(self, state, step):
+        """Zpracuje jedno video z fronty. Vrati False, kdyz ted neni co delat."""
+        with self.lock:
+            todo = sorted((j for j in self.jobs.values() if j["state"] == state and j.get("next", 0) <= time.time()),
+                          key=lambda j: j["at"])
+            if not todo:
+                return False
+            job, cid = todo[0], todo[0]["id"]
+            self.now[state] = {"id": cid, "phase": "start", "part": 0}
+        try:
+            step(job)
+        except InterruptedError:
+            if state == QUEUED:
+                self.forget(cid)
+            else:
+                self.update(job, state=REVIEW if job.get("new_id") else READY)
+        except Exception as e:
+            self.update(job, state=ERROR, error=str(e) or type(e).__name__)
+        finally:
+            with self.lock:
+                self.now.pop(state, None)
+                self.stopped.discard(cid)
+        return True
+
+    def _phase(self, state, phase, total=0):
+        """Vrati funkci, ktera hlasi postup teto faze."""
+        self.now[state].update(phase=phase, part=0)
+
+        def progress(done):
+            if total:
+                self.now[state]["part"] = min(1, done / total)
+        return progress
+
+    def _stopper(self, cid):
+        return lambda: cid in self.stopped
+
+    def make(self, job):
+        """Stahne original, prevede ho a zkontroluje. Na zarizeni nic nemeni."""
+        cid, stop = job["id"], self._stopper(job["id"])
+        row = self.dev.row(cid)
+        self.allowed(row)
+        if not self.tool.find():
+            raise CompressError("Na počítači chybí program ffmpeg")
+        if not self.tool.has_encoder("hevc_nvenc"):
+            raise CompressError("Grafická karta převod videa neumí, nebo potřebuje novější ovladač")
+        self.clean(cid)
+        home, size = self.home(cid), row["filesize"]
+        os.makedirs(home)
+        if shutil.disk_usage(home).free < 2 * size + (1 << 30):
+            raise CompressError("Na disku není dost místa")
+        name = output_name(self.dev.safe_name(row))
+        src, out = os.path.join(home, "source" + os.path.splitext(row.get("filename") or "")[1]), os.path.join(home, name)
+        self.download(cid, src, size, self._phase(QUEUED, "download", size), stop)
+        try:
+            before = self.tool.probe(src)
+            length = duration(before)
+            self.tool.run(encode_args(before, src, out, QUALITY[job["quality"]]),
+                          self._phase(QUEUED, "encode", length), stop)
+            if location(before):
+                add_location(out, location(before))
+            new = os.path.getsize(out)
+            if new > size * (1 - MIN_GAIN):
+                self.clean(cid)
+                return self.update(job, state=NOGAIN, new_size=new)
+            check(before, self.tool.probe(out))
+            # cele prehrani odhali i poskozeni uprostred souboru
+            self.tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"],
+                          self._phase(QUEUED, "check", length), stop)
+        except BaseException:
+            self.clean(cid)
+            raise
+        os.remove(src)
+        self.update(job, state=READY, size=size, checksum=row.get("checksum"), out=name, new_size=new, sha1=checksum(out),
+                    losses=losses(before), codec=video_stream(before).get("codec_name"))
+
+    def download(self, cid, path, size, progress, stop):
+        for attempt in range(3):
+            try:
+                with self.dev.open(cid) as r, open(path, "wb") as f:
+                    while True:
+                        part = r.read(1 << 20)
+                        if not part:
+                            break
+                        if stop():
+                            raise InterruptedError
+                        f.write(part)
+                        progress(f.tell())
+                    got = f.tell()
+                if got == size:
+                    return
+                error = "Stažený originál nemá správnou velikost"
+            except InterruptedError:
+                raise
+            except OSError as e:
+                error = "Originál se nepodařilo stáhnout: {}".format(e)
+            time.sleep(2 * (attempt + 1))
+        raise CompressError(error)
+
+    def send(self, job):
+        """Nahraje potvrzene video, overi ho, prenese udaje a original da do kose."""
+        cid, stop = job["id"], self._stopper(job["id"])
+        self._phase(SEND, "sync")
+        self.dev.sync()
+        old = self.dev.row(cid)
+        self.allowed(old)
+        if (old["filesize"], old.get("checksum")) != (job["size"], job.get("checksum")):
+            raise CompressError("Originál se mezitím změnil, spusť převod znovu")
+        if not job.get("new_id"):
+            path = self.output(cid)
+            if not path or checksum(path, stop) != job["sha1"]:
+                raise CompressError("Převedené video už na disku není, spusť převod znovu")
+            self.update(job, confirmed_upload=True)
+            new_id = self.upload(path, job, old, stop)
+            if type(new_id) is not int or new_id == cid:
+                raise CompressError("Zařízení nové video nepřijalo jako samostatný soubor")
+            self.update(job, new_id=new_id, since=time.time())
+        new = self.arrived(job)
+        if new is None:
+            return
+        if not job.get("verified"):
+            self.verify(job, new, stop)
+        self._phase(SEND, "transfer")
+        lost = self.dev.transfer(cid, job["new_id"])
+        if lost and not job.get("accepted"):
+            return self.update(job, state=REVIEW, lost=lost)
+        if stop():
+            raise InterruptedError
+        self.dev.remember(old)
+        self.dev.op({"op": "trash", "ids": [cid]})
+        self.update(job, state=DONE, lost=lost, finished=time.time())
+        self.clean(cid)
+
+    def upload(self, path, job, old, stop):
+        progress = self._phase(SEND, "upload", job["new_size"])
+        for attempt in range(3):
+            try:
+                return upload(path, job["new_size"], max(0, int(old.get("taken_at") or 0)), self.dev.send, progress, stop)[0]
+            except BackupError:
+                if attempt == 2:
+                    raise
+                time.sleep(2 * (attempt + 1))
+
+    def arrived(self, job):
+        """Radek noveho videa, nebo None, kdyz ho zarizeni jeste zpracovava."""
+        self._phase(SEND, "wait")
+        for delay in (0, 1, 2, 4, 8):
+            time.sleep(delay)
+            self.dev.sync()
+            new = self.dev.row(job["new_id"])
+            if new and new.get("type"):
+                if new.get("deleted_at"):
+                    raise CompressError("Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž")
+                return new
+        if self.dev.is_gone(job["new_id"]):
+            drops = job.get("drops", 0) + 1
+            self.update(job, new_id=None, drops=drops)
+            if drops >= DROPS:
+                raise CompressError("Zařízení nové video opakovaně zahodilo")
+        elif time.time() - (job.get("since") or 0) > PROCESSING_LIMIT:
+            raise CompressError("Zařízení nové video ani po hodině nezařadilo do knihovny")
+        self.update(job, next=time.time() + 15)
+        return None
+
+    def verify(self, job, new, stop):
+        """Stahne nove video zpatky a porovna ho s tim, co vzniklo na tomto pocitaci."""
+        progress, got = self._phase(SEND, "verify", job["new_size"]), 0
+        same = new.get("filesize") == job["new_size"] and self.dev.mine(new)
+        if same:
+            source = self.dev.open(new["id"])
+
+            class Counted:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    source.close()
+
+                def read(self, n):
+                    nonlocal got
+                    part = source.read(n)
+                    got += len(part)
+                    progress(got)
+                    return part
+            same = checksum(Counted(), stop) == job["sha1"]
+        if not same:
+            raise CompressError("Video v Monumentu se liší od převedeného, originál zůstal na místě")
+        self.update(job, verified=True)
+
+
+# ======================= sluzba pro Studio =======================
+def action(c, p):
+    act, ids = p.get("action"), p.get("ids")
+    if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+        raise CompressError("Nejsou vybraná žádná videa")
+    if act == "add":
+        c.add(ids, p.get("quality"))
+    elif act == "replace":
+        c.replace(ids)
+    elif act in ("accept_loss", "retry", "undo", "discard"):
+        for i in ids:
+            getattr(c, act)(i)
+    else:
+        raise CompressError("Neznámá akce")
+
+
+__all__ = ["Compressor", "CompressError", "FfmpegError", "action"]

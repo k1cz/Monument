@@ -21,6 +21,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
+import coil3.key.Keyer
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import java.net.Inet4Address
@@ -36,6 +37,8 @@ open class HomeApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
         .components {
+            add(PhoneThumbs.Factory())
+            add(Keyer<PhoneThumb> { data, _ -> data.key })
             add(OkHttpNetworkFetcherFactory(callFactory = {
                 Call.Factory { r -> (home.link.value ?: throw IllegalStateException("Not paired")).device.pictures.newCall(r) }
             }))
@@ -56,6 +59,7 @@ class Link(val device: Device, db: AndroidDb, clid: String) {
 enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED }
 
 data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null)
+/** [progress] stays after the run, so that its result can still be looked at. */
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
 
 class Home(private val context: Application, private val vault: Vault) {
@@ -88,6 +92,16 @@ class Home(private val context: Application, private val vault: Vault) {
     var folders: Set<String>
         get() = prefs.getStringSet("folders", null) ?: setOf(Phone.CAMERA)
         set(v) = prefs.edit { putStringSet("folders", v) }
+
+    /** How photos are laid out, see [View]. */
+    var view: View
+        get() = View(Look.entries.getOrElse(prefs.getInt("look", 0)) { Look.DAYS }, prefs.getInt("size", DEFAULT_SIZE).coerceIn(SIZES.indices),
+            Look.entries.getOrElse(prefs.getInt("look_before", 0)) { Look.DAYS })
+        set(v) = prefs.edit {
+            putInt("look", v.look.ordinal)
+            putInt("size", v.size)
+            putInt("look_before", v.before.ordinal)
+        }
 
     private inner class Setting(private val name: String, private val default: Boolean) {
         operator fun getValue(self: Any?, p: Any?) = prefs.getBoolean(name, default)
@@ -169,8 +183,10 @@ class Home(private val context: Application, private val vault: Vault) {
         _backup.update { it.copy(trouble = null) }
     }
 
-    /** Returns null when a backup is already running or waits for the user. */
-    fun backUp(send: Boolean = true, stop: () -> Boolean = { false }): End? {
+    val isBusy get() = busy.get()
+
+    /** Returns null when a backup is already running or waits for the user. With [chosen] it sends only what was picked by hand. */
+    fun backUp(send: Boolean = true, chosen: Boolean = false, stop: () -> Boolean = { false }): End? {
         val l = link.value ?: return null
         if (send && halted) return null
         if (!busy.compareAndSet(false, true)) return null
@@ -180,10 +196,17 @@ class Home(private val context: Application, private val vault: Vault) {
                 return End.STOPPED
             }
             _backup.update { it.copy(running = true, trouble = null, progress = null) }
-            val files: List<LocalFile> = phone.files(folders)
-            val end = l.backup.run(files, send, { leaving || stop() }) { p ->
-                _backup.update { it.copy(progress = p) }
-                if (p.done % 20 == 0) changed()
+            val picked = l.backup.chosen()
+            val files: List<LocalFile> = phone.files(folders, picked)
+            var last: Progress? = null
+            val end = l.backup.run(files, send, { leaving || stop() }, picked.takeIf { chosen }) { p ->
+                val percent = maxOf(1, (p.file?.size ?: 0) / 100)
+                val before = last
+                if (before == null || before.done != p.done || p.sent / percent != before.sent / percent) {
+                    if (before?.done != p.done && p.done % 20 == 0) changed()
+                    last = p
+                    _backup.update { it.copy(progress = p) }
+                }
             }
             if (end == End.FINISHED) {
                 val now = System.currentTimeMillis() / 1000
@@ -200,7 +223,7 @@ class Home(private val context: Application, private val vault: Vault) {
             _backup.update { it.copy(trouble = trouble(e)) }
             return End.UNREACHABLE
         } finally {
-            _backup.update { it.copy(running = false, progress = null) }
+            _backup.update { it.copy(running = false) }
             busy.set(false)
             changed()
         }

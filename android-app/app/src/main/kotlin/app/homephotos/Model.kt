@@ -10,6 +10,7 @@ import app.homephotos.core.Actions
 import app.homephotos.core.Credentials
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
+import app.homephotos.core.LocalFile
 import app.homephotos.core.Shelf
 import app.homephotos.core.Stopped
 import app.homephotos.core.identify
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +41,9 @@ sealed interface Page {
     data class Photos(val shelf: Shelf, val title: String) : Page
     data class Viewer(val items: List<Item>, val start: Int, val shelf: Shelf) : Page
     data object Pairing : Page
+    data object Uploads : Page
+    data object Folders : Page
+    data class PhoneFolder(val path: String) : Page
 }
 
 sealed interface PairState {
@@ -61,6 +66,16 @@ class Model(app: Application) : AndroidViewModel(app) {
     val home = app.home
     val tab = MutableStateFlow(Tab.PHOTOS)
     val pages = mutableStateListOf<Page>()
+
+    private val _view = MutableStateFlow(home.view)
+    val view = _view.asStateFlow()
+    fun setView(v: View) {
+        _view.value = v
+        home.view = v
+    }
+
+    /** The photo at which the viewer was left, when it is another one than was opened. The timeline moves to it. */
+    var viewed: Long? = null
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
@@ -171,6 +186,13 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.link.value?.backup?.sendAgain(keys)
         home.changed()
         BackupWorker.now(getApplication())
+    }
+
+    /** Picked by hand in a folder of the phone. */
+    fun send(files: List<LocalFile>) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.backup?.choose(files) ?: return@launch
+        home.changed()
+        BackupWorker.chosen(getApplication())
     }
 
     // ---- sharing ----

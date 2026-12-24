@@ -8,8 +8,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
+/** [ratio] is width to height, kept within limits so that a panorama stays visible in a row. */
 data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: Long, val name: String, val version: Long,
-                val favorite: Boolean, val mine: Boolean)
+                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f)
 
 data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
 data class Person(val id: Long, val name: String, val count: Long)
@@ -40,6 +41,7 @@ class Catalog(private val db: Db, private val clid: String) {
         db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
         db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
         db.exec("CREATE INDEX IF NOT EXISTS c_size ON c_content(filesize)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_name ON c_content(filename)")
         db.exec("CREATE INDEX IF NOT EXISTS c_ac ON c_albumcontent(album_id)")
         db.exec("CREATE INDEX IF NOT EXISTS c_fv ON c_fave(content_id)")
         db.exec("CREATE INDEX IF NOT EXISTS c_fc ON c_facecontent(face_id)")
@@ -140,13 +142,16 @@ class Catalog(private val db: Db, private val clid: String) {
         }
         val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
         // GROUP BY: a photo must appear once even if the device lists a favorite twice
-        return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id FROM c_content c " +
+        return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id, c.width, c.height FROM c_content c " +
             "LEFT JOIN c_fave f ON f.content_id=c.id AND f.user_id=$mine WHERE c.type>0 AND $where GROUP BY c.id ORDER BY $order",
             *listOfNotNull(arg).toTypedArray()) {
             Item(it.long(0)!!, it.long(1), it.long(2) == 2L, it.long(3) ?: 0, it.text(4).orEmpty(), it.long(5) ?: 0,
-                it.long(6) != null, it.long(7) == mine)
+                it.long(6) != null, it.long(7) == mine, ratio(it.long(8) ?: 0, it.long(9) ?: 0))
         }
     }
+
+    private fun ratio(width: Long, height: Long) =
+        if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.5f, 2.5f) else 1f
 
     fun albums(): List<Album> = db.query(
         "SELECT a.id, a.name, COUNT(DISTINCT c.id), MAX(CASE WHEN c.id=a.cover_photo_id THEN c.id END), MAX(c.id), a.user_id " +
@@ -183,6 +188,8 @@ class Catalog(private val db: Db, private val clid: String) {
     internal fun bySum(sum: String): Stored? = stored("checksum=?", sum).minByOrNull { it.trashed }
     internal fun bySize(size: Long): List<Stored> = stored("filesize=?", size)
     internal fun byId(id: Long): Stored? = stored("id=?", id).firstOrNull()
+
+    internal fun named(name: String) = db.long("SELECT 1 FROM c_content WHERE filename=? AND type>0 AND deleted_at IS NULL AND user_id=?", name, me) != null
 
     private fun stored(where: String, arg: Any) = db.query(
         "SELECT id, deleted_at, taken_at, checksum, type FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {

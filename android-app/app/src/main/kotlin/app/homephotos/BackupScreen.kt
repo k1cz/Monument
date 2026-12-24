@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -26,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -95,6 +98,12 @@ fun BackupScreen(model: Model) = Column {
             }
         }
         if (!decided) item { FirstRun(model, counts, status) } else item { Overview(model, counts, status) { listed = it } }
+        item {
+            OutlinedButton({ model.pages += Page.Folders }, Modifier.fillMaxWidth()) {
+                Icon(painterResource(R.drawable.ic_phone), null, Modifier.padding(end = 8.dp))
+                Text(stringResource(R.string.phone_folders_browse))
+            }
+        }
         item { Settings(model, resumed) }
         item { Connection(model) }
     }
@@ -150,18 +159,24 @@ private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatu
         }
     }
     if (status.running) {
-        if (progress?.name != null && progress.total > 0) {
-            Text(stringResource(R.string.sending, progress.done + 1, progress.total, progress.name!!), style = MaterialTheme.typography.bodySmall)
-            LinearProgressIndicator({ progress.done.toFloat() / progress.total }, Modifier.fillMaxWidth())
+        if (progress?.file != null) {
+            Sending(progress)
+            Overall(progress)
         } else {
             Text(stringResource(R.string.first_checking), style = MaterialTheme.typography.bodySmall)
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        OutlinedButton({ BackupWorker.stop(context) }) { Text(stringResource(R.string.stop)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (progress != null) Button({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+            OutlinedButton({ BackupWorker.stop(context) }) { Text(stringResource(R.string.stop)) }
+        }
     } else {
         if (status.checked > 0) Text(stringResource(R.string.last_check, DateUtils.getRelativeTimeSpanString(status.checked * 1000).toString()),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        Button({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
+            if (progress != null) OutlinedButton({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+        }
     }
 }
 
@@ -243,14 +258,14 @@ private fun Files(model: Model, state: State, onDismiss: () -> Unit) = ModalBott
     }
     LazyColumn {
         items(rows.orEmpty(), key = { it.key }) { r ->
-            ListItem({ Text(r.name) }, supportingContent = r.why?.let { { Text(reason(r)) } },
+            ListItem({ Text(r.name) }, leadingContent = { PhonePicture(r.key, Modifier.size(48.dp)) }, supportingContent = r.why?.let { { Text(reason(r)) } },
                 trailingContent = if (again) { { TextButton({ model.sendAgain(listOf(r.key)) }) { Text(stringResource(R.string.send)) } } } else null)
         }
     }
 }
 
 @Composable
-private fun reason(r: BackupRow): String = when (r.why!!) {
+fun reason(r: BackupRow): String = when (r.why!!) {
     Why.UNREADABLE -> stringResource(R.string.why_unreadable)
     Why.CHANGED -> stringResource(R.string.why_changed)
     Why.NO_ANSWER -> stringResource(R.string.trouble_unreachable)
@@ -260,7 +275,7 @@ private fun reason(r: BackupRow): String = when (r.why!!) {
     Why.THROWN_AWAY -> stringResource(R.string.why_thrown)
 }
 
-private val State.title get() = when (this) {
+val State.title get() = when (this) {
     State.SAFE -> R.string.state_safe
     State.MISSING -> R.string.state_missing
     State.WAITING -> R.string.state_waiting

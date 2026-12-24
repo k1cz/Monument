@@ -1,15 +1,59 @@
 """Runs the fake device of Monument Studio and takes commands from the Kotlin tests on stdin, one JSON list per line."""
 import json
+import math
 import os
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
+import time
+import zlib
 
 sys.path.insert(0, os.path.join(sys.argv[1], "tests"))
+import fake_monument  # noqa: E402
 from fake_monument import FakeMonument, demo  # noqa: E402
 
-fake = demo(int(sys.argv[3])) if len(sys.argv) > 3 else FakeMonument()
+SHAPES = ((128, 96), (96, 128), (128, 72), (128, 96), (96, 96))
+
+
+def scenery(cid, size="tn"):
+    """A made-up landscape, so that the screens look like with real photos."""
+    w, h = SHAPES[cid % len(SHAPES)]
+    sky, low, hill = ([(cid * k + n) % 156 + 80 for k in (31, 57, 83)] for n in (0, 40, 90))
+    ridge = [h * (0.55 + 0.12 * math.sin(x / 17 + cid) + 0.06 * math.sin(x / 5 + cid * 3)) for x in range(w)]
+    sun = (cid * 29 % w, h * 0.25, 7 + cid % 5)
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            if y > ridge[x]:
+                raw += bytes(int(c * (0.7 - 0.45 * (y - ridge[x]) / h)) for c in hill)
+            elif math.hypot(x - sun[0], y - sun[1]) < sun[2]:
+                raw += b"\xff\xf2\xc8"
+            else:
+                raw += bytes(int(a + (b - a) * y / h) for a, b in zip(sky, low))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b""))
+
+
+if len(sys.argv) > 3:
+    fake_monument.image = scenery
+    fake = demo(int(sys.argv[3]))
+    for t in fake.log:
+        if t["table"] == "Content":
+            for row in t["rows"]:
+                row["width"], row["height"] = SHAPES[row["id"] % len(SHAPES)]
+                if row.get("taken_at"):     # a few trips with many photos and single ones in between
+                    back = int(sys.argv[3]) - row["id"]
+                    day = back // 25 * 9 + (0 if back % 25 < 14 else back % 25 - 12)
+                    row["taken_at"] = 1790000000 - day * 86400 - back % 25 * 300
+                    row["taken"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(row["taken_at"]))
+else:
+    fake = FakeMonument()
 server = fake.serve()
 if "tls" in sys.argv[2:3]:      # a certificate signed by itself, like on the real device
     with tempfile.TemporaryDirectory() as d:

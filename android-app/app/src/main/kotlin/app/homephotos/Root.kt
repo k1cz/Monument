@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,6 +19,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +91,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
                 PhotosScreen(model, page.shelf, page.title, onBack = model::back)
             }
             Page.Pairing -> PairScreen(model)
+            Page.Uploads -> UploadsScreen(model)
+            Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
+            is Page.PhoneFolder -> FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {
                 NavigationBar {
                     Tab.entries.forEach { t ->
@@ -118,9 +121,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Header(title: String, onBack: (() -> Unit)? = null, backIcon: Int = R.drawable.ic_back, actions: @Composable RowScope.() -> Unit = {}) =
-    CenterAlignedTopAppBar({ Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    TopAppBar({ Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { onBack?.let { IconButton(it) { Icon(painterResource(backIcon), stringResource(R.string.back)) } } },
-        actions = actions)
+        actions = actions, expandedHeight = 52.dp)
 
 @Composable
 fun Action(icon: Int, label: Int, enabled: Boolean = true, tint: Color = Color.Unspecified, onClick: () -> Unit) =

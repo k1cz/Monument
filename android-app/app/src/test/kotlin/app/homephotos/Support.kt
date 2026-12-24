@@ -4,8 +4,16 @@ import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
 import android.database.MatrixCursor
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
@@ -13,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.homephotos.core.Credentials
 import app.homephotos.core.identify
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import javax.crypto.spec.SecretKeySpec
@@ -53,7 +62,20 @@ class FakeServer(photos: Int = 0) : Closeable {
 
 /** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
 class FakeMedia : ContentProvider() {
-    class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false)
+    class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false) {
+        /** What the system would show as a small picture of it. */
+        val thumb: ByteArray by lazy {
+            val seed = id.toInt()
+            val bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+            Canvas(bitmap).apply {
+                val sky = Color.HSVToColor(floatArrayOf(seed * 47f % 360, 0.45f, 0.95f))
+                val ground = Color.HSVToColor(floatArrayOf(seed * 83f % 360, 0.5f, 0.45f))
+                drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, 160f, sky, Color.WHITE, Shader.TileMode.CLAMP) })
+                drawCircle(seed * 31f % 160, 190f, 90f, Paint().apply { color = ground })
+            }
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+    }
 
     val entries = mutableListOf<Entry>()
 
@@ -83,6 +105,13 @@ class FakeMedia : ContentProvider() {
         val f = File.createTempFile("media", null)
         f.writeBytes(if (MediaStore.getRequireOriginal(uri)) e.bytes else ByteArray(e.bytes.size))
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun openTypedAssetFile(uri: Uri, type: String, options: Bundle?): AssetFileDescriptor {
+        if (type == "*/*") return AssetFileDescriptor(openFile(uri, "r"), 0, -1)     // the file itself
+        val e = entries.single { it.id == uri.lastPathSegment!!.toLong() }
+        val f = File.createTempFile("thumb", null).apply { writeBytes(e.thumb) }
+        return AssetFileDescriptor(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), 0, -1)
     }
 
     override fun getType(uri: Uri): String? = null

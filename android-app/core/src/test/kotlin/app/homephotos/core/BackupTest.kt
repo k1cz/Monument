@@ -273,4 +273,53 @@ class BackupTest {
         assertFailsWith<DeviceException> { Backup(JdbcDb(), stranger, device, pause = {}).run(listOf(photo(1))) }
         assertEquals(0, fake.uploads)
     }
+
+    @Test
+    fun `progress follows the bytes that went out`() {
+        val files = listOf(video(1, size = 200_000), photo(2, size = 150_000))
+        val large = Uploader(device, part = 100_000, pause = {})
+        val seen = mutableListOf<Progress>()
+        Backup(db, catalog, device, large, now = { clock }, pause = {}).run(files) { seen += it }
+        for ((n, f) in seen.last().queue.withIndex()) {
+            val sent = seen.filter { it.done == n }.map { it.sent }
+            assertEquals(sent.sorted(), sent)
+            assertEquals(f.size, sent.last())
+            assertTrue(sent.size > 3, "$sent")
+        }
+        assertEquals(2, seen.last().done)
+        val stored = catalog.items(Shelf.Library).associate { it.name to fake.call("file", it.id).content }
+        assertEquals(files.associate { it.name to it.bytes.hex() }, stored)
+    }
+
+    @Test
+    fun `only the files picked by hand are sent`() {
+        val files = listOf(photo(1), photo(2), photo(3))
+        backup.choose(files.take(1))
+        assertEquals(setOf("k1"), backup.chosen())
+        backup.run(files, only = backup.chosen())
+        assertEquals(State.SAFE, state(files[0]))
+        assertEquals(State.MISSING, state(files[1]))
+        assertEquals(1, fake.uploads)
+    }
+
+    @Test
+    fun `phone tells what is on the device without asking it`() {
+        val p = photo(1)
+        val v = video(2)
+        assertEquals(Mark(null, false), backup.lookUp(p, read = true))      // nothing is known before the first download
+        fake.call("photo", 7, "2024-01-01 10:00:00", kw = mapOf("filename" to "edited.jpg", "filesize" to 77))
+        backup.run(listOf(p, v, photo(9, size = 640)))
+        val db2 = JdbcDb()
+        val other = Catalog(db2, "1").also { it.sync(device) }
+        val fresh = Backup(db2, other, device, uploader, pause = {})
+        fake.close()        // from now on the device cannot answer
+        fun mark(f: LocalFile, read: Boolean = true) = fresh.lookUp(f, read)
+        assertEquals(Mark(State.SAFE, true), mark(v, read = false))
+        assertEquals(Mark(null, false), mark(MemoryFile("a", "renamed.jpg", p.bytes), read = false))
+        assertEquals(Mark(State.SAFE, true), mark(MemoryFile("a", "renamed.jpg", p.bytes)))
+        assertEquals(Mark(State.MISSING, true), mark(photo(5)))
+        assertEquals(Mark(State.MISSING, true), mark(photo(6, size = 999), read = false))
+        assertEquals(Mark(null, false), mark(video(8)))                     // same size as another video, content unknown
+        assertEquals(Mark(null, false), mark(photo(4, "edited.jpg", size = 99)))
+    }
 }

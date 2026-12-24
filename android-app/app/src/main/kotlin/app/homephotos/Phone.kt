@@ -19,7 +19,7 @@ import java.io.InputStream
 
 enum class Access { ALL, ONLY_SELECTED, NO_LOCATION, NONE }
 
-data class Folder(val path: String, val count: Int)
+data class Folder(val path: String, val count: Int, val cover: Uri? = null)
 
 /** Photos and videos in the phone. The app has no permission to change them, it can only read. */
 class Phone(private val context: Context) {
@@ -33,15 +33,20 @@ class Phone(private val context: Context) {
         else -> Access.ALL
     }
 
-    fun folders(): List<Folder> = COLLECTIONS.flatMap { c -> query(c, arrayOf(MediaColumns.RELATIVE_PATH)) { it.getString(0) ?: "" } }
-        .groupingBy { it }.eachCount().map { Folder(it.key, it.value) }.sortedByDescending { it.count }
+    /** The newest file of each folder is its cover. */
+    fun folders(): List<Folder> = COLLECTIONS.flatMap { c ->
+        query(c, arrayOf(MediaColumns.RELATIVE_PATH, MediaColumns._ID, MediaColumns.DATE_MODIFIED)) {
+            Triple(it.getString(0) ?: "", ContentUris.withAppendedId(c, it.getLong(1)), it.getLong(2))
+        }
+    }.groupBy { it.first }.map { (path, files) -> Folder(path, files.size, files.maxBy { it.third }.second) }.sortedByDescending { it.count }
 
     /** Files that are still being written or are in the phone's trash are left out by the system. */
-    fun files(folders: Set<String>): List<LocalFile> = COLLECTIONS.flatMap { c ->
+    fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = COLLECTIONS.flatMap { c ->
         query(c, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED,
             MediaColumns.MIME_TYPE, MediaColumns.DATE_TAKEN, MediaColumns.RELATIVE_PATH)) {
-            if (it.getString(6) !in folders || it.getLong(2) == 0L) null
-            else MediaFile(ContentUris.withAppendedId(c, it.getLong(0)), it.getString(1) ?: "${it.getLong(0)}", it.getLong(2),
+            val uri = ContentUris.withAppendedId(c, it.getLong(0))
+            if ((it.getString(6) !in folders && uri.toString() !in also) || it.getLong(2) == 0L) null
+            else MediaFile(uri, it.getString(1) ?: "${it.getLong(0)}", it.getLong(2),
                 it.getLong(3), it.getString(4) ?: "image/jpeg", if (it.isNull(5) || it.getLong(5) <= 0) null else it.getLong(5) / 1000)
         }.filterNotNull()
     }

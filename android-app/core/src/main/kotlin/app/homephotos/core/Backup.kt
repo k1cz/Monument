@@ -27,9 +27,16 @@ enum class State {
 /** Why a file failed; the app turns it into words. */
 enum class Why { UNREADABLE, CHANGED, NO_ANSWER, REJECTED, DIFFERENT_THERE, NOT_LISTED, THROWN_AWAY }
 
+/** What the phone itself knows about a file, without asking the device. */
+data class Mark(val state: State?, val certain: Boolean)
+
 data class BackupRow(val key: String, val name: String, val size: Long, val state: State, val why: Why?, val detail: String?)
 
-data class Progress(val done: Int, val total: Int, val name: String?)
+/** [queue] is everything this run sends, in order; the file at [done] is on its way and [sent] of its bytes have gone out. */
+data class Progress(val done: Int, val queue: List<LocalFile>, val sent: Long = 0) {
+    val total get() = queue.size
+    val file get() = queue.getOrNull(done)
+}
 
 enum class End {
     FINISHED,
@@ -56,6 +63,9 @@ class Backup(
         db.exec("CREATE TABLE IF NOT EXISTS b_file(file TEXT PRIMARY KEY, name TEXT, size INTEGER, modified INTEGER, sum TEXT, " +
             "state TEXT NOT NULL, error TEXT, fails INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0, " +
             "force INTEGER NOT NULL DEFAULT 0)")
+        // Files the user picked by hand. They take part in every run, whatever folder they are in.
+        db.exec("CREATE TABLE IF NOT EXISTS b_chosen(file TEXT PRIMARY KEY)")
+        db.exec("CREATE TABLE IF NOT EXISTS b_hash(file TEXT PRIMARY KEY, size INTEGER, modified INTEGER, sum TEXT)")
         db.exec("CREATE INDEX IF NOT EXISTS b_state ON b_file(state)")
         // Accepted by the device, not confirmed yet. Survives a restart of the phone.
         db.exec("CREATE TABLE IF NOT EXISTS b_sent(sum TEXT PRIMARY KEY, id INTEGER, file TEXT, name TEXT, size INTEGER, " +
@@ -71,11 +81,53 @@ class Backup(
         db.query("SELECT state, COUNT(*) FROM b_file GROUP BY state") { State.valueOf(it.text(0)!!) to it.long(1)!!.toInt() }.toMap()
 
     fun rows(state: State, limit: Int = 500): List<BackupRow> =
-        db.query("SELECT file, name, size, state, error FROM b_file WHERE state=? ORDER BY modified DESC LIMIT ?", state.name, limit) {
-            val error = it.text(4)?.split(':', limit = 2)
-            BackupRow(it.text(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, State.valueOf(it.text(3)!!),
-                error?.let { e -> Why.valueOf(e[0]) }, error?.getOrNull(1))
+        db.query("SELECT $ROW FROM b_file WHERE state=? ORDER BY modified DESC LIMIT ?", state.name, limit, read = ::row)
+
+    fun rows(): Map<String, BackupRow> = db.query("SELECT $ROW FROM b_file", read = ::row).associateBy { it.key }
+
+    private fun row(r: Row): BackupRow {
+        val error = r.text(4)?.split(':', limit = 2)
+        return BackupRow(r.text(0)!!, r.text(1).orEmpty(), r.long(2) ?: 0, State.valueOf(r.text(3)!!),
+            error?.let { e -> Why.valueOf(e[0]) }, error?.getOrNull(1))
+    }
+
+    fun chosen(): Set<String> = db.query("SELECT file FROM b_chosen") { it.text(0)!! }.toSet()
+
+    /** The user picked these files to be sent. They wait for the next run like all others. */
+    fun choose(files: List<LocalFile>) {
+        db.tx {
+            for (f in files) {
+                db.exec("INSERT OR IGNORE INTO b_chosen VALUES(?)", f.key)
+                db.exec("INSERT OR IGNORE INTO b_file(file, name, size, modified, state) VALUES(?,?,?,?,'MISSING')", f.key, f.name, f.size, f.modified)
+            }
         }
+        sendAgain(files.map { it.key })
+    }
+
+    /**
+     * Says from the copy of the catalog in the phone whether a file is on the device; the device is not asked. Some files need
+     * their content [read] in the phone, and of some only the device could tell: these are not [Mark.certain].
+     */
+    fun lookUp(f: LocalFile, read: Boolean, stop: () -> Boolean = { false }): Mark {
+        if (!catalog.complete || catalog.me == null) return Mark(null, false)
+        val old = db.query("SELECT state, sum FROM b_file WHERE file=? AND modified=? AND size=? AND name=?", f.key, f.modified, f.size, f.name) {
+            State.valueOf(it.text(0)!!) to it.text(1)
+        }.firstOrNull()
+        if (old != null && old.first !in listOf(State.MISSING, State.SKIPPED)) return Mark(old.first, true)
+        val named = nameKey(f.name, f.size)
+        if (f.isVideo) catalog.bySum(named)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
+        val sameSize = catalog.bySize(f.size).filter { it.video == f.isVideo }
+        if (sameSize.isNotEmpty()) {
+            val sum = old?.second ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
+                ?: if (read) f.sha1(stop).also { db.exec("INSERT OR REPLACE INTO b_hash VALUES(?,?,?,?)", f.key, f.size, f.modified, it) } else return Mark(null, false)
+            catalog.bySum(sum)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
+            // the device knows these by name only, their content may be the same
+            if (f.isVideo || sameSize.any { it.checksum == named }) return Mark(null, false)
+        }
+        // the same name with other content: an edited copy, or a different photo from another camera
+        if (catalog.named(f.name)) return Mark(null, false)
+        return Mark(State.MISSING, true)
+    }
 
     /** The user wants the file on the device even though it was deleted there or failed. */
     fun sendAgain(keys: Collection<String>) = db.tx {
@@ -88,9 +140,10 @@ class Backup(
     /** Leaves everything that is missing now out; only what comes later is sent. */
     fun skipMissing() = db.exec("UPDATE b_file SET state='SKIPPED', error=NULL WHERE state IN ('MISSING','FAILED')")
 
-    /** With [send] false it only finds out what is missing. */
+    /** With [send] false it only finds out what is missing, with [only] it sends just these files. */
     @Synchronized
-    fun run(files: List<LocalFile>, send: Boolean = true, stop: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): End {
+    fun run(files: List<LocalFile>, send: Boolean = true, stop: () -> Boolean = { false }, only: Set<String>? = null,
+            progress: (Progress) -> Unit = {}): End {
         var sending = false
         try {
             catalog.sync(device)
@@ -99,7 +152,7 @@ class Backup(
             compare(files, stop)
             if (!send) return End.FINISHED
             sending = true
-            val sent = sendMissing(files, stop, progress)
+            val sent = sendMissing(if (only == null) files else files.filter { it.key in only }, stop, progress)
             // The device usually lists a photo within seconds. What takes longer is confirmed by the next run.
             for (wait in longArrayOf(2, 5, 15, 40)) {
                 if (!sent || stop()) break
@@ -221,10 +274,10 @@ class Backup(
         val todo = files.filter { it.key in due }.sortedByDescending { it.modified }    // the newest photos matter most
         todo.forEachIndexed { n, f ->
             if (stop()) throw Stopped()
-            progress(Progress(n, todo.size, f.name))
+            progress(Progress(n, todo))
             val began = System.nanoTime()
             try {
-                sendOne(f, stop)
+                sendOne(f, stop) { progress(Progress(n, todo, it)) }
             } catch (_: Refused) {
                 set(f.key, State.REFUSED)
             } catch (e: DifferentDevice) {
@@ -239,16 +292,16 @@ class Backup(
             }
             if (n < todo.lastIndex) uploader.breathe(began)
         }
-        progress(Progress(todo.size, todo.size, null))
+        progress(Progress(todo.size, todo))
         return todo.isNotEmpty()
     }
 
-    private fun sendOne(f: LocalFile, stop: () -> Boolean) {
+    private fun sendOne(f: LocalFile, stop: () -> Boolean, progress: (Long) -> Unit) {
         val sum = f.sha1(stop)
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
         val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
-        val r = uploader.upload(f, taken, stop) {}
+        val r = uploader.upload(f, taken, stop, progress)
         if (!f.unchanged()) throw FileChanged()
         db.tx {
             db.exec("INSERT OR REPLACE INTO b_sent VALUES(?,?,?,?,?,?,?,?)",
@@ -345,5 +398,6 @@ class Backup(
     private companion object {
         const val PATIENCE = 600L
         const val DROPS = 3
+        const val ROW = "file, name, size, state, error"
     }
 }

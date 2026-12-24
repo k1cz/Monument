@@ -278,6 +278,9 @@ class Copier:
             self.update(job, verified=True)
         self.phase("details")
         self.details(job, row)
+        self.finish(job)
+
+    def finish(self, job):
         self.clean(job["id"])
         self.update(job, state=DONE, error=None, finished=time.time())
 

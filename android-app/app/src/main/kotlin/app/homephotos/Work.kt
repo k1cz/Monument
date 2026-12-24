@@ -24,6 +24,9 @@ import app.homephotos.core.State
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,7 +40,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun doWork(): Result {
         val home = applicationContext.home
-        if (home.link.value == null || !home.decided) return Result.success()
+        val chosen = tags.contains(CHOSEN)
+        if (home.link.value == null || !(home.decided || chosen)) return Result.success()
         if (tags.contains(NEW_PHOTO)) watch(applicationContext)     // a trigger works once
         try {
             setForeground(info(null))
@@ -46,14 +50,15 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val end = coroutineScope {
             val show = launch {
-                home.backup.mapNotNull { it.progress }.collect { p ->
-                    val n = p.name ?: return@collect
+                home.backup.filter { it.running }.mapNotNull { it.progress }.distinctUntilChangedBy { it.done }.collect { p ->
+                    val n = p.file?.name ?: return@collect
                     manager().notify(RUNNING, info(applicationContext.getString(R.string.sending, p.done + 1, p.total, n)).notification)
                 }
             }
             val end = withContext(Dispatchers.IO) {
-                val first = home.backUp(stop = ::isStopped)
-                if (first == End.UNREACHABLE && home.findAgain()) home.backUp(stop = ::isStopped) else first
+                while (chosen && home.isBusy && !isStopped) delay(3000)     // its turn comes after the running backup
+                val first = home.backUp(chosen = chosen, stop = ::isStopped)
+                if (first == End.UNREACHABLE && home.findAgain()) home.backUp(chosen = chosen, stop = ::isStopped) else first
             }
             show.cancel()
             end
@@ -96,6 +101,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val RUNNING = 1
         private const val PROBLEM = 2
         private const val NEW_PHOTO = "new-photo"
+        private const val CHOSEN = "chosen"
 
         private fun notification(c: Context, channel: String, importance: Int, name: Int, title: String, text: String?): NotificationCompat.Builder {
             c.getSystemService(NotificationManager::class.java)
@@ -138,6 +144,13 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             WorkManager.getInstance(c).enqueueUniqueWork("now", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackupWorker>().build())
         }
 
-        fun stop(c: Context) = WorkManager.getInstance(c).cancelUniqueWork("now")
+        /** Sends what the user picked by hand, through the same queue. */
+        fun chosen(c: Context) {
+            c.home.resume()
+            WorkManager.getInstance(c).enqueueUniqueWork("chosen", ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<BackupWorker>().addTag(CHOSEN).build())
+        }
+
+        fun stop(c: Context) = listOf("now", "chosen").forEach { WorkManager.getInstance(c).cancelUniqueWork(it) }
     }
 }

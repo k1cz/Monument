@@ -253,8 +253,9 @@ class Indexer:
         self.items = [tuple(r) for r in json.loads(fetch("/api/ai_items"))["items"]]     # (id, video, verze), nejnovejsi prvni
 
     def todo(self, kind, want):
-        done = {(c, v) for c, v in self.db.execute(
-            "SELECT cid, ver FROM done WHERE kind=? AND (ok=1 OR tries>=?)", (kind, TRIES))}
+        with self.dblock:       # text a videa se ptaji ze dvou vlaken pres jedno spojeni
+            done = set(self.db.execute(
+                "SELECT cid, ver FROM done WHERE kind=? AND (ok=1 OR tries>=?)", (kind, TRIES)).fetchall())
         return [r for r in self.items if want(r) and (r[0], r[2]) not in done]
 
     def save(self, kind, item, vecs=None, texts=None, ok=True):
@@ -436,6 +437,8 @@ class Indexer:
     def run(self):
         self.forget_deleted()
         self.looks()
+        if STOP.is_set():
+            return
         errors = queue.Queue()
 
         def reading():
@@ -443,6 +446,7 @@ class Indexer:
                 self.reads()
             except BaseException as e:
                 errors.put(e)
+                STOP.set()          # nenechat hodiny bezet jen videa, Studio nas za chvili spusti znovu
         th = threading.Thread(target=reading, daemon=True)      # text cte procesor, videa karta, nezdrzuji se
         th.start()
         try:

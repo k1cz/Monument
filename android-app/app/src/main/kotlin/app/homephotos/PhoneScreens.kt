@@ -1,0 +1,300 @@
+package app.homephotos
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.text.format.Formatter
+import android.util.Size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.homephotos.core.BackupRow
+import app.homephotos.core.LocalFile
+import app.homephotos.core.Mark
+import app.homephotos.core.Progress
+import app.homephotos.core.State
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.compose.AsyncImage
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.request.Options
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+/** A photo or video in the phone, by its address. The system keeps small pictures of them, also of videos. */
+data class PhoneThumb(val key: String)
+
+class PhoneThumbs(private val uri: Uri, private val context: Context) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val bitmap: Bitmap = withContext(Dispatchers.IO) { context.contentResolver.loadThumbnail(uri, Size(320, 320), null) }
+        return ImageFetchResult(bitmap.asImage(), isSampled = true, DataSource.DISK)
+    }
+
+    class Factory : Fetcher.Factory<PhoneThumb> {
+        override fun create(data: PhoneThumb, options: Options, imageLoader: ImageLoader) = PhoneThumbs(data.key.toUri(), options.context)
+    }
+}
+
+@Composable
+fun PhonePicture(key: String, modifier: Modifier) = AsyncImage(remember(key) { PhoneThumb(key) }, null,
+    modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentScale = ContentScale.Crop)
+
+@Composable
+private fun size(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
+
+// ---- uploads ----
+
+/** The file that is on its way. */
+@Composable
+fun Sending(p: Progress) {
+    val f = p.file ?: return
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        PhonePicture(f.key, Modifier.size(64.dp))
+        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+            Text(f.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (p.sent > 0) {
+                LinearProgressIndicator({ p.sent.toFloat() / f.size }, Modifier.fillMaxWidth())
+                Text(stringResource(R.string.of_bytes, size(p.sent), size(f.size)), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(stringResource(R.string.preparing), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+fun Overall(p: Progress) {
+    val total = remember(p.queue) { p.queue.sumOf { it.size } }
+    val before = remember(p.queue, p.done) { p.queue.take(p.done).sumOf { it.size } }
+    Text(stringResource(R.string.overall, p.done, p.total, size(before + p.sent), size(total)), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall)
+    LinearProgressIndicator({ if (total == 0L) 0f else (before + p.sent).toFloat() / total }, Modifier.fillMaxWidth())
+}
+
+/** Everything the current or the last run sends: what is on its way, waits, failed and is done. */
+@Composable
+fun UploadsScreen(model: Model) = Column {
+    val status by model.home.backup.collectAsStateWithLifecycle()
+    val p = status.progress
+    val rows by read(model, p?.done, status.running) { it.backup.rows() }
+    Header(stringResource(R.string.uploads), model::back)
+    if (status.running && p == null) return@Column Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.first_checking))
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    if (p == null || p.total == 0) return@Column Empty(stringResource(R.string.no_uploads))
+    // A run that ended early leaves the rest waiting for the next one.
+    val past = p.queue.take(p.done + if (status.running) 0 else 1)
+    val failed = past.mapNotNull { rows?.get(it.key) }.filter { it.state == State.FAILED || it.state == State.REFUSED }
+    val sent = past.mapNotNull { rows?.get(it.key) }.filter { it.state == State.SAFE || it.state == State.WAITING }
+    val waiting = p.queue.drop(p.done + if (status.running) 1 else 0).filter { f -> failed.none { it.key == f.key } && sent.none { it.key == f.key } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item {
+            Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+                status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+                Overall(p)
+                if (status.running && p.file != null) {
+                    Text(stringResource(R.string.now_sending), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                    Sending(p)
+                }
+            }
+        }
+        section(R.string.failed_list, failed.size)
+        items(failed, key = { it.key }) { FileRow(it.key, it.name, { Text(if (it.why != null) reason(it) else stringResource(it.state.title), color = MaterialTheme.colorScheme.error) }) }
+        section(R.string.in_queue, waiting.size)
+        items(waiting, key = { it.key }) { f -> FileRow(f.key, f.name, { Text(size(f.size)) }) }
+        section(R.string.sent_files, sent.size)
+        items(sent.asReversed(), key = { it.key }) { FileRow(it.key, it.name, { Text(stringResource(it.state.title)) }) { Badge(Mark(it.state, true)) } }
+    }
+}
+
+private fun LazyListScope.section(title: Int, count: Int) {
+    if (count > 0) item(key = title) { Text(stringResource(title, count), Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall) }
+}
+
+@Composable
+private fun FileRow(key: String, name: String, below: @Composable () -> Unit, end: (@Composable () -> Unit)? = null) =
+    ListItem({ Text(name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }, leadingContent = { PhonePicture(key, Modifier.size(48.dp)) },
+        supportingContent = below, trailingContent = end)
+
+// ---- folders of the phone ----
+
+@Composable
+fun FoldersScreen(model: Model) = Column {
+    val folders by read(model) { model.home.phone.folders() }
+    Header(stringResource(R.string.phone_folders), model::back)
+    if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column Empty(stringResource(R.string.trouble_access))
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(folders.orEmpty(), key = { it.path }) { f ->
+            ListItem({ Text(f.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }) }, Modifier.clickable { model.pages += Page.PhoneFolder(f.path) },
+                leadingContent = { PhonePicture(f.cover.toString(), Modifier.size(64.dp)) },
+                supportingContent = { Text(f.path.trimEnd('/') + "\n" + pluralStringResource(R.plurals.items, f.count, f.count)) })
+        }
+    }
+}
+
+private enum class Filter { ALL, MISSING, UNSURE }
+
+/** What is known about the files of a folder; [done] once the content of those that need it was read. */
+private class Marks(val of: Map<String, Mark> = emptyMap(), val done: Boolean = false)
+
+private val Mark?.missing get() = this?.state in listOf(State.MISSING, State.SKIPPED, State.FAILED)
+
+/** One folder of the phone with a mark on every photo. Everything is decided in the phone, the device is not asked. */
+@Composable
+fun FolderScreen(model: Model, path: String) = Column {
+    val changes by model.home.changes.collectAsStateWithLifecycle()
+    val files by read(model, path) { model.home.phone.files(setOf(path)).sortedByDescending { it.takenAt ?: it.modified } }
+    val complete by read(model) { it.catalog.complete }
+    val marks by produceState(Marks(), files, changes) {
+        val backup = model.home.link.value?.backup ?: return@produceState
+        val list = files ?: return@produceState
+        withContext(Dispatchers.IO) {
+            val found = HashMap<String, Mark>()
+            for (f in list) found[f.key] = backup.lookUp(f, read = false)
+            value = Marks(HashMap(found))
+            for ((n, f) in list.filter { !found.getValue(it.key).certain }.withIndex()) {
+                if (!isActive) return@withContext
+                try {
+                    found[f.key] = backup.lookUp(f, read = true, stop = { !isActive })
+                } catch (_: IOException) {
+                    // cannot be read right now, it stays unsure
+                }
+                if (n % 20 == 19) value = Marks(HashMap(found))
+            }
+            value = Marks(found, done = true)
+        }
+    }
+    var filter by remember { mutableStateOf(Filter.ALL) }
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    val list = files.orEmpty()
+    val missing = list.filter { marks.of[it.key].missing }
+    val unsure = list.filter { marks.of[it.key]?.certain == false }
+
+    Header(path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, model::back) {
+        if (picked.isNotEmpty()) Action(R.drawable.ic_close, R.string.cancel) { picked = emptySet() }
+        else if (missing.isNotEmpty()) TextButton({ picked = missing.mapTo(HashSet()) { it.key } }) { Text(stringResource(R.string.pick_missing)) }
+    }
+    if (complete == false) return@Column Empty(stringResource(R.string.no_catalog))
+    Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        FilterChip(filter == Filter.ALL, { filter = Filter.ALL }, { Text(stringResource(R.string.filter_all)) })
+        FilterChip(filter == Filter.MISSING, { filter = Filter.MISSING }, { Text(stringResource(R.string.filter_missing, missing.size)) })
+        if (marks.done && unsure.isNotEmpty())
+            FilterChip(filter == Filter.UNSURE, { filter = Filter.UNSURE }, { Text(stringResource(R.string.filter_unsure, unsure.size)) })
+    }
+    if (!marks.done) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(12.dp, 4.dp))
+        Text(stringResource(R.string.checking_files), Modifier.padding(12.dp, 0.dp, 12.dp, 6.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (filter == Filter.UNSURE) Text(stringResource(R.string.unsure_text), Modifier.padding(12.dp, 0.dp, 12.dp, 8.dp),
+        MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    val shown = when (filter) {
+        Filter.ALL -> list
+        Filter.MISSING -> missing
+        Filter.UNSURE -> unsure
+    }
+    LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        items(shown, key = { it.key }) { f ->
+            val mark = marks.of[f.key]
+            // what is there or on its way has nothing to be sent
+            val free = mark != null && mark.state != State.SAFE && mark.state != State.WAITING && (mark.certain || marks.done)
+            PhoneTile(f, mark.takeIf { it?.certain == true || marks.done }, f.key in picked, free) {
+                picked = if (f.key in picked) picked - f.key else picked + f.key
+            }
+        }
+    }
+    if (picked.isNotEmpty()) Button({
+        model.send(list.filter { it.key in picked })
+        picked = emptySet()
+        model.pages += Page.Uploads
+    }, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp)) {
+        Text(pluralStringResource(R.plurals.upload_these, picked.size, picked.size))
+    }
+}
+
+@Composable
+private fun PhoneTile(f: LocalFile, mark: Mark?, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val label = mark?.let { stringResource(it.state?.title ?: R.string.state_unsure) }.orEmpty()
+    Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .semantics { contentDescription = "${f.name}, $label"; selected = on }.clickable(enabled, onClick = onClick)) {
+        PhonePicture(f.key, Modifier.fillMaxSize().padding(if (on) 10.dp else 0.dp))
+        if (mark != null) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) { Badge(mark) }
+        if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(4.dp).size(22.dp)
+            .background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp), MaterialTheme.colorScheme.onPrimary)
+    }
+}
+
+/** On the device: green. Missing: yellow arrow. On its way: clock. Failed: red. Unsure: a grey question mark. */
+@Composable
+private fun Badge(mark: Mark) {
+    val (icon, color) = when (mark.state) {
+        State.SAFE -> R.drawable.ic_check to Color(0xFF4CC38A)
+        State.MISSING, State.SKIPPED -> R.drawable.ic_backup to Color(0xFFF5B301)
+        State.WAITING -> R.drawable.ic_clock to Color(0xFF7FB2FF)
+        State.TRASHED, State.REMOVED -> R.drawable.ic_trash to Color(0xFFB8BECC)
+        State.FAILED, State.REFUSED -> R.drawable.ic_close to Color(0xFFFF6B79)
+        null -> null to Color(0xFFB8BECC)
+    }
+    Box(Modifier.size(22.dp).background(Color(0xCC0E0F13), CircleShape), Alignment.Center) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(15.dp), color)
+        else Text("?", color = color, style = MaterialTheme.typography.labelMedium)
+    }
+}

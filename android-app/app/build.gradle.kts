@@ -15,8 +15,8 @@ android {
         applicationId = "app.homephotos"
         minSdk = 29
         targetSdk = 36      // 37 adds a separate permission for the local network, to be done together
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
     // The signing key stays out of the repository: pass its properties file with -Pkey=/path/key.properties
     val key = providers.gradleProperty("key").orNull?.let { path ->
@@ -66,6 +66,7 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    forkEvery = 1       // Compose does not survive a second app in the same process
     systemProperty("repo", rootDir.parentFile.path)
     systemProperty("shots", layout.buildDirectory.dir("shots").get().asFile.path)
 }

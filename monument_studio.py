@@ -16,6 +16,7 @@ import string, subprocess, sys, threading, time, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from pc_backup import MIME, Backup, BackupError
 from tag_names import TAG_CS
 from world_map import WORLD
 
@@ -1727,6 +1728,82 @@ def list_folders(path):
     return {"path": path, "parent": up if up != path else ("" if os.name == "nt" else None), "dirs": dirs}
 
 
+# ======================= zaloha slozek z pocitace =======================
+BACKUP_FILE = os.path.join(APP_DIR, "backup.json")      # slozky a otisky souboru; git ho ignoruje
+BACKUP = None
+
+
+def backup_rows(fresh):
+    if fresh:
+        sync()
+    with LOCK:
+        if CAT is None or NEEDS_FULL:
+            raise BackupError("Počkej, až se dokončí stažení katalogu")
+        return list(CAT.tables["content"].values())
+
+
+def backup_send(path, headers, body, method=None):
+    try:
+        try:
+            r = dev_open(path, method or ("GET" if body is None else "POST"), body, headers, timeout=300)
+        except urllib.error.HTTPError as e:
+            r = e
+        with r:
+            raw, hdrs = r.read(), {k.lower(): v for k, v in r.headers.items()}
+            st = r.code
+    except (OSError, http.client.HTTPException) as e:
+        raise BackupError("Zařízení neodpovídá: {}".format(e))
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        data = {}
+    if isinstance(data, dict) and dev_message(data):
+        data["message"] = dev_message(data)
+    return st, hdrs, data
+
+
+def get_backup():
+    global BACKUP
+    with LOCK:
+        if BACKUP is None:
+            BACKUP = Backup(BACKUP_FILE, backup_rows, backup_send,
+                            lambda cid: dev_open(image_path(cid, "orig"), timeout=120), date_from_name)
+        return BACKUP
+
+
+def backup_action(p):
+    b, act = get_backup(), p.get("action")
+    if act == "add":
+        b.add(p.get("path"))
+    elif act == "remove":
+        b.remove(p.get("path"))
+    elif act == "auto":
+        b.set_auto(p.get("on"))
+    elif act in ("check", "send"):
+        if not b.folders:
+            raise BackupError("Nejdřív přidej složku")
+        b.start(act == "send", bool(p.get("again")))
+    elif act == "cancel":
+        b.cancel = True
+    else:
+        raise BackupError("Neznámá akce")
+    return b.status()
+
+
+def auto_backup():
+    """Dokoncuje rozdelane nahravani; se zapnutou automatickou zalohou kazdych 15 minut dohraje nove soubory."""
+    while True:
+        time.sleep(60)
+        try:
+            b = get_backup()
+            if CAT and not NEEDS_FULL:
+                b.settle()
+            if b.auto and b.folders and CAT and not NEEDS_FULL and not b.busy.locked() and time.time() - b.tried > 900:
+                b.start(True, auto=True)
+        except Exception as e:
+            print("Backup:", e)
+
+
 # ======================= HTTP server (UI + proxy) =======================
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -1785,6 +1862,18 @@ class Handler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+            except OSError:
+                self.close_connection = True
+
+    def _file(self, path):
+        """Posle fotku nebo video z pocitace po castech."""
+        with open(path, "rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", MIME[path.rsplit(".", 1)[-1].lower()])
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            try:
+                shutil.copyfileobj(f, self.wfile, 262144)
             except OSError:
                 self.close_connection = True
 
@@ -1876,6 +1965,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-cache"})
         if p == "/api/faces":
             return self._send(200, {"faces": guessed_faces(int(q["person"])) if CAT else []})
+        if p == "/api/backup":
+            return self._send(200, get_backup().status())
+        if p == "/api/backup_files":
+            return self._send(200, get_backup().listing(q.get("state", "missing")))
+        if p == "/api/backup_file":
+            path = q.get("path", "")
+            if path not in get_backup().files:      # jen to, co nasla kontrola slozek
+                return self._send(404, {"error": "Položka nenalezena"})
+            return self._file(path)
         if p == "/api/export_status":
             job = EXPORT_JOBS.get(q.get("id"))
             return self._send(200 if job else 404, dict(job, errors=job["errors"][-20:], now=time.time()) if job
@@ -1896,7 +1994,7 @@ class Handler(BaseHTTPRequestHandler):
                 q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(u.query).items()}
                 return self._send(200, save_rotation(q["id"], q["deg"], body, (q.get("w", 0), q.get("h", 0))))
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
-        except (OpError, ValueError) as e:
+        except (OpError, BackupError, ValueError) as e:
             self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -1913,6 +2011,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/backup":
+            return self._send(200, backup_action(payload))
         if p == "/api/looks":
             add_looks(payload.get("rows") or {})
             return self._send(200, {"ok": True})
@@ -2191,6 +2291,7 @@ input::placeholder{color:#7f8798}
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
+      <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
       <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
       <a href="#explorer" title="API Explorer"><svg class="i" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span>API Explorer</span></a>
       <a href="#settings" title="Nastavení"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Nastavení</span></a>
@@ -2394,12 +2495,31 @@ const EN={
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
 'Synchronizace se nepovedla, za minutu to zkusím znovu. {0}':'Sync failed, I will try again in a minute. {0}',
 'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
+'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
+'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
+'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
+'V Monumentu je {0} z {1}':'{0} of {1} are on the Monument','chybí {0} ({1})':'{0} missing ({1})',
+'Složka teď není dostupná.':'The folder is not available now.','Žádné fotky ani videa.':'No photos or videos.','Ještě nezkontrolováno.':'Not checked yet.',
+'Zkontrolováno {0}':'Checked {0}','Monument zpracovává':'Being processed','Monument teď odpovídá pomalu, čekám na něj.':'The Monument is responding slowly, waiting for it.','Zařízení soubor opakovaně zahodilo':'The device keeps dropping this file','Zařízení ho považuje za kopii jiného souboru':'The device considers it a copy of another file',
+'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.':'Uploaded files the Monument has not added to the library yet. This can take a few minutes. If it drops one, it will be uploaded again.','nahráno {0}':'uploaded {0}','bez data zůstalo {0}':'{0} left without a date','Všechno je v Monumentu.':'Everything is on the Monument.','Kontrola zálohy':'Backup check',
+'Chybí v Monumentu':'Missing on the Monument','Nepovedlo se nahrát':'Upload failed','Smazané v Monumentu':'Deleted on the Monument','V koši Monumentu':'In the Monument trash','Jen v cloudu':'Cloud only','Monument je neumí':'Not supported',
+'Tyhle soubory jsou jen v počítači.':'These files are only on this computer.','Zkusí se znovu při dalším zálohování.':'They will be tried again at the next backup.',
+'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.':'They were on the Monument and someone deleted them there, so they are not uploaded again by themselves.',
+'V Monumentu leží v koši. Obnovit je jde tam.':'They are in the Monument trash. You can restore them there.',
+'OneDrive nebo jiná služba je má jen na internetu. Do zálohy se dostanou, až budou stažené v počítači.':'OneDrive or another service keeps them only online. They will be backed up once they are downloaded to this computer.',
+'Zařízení tenhle typ souboru nepřijalo.':'The device did not accept this file type.',
+'Zjišťuji, co je v Monumentu':'Checking what is on the Monument','Procházím složky':'Going through folders','Porovnávám obsah souborů':'Comparing file contents',
+'Ověřuji přejmenovaná videa v Monumentu':'Checking renamed videos on the Monument','Nahrávám':'Uploading','Ověřuji, že všechno dorazilo':'Verifying that everything arrived',
+'Přesto nahrát znovu':'Upload again anyway','Nahrát znovu?':'Upload again?','Nahrát':'Upload','Nahraje se všechno, co v Monumentu chybí, i soubory, které tam někdo smazal.':'Uploads everything missing on the Monument, including files someone deleted there.',
+'Taková složka na tomto počítači není':'There is no such folder on this computer','Tahle složka už se zálohuje':'This folder is already backed up','Kontrola nebo zálohování už běží':'A check or backup is already running',
+'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes',
+'Zařízení soubor nepřijalo celý':'The device did not accept the whole file','Zařízení chce pokračovat od nesmyslného místa':'The device asked to continue from an invalid position','Nahrávání se neposouvá':'The upload is not progressing','Soubor se během nahrávání změnil':'The file changed during the upload',
 };
 const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
 const tf=(s,...a)=>t(s).replace(/\{(\d+)\}/g,(_,i)=>a[i]??'');
 const num=n=>n.toLocaleString(LOC);
 /* mnozna cisla: cestina ma tri tvary, anglictina dva. */
-const UNITS={items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
+const UNITS={files:[['soubor','soubory','souborů'],['file','files']],items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
   albums:[['album','alba','alb'],['album','albums']],people:[['osoba','osoby','osob'],['person','people']],
   merge:[['osobu','osoby','osob'],['person','people']],groups:[['nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin'],['unnamed group','unnamed groups']]};
 const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0]:n>=2&&n<=4?u[0][1]:u[0][2]):(n===1?u[1][0]:u[1][1]));};
@@ -2472,7 +2592,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',backup:'Záloha z PC',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -2485,7 +2605,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
-  }else({device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({backup:backupPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -3389,6 +3509,81 @@ function exportWatch(job){
   expTimer=setInterval(tick,700);tick();
 }
 
+/* ---- zaloha slozek z pocitace ---- */
+let BAK=null,BAKTAB='missing',bakT,bakAt=Date.now();
+const BSTATE={missing:'Chybí v Monumentu',waiting:'Monument zpracovává',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
+const BHELP={waiting:'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.',missing:'Tyhle soubory jsou jen v počítači.',error:'Zkusí se znovu při dalším zálohování.',
+  removed:'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.',trash:'V Monumentu leží v koši. Obnovit je jde tam.',
+  cloud:'OneDrive nebo jiná služba je má jen na internetu. Do zálohy se dostanou, až budou stažené v počítači.',refused:'Zařízení tenhle typ souboru nepřijalo.'};
+const BPHASE={sync:'Zjišťuji, co je v Monumentu',scan:'Procházím složky',read:'Porovnávám obsah souborů',compare:'Ověřuji přejmenovaná videa v Monumentu',send:'Nahrávám',verify:'Ověřuji, že všechno dorazilo'};
+const bsum=k=>k==='error'?BAK.errors:BAK.folders.reduce((s,f)=>s+(f.n[k]||0),0);
+async function bak(body){try{BAK=await api('/api/backup',body);backupDraw();backupPoll();}catch(e){fail(e);}}
+function backupAdd(){pickFolder('',path=>{dlg.close();if(path)bak({action:'add',path}).then(()=>{if(BAK&&!BAK.running&&BAK.folders.some(f=>!Object.keys(f.n).length))bak({action:'check'});});});}
+async function backupPage(){
+  $('#page').innerHTML='<div id="bTop"></div><div id="bList"></div>';
+  try{BAK=await api('/api/backup');}catch(e){return fail(e);}
+  if(ROUTE.v!=='backup')return;
+  backupDraw();backupPoll();
+}
+function backupPoll(){
+  clearTimeout(bakT);
+  if(ROUTE.v!=='backup'||!(BAK?.running||bsum('waiting')))return;
+  bakT=setTimeout(async()=>{
+    const was=JSON.stringify(BAK),run=BAK.running;
+    try{BAK=await api('/api/backup');}catch(e){return fail(e);}
+    if(ROUTE.v!=='backup')return;
+    if(was!==JSON.stringify(BAK)){bakAt=Date.now();backupDraw();}
+    if($('#bSlow'))$('#bSlow').hidden=Date.now()-bakAt<20000;
+    if(!BAK.running&&run&&BAK.job.sent)refresh().catch(()=>{});
+    backupPoll();
+  },BAK.running?1000:10000);
+}
+function backupDraw(){
+  if(ROUTE.v!=='backup'||!$('#bTop'))return;
+  const b=BAK,j=b.job,miss=bsum('missing'),size=b.folders.reduce((s,f)=>s+f.missing_bytes,0);
+  $('#nBak').textContent=miss?num(miss):'';
+  let h='<div class="card"><h2>Složky z tohoto počítače</h2>';
+  h+=b.folders.length?'':'<p class="muted" style="margin:0 0 12px">Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.</p>';
+  for(const [i,f] of b.folders.entries()){
+    const all=Object.values(f.n).reduce((a,x)=>a+x,0),ok=f.n.ok||0,m=f.n.missing||0;
+    h+=`<div style="margin-bottom:14px"><div class="row"><b style="overflow-wrap:anywhere;flex:1">${esc(f.path)}</b><button class="ghost" data-rm="${i}" ${b.running?'disabled':''}>Odebrat</button></div>
+      <div class="bar"><i style="width:${all?100*ok/all:0}%"></i></div><div class="muted">${!f.online?t('Složka teď není dostupná.')+' ':''}${all?tf('V Monumentu je {0} z {1}',num(ok),num(all))+(m?' · '+tf('chybí {0} ({1})',num(m),bytes(f.missing_bytes)):''):b.checked&&f.online&&!b.running?t('Žádné fotky ani videa.'):b.running?'':t('Ještě nezkontrolováno.')}</div></div>`;
+  }
+  h+='<div class="row"><button id="bAdd">Přidat složku</button>'+(b.folders.length?`<button id="bChk">Zkontrolovat</button><button class="acc" id="bGo">${b.checked&&miss?tf('Zálohovat {0} ({1})',unit(miss,'files'),bytes(size)):t('Zálohovat')}</button>`:'')+'</div>';
+  if(b.folders.length)h+=`<div style="margin-top:14px"><label class="check"><input type="checkbox" id="bAuto" ${b.auto?'checked':''}> Zálohovat nové soubory automaticky, dokud Studio běží</label></div>`;
+  h+='</div>';
+  if(b.running){
+    const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
+    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
+  }else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
+  else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
+  $('#bTop').innerHTML=h;
+  $('#bAdd').disabled=b.running;$('#bAdd').onclick=backupAdd;
+  $('#bTop').querySelectorAll('[data-rm]').forEach(x=>x.onclick=()=>bak({action:'remove',path:b.folders[+x.dataset.rm].path}));
+  if(b.folders.length){
+    $('#bChk').disabled=$('#bGo').disabled=b.running;
+    $('#bChk').onclick=()=>bak({action:'check'});$('#bGo').onclick=()=>bak({action:'send'});
+    $('#bAuto').onchange=e=>bak({action:'auto',on:e.target.checked});
+  }
+  if(b.running){$('#bStop').onclick=e=>{e.target.disabled=true;api('/api/backup',{action:'cancel'}).catch(fail);};$('#bList').innerHTML='';}
+  else backupFiles();
+}
+async function backupFiles(){
+  const tabs=Object.keys(BSTATE).filter(bsum),box=$('#bList');
+  if(!tabs.length){box.innerHTML='';return;}
+  if(!tabs.includes(BAKTAB))BAKTAB=tabs[0];
+  const tab=BAKTAB;let d;try{d=await api('/api/backup_files?state='+tab);}catch(e){return fail(e);}
+  if(!$('#bList')||tab!==BAKTAB||BAK.running)return;
+  const dirs=new Map();
+  d.files.forEach(f=>{const n=Math.max(f.path.lastIndexOf('/'),f.path.lastIndexOf('\\')),k=f.path.slice(0,n);if(!dirs.has(k))dirs.set(k,[]);dirs.get(k).push({...f,name:f.path.slice(n+1)});});
+  box.innerHTML=`<div class="card"><h2>Kontrola zálohy</h2><div class="opts">${tabs.map(k=>`<button data-tab="${k}" class="${k===tab?'on':''}">${t(BSTATE[k])}<span>${num(bsum(k))}</span></button>`).join('')}</div><p class="muted">${t(BHELP[tab])}</p>`
+    +(tab==='removed'?'<div class="row" style="margin-bottom:12px"><button id="bAgain">Přesto nahrát znovu</button></div>':'')
+    +[...dirs].map(([k,fs])=>`<details ${dirs.size<4?'open':''}><summary style="cursor:pointer;overflow-wrap:anywhere;padding:4px 0">${esc(k)} <span class="muted">${num(fs.length)}</span></summary>${fs.map(f=>`<div class="row" style="padding:2px 0 2px 16px;flex-wrap:nowrap"><a href="/api/backup_file?path=${encodeURIComponent(f.path)}" target="_blank" rel="noopener" style="flex:1;overflow-wrap:anywhere">${esc(f.name)}</a><span class="muted">${f.error?esc(t(f.error)):bytes(f.size)}</span></div>`).join('')}</details>`).join('')
+    +(d.total>d.files.length?`<p class="muted">${tf('a dalších {0}',num(d.total-d.files.length))}</p>`:'')+'</div>';
+  box.querySelectorAll('[data-tab]').forEach(x=>x.onclick=()=>{BAKTAB=x.dataset.tab;backupFiles();});
+  if($('#bAgain'))$('#bAgain').onclick=()=>ask('Nahrát znovu?','Nahraje se všechno, co v Monumentu chybí, i soubory, které tam někdo smazal.','Nahrát',()=>bak({action:'send',again:true}));
+}
+
 /* ---- zarizeni, explorer, nastaveni ---- */
 async function devicePage(){
   $('#page').innerHTML='<div class="empty">Načítám údaje ze zařízení</div>';
@@ -3570,6 +3765,7 @@ def main():
     load_catalog()
     load_looks()
     threading.Thread(target=auto_sync, daemon=True).start()
+    threading.Thread(target=auto_backup, daemon=True).start()
     try:
         webbrowser.open(url)
     except Exception:

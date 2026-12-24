@@ -18,6 +18,7 @@ PHOTO, CLIP, FADE = 108, 150, 18        # delky ve snimcich; prolinacka se pocit
 CLIP_MIN = 75                           # kratsi video do sestrihu nejde
 CLIP_SHARE = 0.35                       # nejvys tolik casu zaberou videa
 RATE = 48000
+PAUSE = 0.5                             # sekund klidu pro zarizeni mezi polozkami
 LONG = 120 * 86400                      # delsi obdobi se cleni po mesicich
 
 
@@ -320,9 +321,25 @@ class Film:
         except InterruptedError:
             raise
         except (ff.FfmpegError, FilmError, OSError) as e:
-            with self.lock:
-                self.job["skipped"].append([k.id, str(e)[-300:]])
+            self.job["skipped"].append([k.id, str(e)[-300:]])
             return None
+
+    def load(self):
+        """Nacita po jednom a s prestavkami; soubezna a dlouha cteni zarizeni nezvlada a muze se odpojit."""
+        parts, bad = [], 0
+        for n, k in enumerate(self.shots):
+            if n:
+                time.sleep(PAUSE)
+            if self.job["cancel"]:
+                raise InterruptedError("Zastaveno")
+            part = self.prepare(k)
+            bad = 0 if part else bad + 1
+            if bad >= 4:
+                raise FilmError("Zařízení přestalo odpovídat, zkus to později")
+            if part:
+                parts.append(part)
+            self.job["done"] += 1
+        return parts
 
     def photo(self, k):
         raw = self.get_photo(k.id)
@@ -530,8 +547,7 @@ class Film:
                 break
         self.job["encoder"] = self.encoder
         self.step("load", len(self.shots))
-        # po jednom: vic soubeznych cteni zarizeni nezvlada
-        self.parts = [p for p in self.each(self.prepare, self.shots, 1) if p]
+        self.parts = self.load()
         if len(self.parts) < 2:
             raise FilmError("Ze zařízení se nepodařilo načíst dost fotek")
         for n, p in enumerate(self.parts):

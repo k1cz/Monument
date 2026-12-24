@@ -118,7 +118,7 @@ class FilmTest(unittest.TestCase):
         real = fake_monument.image
         fake_monument.image = lambda cid, size="tn": {5: self.video, 6: b"rozbite"}.get(cid) or real(cid)
         self.addCleanup(setattr, fake_monument, "image", real)
-        for mod, name, value in ((hl, "W", 320), (hl, "H", 180), (ms, "CACHE_DIR", self.tmp.name), (ms, "FILMS", None),
+        for mod, name, value in ((hl, "PAUSE", 0), (hl, "W", 320), (hl, "H", 180), (ms, "CACHE_DIR", self.tmp.name), (ms, "FILMS", None),
                                  (ms, "LOOKS", {}), (ms, "CAT", None), (ms, "PENDING", None), (ms, "NEEDS_FULL", True),
                                  (ms, "dev_url", None), (ms, "UI_PORT", 0), (ms, "EXPORT_TRIES", 1),
                                  (ms, "CATALOG_FILE", os.path.join(self.tmp.name, "catalog.json"))):
@@ -171,6 +171,14 @@ class FilmTest(unittest.TestCase):
         self.assertEqual([r["path"] for r in ms.film_status()["films"]], [job["path"]])
         self.assertFalse(os.path.exists(ms.get_films().file("work")))
         self.assertEqual(self.dev.calls, [])            # na zarizeni se nic nezapsalo
+
+    def test_silent_device_is_left_alone(self):
+        self.addCleanup(setattr, ms, "dev_request", ms.dev_request)
+        asked = []
+        ms.dev_request = lambda path, **kw: asked.append(path) or (0, {}, b"")
+        ms.film_start({"ids": [1, 2, 3, 4, 6, 7, 8], "dir": self.tmp.name})
+        self.assertIn("přestalo odpovídat", self.wait()["error"])
+        self.assertEqual(len(asked), 4)
 
     def test_cancel_leaves_no_file(self):
         out = os.path.join(self.tmp.name, "Videa")

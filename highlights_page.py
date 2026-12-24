@@ -164,7 +164,7 @@ Object.assign(EN,{
 'Sestřih je hotový.':'The video is ready.','Celý rok':'Whole year','Hotové':'Finished',
 'Vyber rok a aplikace z něj poskládá video. Sestřih z výletu, alba nebo člověka uděláš tlačítkem Sestřih přímo u nich.':'Pick a year and the app makes a video from it. For a trip, an album or a person, use the Highlights button on their page.',
 'Tohle není hudební soubor':'This is not a music file','Tuhle skladbu nejde přečíst':'This song cannot be read','Ještě se skládá předchozí sestřih':'The previous video is still being made',
-'Ze zařízení se nepodařilo načíst dost fotek':'Not enough photos could be loaded from the device','Tenhle film už na disku není':'This video is no longer on the disk',
+'Ze zařízení se nepodařilo načíst dost fotek':'Not enough photos could be loaded from the device','Zařízení přestalo odpovídat, zkus to později':'The device stopped responding, try again later','Tenhle film už na disku není':'This video is no longer on the disk',
 'Chybí program ffmpeg':'The program ffmpeg is missing','Nainstaluj program ffmpeg a zkus to znovu':'Install ffmpeg and try again',
 'Stažený ffmpeg je poškozený, zkus to znovu':'The downloaded ffmpeg is damaged, try again',
 });

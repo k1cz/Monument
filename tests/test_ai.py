@@ -65,24 +65,16 @@ class AiTest(unittest.TestCase):
         ix.save("text", self.items[0], texts=[(-1, "novy napis")])
         self.assertEqual((self.found("stary"), self.found("novy")), ([], [1]))
 
-    def test_two_stages_may_ask_what_is_left_at_once(self):
-        self.items[:] = [[n, n % 2, "a"] for n in range(3000)]
-        ix = self.indexer()
-        with ix.db:
-            ix.db.executemany("INSERT INTO done VALUES(?,?,'a',1,1)", [(n, "speech" if n % 2 else "text") for n in range(2000)])
-        bad = []
-
-        def ask(kind, video):
-            try:
-                for _ in range(60):
-                    if len(ix.todo(kind, lambda r: r[1] == video)) != 500:
-                        bad.append("wrong list")
-            except Exception as e:
-                bad.append(repr(e))
-        ths = [threading.Thread(target=ask, args=a) for a in (("text", 0), ("speech", 1))]
-        [t.start() for t in ths]
-        [t.join() for t in ths]
-        self.assertEqual(bad, [])
+    def test_question_what_is_left_waits_for_the_shared_connection(self):
+        # dva dotazy najednou pres jedno spojeni daly obcas neuplny seznam nebo sqlite3.InterfaceError
+        ix, got = self.indexer(), []
+        th = threading.Thread(target=lambda: got.append(ix.todo("text", lambda r: not r[1])))
+        with ix.dblock:
+            th.start()
+            th.join(0.2)
+            self.assertEqual(got, [])
+        th.join(5)
+        self.assertEqual(len(got[0]), 2)
 
     def test_failed_text_stage_ends_the_run(self):
         ix = self.indexer()

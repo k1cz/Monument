@@ -4,9 +4,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 
 /** A photo or video in the phone. It is only ever read. */
 interface LocalFile {
@@ -106,7 +108,7 @@ class Uploader(
             val body = f.open().use { it.fill(f.size.toInt()) }
             if (body.size.toLong() != f.size) throw FileChanged()
             val tzo = (Dates.toWall(takenAt) - takenAt) / 60
-            val r = answer(patiently { device.send("POST", "content", form(f, body) {
+            val r = answer(patiently { device.send("POST", "content", form(f, body, progress) {
                 addFormDataPart("taken_at", "$takenAt")
                 addFormDataPart("filesize", "${f.size}")
                 addFormDataPart("tzo", "$tzo")
@@ -129,7 +131,7 @@ class Uploader(
             val body = f.open().use { it.skipFully(at); it.fill(want) }
             if (body.size != want) throw FileChanged()
             val began = System.nanoTime()
-            val a = answer(patiently { device.send("POST", "content/chunk", form(f, body) {}, mark + ("Content-Offset" to "$at")) })
+            val a = answer(patiently { device.send("POST", "content/chunk", form(f, body, { progress(at + it) }) {}, mark + ("Content-Offset" to "$at")) })
             a.sent?.let { return it }
             val next = a.next
             if (next == null || next <= at) throw DeviceException("The upload does not move on")
@@ -138,10 +140,23 @@ class Uploader(
         }
     }
 
-    private fun form(f: LocalFile, body: ByteArray, more: MultipartBody.Builder.() -> Unit) =
+    private fun form(f: LocalFile, body: ByteArray, progress: (Long) -> Unit, more: MultipartBody.Builder.() -> Unit) =
         MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", f.name, body.toRequestBody(f.mime.toMediaTypeOrNull()))
+            .addFormDataPart("file", f.name, Counted(body, f.mime.toMediaTypeOrNull(), progress))
             .apply(more).build()
+
+    /** The same bytes as a plain body, only it says how many of them have gone out. */
+    private class Counted(private val bytes: ByteArray, private val type: MediaType?, private val progress: (Long) -> Unit) : RequestBody() {
+        override fun contentType() = type
+        override fun contentLength() = bytes.size.toLong()
+        override fun writeTo(sink: BufferedSink) {
+            for (at in bytes.indices step SLICE) {
+                val n = minOf(SLICE, bytes.size - at)
+                sink.write(bytes, at, n)
+                progress(at + n.toLong())
+            }
+        }
+    }
 
     private class Answer(val sent: Sent?, val next: Long?)
 
@@ -198,5 +213,6 @@ class Uploader(
         const val DUPLICATE = 3L
         const val UNSUPPORTED = 6L
         const val PROBE = 256 * 1024
+        const val SLICE = 64 * 1024
     }
 }

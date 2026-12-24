@@ -2,6 +2,7 @@ package app.homephotos
 
 import android.text.format.Formatter
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -9,6 +10,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +28,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,12 +57,11 @@ import androidx.media3.ui.PlayerView
 import app.homephotos.core.Device
 import app.homephotos.core.Item
 import app.homephotos.core.Shelf
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.launch
 
 @Composable
 fun ViewerScreen(model: Model, page: Page.Viewer) {
@@ -74,12 +77,31 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
         if (items.isEmpty()) model.back()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
+    LaunchedEffect(item.id) { model.viewed = item.id.takeIf { it != page.items[page.start].id } }
+    // Pulling the photo down closes it.
+    val scope = rememberCoroutineScope()
+    val pulled = remember { Animatable(0f) }
+    val pull = if (zoomed) Modifier else Modifier.pointerInput(Unit) {
+        fun release() {
+            if (pulled.value > 120.dp.toPx()) model.back() else scope.launch { pulled.animateTo(0f) }
+        }
+        detectVerticalDragGestures(onDragEnd = ::release, onDragCancel = ::release) { change, by ->
+            change.consume()
+            scope.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).then(pull)) {
+        HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer {
+            translationY = pulled.value
+            val small = 1 - (pulled.value / size.height).coerceIn(0f, 0.4f)
+            scaleX = small
+            scaleY = small
+        }, key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
             val here = items[n]
             if (here.video) {
-                if (n == pager.settledPage) Video(device, here) else Picture(device, here, thumbnailOnly = true, {}, {})
-            } else Picture(device, here, thumbnailOnly = false, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, {}, {})
+            } else Zoomable(device, here, thumbnailOnly = false, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
         }
         if (bars) Bars(model, page.shelf, item, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
     }
@@ -142,7 +164,7 @@ private fun Line(label: Int, value: String) = Column {
 }
 
 @Composable
-private fun Picture(device: Device, item: Item, thumbnailOnly: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
@@ -157,10 +179,9 @@ private fun Picture(device: Device, item: Item, thumbnailOnly: Boolean, onTap: (
     }
     val request = remember(item.id, item.version, thumbnailOnly) {
         if (thumbnailOnly) thumbnail(context, device, item.id, item.version)
-        else ImageRequest.Builder(context).data(device.preview(item.id, false).toString()).memoryCacheKey("fs${item.id}.${item.version}")
-            .diskCacheKey("fs${item.id}.${item.version}").placeholderMemoryCacheKey("tn${item.id}.${item.version}").build()
+        else preview(context, device, item)
     }
-    AsyncImage(request, item.name, Modifier.fillMaxSize()
+    Picture(request, item.name, Modifier.fillMaxSize()
         .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { apply(size, it, if (scale > 1f) 0.01f else 3f, Offset.Zero) }) }
         .pointerInput(Unit) {
             // One finger belongs to the pager until the picture is enlarged.
@@ -177,7 +198,7 @@ private fun Picture(device: Device, item: Item, thumbnailOnly: Boolean, onTap: (
             }
         }
         .graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y },
-        contentScale = ContentScale.Fit)
+        ContentScale.Fit)
 }
 
 @OptIn(UnstableApi::class)

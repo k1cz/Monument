@@ -52,9 +52,15 @@ fun AlbumsScreen(model: Model) = Column {
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Shortcut(model, Shelf.Favorites, R.string.favorites, R.drawable.ic_star, Modifier.weight(1f))
-                Shortcut(model, Shelf.Trash, R.string.trash, R.drawable.ic_trash, Modifier.weight(1f))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Shortcut(model, Shelf.Favorites, R.string.favorites, R.drawable.ic_star, Modifier.weight(1f))
+                    Shortcut(model, Shelf.Trash, R.string.trash, R.drawable.ic_trash, Modifier.weight(1f))
+                }
+                FilledTonalButton({ model.pages += Page.Folders }, Modifier.fillMaxWidth()) {
+                    Icon(painterResource(R.drawable.ic_phone), null, Modifier.padding(end = 8.dp))
+                    Text(stringResource(R.string.phone_folders))
+                }
             }
         }
         items(albums.orEmpty(), key = { it.id }) { a ->

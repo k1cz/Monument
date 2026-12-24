@@ -133,6 +133,16 @@ class DeviceTest {
     }
 
     @Test
+    fun `a look into the cache says nothing about the device`() {
+        val device = paired()
+        real.answer("{}")
+        val cached = Request.Builder().url(device.thumbnail(1)).cacheControl(okhttp3.CacheControl.FORCE_CACHE).build()
+        device.pictures.newCall(cached).execute().use { assertEquals(504, it.code) }
+        device.get("events")
+        assertEquals(1, real.requestCount - 1)      // pairing was the first one
+    }
+
+    @Test
     fun `failing device is asked less and less`() {
         var now = 0L
         val device = paired { now }

@@ -7,9 +7,13 @@ It is written from scratch against the device's local HTTP API and contains no c
 manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 
 ## What it does
-- **Photos** by day with a fast scroll handle, **albums**, **people**, **favorites**, **trash**; full screen with zoom, video
+- **Photos** by day, by month, as a mosaic or as an overview of years, with a fast scroll handle; pinching changes the size of
+  the thumbnails and the choice is remembered. **Albums**, **people**, **favorites**, **trash**; full screen with zoom, video
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
+- **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
+- **Folders of the phone** with a mark on every photo (on the device, missing, waiting, failed, unsure), and picking single
+  photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
 People can be viewed, not renamed. Search, map, trips, clean-up and everything that needs the PC stay in Monument Studio.
@@ -33,6 +37,7 @@ two minutes. Do not photograph or share it.
 
 ## How the device is spared
 It is a small computer that stops answering when it is given too much, and needs minutes after a restart.
+- A thumbnail that only flies by while scrolling is not asked for, and one that is no longer on the screen is cancelled.
 - Every request opens its own connection and closes it, the way the device's own app does it.
 - Requests go one at a time, with a pause after each file and each 10 MB part. Only thumbnails may go two at once, and
   never next to anything else.

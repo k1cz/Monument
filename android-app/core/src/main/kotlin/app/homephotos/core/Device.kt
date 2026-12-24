@@ -186,6 +186,8 @@ class Device internal constructor(
         .readTimeout(30, TimeUnit.SECONDS).addInterceptor(::picture).build()
 
     private fun picture(chain: Interceptor.Chain): Response {
+        // A look into the phone's own cache ends here with a made-up 504, it says nothing about the device.
+        if (chain.request().cacheControl.onlyIfCached) return chain.proceed(chain.request())
         calm.picture()
         var reading = false
         try {

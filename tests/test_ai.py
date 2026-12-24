@@ -1,0 +1,111 @@
+"""Spusteni:  python -m unittest discover tests   (modely nejsou potreba)"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import ai_env           # noqa: E402
+import ai_search as ai  # noqa: E402
+import ai_worker as aw  # noqa: E402
+import monument_studio as ms  # noqa: E402
+
+
+class AiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.items = [[1, 0, "a"], [2, 0, "a"], [3, 1, "a"]]
+        for target, name, value in ((ai, "AI_CACHE", self.tmp.name), (ai, "ITEMS", lambda: (self.items, [1, 2, 3])),
+                                    (aw, "DB_FILE", os.path.join(self.tmp.name, "index.db")),
+                                    (ai_env, "LOCK_DIR", self.tmp.name)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def indexer(self):
+        with mock.patch.object(aw, "fetch", lambda path: json.dumps({"items": self.items, "known": [r[0] for r in self.items]})):
+            ix = aw.Indexer()
+            self.addCleanup(ix.db.close)
+            return ix
+
+    def found(self, q, kind="text"):
+        return [r["id"] for r in ai.find_text(q)[kind]]
+
+    def test_text_ignores_accents_and_endings(self):
+        ix = self.indexer()
+        ix.save("text", self.items[0], texts=[(-1, "ZÁRUČNÍ LIST\nLednička Whirlpool")])
+        ix.save("text", self.items[1], texts=[(-1, "Účtenka č. 12\nKáva 45 Kč")])
+        self.assertEqual(self.found("účtenky"), [2])
+        self.assertEqual(self.found("zarucni lednicka"), [1])
+        self.assertEqual(self.found("lednička káva"), [])
+        self.assertEqual(self.found('"* OR'), [])
+        self.assertEqual(ai.find_text("kava")["text"][0]["x"], "Káva 45 Kč")
+
+    def test_speech_across_segments_and_time(self):
+        self.indexer().save("speech", self.items[2], texts=[(0, "dobrý den"), (4.5, "podívej se na"), (8, "velkého medvěda")])
+        self.assertEqual(ai.find_text("medvěd")["speech"], [{"id": 3, "x": "velkého medvěda", "t": 8.0}])
+        self.assertEqual(ai.find_text("podívej medvěd")["speech"][0]["t"], 4.5)
+        self.assertEqual(ai.item_text(3)["speech"][2], [8.0, "velkého medvěda"])
+
+    def test_changed_photo_is_done_again_and_replaces_old_text(self):
+        ix = self.indexer()
+        ix.save("text", self.items[0], texts=[(-1, "stary napis")])
+        self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], [2])
+        self.assertEqual(ai.counts()["text"], [1, 2])
+        self.items[0][2] = "b"
+        ix = self.indexer()
+        self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], [1, 2])
+        ix.save("text", self.items[0], texts=[(-1, "novy napis")])
+        self.assertEqual((self.found("stary"), self.found("novy")), ([], [1]))
+
+    def test_unreadable_photo_is_given_up_after_three_tries(self):
+        ix = self.indexer()
+        for left in ([1, 2], [1, 2], [2]):
+            ix.save("text", self.items[0], ok=False)
+            self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], left)
+
+    def test_deleted_photo_leaves_the_index(self):
+        ix = self.indexer()
+        ix.save("text", self.items[0], texts=[(-1, "tajne")])
+        with mock.patch.object(aw, "fetch", lambda path: json.dumps({"known": [2, 3]})):
+            ix.forget_deleted()
+        self.assertEqual(self.found("tajne"), [])
+
+    def test_years_are_split_from_the_query(self):
+        self.assertEqual(ai.split_years("pes na pláži 2021"), ("pes na pláži", [2021]))
+        self.assertEqual(ai.find_look("10/2021"), [])
+
+    def test_gpu_lock_background_gives_way(self):
+        log = []
+        with ai_env.gpu(background=True):
+            def other():
+                with ai_env.gpu():
+                    log.append("in")
+            # jiny proces: vlastni pid v nazvu cekaciho souboru
+            with mock.patch.object(ai_env, "_wait_file", lambda: os.path.join(self.tmp.name, "gpu.wait.x")):
+                th = threading.Thread(target=other)
+                th.start()
+                time.sleep(0.3)
+            self.assertTrue(ai_env.gpu_wanted())
+            self.assertEqual(log, [])
+        th.join(5)
+        self.assertEqual(log, ["in"])
+
+    def test_not_installed(self):
+        with mock.patch.object(ai_env, "READY_FILE", os.path.join(self.tmp.name, "none")):
+            self.assertFalse(ai.status()["installed"])
+            self.assertEqual(ai.find_look("pes"), [])
+
+    def test_items_need_a_catalog(self):
+        with mock.patch.object(ms, "CAT", None), self.assertRaises(ms.OpError):
+            ms.ai_items()
+
+
+if __name__ == "__main__":
+    unittest.main()

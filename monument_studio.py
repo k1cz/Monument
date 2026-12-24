@@ -2513,7 +2513,7 @@ let qTimer,qSeq=0;
 $('#q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(async()=>{
   const q=$('#q').value.trim(),seq=++qSeq;
   try{const r=q?new Set((await api('/api/search?q='+encodeURIComponent(q))).ids):null;
-    if(seq!==qSeq)return;HITS=r;FOUND=null;$('#photos').scrollTop=0;buildList();if(q)await aiFind(q,seq);}catch(e){fail(e);}
+    if(seq!==qSeq)return;HITS=r;FOUND=null;$('#photos').scrollTop=0;buildList();if(q&&window.aiFind)await aiFind(q,seq);}catch(e){fail(e);}
 },250);};
 
 /* ---- virtualni mrizka ---- */

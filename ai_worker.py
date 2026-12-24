@@ -434,13 +434,24 @@ def home_language():
     return "cs" if code.startswith(("cs", "czech")) else "sk" if code.startswith(("sk", "slovak")) else None
 
 
-def video_speech(path, whisper):
+def sound(path):
+    """Zvuk jako 16 kHz mono; decode_audio z faster-whisper s novym PyAV nefunguje."""
     import av
-    from faster_whisper import decode_audio
+    import numpy as np
+    parts = [np.empty(0, "int16")]
     with av.open(path) as box:
-        if not box.streams.audio:
-            return []
-    audio = decode_audio(path, sampling_rate=16000)
+        if box.streams.audio:
+            down = av.AudioResampler(format="s16", layout="mono", rate=16000)
+            for f in box.decode(box.streams.audio[0]):
+                parts += [x.to_ndarray().reshape(-1) for x in down.resample(f)]
+            parts += [x.to_ndarray().reshape(-1) for x in down.resample(None)]
+    return np.concatenate(parts).astype("float32") / 32768
+
+
+def video_speech(path, whisper):
+    audio = sound(path)
+    if len(audio) < 8000:
+        return []
     opts = dict(beam_size=5, vad_filter=True, condition_on_previous_text=False)
     segments, info = whisper.transcribe(audio, **opts)
     if info.language_probability < 0.7 and home_language() and info.language != home_language():

@@ -5,7 +5,7 @@ A desktop client for **Monument / Monument 2** photo devices that keeps working
 local REST API** (`https://<device-ip>:8201/v2/...`) through a small local proxy
 that handles the self‑signed certificate and authentication for you.
 
-No cloud. No accounts. No dependencies — **Python standard library only**.
+No cloud. No accounts. No dependencies — **Python standard library only** (content search is an optional extra).
 
 ![status](https://img.shields.io/badge/cloud-not%20required-brightgreen)
 
@@ -22,6 +22,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date
   from the file name; the rest go to a "no date" group at the end
 - **Search** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`)
+- **Content search** (optional, needs an NVIDIA card) – describe a scene (`dog on a beach`, in Czech, English and many other
+  languages), find text on receipts, documents and screenshots, or find a video by what was said in it and jump to that
+  moment. Everything runs on your computer, see [below](#content-search-optional)
 - **Filters** – people (all together / any of them), period, country and town, what is in the photo (the
   device's own tags, in Czech), camera, owner, favorites, not in any album, no location, no date, duplicates.
   Every option shows how many photos it gives; combinations can be saved
@@ -87,10 +90,26 @@ Enter these in **Settings** (saved to a local, git‑ignored `config.json`).
 > **Security:** `Authorization` is effectively the key to your device. Keep
 > `config.json` private and never commit it. This repo ships with an empty `CONFIG`.
 
+## Content search (optional)
+The app works without it. To add it on Windows with an NVIDIA card (8 GB of memory is enough) and about 15 GB of free disk space:
+1. In **Settings → Content search** click **Install**, or run `install-ai.bat`. It creates `ai-env/` (PyTorch and other
+   packages) and `ai-models/` next to the app; the downloads are several GB.
+2. Click **Start**. The app goes through the library in the background: first what is in the pictures, then text in photos and
+   speech in videos. You can pause it, close the app and continue later, and search what is already done. New photos are added
+   by themselves.
+
+Models: [SigLIP 2](https://huggingface.co/google/siglip2-so400m-patch14-384) for pictures,
+[Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) for speech, PP-OCRv6 (via RapidOCR) for text.
+The internet is used only for the installation. The index in `cache/ai/` holds texts from your photos and videos, so keep it
+private like the photos; delete that folder to remove it. To remove the AI itself, delete `ai-env/` and `ai-models/`.
+
+On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.txt && ai-env/bin/python ai_worker.py setup
+&& touch ai-env/ready.txt` (not tested).
+
 ## Build a standalone .exe (optional)
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --name MonumentStudio monument_studio.py
+pyinstaller --onefile --add-data "ai_search.js;." --name MonumentStudio monument_studio.py
 ```
 Output: `dist/MonumentStudio.exe` — double‑click, no Python needed.
 
@@ -108,7 +127,7 @@ and which map areas you look at; no photos, names or coordinates of photos are s
 details opens that photo's position on mapy.cz, only when you click it.
 
 Files: `monument_studio.py` (server and UI), `world_map.py` (country outlines, Natural Earth, public domain),
-`tag_names.py` (Czech names of the device's tags).
+`tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
 

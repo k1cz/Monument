@@ -29,7 +29,7 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   OpenStreetMap background is opt‑in. Filters and search apply to the map too
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
-- **Albums** – create, rename, set cover, delete, add and remove photos
+- **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
@@ -38,8 +38,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
-- **Export / backup** – originals with their real file names, optionally in year/month folders;
-  re‑running it only downloads what is missing
+- **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
+  folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
+  overwrites a different file, and re‑running it only downloads what is missing
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import monument_studio as ms            # noqa: E402
 import fake_monument                    # noqa: E402
-from fake_monument import FakeMonument, ME, OTHER  # noqa: E402
+from fake_monument import FakeMonument, ME, OTHER, png  # noqa: E402
 
 
 class StudioTest(unittest.TestCase):
@@ -84,6 +84,43 @@ class StudioTest(unittest.TestCase):
         ms.run_op({"op": "album_delete", "album": aid})
         self.assertIsNone(self.album(aid))
         self.assertEqual(len(self.ids()), 4)
+
+    def deleted(self):
+        return [(a["name"], a["ids"]) for a in ms.view_library()["deleted_albums"]]
+
+    def test_deleted_album_can_be_restored(self):
+        for i in (1, 2, 3):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        ms.sync()
+        aid = ms.run_op({"op": "album_create", "name": "Test", "ids": [1, 2, 3]})["album"]
+        ms.run_op({"op": "album_remove", "album": aid, "ids": [1]})
+        self.assertEqual(self.deleted(), [])
+        ms.run_op({"op": "album_delete", "album": aid})
+        self.assertEqual((self.album(aid), self.deleted()), (None, [("Test", [3, 2])]))
+        ms.save_catalog()
+        ms.load_catalog()
+        self.assertEqual(self.deleted(), [("Test", [3, 2])])
+        ms.sync(full=True)                                      # stejny vysledek i z celeho logu
+        self.assertEqual(self.deleted(), [("Test", [3, 2])])
+        ms.run_op({"op": "trash", "ids": [2]})
+        self.assertEqual(self.deleted(), [("Test", [3])])
+        new = ms.run_op({"op": "album_create", "name": "Test", "ids": [3]})["album"]
+        self.assertEqual((self.album(new)["ids"], self.deleted()), ([3], []))
+
+    def test_deleted_albums_after_reset_or_without_name(self):
+        for i in (1, 2):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        self.dev.write("POST", "album", {"name": "A", "cids": [1]})
+        self.dev.write("DELETE", "album/{}".format(self.dev.log[-2]["rows"][0]["id"]), None)
+        ms.sync()
+        self.assertEqual(self.deleted(), [("A", [1])])
+        for table in ("Content", "Album", "AlbumContent"):
+            self.dev.add(table, [{}], 21)
+        for i in (1, 2):                                        # po resetu se cisla opakuji
+            self.dev.photo(i, "2021-05-0{} 10:00:00".format(i))
+        self.dev.link(77, [2])                                  # vazba na album, ktere v logu neni
+        ms.sync()
+        self.assertEqual(self.deleted(), [("Album 77", [2])])
 
     def test_favorites_and_trash(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
@@ -298,7 +335,7 @@ class StudioTest(unittest.TestCase):
         out = os.path.join(self.tmp.name, "out")
 
         def run():
-            job = {"dir": out, "cancel": False, "done": 0, "ok": 0, "skip": 0, "fail": 0, "errors": []}
+            job = ms.new_export_job(out)
             ms.export_worker(job, [1, 2, 3], True)
             return job["ok"], job["skip"], job["errors"]
         self.assertEqual(run(), (3, 0, []))
@@ -346,6 +383,104 @@ class StudioTest(unittest.TestCase):
         for cid in (2, 3, 99):
             self.assertRaises(ms.OpError, ms.save_rotation, cid, 90, b"\xff\xd8turned", (1, 1))
         self.assertEqual(self.dev.calls, [])
+
+    def export(self, ids, **kw):
+        out = os.path.join(self.tmp.name, "out")
+        jid = ms.export_start(dict({"ids": ids, "dir": out}, **kw))["job"]
+        job = ms.EXPORT_JOBS[jid]
+        for _ in range(500):
+            if job["finished"]:
+                break
+            threading.Event().wait(0.01)
+        self.assertTrue(job["finished"])
+        return job
+
+    def test_export_album_into_its_own_folder(self):
+        for i in (1, 2):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        ms.sync()
+        req = {"ids": [1, 2], "dir": os.path.join(self.tmp.name, "out"), "folder": "Léto 2020 / moře?"}
+        plan = ms.export_plan(*ms.export_params(req))
+        self.assertEqual((plan["have"], plan["bytes"]), (0, sum(len(png(i)) for i in (1, 2))))
+        self.assertFalse(os.path.exists(req["dir"]))            # odhad nic nezaklada
+        job = self.export([1, 2], folder=req["folder"])
+        self.assertEqual((job["ok"], job["bytes"]), (2, plan["bytes"]))
+        out = os.path.join(req["dir"], "Léto 2020 _ moře_")
+        self.assertEqual(sorted(os.listdir(out)), ["p1.jpg", "p2.jpg"])
+        with open(os.path.join(out, "p1.jpg"), "rb") as f:
+            self.assertEqual(f.read(), png(1))
+        self.assertEqual(ms.export_plan(*ms.export_params(req))["have"], 2)
+
+    def test_export_never_overwrites_other_files(self):
+        self.dev.photo(1, "2020-05-01 10:00:00", filename="a.jpg")
+        ms.sync()
+        out = os.path.join(self.tmp.name, "out")
+        os.makedirs(out)
+        for name in ("a.jpg", "a_1.jpg"):
+            with open(os.path.join(out, name), "w") as f:
+                f.write("moje")
+        self.assertEqual(self.export([1])["ok"], 1)
+        self.assertEqual(self.export([1])["skip"], 1)
+        self.assertEqual(sorted(os.listdir(out)), ["a.jpg", "a_1.jpg", "a_1_2.jpg"])
+        for name in ("a.jpg", "a_1.jpg"):
+            with open(os.path.join(out, name)) as f:
+                self.assertEqual(f.read(), "moje")
+
+    def test_export_with_wrong_size_in_catalog_makes_no_copies(self):
+        self.dev.photo(1, "2020-05-01 10:00:00", filesize=5)
+        self.dev.photo(2, "2020-05-01 10:00:00", filesize=None)
+        ms.sync()
+        self.assertEqual(self.export([1, 2])["ok"], 2)
+        self.assertEqual(self.export([1, 2])["skip"], 2)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp.name, "out"))), ["p1.jpg", "p2.jpg"])
+
+    def test_export_survives_outage(self):
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        ms.sync()
+        self.dev.fail_next = 2
+        self.assertEqual(self.export([1])["ok"], 1)
+        self.dev.fail_next = 99
+        job = self.export([1], folder="jinam")
+        self.assertEqual((job["fail"], job["errors"][0][0]), (1, "p1.jpg"))
+        self.assertEqual(os.listdir(os.path.join(self.tmp.name, "out", "jinam")), [])
+
+    def test_export_stops_when_device_is_gone(self):
+        for i in range(1, 10):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        ms.sync()
+        self.dev.fail_next = 999
+        job = self.export(list(range(1, 10)))
+        self.assertEqual((job["stopped"], job["fail"]), ("Zařízení neodpovídá", 5))
+
+    def test_export_stops_when_folder_is_not_writable(self):
+        for i in (1, 2):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        ms.sync()
+        with open(os.path.join(self.tmp.name, "soubor"), "w"):
+            pass
+        job = self.export([1, 2], dir=os.path.join(self.tmp.name, "soubor"), folder="x")
+        self.assertEqual((job["stopped"], job["done"]), ("Do složky nejde zapisovat", 0))
+
+    def test_export_refuses_full_disk_and_second_run(self):
+        self.dev.photo(1, "2020-05-01 10:00:00", filesize=10 ** 18)
+        self.dev.photo(2, "2020-05-01 10:00:00")
+        ms.sync()
+        self.assertRaisesRegex(ms.OpError, "dost místa", self.export, [1])
+        self.assertRaisesRegex(ms.OpError, "celou cestu", self.export, [2], dir="relativni")
+        ms.EXPORT_JOBS["bezi"] = ms.new_export_job("x")
+        try:
+            self.assertRaisesRegex(ms.OpError, "běží", self.export, [2])
+        finally:
+            del ms.EXPORT_JOBS["bezi"]
+
+    def test_folder_names(self):
+        self.assertEqual([ms.safe_folder(n) for n in ("a/b", "..", "CON", " Alpy. ", None)],
+                         ["a_b", "", "_CON", "Alpy", ""])
+        for d in ("B", "a", ".skryta"):
+            os.makedirs(os.path.join(self.tmp.name, "d", d))
+        got = ms.list_folders(os.path.join(self.tmp.name, "d", "neni"))
+        self.assertEqual([d["name"] for d in got["dirs"]], ["a", "B"])
+        self.assertEqual(got["parent"], os.path.normpath(self.tmp.name))
 
     def test_foreign_pages_are_refused(self):
         srv = ms.Server(("127.0.0.1", 0), ms.Handler)

@@ -26,6 +26,7 @@ class JdbcDb : Db {
             val r = s.bind(args).executeQuery()
             val row = object : Row {
                 override fun long(i: Int) = r.getLong(i + 1).takeIf { !r.wasNull() }
+                override fun double(i: Int) = r.getDouble(i + 1).takeIf { !r.wasNull() }
                 override fun text(i: Int): String? = r.getString(i + 1)
             }
             buildList { while (r.next()) add(read(row)) }
@@ -45,8 +46,9 @@ class JdbcDb : Db {
 }
 
 /** The fake device from tests/fake_monument.py in its own process. */
-class FakeDevice : Closeable {
-    private val process = ProcessBuilder("python3", javaClass.getResource("/fake_device.py")!!.path, System.getProperty("repo"))
+class FakeDevice(photos: Int = 0) : Closeable {
+    private val process = ProcessBuilder(listOf("python3", javaClass.getResource("/fake_device.py")!!.path, System.getProperty("repo")) +
+        if (photos > 0) listOf("plain", "$photos") else emptyList())
         .redirectError(ProcessBuilder.Redirect.INHERIT).start()
     private val output = process.inputStream.bufferedReader()
     private val input = process.outputStream.bufferedWriter()

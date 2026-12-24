@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import app.homephotos.core.Actions
 import app.homephotos.core.Credentials
 import app.homephotos.core.DeviceException
+import app.homephotos.core.Filter
 import app.homephotos.core.Item
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Shelf
@@ -42,6 +43,9 @@ sealed interface Page {
     data class Viewer(val items: List<Item>, val start: Int, val shelf: Shelf) : Page
     data object Pairing : Page
     data object Uploads : Page
+    data object Search : Page
+    data object Memories : Page
+    data object Trips : Page
     data object Folders : Page
     data class PhoneFolder(val path: String) : Page
 }
@@ -74,6 +78,9 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.view = v
     }
 
+    /** What is being searched for; it stays when a found photo is opened. */
+    val filter = MutableStateFlow(Filter())
+
     /** The photo at which the viewer was left, when it is another one than was opened. The timeline moves to it. */
     var viewed: Long? = null
 
@@ -87,7 +94,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     suspend fun keepFresh() {
         var opened = true
         while (true) {
-            withContext(Dispatchers.IO) { home.refresh(byUser = opened) }
+            withContext(Dispatchers.IO) { home.refresh(byUser = opened, stop = { !isActive }) }
             opened = false
             delay(60_000)
         }

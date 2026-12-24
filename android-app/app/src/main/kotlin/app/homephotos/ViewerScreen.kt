@@ -61,6 +61,8 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.text.NumberFormat
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -146,12 +148,21 @@ private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, 
 @Composable
 private fun Details(model: Model, item: Item) {
     val d = read(model, item.id) { it.catalog.details(item.id) }.value ?: return
+    val place by read(model, item.id) { it.library.place(item.id) }
+    val things = read(model, item.id) { it.library.things(item.id) }.value.orEmpty()
+    val locale = locale()
+    fun number(v: Double) = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 1 }.format(v)
     Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
         Text(d.name, style = MaterialTheme.typography.titleMedium)
         d.shot?.let { Line(R.string.taken, dateTime(it)) }
         if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
-        d.camera?.let { Line(R.string.camera, it) }
+        place?.let { Line(R.string.place, it.shown()) }
+        val exposure = listOfNotNull(d.camera, d.aperture?.takeIf { it > 0 }?.let { "f/" + number(it) },
+            d.exposure?.takeIf { it > 0 }?.let { if (it < 1) "1/${(1 / it).roundToInt()} s" else number(it) + " s" },
+            d.focal?.takeIf { it > 0 }?.let { number(it) + " mm" }, d.iso?.takeIf { it > 0 }?.let { "ISO $it" })
+        if (exposure.isNotEmpty()) Line(R.string.camera, exposure.joinToString(" · "))
         d.owner?.let { Line(R.string.owner, it) }
+        if (things.isNotEmpty()) Line(R.string.things, things.joinToString())
         if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.joinToString())
         if (d.albums.isNotEmpty()) Line(R.string.tab_albums, d.albums.joinToString())
     }

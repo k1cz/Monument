@@ -40,6 +40,7 @@ class AndroidDb(context: Context) : Db {
         }, sql, null, "").use { c ->
             val row = object : Row {
                 override fun long(i: Int) = if (c.isNull(i)) null else c.getLong(i)
+                override fun double(i: Int) = if (c.isNull(i)) null else c.getDouble(i)
                 override fun text(i: Int): String? = c.getString(i)
             }
             buildList { while (c.moveToNext()) add(read(row)) }

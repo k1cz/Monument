@@ -147,8 +147,9 @@ private class Arranged(val items: List<Item>, val view: View, val width: Float, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)? = null) {
-    val items by read(model, shelf) { it.catalog.items(shelf) }
+fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)? = null, empty: Int = R.string.empty,
+                 above: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {}) {
+    val items by read(model, shelf) { it.library.items(shelf) }
     var picked by remember { mutableStateOf(emptySet<Long>()) }
     val sync by model.home.sync.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
@@ -161,18 +162,28 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
         }
     }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
+    // other photos start from the top
+    val showing = remember { arrayOf(shelf) }
+    LaunchedEffect(shelf) {
+        if (showing[0] != shelf) state.scrollToItem(0)
+        showing[0] = shelf
+    }
 
     Column {
         if (picked.isEmpty()) Header(if (shelf == Shelf.Library) place ?: title else title, onBack) {
+            actions()
+            if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
             LookMenu(model, dated = shelf != Shelf.Trash)
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
+            if (shelf is Shelf.OfTrip) TripAlbum(model, shelf.id, title)
         } else Header(pluralStringResource(R.plurals.selected, picked.size, picked.size), { picked = emptySet() }, R.drawable.ic_close) {
             Selection(model, shelf, items.orEmpty().filter { it.id in picked }) { picked = emptySet() }
         }
+        if (picked.isEmpty()) above?.invoke()
         SyncStrip(model)
         PullToRefreshBox(sync.running && items != null, { model.refresh() }, Modifier.weight(1f)) {
             val list = items ?: return@PullToRefreshBox
-            if (list.isEmpty()) return@PullToRefreshBox Empty(stringResource(if (shelf == Shelf.Library) R.string.empty_library else R.string.empty))
+            if (list.isEmpty()) return@PullToRefreshBox Empty(stringResource(if (shelf == Shelf.Library) R.string.empty_library else empty))
             Timeline(model, list, shelf != Shelf.Trash, state, arranged, { arranged = it }, picked, { picked = it }) { index ->
                 model.pages += Page.Viewer(list, index, shelf)
             }
@@ -531,8 +542,8 @@ fun AlbumPicker(model: Model, ids: List<Long>, onDismiss: () -> Unit, onDone: ()
 }
 
 @Composable
-fun NameDialog(title: Int, old: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
-    var name by remember { mutableStateOf(old) }
+fun NameDialog(title: Int, old: String, onDismiss: () -> Unit, suggested: String = old, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(suggested) }
     val ok = name.isNotBlank() && name.trim() != old
     AlertDialog(onDismiss, title = { Text(stringResource(title)) },
         text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.album_name)) }, singleLine = true) },

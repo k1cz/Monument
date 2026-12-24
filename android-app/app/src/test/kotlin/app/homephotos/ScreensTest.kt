@@ -1,9 +1,12 @@
 package app.homephotos
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
@@ -14,16 +17,19 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.core.app.ActivityScenario
 import app.homephotos.core.End
+import app.homephotos.core.Filter
 import app.homephotos.core.State
 import coil3.SingletonImageLoader
 import java.io.File
 import java.nio.ByteBuffer
+import java.time.LocalDate
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -64,6 +70,27 @@ abstract class Screens {
         repeat(3) { capture(); Thread.sleep(100) }      // pictures fade in, and here only a capture draws the next frame
         val image = capture()
         dir.resolve("$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** A sheet or a dialog has its own window, which [shot] does not see. */
+    protected fun window(name: String) {
+        repeat(20) {
+            rule.waitForIdle()
+            rule.mainClock.advanceTimeBy(20)
+        }
+        val image = rule.runOnIdle {
+            val views = WindowInspector.getGlobalWindowViews()
+            Bitmap.createBitmap(views.maxOf { it.width }, views.maxOf { it.height }, Bitmap.Config.ARGB_8888).also { b ->
+                val canvas = Canvas(b)
+                views.forEach { v ->
+                    canvas.save()
+                    canvas.translate((b.width - v.width) / 2f, (b.height - v.height) / 2f)
+                    v.draw(canvas)
+                    canvas.restore()
+                }
+            }
+        }
+        File(System.getProperty("shots")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     protected fun wait(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 10_000)
@@ -165,6 +192,73 @@ class PhoneFoldersTest : Screens() {
             shot("k-hotovo")
         }
         assertEquals(4, app.home.link.value!!.backup.counts()[State.MISSING] ?: 0)
+    }
+}
+
+class SearchTest : Screens() {
+    @Test
+    fun `photos are found by words and filters and trips are recognized`() {
+        start()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Hledat")).performClick()
+            wait("Místo, člověk")
+            rule.onNode(hasSetTextAction()).performTextInput("česko alena")
+            rule.mainClock.advanceTimeBy(300)
+            wait("Vymazat")
+            shot("l-hledani")
+            val words = app.home.link.value!!.library.find(Filter("česko alena")).items.size
+            assertTrue(words > 0)
+            tap("Místo")
+            wait("celá země")
+            window("m-misto")
+            tap("Olomouc")
+            tap("Hotovo")
+            wait("Olomouc")
+            shot("n-filtr", 60)
+            tap("Období")
+            wait("Vybrat dny")
+            window("o-obdobi")
+            tap("Vybrat dny")
+            rule.waitForIdle()
+            window("p-dny")
+            tap("Zrušit")
+            tap("Hotovo")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            tap("Alba")
+            wait("Výlety")
+            shot("q-alba")
+            tap("Výlety")
+            wait("Rovinj")
+            shot("r-vylety")
+            tap("Rovinj, Chorvatsko")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Vytvořit album"), 10_000)
+            photo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Fotoaparát")
+            window("s-podrobnosti")
+        }
+    }
+}
+
+class MemoriesTest : Screens() {
+    @Test
+    fun `memories go day by day`() {
+        val yesterday = LocalDate.now().minusDays(1)
+        for (n in 0 until 24) server.call("""["photo", [${5000 + n}, "${yesterday.minusYears(1L + n / 7)} 1${n % 10}:00:00"], {}]""")
+        start()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Alba")
+            tap("Alba")
+            wait("Vzpomínky")
+            tap("Vzpomínky")
+            wait("Fotky z těchto dní")
+            rule.onNode(hasContentDescription("Den zpět")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Dnes"), 10_000)
+            rule.waitUntilAtLeastOneExists(hasContentDescription("p50", substring = true), 10_000)
+            shot("t-vzpominky", 60)
+        }
     }
 }
 

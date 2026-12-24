@@ -92,6 +92,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             }
             Page.Pairing -> PairScreen(model)
             Page.Uploads -> UploadsScreen(model)
+            Page.Search -> saved.SaveableStateProvider("search") { SearchScreen(model) }
+            Page.Memories -> saved.SaveableStateProvider("memories") { MemoriesScreen(model) }
+            Page.Trips -> saved.SaveableStateProvider("trips") { TripsScreen(model) }
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             is Page.PhoneFolder -> FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {
@@ -144,6 +147,10 @@ fun SyncStrip(model: Model) {
     when {
         s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(s.trouble!!.text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
+        }
+        s.details != null -> Column(Modifier.padding(16.dp, 8.dp)) {
+            Text(stringResource(R.string.adding_details, s.details!!), style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator({ s.details!! / 100f }, Modifier.fillMaxWidth().padding(top = 6.dp))
         }
         s.running && complete == false && s.target > 0 -> Column(Modifier.padding(16.dp, 8.dp)) {
             Text(stringResource(R.string.first_sync, (100 * s.at / s.target).toInt()), style = MaterialTheme.typography.bodySmall)

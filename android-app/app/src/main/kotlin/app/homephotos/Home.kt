@@ -13,6 +13,7 @@ import app.homephotos.core.DeviceException
 import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
+import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
 import app.homephotos.core.search
@@ -52,13 +53,16 @@ val Context.home get() = (applicationContext as HomeApp).home
 /** Everything that exists only while the app is paired with a device. */
 class Link(val device: Device, db: AndroidDb, clid: String) {
     val catalog = Catalog(db, clid)
+    val library = Library(catalog, db)
     val backup = Backup(db, catalog, device)
     val actions = Actions(device, catalog)
 }
 
 enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED }
 
-data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null)
+data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null,
+                      /** Places and other details are being added to a copy made by an older version, in percent. */
+                      val details: Int? = null)
 /** [progress] stays after the run, so that its result can still be looked at. */
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
 
@@ -146,7 +150,7 @@ class Home(private val context: Application, private val vault: Vault) {
     }
 
     // ---- work with the device; everything here blocks and belongs to a background thread ----
-    fun refresh(byUser: Boolean = false) {
+    fun refresh(byUser: Boolean = false, stop: () -> Boolean = { false }) {
         val l = link.value ?: return
         if (busy.get()) return      // a running backup reads the changes itself
         if (byUser) l.device.wake()
@@ -162,6 +166,14 @@ class Home(private val context: Application, private val vault: Vault) {
             }
             if (new) changed()
             _sync.value = SyncStatus()
+            l.catalog.refill(l.device, { stop() || busy.get() || link.value !== l }) { at, target ->
+                _sync.update { it.copy(details = (100 * at / maxOf(1, target)).toInt()) }
+                Thread.sleep(200)       // photos can be looked at in the meantime
+            }
+            if (_sync.value.details != null) {
+                _sync.value = SyncStatus()
+                changed()
+            }
         } catch (e: DeviceException) {
             _sync.value = SyncStatus(trouble = trouble(e))
         }

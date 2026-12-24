@@ -26,7 +26,24 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         change("POST", "album", JsonObject(mapOf("name" to JsonPrimitive(name), "cids" to list(ids), "folder_id" to JsonPrimitive(0))))
 
     fun renameAlbum(id: Long, name: String) = change("PUT", "album/$id", JsonObject(mapOf("name" to JsonPrimitive(name))))
+    fun albumCover(id: Long, photo: Long) = change("PUT", "album/$id", JsonObject(mapOf("cover_photo_id" to JsonPrimitive(photo))))
     fun deleteAlbum(id: Long) = change("DELETE", "album/$id", null)
     fun addToAlbum(id: Long, ids: Collection<Long>) = change("POST", "album/$id/content", list(ids))
     fun removeFromAlbum(id: Long, ids: Collection<Long>) = change("DELETE", "album/$id/content", list(ids))
+
+    fun renamePerson(id: Long, name: String) = change("PUT", "person/$id", JsonObject(mapOf("name" to JsonPrimitive(name))))
+
+    /** The person is not in these photos. */
+    fun removePerson(id: Long, ids: Collection<Long>) = change("DELETE", "person/$id/content", list(ids))
+
+    /** Puts two people together under the name of the first one. There is no way back. Returns who is left. */
+    fun mergePeople(keep: Long, other: Long): Long {
+        val name = catalog.personName(keep).orEmpty()
+        val both = listOf(keep, other)
+        change("POST", "person/merge", JsonObject(mapOf("pids" to list(both), "fids" to list(catalog.faces(both)))))
+        // Which of them stays is up to the device, so the name may have to be put back.
+        val left = both.filter { catalog.personName(it) != null }.singleOrNull() ?: return keep
+        if (name.isNotEmpty() && catalog.personName(left) != name) renamePerson(left, name)
+        return left
+    }
 }

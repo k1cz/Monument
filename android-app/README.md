@@ -15,6 +15,10 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   internet and nobody learns where the photos were taken. Near photos make a pile, tapping it comes closer. A position leaves the
   phone only when **Other map app** is tapped in the details of a photo
 - **About the device**: firmware, network, storage, users, and a restart with a confirmation (not while a backup is running)
+- **Changes on the device**, own photos only: rotation, date (offered from the file name, or moved together for several photos),
+  album cover, removing a wrongly recognized person, renaming and merging people. Rotation works as in the official app: the device
+  gets a rotated copy and keeps the original. The original is kept in the phone as well until the device proves that it still has it.
+  A date is changed in the device's catalog, not in the file, and the previous one is offered back
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -22,7 +26,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
-People can be viewed, not renamed. Clean-up and everything that needs the PC stay in Monument Studio for now.
+Clean-up and everything that needs the PC stay in Monument Studio for now.
 Search, memories, trips and the map are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
 before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 
@@ -47,6 +51,7 @@ two minutes. Do not photograph or share it.
 It is a small computer that stops answering when it is given too much, and needs minutes after a restart.
 - A thumbnail that only flies by while scrolling is not asked for, and one that is no longer on the screen is cancelled.
 - Every request opens its own connection and closes it, the way the device's own app does it.
+- Rotations and dates wait in one queue, never next to a backup. When the device stops answering, the rest is not sent.
 - Requests go one at a time, with a pause after each file and each 10 MB part. Only thumbnails may go two at once, and
   never next to anything else.
 - After an error or silence nobody asks for 5 seconds, then 10, 20 and so on up to 15 minutes.

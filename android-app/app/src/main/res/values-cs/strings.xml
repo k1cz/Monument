@@ -102,6 +102,38 @@
     <string name="restart_busy">Během zálohování to nejde</string>
     <string name="restarting">Zařízení se restartuje</string>
     <string name="restart_silent">Zařízení restart nepotvrdilo. Počkej pár minut, jestli naběhne.</string>
+    <string name="turn_left">Otočit doleva</string>
+    <string name="turn_right">Otočit doprava</string>
+    <string name="turned">Otočení je uložené</string>
+    <string name="turn_text">Ukládají se po jedné a šetrně, takže to chvíli trvá. Nech appku otevřenou, než to doběhne. Originály na zařízení zůstanou a otočením zpět se vrátí.</string>
+    <string name="turn_silent">Zařízení neodpovědělo, zkontroluj, jestli je fotka otočená. Zbytek se neposlal.</string>
+    <string name="turn_not_allowed">Otočit jde jen vlastní fotky v knihovně</string>
+    <string name="turn_edited">Fotka je oříznutá nebo upravená v oficiální appce a otočením by se ta úprava ztratila</string>
+    <string name="turn_too_large">Fotka je na tenhle telefon moc velká, otoč ji ve Studiu</string>
+    <string name="turn_original">Zařízení nevrátilo stejný originál, proto se otočení zrušilo. Kopie originálu zůstala v appce.</string>
+    <string name="saving_changes">Ukládají se změny: %1$d z %2$d</string>
+    <string name="change_date">Změnit datum</string>
+    <string name="day">Den</string>
+    <string name="time">Čas</string>
+    <string name="date_from_name">Podle názvu souboru</string>
+    <string name="date_original">Před změnou</string>
+    <string name="dates_from_names">Každá podle názvu souboru</string>
+    <string name="dates_from_names_text">Datum v názvu má %1$d z %2$d</string>
+    <string name="dates_shift">Vyber, kdy vznikla první z nich. Ostatní se posunou o stejný čas.</string>
+    <string name="date_text">Datum se změní v Monumentu. Samotný soubor s fotkou zůstane, jak je.</string>
+    <string name="date_saved">Datum je uložené</string>
+    <string name="date_failed">Některá data se neuložila</string>
+    <string name="album_cover">Dát jako titulní fotku alba</string>
+    <string name="album_cover_done">Album má novou titulní fotku</string>
+    <string name="not_person">Není to %1$s</string>
+    <string name="remove">Odebrat</string>
+    <string name="person_name">Jméno</string>
+    <string name="merge_with">Sloučit s…</string>
+    <string name="merge_text">Kdo je stejný člověk jako %1$s?</string>
+    <string name="merge_title">Jsou %1$s a %2$s jeden člověk?</string>
+    <string name="merge_warning">Fotky obou budou pod jménem %1$s. Nejde to vrátit zpět.</string>
+    <string name="merge">Sloučit</string>
+    <string name="merged">Lidé jsou sloučení</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>
@@ -217,6 +249,18 @@
         <item quantity="few">Zobrazit %d položky odsud</item>
         <item quantity="other">Zobrazit %d položek odsud</item>
         <item quantity="many">Zobrazit %d položek odsud</item>
+    </plurals>
+    <plurals name="turn_title">
+        <item quantity="one">Otočit %d fotku?</item>
+        <item quantity="few">Otočit %d fotky?</item>
+        <item quantity="other">Otočit %d fotek?</item>
+        <item quantity="many">Otočit %d fotek?</item>
+    </plurals>
+    <plurals name="not_person_text">
+        <item quantity="one">Jméno %2$s se odebere z %1$d fotky. Fotka zůstane.</item>
+        <item quantity="few">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
+        <item quantity="other">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
+        <item quantity="many">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d položka</item>

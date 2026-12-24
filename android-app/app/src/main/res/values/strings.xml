@@ -102,6 +102,38 @@
     <string name="restart_busy">Not while a backup is running</string>
     <string name="restarting">The device is restarting</string>
     <string name="restart_silent">The device did not confirm the restart. Wait a few minutes to see whether it starts.</string>
+    <string name="turn_left">Rotate left</string>
+    <string name="turn_right">Rotate right</string>
+    <string name="turned">The rotation is saved</string>
+    <string name="turn_text">They are saved one at a time and gently, so it takes a while. Keep the app open until it is done. The device keeps the originals and rotating back restores them.</string>
+    <string name="turn_silent">The device did not answer, so check whether the photo is rotated. The rest was not sent.</string>
+    <string name="turn_not_allowed">Only your own photos in the library can be rotated</string>
+    <string name="turn_edited">This photo was cropped or adjusted in the official app and rotating it here would lose that</string>
+    <string name="turn_too_large">The photo is too large for this phone, rotate it in Studio</string>
+    <string name="turn_original">The device did not return the same original, so the rotation was taken back. A copy of the original stays in the app.</string>
+    <string name="saving_changes">Saving changes: %1$d of %2$d</string>
+    <string name="change_date">Change date</string>
+    <string name="day">Day</string>
+    <string name="time">Time</string>
+    <string name="date_from_name">From the file name</string>
+    <string name="date_original">Before the last change</string>
+    <string name="dates_from_names">Each by its file name</string>
+    <string name="dates_from_names_text">%1$d of %2$d have a date in the name</string>
+    <string name="dates_shift">Choose when the first one was taken. The others move by the same time.</string>
+    <string name="date_text">The date changes on the device. The photo file itself stays as it is.</string>
+    <string name="date_saved">The date is saved</string>
+    <string name="date_failed">Some of the dates were not saved</string>
+    <string name="album_cover">Use as album cover</string>
+    <string name="album_cover_done">The album has a new cover</string>
+    <string name="not_person">Not %1$s</string>
+    <string name="remove">Remove</string>
+    <string name="person_name">Name</string>
+    <string name="merge_with">Merge with…</string>
+    <string name="merge_text">Who is the same person as %1$s?</string>
+    <string name="merge_title">Are %1$s and %2$s the same person?</string>
+    <string name="merge_warning">All photos of both will be under the name %1$s. This cannot be undone.</string>
+    <string name="merge">Merge</string>
+    <string name="merged">The people are merged</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>
@@ -213,6 +245,14 @@
     <plurals name="show_items">
         <item quantity="one">Show %d item from here</item>
         <item quantity="other">Show %d items from here</item>
+    </plurals>
+    <plurals name="turn_title">
+        <item quantity="one">Rotate %d photo?</item>
+        <item quantity="other">Rotate %d photos?</item>
+    </plurals>
+    <plurals name="not_person_text">
+        <item quantity="one">The name %2$s is removed from %1$d photo. The photo stays.</item>
+        <item quantity="other">The name %2$s is removed from %1$d photos. The photos stay.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d item</item>

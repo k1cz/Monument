@@ -49,6 +49,9 @@ open class DeviceException(message: String, val status: Int = 0, cause: Throwabl
 /** Somebody else answers on the saved address, or the device got a new certificate. */
 class DifferentDevice(val fingerprint: String) : DeviceException("Certificate changed")
 
+/** An answer that is not JSON. */
+internal class Raw(val header: (String) -> String?, val bytes: ByteArray)
+
 class Reply(val status: Int, val header: (String) -> String?, val json: JsonElement) {
     val obj get() = json as? JsonObject ?: JsonObject(emptyMap())
     val message get() = obj.message()
@@ -248,6 +251,13 @@ class Device internal constructor(
             val h = r.headers
             Reply(r.code, { h[it] }, parse(r.body.string()))
         }
+    }
+
+    /** A whole picture at once, for those the device makes on the way and cannot give in parts. */
+    internal fun bytes(path: String): Raw = run(slow.newCall(Request.Builder().url(url(path)).build())) { r ->
+        if (!r.isSuccessful) throw DeviceException("HTTP ${r.code}", r.code)
+        val h = r.headers
+        Raw({ h[it] }, r.body.bytes())
     }
 
     fun json(method: String, path: String, body: JsonElement? = null): Reply {

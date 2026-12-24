@@ -83,6 +83,8 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.view = v
     }
 
+    val editor = Editor(home, viewModelScope) { _messages.tryEmit(it) }
+
     /** What is being searched for; it stays when a found photo is opened. */
     val filter = MutableStateFlow(Filter())
 

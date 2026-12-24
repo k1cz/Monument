@@ -16,6 +16,8 @@ import app.homephotos.core.End
 import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
+import app.homephotos.core.Redate
+import app.homephotos.core.Turner
 import app.homephotos.core.search
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -51,11 +53,13 @@ open class HomeApp : Application(), SingletonImageLoader.Factory {
 val Context.home get() = (applicationContext as HomeApp).home
 
 /** Everything that exists only while the app is paired with a device. */
-class Link(val device: Device, db: AndroidDb, clid: String) {
+class Link(context: Context, val device: Device, db: AndroidDb, clid: String) {
     val catalog = Catalog(db, clid)
     val library = Library(catalog, db)
     val backup = Backup(db, catalog, device)
     val actions = Actions(device, catalog)
+    val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
+    val redate = Redate(device, catalog, db)
 }
 
 enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED }
@@ -72,7 +76,7 @@ class Home(private val context: Application, private val vault: Vault) {
     val phone = Phone(context)
 
     val link = MutableStateFlow(vault.load()?.let(::connect))
-    private fun connect(p: Pairing) = Link(Device(p.who, p.fingerprint), db, p.who.clid)
+    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint), db, p.who.clid)
 
     private val _changes = MutableStateFlow(0)
     /** Grows whenever the catalog or the backup changed and the screens should read again. */

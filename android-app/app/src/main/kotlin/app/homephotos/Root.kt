@@ -3,6 +3,7 @@ package app.homephotos
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -146,7 +148,12 @@ fun Empty(text: String) = Box(Modifier.fillMaxSize().padding(32.dp), Alignment.C
 fun SyncStrip(model: Model) {
     val s by model.home.sync.collectAsStateWithLifecycle()
     val complete by read(model, s.running) { it.catalog.complete }
+    val edits by model.editor.state.collectAsStateWithLifecycle()
     when {
+        edits != null -> Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.saving_changes, edits!!.done, edits!!.total), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton({ model.editor.stop() }) { Text(stringResource(R.string.stop)) }
+        }
         s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(s.trouble!!.text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
         }

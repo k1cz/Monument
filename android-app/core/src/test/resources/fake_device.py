@@ -73,6 +73,14 @@ for line in sys.stdin:
         for k, v in kw.items():
             setattr(fake, k, v)
         out = None
+    elif name == "jpegs":       # originals that look like JPEG files
+        fake_monument.image = lambda cid, size="tn": b"\xff\xd8" + "{} {}".format(cid, size).encode()
+        out = None
+    elif name == "crop":        # edited in the device's own app
+        fake.edits[args[0]] = b"\xff\xd8cropped", b'{"operations": [{"type": "transform", "options": {}}]}'
+        out = None
+    elif name == "rotation":    # how the photo is turned on the device
+        out = json.loads(fake.edits[args[0]][1])["operations"][0]["options"]["rotation"] if args[0] in fake.edits else 0
     elif name == "uploads":
         out = sum(c[0] == "UPLOAD" for c in fake.calls)
     elif name == "reset":       # factory reset: empty library, numbering from the start

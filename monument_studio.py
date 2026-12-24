@@ -131,6 +131,12 @@ class DeviceHealth:
 HEALTH = DeviceHealth()
 
 
+def may_start(asked):
+    """Smi dlouha prace zatizit zarizeni? Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je
+    zarizeni chvili v poradku. Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek."""
+    return ai_search.settled() or (asked and not HEALTH.had_outage())
+
+
 def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     """Otevre spojeni a vrati response; HTTP chyby vyhazuje jako HTTPError."""
     h = dev_headers()
@@ -2226,12 +2232,32 @@ def backup_action(p):
     elif act in ("check", "send"):
         if not b.folders:
             raise BackupError("Nejdřív přidej složku")
-        b.start(act == "send", bool(p.get("again")))
+        b.ask(act == "send", bool(p.get("again")), may_start(True))
     elif act == "cancel":
-        b.cancel = True
+        b.stop()
     else:
         raise BackupError("Neznámá akce")
-    return b.status()
+    return backup_status()
+
+
+def backup_status():
+    """Stav zalohy; settling = neco by se delalo, ale ceka se, az bude zarizeni chvili v poradku."""
+    b = get_backup()
+    return dict(b.status(), wanted=bool(b.wanted), settling=bool(b.wanted) or
+                bool(b.auto and b.folders and not may_start(False)) or (b.unsettled() and not may_start(b.asked)))
+
+
+def backup_tick():
+    b = get_backup()
+    ready = CAT and not NEEDS_FULL
+    if ready and may_start(b.asked):
+        b.settle()
+    if b.busy.locked() or not b.folders or not may_start(False):
+        return
+    if b.wanted:
+        b.start(*b.wanted)
+    elif b.auto and ready and time.time() - b.tried > 900:
+        b.start(True, auto=True)
 
 
 def auto_backup():
@@ -2239,11 +2265,7 @@ def auto_backup():
     while True:
         time.sleep(60)
         try:
-            b = get_backup()
-            if CAT and not NEEDS_FULL:
-                b.settle()
-            if b.auto and b.folders and CAT and not NEEDS_FULL and not b.busy.locked() and time.time() - b.tried > 900:
-                b.start(True, auto=True)
+            backup_tick()
         except Exception as e:
             print("Backup:", e)
 
@@ -2263,9 +2285,7 @@ class CompressDevice:
         return CAT is not None and not NEEDS_FULL
 
     def may_start(self, asked):
-        """Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je zarizeni chvili v poradku.
-        Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek."""
-        return ai_search.settled() or (asked and not HEALTH.had_outage())
+        return may_start(asked)
 
     def row(self, cid):
         with LOCK:
@@ -2618,7 +2638,7 @@ class Handler(BaseHTTPRequestHandler):
             path = get_compress().output(int(q["id"]))
             return self._file(path) if path else self._send(404, {"error": "Položka nenalezena"})
         if p == "/api/backup":
-            return self._send(200, get_backup().status())
+            return self._send(200, backup_status())
         if p == "/api/backup_files":
             return self._send(200, get_backup().listing(q.get("state", "missing")))
         if p == "/api/backup_file":
@@ -3249,6 +3269,7 @@ const EN={
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
 'Synchronizace se nepovedla, později to zkusím znovu. {0}':'Sync failed, I will try again later. {0}',
 'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
+'Oprava data':'Fix dates','Kopie ke mně':'Copies to me',
 'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
 'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
 'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
@@ -4520,7 +4541,7 @@ async function backupPage(){
 }
 function backupPoll(){
   clearTimeout(bakT);
-  if(ROUTE.v!=='backup'||!(BAK?.running||bsum('waiting')))return;
+  if(ROUTE.v!=='backup'||!(BAK?.running||BAK?.settling||bsum('waiting')))return;
   bakT=setTimeout(async()=>{
     const was=JSON.stringify(BAK),run=BAK.running;
     try{BAK=await api('/api/backup');}catch(e){return fail(e);}
@@ -4548,16 +4569,18 @@ function backupDraw(){
   if(b.running){
     const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
     h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
-  }else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
+  }else if(b.settling)h+=`<div class="card"><div class="row"><span style="flex:1">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</span>${b.wanted?'<button id="bStop">Zrušit</button>':''}</div></div>`;
+  if(b.running);else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
   else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
   $('#bTop').innerHTML=h;
   $('#bAdd').disabled=b.running;$('#bAdd').onclick=backupAdd;
   $('#bTop').querySelectorAll('[data-rm]').forEach(x=>x.onclick=()=>bak({action:'remove',path:b.folders[+x.dataset.rm].path}));
   if(b.folders.length){
-    $('#bChk').disabled=$('#bGo').disabled=b.running;
+    $('#bChk').disabled=$('#bGo').disabled=b.running||b.wanted;
     $('#bChk').onclick=()=>bak({action:'check'});$('#bGo').onclick=()=>bak({action:'send'});
     $('#bAuto').onchange=e=>bak({action:'auto',on:e.target.checked});
   }
+  if(b.wanted)$('#bStop').onclick=()=>bak({action:'cancel'});
   if(b.running){$('#bStop').onclick=e=>{e.target.disabled=true;api('/api/backup',{action:'cancel'}).catch(fail);};$('#bList').innerHTML='';}
   else backupFiles();
 }

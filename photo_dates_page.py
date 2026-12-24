@@ -2,7 +2,7 @@
 """Stranka Oprava data. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button, toast...)."""
 JS = r"""'use strict';
 Object.assign(EN,{
-'Oprava data':'Fix dates','Bez data':'No date','Nesmyslné datum':'Wrong date','Datum jen v názvu':'Date only in the name','Opravené':'Fixed',
+'Bez data':'No date','Nesmyslné datum':'Wrong date','Datum jen v názvu':'Date only in the name','Opravené':'Fixed',
 'Hledám fotky se špatným datem':'Looking for photos with a wrong date','Všechny fotky tu mají datum v pořádku.':'All photos here have a good date.','Zatím není nic opravené.':'Nothing has been fixed yet.',
 'Opravit jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be fixed. Switch to yourself at the top of the menu.',
 'Tahle fotka':'This photo','Nemá žádné datum.':'It has no date.','Datum je v budoucnosti.':'The date is in the future.',

@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -300,11 +299,7 @@ class CompressTest(unittest.TestCase):
             pass
 
     def test_queue_waits_for_a_recovered_device(self):
-        clock, health = [1000.0], ms.DeviceHealth()
-        for obj, name, value in ((ms.time, "monotonic", lambda: clock[0]), (ms, "HEALTH", health), (ms.ai_search, "HEALTH", health)):
-            p = mock.patch.object(obj, name, value)
-            p.start()
-            self.addCleanup(p.stop)
+        clock, health = test_studio.health_clock(self)
         self.video(2)
         ms.sync()
         self.c.add([1], "normal")

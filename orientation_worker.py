@@ -9,10 +9,12 @@ Fotku posuzuji dva na sobe nezavisli znalci. Prvni necte ze zarizeni nic: vychaz
 hledani podle obsahu, a cast fotek rovnou vyradi. Ostatni si vyzada jako nahledy a posoudi je i model uceny primo na
 otoceni. Kdyz se neshodnou, jistota navrhu klesne. Bezi na procesoru, karta zustava volna.
 """
+import collections
 import json
 import os
 import sys
 import threading
+import time
 
 import ai_env
 from ai_worker import PACE, STOP, Offline, fetch, open_db, pil, say, wait_for_stdin  # noqa: F401
@@ -102,11 +104,18 @@ def scan():
                            [(c, items[c], float(p[0])) for (c, _), p in zip(rows, first) if 1 - p[0] < HEAD_MIN])
     look.sort(key=lambda r: -r[0])     # nejpodezrelejsi prvni, at je co potvrzovat hned
     judge = Judge(os.environ["TURN_MODEL"]) if look else None
-    bad = 0
+    bad, seen = 0, collections.deque(maxlen=300)        # (cas, kolikata fotka), z toho se odhadne konec
     say(done=0, total=len(look))
     for n, (_, cid, first) in enumerate(look, 1):
         if STOP.is_set():
             return
+        if json.loads(fetch("/api/turn_busy"))["busy"]:     # prave se otaci: nezatezovat zarizeni obojim naraz
+            say(paused=True)
+            while json.loads(fetch("/api/turn_busy"))["busy"]:
+                if STOP.wait(5):
+                    return
+            seen.clear()
+            say(paused=False)
         try:
             deg, sure = judge(pil(fetch("/api/img?id={}&size=tn&nc=1".format(cid))), first)
             bad = 0
@@ -120,7 +129,9 @@ def scan():
             deg, sure = 0, 0.0
         with db:
             db.execute("INSERT OR REPLACE INTO turn VALUES(?,?,?,?)", (cid, items[cid], deg, sure))
-        say(done=n, total=len(look))
+        seen.append((time.monotonic(), n))
+        left = (len(look) - n) * (seen[-1][0] - seen[0][0]) / (n - seen[0][1]) if len(seen) > 20 else None
+        say(done=n, total=len(look), left=left)
 
 
 def turn(source, target, deg):

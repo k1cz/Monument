@@ -17,6 +17,7 @@ MODEL = ("https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection/
          "cffe911c1dff47fbfbbd90110aaab9c07134645c460d35b3ae8832079bea91ba")
 # Od jake jistoty se navrh predvybere a od jake se vubec ukaze. Zmereno na 1000 verejnych fotkach (Open Images): jako jasnych
 # se najde 60 % opravdu otocenych fotek, omylem se tam dostane 0,6 % rovnych, hlavne detaily a fotky shora.
+# Navrhy "vzhuru nohama" se nepredvybiraji nikdy: z nich byla i pri nejvyssi jistote spatne asi ctvrtina.
 CLEAR, UNSURE = 0.915, 0.6
 QUEUED, ERROR, DONE = "queued", "error", "done"
 PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); jinak stejne dlouho, jak trvala prace
@@ -41,7 +42,8 @@ class Turner:
     def __init__(self, app):
         self.app, self.lock, self.wake = app, threading.RLock(), threading.Event()
         self.resting, self.now, self.asked = 0, None, set()
-        self.scan = {"proc": None, "phase": None, "done": 0, "total": 0, "waiting": False, "error": None}
+        self.scan = {"proc": None, "phase": None, "done": 0, "total": 0, "left": None, "waiting": False, "paused": False,
+                     "error": None}
         data = {}
         try:
             with open(FILE, encoding="utf-8") as f:
@@ -91,7 +93,7 @@ class Turner:
                 return
             if not self.app.may_start(True):
                 raise TurnError("Monument měl výpadek. Hledat půjde, až bude 10 minut bez potíží odpovídat.")
-            self.scan.update(phase="model", done=0, total=0, waiting=False, error=None, stop=False)
+            self.scan.update(phase="model", done=0, total=0, left=None, waiting=False, paused=False, error=None, stop=False)
         threading.Thread(target=self._scan, daemon=True).start()
 
     def _scan(self):
@@ -132,7 +134,7 @@ class Turner:
             by = {s: [j for j in self.jobs.values() if j["state"] == s] for s in (QUEUED, ERROR, DONE)}
             now = self.now
             return {"installed": ai_env.ai_ready("onnxruntime"), "model": os.path.isfile(model_path()),
-                    "scan": {k: self.scan[k] for k in ("phase", "done", "total", "waiting", "error")},
+                    "scan": {k: self.scan[k] for k in ("phase", "done", "total", "left", "waiting", "paused", "error")},
                     "n": {s: len(v) for s, v in by.items()}, "now": now, "resting": self.resting > time.time(),
                     "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED]),
                     "errors": [{"id": j["id"], "error": j["error"]} for j in by[ERROR][:50]]}
@@ -151,7 +153,8 @@ class Turner:
                            and rows.get(j["id"], {}).get("type") and not rows[j["id"]].get("deleted_at")),
                           key=lambda j: -j["at"])
             return dict(self.status(), seen=seen, todo=todo, photos=total,
-                        clear=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR],
+                        clear=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR and d != 180],
+                        flip=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR and d == 180],
                         unsure=[{"id": i, "deg": d} for s, i, d in offer if s < CLEAR],
                         fixed=[{"id": j["id"], "jpeg": photo_dates.is_jpeg(rows[j["id"]])} for j in done])
 
@@ -211,6 +214,11 @@ class Turner:
             self.save()
 
     # ---- fronta ----
+    def busy(self):
+        """Hledani mezitim ceka, zarizeni ma delat jen jednu vec naraz."""
+        with self.lock:
+            return self.now is not None or any(j["state"] == QUEUED for j in self.jobs.values())
+
     def allowed_now(self, job):
         return self.app.may_start(job["id"] in self.asked)
 
@@ -442,6 +450,8 @@ def get(app, path, q):
         return "text/javascript; charset=utf-8", JS
     if path == "/api/turns":
         return "application/json", turner(app).status() if "light" in q else turner(app).overview()
+    if path == "/api/turn_busy":
+        return "application/json", {"busy": turner(app).busy()}
     if path == "/api/turn_items":
         return "application/json", {"items": turner(app).items()}
     return None

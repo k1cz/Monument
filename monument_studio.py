@@ -1143,6 +1143,9 @@ def build_cleanup(own, looks, lib, key, faces, boxes):
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
         if any(any(j[2]) for j in judged.values()):
             out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
+        # podle ceho je navrh: posouzene obliceje, nebo zatim jen velikost a ostrost cele fotky
+        if judged or any(i in look_at for i in ids):
+            out["faces"] = bool(judged)
         return out
 
     exact = {}
@@ -2893,6 +2896,7 @@ input::placeholder{color:#7f8798}
       <button id="fBtn" aria-expanded="false">Filtry</button>
     </div>
     <div class="tools" id="cleanBar" hidden></div>
+    <div class="tools" id="cleanFilt" hidden></div>
     <div id="chips" hidden></div>
     <div class="mid"><div class="wrap">
       <div class="scroll" id="photos" tabindex="-1"><div id="canvas"></div></div>
@@ -3034,7 +3038,15 @@ const EN={
 'Uloženo, vyplň jen při změně':'Saved, fill only to change','Uloženo, zařízení odpovídá.':'Saved, the device responds.','Uloženo, ale zařízení na této adrese neodpovídá.':'Saved, but the device does not respond at this address.',
 'Úklid':'Clean-up','Téměř stejné':'Near-identical','Série':'Bursts','Rozmazané':'Blurry','Snímky obrazovky':'Screenshots','Největší videa':'Largest videos',
 'Nejrozmazanější první':'Blurriest first','Největší první':'Largest first','shodný soubor':'identical file','z různé doby':'different dates','nechat':'keep',
-'Vybrat horší':'Select the worse ones','Vybrat horší všude':'Select the worse ones everywhere','Není co vybrat.':'There is nothing to select.',
+'Vybrat horší':'Select the worse ones','Předvybrat návrhy':'Preselect suggestions',
+'Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.':'Preselected: {0}. Nothing is deleted yet, you can adjust the selection.','Z výběru zmizelo, co teď není vidět: {0}.':'Dropped from the selection, because it is now hidden: {0}.',
+'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Všechny roky':'All years','Všechny měsíce':'All months','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
+'podle obličejů':'by faces','obličeje neposouzené':'faces not judged','Skupin: {0}':'Groups: {0}','návrh podle obličejů: {0}':'suggested by faces: {0}',
+'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
+'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.':'Nothing here. Try another period or kind of groups.',
+'Označí horší fotky ve skupinách, které teď vidíš. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. Skips favorites and album photos. Deletes nothing.',
+'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.':'Marks everything you see now except favorites and album photos. Deletes nothing.',
+'Není co vybrat.':'There is nothing to select.',
 'Pozor, z některých skupin nezůstane žádná fotka (počet skupin: {0}).':'Careful: some groups will have no photo left (groups: {0}).',
 'Hledám, co by šlo uklidit':'Looking for things to clean up','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Nic k uklizení.':'Nothing to clean up.',
 'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'The photos have to be compared first. Start it with the Compare photos button.',
@@ -3261,7 +3273,7 @@ function render(){
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
-  $('#cleanBar').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
+  $('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
@@ -3310,7 +3322,7 @@ function buildList(){
   if(HITS&&v!=='trash'&&!ai)a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
   if(v!=='trash'){const S=l=>aiSections(l,l.filter(i=>HITS.has(i.id)));BASE=ai?S(a).flatMap(x=>x.list):a;a=a.filter(i=>passes(i));if(ai){SECS=S(a);a=SECS.flatMap(x=>x.list);}filterUi();}
-  if(v==='cleanup')a=cleanWhole(a);
+  if(v==='cleanup'){a=cleanWhole(a);cleanFilt(a);}
   if(v==='map'){const all=a.length;LIST=a.filter(i=>i.la!=null);$('#sub').textContent=items(LIST.length)+(all>LIST.length?tf(' · {0} nemá polohu',num(all-LIST.length)):'');mapData();return;}
   if(PREF.fSort==='old'&&v!=='cleanup'&&!SECS){ // fotky bez data zustavaji vzdy na konci
     const known=a.filter(i=>i.s!=null).reverse();a=known.concat(a.filter(i=>i.s==null));
@@ -3732,7 +3744,52 @@ function cleanList(){
   if(!CLEAN){cleanLoad();return [];}
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
-  return (g?g.flatMap(x=>x.ids):CLEAN[cleanTab()]).map(i=>BYID.get(i)).filter(Boolean);
+  // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
+  CUNITS=(g||CLEAN[cleanTab()].map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+    return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
+  return CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g))).flatMap(u=>u.list);
+}
+/* Obdobi a druh skupin. Drzi se pri prepinani prehledu, aby slo mesic uklidit cely. */
+const CKINDS={all:['Všechny skupiny',()=>true],marks:['Jen se štítkem',g=>!!g.marks],faces:['Obličeje posouzené',g=>g.faces===true],wait:['Obličeje neposouzené',g=>g.faces===false]};
+let CF={y:'',m:'',kind:'all'},CUNITS=[];
+const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
+const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
+/* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
+function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
+function cleanPreselect(){
+  const seen=new Set(LIST.map(i=>i.id)),g=cleanGroups();
+  const ids=g?[...new Set(LIST.map(i=>CGROUP.get(i.id)))].filter(k=>g[k].sure||cleanTab()==='series').flatMap(k=>cleanSuggest(g[k],seen))
+    :LIST.filter(i=>!i.fav&&!INALB.has(i.id)).map(i=>i.id);
+  ids.forEach(i=>SEL.add(i));selChanged();
+  toast(ids.length?tf('Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.',items(ids.length)):'Není co vybrat.');
+}
+function cleanFilt(list){
+  const box=$('#cleanFilt');box.innerHTML='';
+  if(!CLEAN)return;
+  const seen=new Set(list.map(i=>i.id));const was=SEL.size;let gone=0; // co filtr skryl, nesmi zustat oznacene
+  SEL.forEach(i=>{if(!seen.has(i)){SEL.delete(i);gone+=BYID.has(i);}});
+  if(SEL.size<was)selChanged();
+  if(gone)toast(tf('Z výběru zmizelo, co teď není vidět: {0}.',items(gone)));
+  const g=cleanGroups(),kind=CUNITS.filter(u=>!g||CKINDS[CF.kind][1](u.g)),count=f=>kind.filter(f).length;
+  const pick=(label,value,opts,set)=>{const s=document.createElement('select');s.setAttribute('aria-label',t(label));
+    opts.forEach(([v,name,n])=>s.add(new Option(name+(n==null?'':' ('+num(n)+')'),v,false,v===value)));
+    s.onchange=()=>{set(s.value);ANCHOR=null;$('#photos').scrollTop=0;buildList();};box.append(s);};
+  const years=[...new Set(CUNITS.map(u=>u.m.slice(0,4)))].filter(y=>y!=='none').concat(CF.y&&CF.y!=='none'?[CF.y]:[]);
+  pick('Rok',CF.y,[['',t('Všechny roky'),kind.length],...[...new Set(years)].sort().reverse().map(y=>[y,y,count(u=>u.m.startsWith(y))]),
+    ...(CF.y==='none'||CUNITS.some(u=>u.m==='none')?[['none',t('Bez data'),count(u=>u.m==='none')]]:[])],v=>{CF.y=v;CF.m='';});
+  if(CF.y&&CF.y!=='none'){
+    const name=new Intl.DateTimeFormat(LOC,{month:'long',timeZone:'UTC'}),all=[...Array(12).keys()].map(n=>String(n+1).padStart(2,'0'));
+    pick('Měsíc',CF.m,[['',t('Všechny měsíce'),count(u=>u.m.startsWith(CF.y))],...all.map(m=>[m,cap(name.format(Date.UTC(2020,+m-1,1))),count(u=>u.m===CF.y+'-'+m)]).filter(o=>o[2]||o[0]===CF.m)],v=>{CF.m=v;});
+  }
+  if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
+  if(cleanTab()!=='videos'&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
+    b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
+  if(!list.length)return;
+  const s=document.createElement('span');s.className='muted';s.textContent=mb(cleanBytes(list.map(i=>i.id)));
+  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),far=cleanTab()==='copies'?n(x=>!x.sure):0;
+    s.textContent=[tf('Skupin: {0}',num(ks.length)),mb(cleanBytes(list.map(i=>i.id))),tf('návrh podle obličejů: {0}',num(n(x=>x.faces===true))),
+      wait?tf('obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}',num(wait)):'',far?tf('z různé doby, vyber ručně: {0}',num(far)):''].filter(Boolean).join(' · ');}
+  box.append(s);
 }
 /* z cele skupiny musi zbyt aspon dve fotky, jinak neni co porovnavat */
 function cleanWhole(a){
@@ -3745,12 +3802,12 @@ function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
   if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
-  return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+' · '+mb(cleanBytes(ids));
+  return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+(g.faces==null?'':' · '+t(g.faces?'podle obličejů':'obličeje neposouzené'))+' · '+mb(cleanBytes(ids));
 }
 /* tlacitko u skupiny: vybere vse krome navrzene, oblibenych a fotek v albech */
 function cleanPick(d,r){
   const g=ROUTE.v==='cleanup'&&cleanGroups()?.[CGROUP.get(LIST[r.a].id)];if(!g)return false;
-  const ids=cleanExtra(g);
+  const ids=cleanSuggest(g,new Set(LIST.slice(r.a,r.b).map(i=>i.id)));
   if(ids.length)d.append(button('Vybrat horší',()=>{const all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
   if(cleanTab()==='series')d.append(button('GIF',()=>collageDlg({ids:g.ids.filter(i=>BYID.has(i)),exact:true,gif:true})));
   return true;
@@ -3770,6 +3827,7 @@ function cleanWarn(ids){
 }
 function cleanEmpty(){
   if(!CLEAN)return 'Hledám, co by šlo uklidit';
+  if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
   if(cleanTab()==='videos')return 'Žádná videa.';
   return CLEAN.seen<CLEAN.photos?'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'Nic k uklizení.';
@@ -3778,9 +3836,6 @@ function cleanActions(){
   const box=$('#cleanBar');box.innerHTML='';
   CTABS.forEach(([k,name],n)=>{const b=button(name,()=>{location.hash=n?'cleanup/'+n:'cleanup';}),on=cleanTab()===k;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);box.append(b);});
   const s=document.createElement('span');s.id='cScanBox';box.append(s);cleanStatus();
-  if(cleanTab()==='copies'&&CLEAN?.copies.some(g=>g.sure))$('#actions').append(button('Vybrat horší všude',()=>{
-    const seen=new Set(LIST.map(i=>i.id));CLEAN.copies.forEach(g=>{if(g.sure)cleanExtra(g).forEach(i=>seen.has(i)&&SEL.add(i));});selChanged();
-    if(!SEL.size)toast('Není co vybrat.');}));
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;

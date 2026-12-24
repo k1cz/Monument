@@ -54,7 +54,7 @@ class TurnsTest(unittest.TestCase):
         return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
 
     def test_offers_only_own_undecided_photos_by_certainty(self):
-        self.judged(p1=(90, .99), p2=(180, .7), p3=(270, .3), p4=(90, .99))
+        self.judged(p1=(90, .99), p2=(180, .9), p3=(270, .3), p4=(90, .99))
         self.assertEqual((self.offers(), self.offers("unsure")), ([(1, 90)], [(2, 180)]))
         self.m.confirm([], [1, 2])
         self.assertEqual((self.offers(), self.offers("unsure")), ([], []))
@@ -163,7 +163,7 @@ class WorkerTest(unittest.TestCase):
                 logits = np.full((4, 4), -5.0)
                 for j in range(4):
                     logits[j, (k + j) % 4] = 5          # dokonaly model
-                deg, sure = ow.combine(logits)
+                deg, sure = ow.combine(logits, np.eye(4)[k] * .9 + .025)
                 self.assertEqual((deg, sure > .99), (k * 90, True))
                 if deg:
                     with mock.patch.object(ow, "say"):
@@ -175,9 +175,9 @@ class WorkerTest(unittest.TestCase):
                     self.assertLess(out[14:].mean(), 50)
 
     def test_first_sieve_reads_shipped_weights(self):
-        doubt = ow.suspicious(np.random.default_rng(1).normal(size=(5, 1152)).astype("float32"))
-        self.assertEqual(doubt.shape, (5,))
-        self.assertTrue(((doubt >= 0) & (doubt <= 1)).all())
+        first = ow.first_look(np.random.default_rng(1).normal(size=(5, 1152)).astype("float32"))
+        self.assertEqual(first.shape, (5, 4))
+        self.assertTrue(np.allclose(first.sum(1), 1, atol=1e-4))
 
 
 if __name__ == "__main__":

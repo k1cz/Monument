@@ -15,7 +15,9 @@ FILE = os.path.join(ai_env.APP_DIR, "turns.json")       # git ho ignoruje
 MODEL = ("https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection/resolve/"
          "9bc7687b9fd5152e220084ca23e13e7fa1daec38/orientation_model_v2_0.9882.onnx",
          "cffe911c1dff47fbfbbd90110aaab9c07134645c460d35b3ae8832079bea91ba")
-CLEAR, UNSURE = 0.95, 0.6       # od jake jistoty se navrh predvybere a od jake se vubec ukaze
+# Od jake jistoty se navrh predvybere a od jake se vubec ukaze. Zmereno na 1000 verejnych fotkach (Open Images): jako jasnych
+# se najde 60 % opravdu otocenych fotek, omylem se tam dostane 0,6 % rovnych, hlavne detaily a fotky shora.
+CLEAR, UNSURE = 0.915, 0.6
 QUEUED, ERROR, DONE = "queued", "error", "done"
 PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); jinak stejne dlouho, jak trvala prace
 REST = 300                      # po vypadku se zarizeni nechava tak dlouho (s) byt

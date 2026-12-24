@@ -5,9 +5,9 @@
   scan                      najde fotky, ktere jsou nejspis na boku nebo vzhuru nohama
   turn <odkud> <kam> <deg>  otoci JPEG po smeru hodin a vypise jeho puvodni rozmery
 
-Hledani ma dve sita. Prvni necte vubec nic ze zarizeni: z popisu obrazu, ktery uz je v indexu hledani podle obsahu,
-pozna par procent podezrelych fotek. Jen ty si pak vyzada jako nahledy a posoudi je model uceny primo na otoceni.
-Bezi na procesoru, karta zustava volna.
+Fotku posuzuji dva na sobe nezavisli znalci. Prvni necte ze zarizeni nic: vychazi z popisu obrazu, ktery uz je v indexu
+hledani podle obsahu, a cast fotek rovnou vyradi. Ostatni si vyzada jako nahledy a posoudi je i model uceny primo na
+otoceni. Kdyz se neshodnou, jistota navrhu klesne. Bezi na procesoru, karta zustava volna.
 """
 import json
 import os
@@ -18,7 +18,9 @@ import ai_env
 from ai_worker import PACE, STOP, Offline, fetch, open_db, pil, say, wait_for_stdin  # noqa: F401
 
 HEAD_FILE = os.path.join(ai_env.APP_DIR, "orientation_head.bin")    # 4 x (1152 vah + posun), float16; uceno na Open Images
-HEAD_MIN = 0.05             # od jake pravdepodobnosti prvniho sita, ze fotka rovne neni, se ma podivat i druhy model
+HEAD_MIN = 0.3              # od jake pravdepodobnosti podle popisu, ze fotka rovne neni, se ma podivat i model
+HEAD_WEIGHT = 0.35          # popis je slabsi znalec nez model, tak ma i mensi vahu
+UPRIGHT = 0.8               # kdyz je fotka rovne aspon s takovou jistotou, dalsi natoceni uz se nezkousi
 SIDE = 384                  # strana vyrezu, na kterou je model uceny
 THREADS = 3
 
@@ -29,11 +31,11 @@ def softmax(x):
     return e / e.sum(-1, keepdims=True)
 
 
-def suspicious(vectors):
-    """Pravdepodobnost, ze fotka neni rovne, pro kazdy vektor z indexu."""
+def first_look(vectors):
+    """Podle popisu obrazu z indexu: pravdepodobnost, ze je fotku potreba otocit o 0, 90, 180 a 270 stupnu doprava."""
     import numpy as np
     w = np.fromfile(HEAD_FILE, "<f2").astype("float32").reshape(4, -1)
-    return 1 - softmax(vectors @ w[:, :-1].T + w[:, -1])[:, 0]
+    return softmax(vectors @ w[:, :-1].T + w[:, -1])
 
 
 class Judge:
@@ -48,22 +50,32 @@ class Judge:
         opts.intra_op_num_threads = THREADS
         self.net = onnxruntime.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
 
-    def __call__(self, pic):
-        """(o kolik stupnu otocit doprava, jistota 0-1)"""
+    def run(self, x):
+        import numpy as np
+        return self.net.run(None, {self.net.get_inputs()[0].name: np.stack(x).transpose(0, 3, 1, 2)})[0]
+
+    def __call__(self, pic, first):
+        """(o kolik stupnu otocit doprava, jistota 0-1); first = odpoved first_look pro tuhle fotku"""
         import numpy as np
         edge = SIDE + 32
         a = np.asarray(pic.resize((edge, edge), 2).crop((16, 16, 16 + SIDE, 16 + SIDE)), dtype="float32") / 255
         a = (a - np.array([.485, .456, .406], "float32")) / np.array([.229, .224, .225], "float32")
-        x = np.stack([np.rot90(a, k) for k in range(4)]).transpose(0, 3, 1, 2)
-        return combine(self.net.run(None, {self.net.get_inputs()[0].name: x})[0])
+        plain = self.run([a])
+        sure = float(softmax(plain)[0][0])
+        if sure >= UPRIGHT:
+            return 0, sure
+        return combine(np.concatenate([plain, self.run([np.rot90(a, k) for k in (1, 2, 3)])]), first)
 
 
-def combine(logits):
-    """Radek k je odpoved pro fotku otocenou k x 90 stupnu doleva, ta potrebuje o k dilku vic doprava."""
+def combine(logits, first):
+    """Radek k je odpoved modelu pro fotku otocenou k x 90 stupnu doleva, ta potrebuje o k dilku vic doprava."""
+    import numpy as np
     p = softmax(logits)
-    p = [float(sum(p[k][(c + k) % 4] for k in range(4)) / 4) for c in range(4)]
-    best = max(range(4), key=p.__getitem__)
-    return best * 90, p[best]
+    p = np.array([sum(p[k][(c + k) % 4] for k in range(4)) / 4 for c in range(4)])
+    p = p * first ** HEAD_WEIGHT
+    p /= p.sum()
+    best = int(p.argmax())
+    return best * 90, float(p[best])
 
 
 def scan():
@@ -74,7 +86,7 @@ def scan():
     ready = [c for c, v in db.execute("SELECT cid, ver FROM done WHERE kind='look' AND ok=1")
              if items.get(c) == v and known.get(c) != v]
     ready.sort(reverse=True)
-    look = []           # (podezreni, id)
+    look = []           # (podezreni, id, odpoved podle popisu)
     for i in range(0, len(ready), 900):
         if STOP.is_set():
             return
@@ -83,20 +95,20 @@ def scan():
                           part).fetchall()
         if not rows:
             continue
-        doubt = suspicious(np.stack([np.frombuffer(v, "float16") for _, v in rows]).astype("float32"))
-        look += [(float(d), c) for (c, _), d in zip(rows, doubt) if d >= HEAD_MIN]
+        first = first_look(np.stack([np.frombuffer(v, "float16") for _, v in rows]).astype("float32"))
+        look += [(float(1 - p[0]), c, p) for (c, _), p in zip(rows, first) if 1 - p[0] >= HEAD_MIN]
         with db:
             db.executemany("INSERT OR REPLACE INTO turn VALUES(?,?,0,?)",
-                           [(c, items[c], float(1 - d)) for (c, _), d in zip(rows, doubt) if d < HEAD_MIN])
-    look.sort(reverse=True)     # nejpodezrelejsi prvni, at je co potvrzovat hned
+                           [(c, items[c], float(p[0])) for (c, _), p in zip(rows, first) if 1 - p[0] < HEAD_MIN])
+    look.sort(key=lambda r: -r[0])     # nejpodezrelejsi prvni, at je co potvrzovat hned
     judge = Judge(os.environ["TURN_MODEL"]) if look else None
     bad = 0
     say(done=0, total=len(look))
-    for n, (_, cid) in enumerate(look, 1):
+    for n, (_, cid, first) in enumerate(look, 1):
         if STOP.is_set():
             return
         try:
-            deg, sure = judge(pil(fetch("/api/img?id={}&size=tn&nc=1".format(cid))))
+            deg, sure = judge(pil(fetch("/api/img?id={}&size=tn&nc=1".format(cid))), first)
             bad = 0
         except (Offline, InterruptedError):
             raise

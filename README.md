@@ -62,7 +62,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Rotated photos** (optional, needs the content search index) – finds your photos that lie on their side or are upside
   down. Clear cases are preselected and shown already straightened; click off what should stay, fix the direction with
   the arrow and confirm a whole page at once. Ambiguous ones are listed separately with nothing preselected. Confirmed
-  photos are turned one by one in a slow queue that survives a restart, and each can be undone
+  photos are turned one by one in a slow queue that survives a restart, and each can be undone. On 1,000 public
+  photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm
 - **Restore old photos** (optional, needs the local AI install) – removes noise and grain, enlarges 2× or 4× and revives
   faded colors. A before/after slider with a zoom on every face shows what changed; the result is saved as a **new copy**
   with the original's date and place, the original is only read. The default method stays close to the source; the
@@ -203,11 +204,11 @@ Restoring photos runs on this computer's graphics card. The only download is the
 use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://github.com/JingyunLiang/SwinIR) (Apache 2.0),
 [SCUNet](https://github.com/cszn/SCUNet) (Apache 2.0) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause).
 
-Finding rotated photos first reuses the image descriptions made by content search, so it needs nothing from the device.
-Only the suspicious few percent are then loaded as thumbnails and judged by
+Finding rotated photos first reuses the image descriptions made by content search, so it needs nothing from the device, and
+rules out photos that are clearly upright. The rest (about half on public photos) are then loaded as thumbnails and judged by
 [deep-image-orientation-detection](https://github.com/duartebarbosadev/deep-image-orientation-detection) (MIT, 80 MB,
 downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bin` holds the weights of the first step, trained on
-@TRAIN@ photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
+1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
 (photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),

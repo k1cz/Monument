@@ -51,6 +51,24 @@ class HomeTest {
     }
 
     @Test
+    fun `code shown by Studio is read by the phone's scanner`() {
+        // Studio draws the code, the library that the scanner screen uses reads it
+        val script = "import sys, monument_studio as s; s.CONFIG.update(host='10.0.0.5', port=8201, clid='12', auth='${"f0".repeat(40)}', serial='S-1');" +
+            "print(chr(10).join(s.phone_code()))"
+        val rows = ProcessBuilder("python3", "-c", script).directory(File(System.getProperty("repo")!!)).start().inputStream.bufferedReader().readLines()
+        val n = (rows.size + 8) * 4
+        val pixels = IntArray(n * n) { i ->
+            if (rows.getOrNull(i / n / 4 - 4)?.getOrNull(i % n / 4 - 4) == '1') 0xFF000000.toInt() else -1
+        }
+        val text = com.google.zxing.qrcode.QRCodeReader().decode(com.google.zxing.BinaryBitmap(
+            com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(n, n, pixels)))).text
+        val who = fromCode(text)!!
+        assertEquals(listOf("10.0.0.5", 8201, "12", "f0".repeat(40), "S-1"), listOf(who.host, who.port, who.clid, who.auth, who.serial))
+        assertNull(fromCode("https://example.com"))
+        assertNull(fromCode("homephotos:{}"))
+    }
+
+    @Test
     fun `numbers are bound as numbers`() {
         val db = AndroidDb(app)
         db.exec("CREATE TABLE t(untyped)")

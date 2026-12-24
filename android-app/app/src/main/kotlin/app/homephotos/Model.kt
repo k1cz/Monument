@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 
 enum class Tab(val title: Int, val icon: Int) {
     PHOTOS(R.string.tab_photos, R.drawable.ic_photos),
@@ -43,6 +45,16 @@ sealed interface PairState {
     data object Idle : PairState
     data object Working : PairState
     data class Failed(val message: Int) : PairState
+}
+
+/** Reads the code that Monument Studio shows under Settings. */
+fun fromCode(text: String): Credentials? = try {
+    if (!text.startsWith("homephotos:")) null
+    else JSONObject(text.substringAfter(':')).run {
+        Credentials(getString("host"), getInt("port"), getString("clid"), getString("auth"), getString("serial"))
+    }
+} catch (_: JSONException) {
+    null
 }
 
 class Model(app: Application) : AndroidViewModel(app) {
@@ -87,6 +99,11 @@ class Model(app: Application) : AndroidViewModel(app) {
         pairState.value = PairState.Working
         found.value = search(home.networks(), port).keys.toList()
         pairState.value = PairState.Idle
+    }
+
+    fun pairFromCode(text: String) {
+        val who = fromCode(text)
+        if (who != null) pair(who) else pairState.value = PairState.Failed(R.string.pair_bad_code)
     }
 
     fun pair(who: Credentials) = viewModelScope.launch(Dispatchers.IO) {

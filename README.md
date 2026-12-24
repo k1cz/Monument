@@ -149,7 +149,7 @@ On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.t
 
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
-automatic upload of new photos. See its [README](android-app/README.md).
+automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
 
 ## Build a standalone .exe (optional)
 ```bash

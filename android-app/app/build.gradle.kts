@@ -15,8 +15,8 @@ android {
         applicationId = "app.homephotos"
         minSdk = 29
         targetSdk = 36      // 37 adds a separate permission for the local network, to be done together
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     // The signing key stays out of the repository: pass its properties file with -Pkey=/path/key.properties
     val key = providers.gradleProperty("key").orNull?.let { path ->
@@ -54,6 +54,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     testImplementation("junit:junit:4.13.2")

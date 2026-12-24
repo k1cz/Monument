@@ -1,4 +1,5 @@
 """Spusteni:  python -m unittest discover tests"""
+import hashlib
 import http.client
 import io
 import json
@@ -9,6 +10,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -781,6 +784,52 @@ class StudioTest(unittest.TestCase):
             ms.UI_PORT = 8787
             srv.shutdown()
             srv.server_close()
+
+
+class PhoneCodeTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(ms.CONFIG.update, dict(ms.CONFIG))
+        ms.CONFIG.update(host="10.0.0.5", port=8201, clid="12", auth="tajny-klic", serial="S1")
+
+    def test_code_is_a_qr_code_of_the_connection(self):
+        real, seen = ms.qr_code.matrix, []
+        self.addCleanup(setattr, ms.qr_code, "matrix", real)
+        ms.qr_code.matrix = lambda d: seen.append(d) or real(d)
+        rows = ms.phone_code()
+        self.assertEqual(json.loads(seen[0].decode().split(":", 1)[1]),
+                         {"host": "10.0.0.5", "port": "8201", "clid": "12", "auth": "tajny-klic", "serial": "S1"})
+        self.assertEqual({len(r) for r in rows}, {len(rows)})
+        for y, x in ((0, 0), (0, -7), (-7, 0)):      # tri rohove znacky
+            self.assertEqual([r[x:][:7] for r in rows[y:][:7]],
+                             ["1111111", "1000001", "1011101", "1011101", "1011101", "1000001", "1111111"])
+
+    def test_known_code(self):
+        # precteno nezavislou cteckou (OpenCV)
+        text = "\n".join("".join(map(str, r)) for r in ms.qr_code.matrix(b"homephotos"))
+        self.assertEqual(hashlib.sha1(text.encode()).hexdigest(), "5beb29949254f26abd0deae758289b35f220b729")
+
+    def test_no_code_without_credentials(self):
+        ms.CONFIG.update(auth="")
+        self.assertRaises(ValueError, ms.phone_code)
+
+    def test_code_is_not_given_to_a_plain_link(self):
+        srv = ms.ThreadingHTTPServer(("127.0.0.1", 0), ms.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(setattr, ms, "UI_PORT", ms.UI_PORT)
+        ms.UI_PORT = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def status(**kw):
+            url = "http://127.0.0.1:{}/api/phone_code".format(ms.UI_PORT)
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, **kw)) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()
+        self.assertNotIn(b"rows", status()[1])
+        self.assertEqual(status(data=b"{}", headers={"Origin": "http://evil.example"})[0], 403)
+        self.assertIn(b"rows", status(data=b"{}")[1])
 
 
 class PageTest(unittest.TestCase):

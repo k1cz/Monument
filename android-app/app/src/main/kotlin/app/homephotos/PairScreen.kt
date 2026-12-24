@@ -1,5 +1,6 @@
 package app.homephotos
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Credentials
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 @Composable
 fun PairScreen(model: Model) {
@@ -45,11 +48,20 @@ fun PairScreen(model: Model) {
     val state by model.pairState.collectAsStateWithLifecycle()
     val found by model.found.collectAsStateWithLifecycle()
     val working = state == PairState.Working
+    val prompt = stringResource(R.string.pair_scan_prompt)
+    // The scanned text goes straight to pairing and is kept nowhere.
+    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let(model::pairFromCode) }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         Arrangement.spacedBy(14.dp)) {
         Text(stringResource(R.string.pair_title), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(R.string.pair_intro), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button({
+            model.pairState.value = PairState.Idle
+            scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false)
+                .setOrientationLocked(false))
+        }, enabled = !working) { Text(stringResource(R.string.pair_scan)) }
+        Text(stringResource(R.string.pair_by_hand), color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(host, { host = it.trim() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pair_host)) },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         OutlinedButton({ model.find(port.toIntOrNull() ?: 8201) }, enabled = !working) { Text(stringResource(R.string.pair_find)) }

@@ -53,7 +53,11 @@
     <string name="trouble_rejected">Zařízení odmítlo přihlašovací údaje</string>
     <string name="trouble_access">Aplikace nesmí číst fotky v telefonu</string>
     <string name="pair_title">Připojit zařízení s fotkami</string>
-    <string name="pair_intro">Telefon musí být ve stejné síti jako zařízení. Údaje opiš z nastavení aplikace v počítači.</string>
+    <string name="pair_intro">Telefon musí být ve stejné síti jako zařízení. V Monument Studiu na počítači otevři Nastavení a u Připojit telefon zobraz kód.</string>
+    <string name="pair_scan">Naskenovat kód</string>
+    <string name="pair_scan_prompt">Namiř fotoaparát na kód na obrazovce počítače</string>
+    <string name="pair_by_hand">Nebo zadej údaje ručně:</string>
+    <string name="pair_bad_code">Tohle není kód pro připojení z Monument Studia</string>
     <string name="pair_host">Adresa zařízení</string>
     <string name="pair_find">Najít v síti</string>
     <string name="pair_none">V této síti se nic nenašlo</string>

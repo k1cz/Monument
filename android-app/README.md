@@ -14,6 +14,11 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 
 People can be viewed, not renamed. Search, map, trips, clean-up and everything that needs the PC stay in Monument Studio.
 
+## Connecting the phone
+In Monument Studio open **Settings → Connect a phone → Show code** and scan it in the app; or type the credentials by hand.
+The code holds the key to all your photos: it is drawn only after that click, is not stored or logged, and disappears after
+two minutes. Do not photograph or share it.
+
 ## How the backup keeps photos safe
 - The phone is only read. The app does not even ask for the permission to change or delete photos.
 - "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. The device identifies

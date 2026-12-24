@@ -27,6 +27,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   Every option shows how many photos it gives; combinations can be saved
 - **Map** – photos grouped by place; works **offline** on built‑in country outlines, a detailed
   OpenStreetMap background is opt‑in. Filters and search apply to the map too
+- **User switch** – when the device has more than one user, a menu above the navigation shows everyone's photos or just
+  one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
+  in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored

@@ -8,7 +8,7 @@ Postup u jednoho videa:
   3. nova verze se nahraje, stahne zpatky a porovna, prenesou se datum, alba a oblibene
   4. teprve potom jde original do kose. Kdyz se neco prenest nepodarilo, zustanou obe a rozhodne uzivatel.
 """
-import json, os, re, shutil, struct, threading, time
+import hashlib, http.client, json, os, re, shutil, struct, threading, time
 
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
@@ -16,6 +16,9 @@ from pc_backup import BackupError, checksum, upload
 QUALITY = {"high": 24, "normal": 28, "small": 32}      # -cq: vetsi cislo = mensi soubor
 MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
 PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
+SPEED = 15 * 1024 * 1024    # nejvyssi rychlost stahovani (B/s); plnou rychlosti po sobe zarizeni prestavalo odpovidat
+REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
+TRIES = 3                   # kolikrat se stahovani po vypadku zopakuje
 DROPS = 3                   # kolikrat se nahraje znovu soubor, ktery zarizeni zahodilo
 KEEP_CONTAINER = ("mov", "m4v", "mp4")
 
@@ -25,6 +28,24 @@ QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE = "queued", "ready", "nogain", 
 
 class CompressError(Exception):
     pass
+
+
+class Unavailable(Exception):
+    """Zarizeni neodpovida, prace se odlozi."""
+
+
+def paced(read, size=1 << 20):
+    """Vydava casti souboru nejvyse rychlosti SPEED."""
+    start, got = time.monotonic(), 0
+    while True:
+        part = read(size)
+        if not part:
+            return
+        yield part
+        got += len(part)
+        ahead = got / SPEED - (time.monotonic() - start)
+        if ahead > 0:
+            time.sleep(ahead)
 
 
 # ======================= prevod =======================
@@ -154,7 +175,7 @@ class Compressor:
         self.wake = {QUEUED: threading.Event(), SEND: threading.Event()}
         self.now = {}           # stav fronty -> {"id", "phase", "part"}
         self.stopped = set()    # id, ktera uzivatel zastavil uprostred prace
-        self.jobs = {}
+        self.jobs, self.resting = {}, 0
         try:
             with open(self.file, encoding="utf-8") as f:
                 self.jobs = {j["id"]: j for j in json.load(f)}
@@ -279,7 +300,7 @@ class Compressor:
     def status(self):
         with self.lock:
             return {"jobs": sorted((dict(j) for j in self.jobs.values()), key=lambda j: j["at"]),
-                    "now": [dict(n) for n in self.now.values()]}
+                    "now": [dict(n) for n in self.now.values()], "resting": self.resting > time.time()}
 
     # ---- prace na pozadi ----
     def start(self):
@@ -299,6 +320,8 @@ class Compressor:
 
     def work(self, state, step):
         """Zpracuje jedno video z fronty. Vrati False, kdyz ted neni co delat."""
+        if time.time() < self.resting:
+            return False
         with self.lock:
             todo = sorted((j for j in self.jobs.values() if j["state"] == state and j.get("next", 0) <= time.time()),
                           key=lambda j: j["at"])
@@ -313,6 +336,13 @@ class Compressor:
                 self.forget(cid)
             else:
                 self.update(job, state=REVIEW if job.get("new_id") else READY)
+        except Unavailable as e:
+            tries = job.get("tries", 0) + 1
+            if tries >= TRIES:
+                self.update(job, state=ERROR, error=str(e), tries=0)
+            else:
+                self.update(job, tries=tries)
+                self.resting = time.time() + REST       # odpocine si cela fronta, ne jen tohle video
         except Exception as e:
             self.update(job, state=ERROR, error=str(e) or type(e).__name__)
         finally:
@@ -373,27 +403,20 @@ class Compressor:
                     losses=losses(before), codec=video_stream(before).get("codec_name"))
 
     def download(self, cid, path, size, progress, stop):
-        for attempt in range(3):
-            try:
-                with self.dev.open(cid) as r, open(path, "wb") as f:
-                    while True:
-                        part = r.read(1 << 20)
-                        if not part:
-                            break
-                        if stop():
-                            raise InterruptedError
-                        f.write(part)
-                        progress(f.tell())
-                    got = f.tell()
-                if got == size:
-                    return
-                error = "Stažený originál nemá správnou velikost"
-            except InterruptedError:
-                raise
-            except OSError as e:
-                error = "Originál se nepodařilo stáhnout: {}".format(e)
-            time.sleep(2 * (attempt + 1))
-        raise CompressError(error)
+        try:
+            with self.dev.open(cid) as r, open(path, "wb") as f:
+                for part in paced(r.read):
+                    if stop():
+                        raise InterruptedError
+                    f.write(part)
+                    progress(f.tell())
+                got = f.tell()
+        except InterruptedError:
+            raise
+        except (OSError, http.client.HTTPException) as e:
+            raise Unavailable("Originál se nepodařilo stáhnout: {}".format(e)) from e
+        if got != size:
+            raise Unavailable("Stažený originál nemá správnou velikost")
 
     def send(self, job):
         """Nahraje potvrzene video, overi ho, prenese udaje a original da do kose."""
@@ -465,22 +488,20 @@ class Compressor:
         progress, got = self._phase(SEND, "verify", job["new_size"]), 0
         same = new.get("filesize") == job["new_size"] and self.dev.mine(new)
         if same:
-            source = self.dev.open(new["id"])
-
-            class Counted:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *a):
-                    source.close()
-
-                def read(self, n):
-                    nonlocal got
-                    part = source.read(n)
-                    got += len(part)
-                    progress(got)
-                    return part
-            same = checksum(Counted(), stop) == job["sha1"]
+            h = hashlib.sha1()
+            try:
+                with self.dev.open(new["id"]) as r:
+                    for part in paced(r.read):
+                        if stop():
+                            raise InterruptedError
+                        h.update(part)
+                        got += len(part)
+                        progress(got)
+            except InterruptedError:
+                raise
+            except (OSError, http.client.HTTPException) as e:
+                raise Unavailable("Nahrané video se nepodařilo ověřit: {}".format(e)) from e
+            same = h.hexdigest() == job["sha1"]
         if not same:
             raise CompressError("Video v Monumentu se liší od převedeného, originál zůstal na místě")
         self.update(job, verified=True)

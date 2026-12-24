@@ -220,6 +220,33 @@ class CompressTest(unittest.TestCase):
         self.assertIn("změnil", self.c.jobs[1]["error"])
         self.assertEqual(self.writes(), [])
 
+    def test_unresponsive_device_gets_a_rest(self):
+        self.video(2)
+        ms.sync()
+        opened = []
+
+        def fail(cid):
+            opened.append(cid)
+            raise TimeoutError("timed out")
+        self.c.dev.open = fail
+        self.make(1, 2)
+        self.assertEqual((opened, self.state(1), self.state(2)), ([1], vc.QUEUED, vc.QUEUED))
+        self.assertTrue(self.c.status()["resting"])
+        del self.c.dev.open
+        self.c.resting = 0
+        while self.c.work(vc.QUEUED, self.c.make):
+            pass
+        self.assertEqual((self.state(1), self.state(2)), (vc.READY, vc.READY))
+
+    def test_download_speed_is_limited(self):
+        self.addCleanup(setattr, vc, "SPEED", vc.SPEED)
+        vc.SPEED, waits = 1000, []
+        self.addCleanup(setattr, vc.time, "sleep", vc.time.sleep)
+        vc.time.sleep = waits.append
+        parts = [b"x" * 500, b"x" * 500, b""]
+        self.assertEqual(sum(map(len, vc.paced(lambda n: parts.pop(0)))), 1000)
+        self.assertAlmostEqual(waits[-1], 1, delta=0.1)
+
     def test_stop_and_restart(self):
         self.tool.during = lambda: self.c.discard(1)
         self.make()

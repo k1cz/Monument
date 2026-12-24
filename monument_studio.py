@@ -317,6 +317,8 @@ class Catalog:
             if kind == TX_UPSERT:
                 cur = t.setdefault(rid, {"id": rid})
                 cur.update(row if keep is None else {k: v for k, v in row.items() if k in keep})
+                if table == "face" and row.get("status") == FACE_REJECTED:
+                    cur["rej"] = tid        # podle toho jsou naposledy zamitnute obliceje prvni
             elif kind == TX_DELETE:
                 t.pop(rid, None)
                 if table == "content":
@@ -328,7 +330,7 @@ class Catalog:
                 if rid in t:
                     t[rid]["rv"] = tid      # verze obrazku, aby prohlizec neukazoval stary z cache
             elif kind == TX_RESOURCE and table == "person":
-                forget_thumb(rid, "person")
+                forget_person_photo(t, rid)
 
     def remember_albums(self, ids):
         """Ulozi si nazev a obsah alb tesne pred smazanim, aby sla v aplikaci obnovit."""
@@ -387,6 +389,13 @@ def forget_thumb(cid, kind="tn"):
         os.remove(thumb_path(cid, kind))
     except OSError:
         pass
+
+
+def forget_person_photo(persons, pid):
+    """Fotka osoby se zmenila. Nova verze v adrese je nutna: prohlizec by jinak dal ukazoval starou."""
+    forget_thumb(pid, "person")
+    if pid in persons:
+        persons[pid]["rv"] = int(time.time() * 1000)
 
 
 def set_catalog(cat):
@@ -740,6 +749,8 @@ def view_library(cat):
                        "u": a.get("user_id"), "folder": folder.get("name")})
     deleted_albums = deleted_album_rows(cat, albums, in_album, order)
     sure, maybe = {}, {}
+    rejected = {r["face_id"] for r in T["facecontent"].values() if r.get("content_id") in order
+                and T["face"].get(r.get("face_id"), {}).get("status") == FACE_REJECTED}
     for r, pid, ok in face_links(cat):
         if pid and r.get("content_id") in order:
             (sure if ok else maybe).setdefault(pid, set()).add(r["content_id"])
@@ -747,9 +758,10 @@ def view_library(cat):
     for p in T["person"].values():
         a, b = sure.get(p["id"], set()), maybe.get(p["id"], set())
         if p.get("name") and (a or b):
-            people.append({"id": p["id"], "name": p["name"], "ids": sorted(a, key=order.get), "ask": len(b - a)})
+            people.append({"id": p["id"], "name": p["name"], "ids": sorted(a, key=order.get), "ask": len(b - a),
+                           "rv": p.get("rv")})
         elif a or b:
-            groups.append({"id": p["id"], "ids": sorted(a | b, key=order.get)})
+            groups.append({"id": p["id"], "ids": sorted(a | b, key=order.get), "rv": p.get("rv")})
     people.sort(key=lambda p: -len(p["ids"]))
     groups.sort(key=lambda p: (-len(p["ids"]), p["id"]))
     owners = {i["u"] for i in items}
@@ -758,7 +770,7 @@ def view_library(cat):
     cameras = [{"id": k, "name": camera_name(v)} for k, v in T["camera"].items()]
     tags = [{"id": k, "name": n} for k, n in enumerate(tag_list)]
     return {"built": cat.built, "items": items, "albums": albums, "deleted_albums": deleted_albums,
-            "people": people, "groups": groups, "users": users,
+            "people": people, "groups": groups, "rejected": len(rejected), "users": users,
             "places": places, "cameras": cameras, "tags": tags,
             "me": me, "trash": len(trash_rows(cat, me))}
 
@@ -837,7 +849,7 @@ def view_trips(cat, user=None):
 # ------- lide -------
 # Zarizeni sklada podobne obliceje do "face", ty prirazuje osobam ("person"). Stav face: 0 = jen odhad
 # zarizeni, 1 = potvrzeno clovekem, 100 = odmitnuto. Osoba beze jmena je skupina, kterou nikdo nepojmenoval.
-FACE_GUESS, FACE_CONFIRMED = 0, 1
+FACE_GUESS, FACE_CONFIRMED, FACE_REJECTED = 0, 1, 100
 
 
 def face_links(cat):
@@ -852,20 +864,53 @@ def face_links(cat):
             yield r, (f.get("person_id") or None) if known else None, f.get("status") == FACE_CONFIRMED
 
 
+def one_per_face(rows):
+    """Kazdy oblicej s jednou ukazkovou fotkou, od nejcastejsich."""
+    found = {}
+    for r in rows:
+        if r.get("face_id"):
+            found.setdefault(r["face_id"], []).append(r)
+    out = [dict(face_box(max(rs, key=face_area)), f=fid, n=len({r["content_id"] for r in rs})) for fid, rs in found.items()]
+    out.sort(key=lambda f: (-f["n"], f["f"]))
+    return out
+
+
 def guessed_faces(pid):
-    """Nepotvrzene obliceje osoby nebo skupiny, od nejcastejsich: kazdy s jednou ukazkovou fotkou."""
+    """Nepotvrzene obliceje osoby nebo skupiny."""
     with LOCK:
-        live = {i["id"]: n for n, i in enumerate(view_library()["items"])}
-        found = {}
-        for r, p, ok in face_links(CAT):
-            if p == pid and not ok and r.get("face_id") and r.get("content_id") in live:
-                found.setdefault(r["face_id"], []).append(r)
-        out = []
-        for fid, rows in found.items():
-            best = max(rows, key=lambda r: (r.get("width") or 0) * (r.get("height") or 0))
-            out.append(dict(face_box(best), f=fid, n=len({r["content_id"] for r in rows})))
-        out.sort(key=lambda f: (-f["n"], f["f"]))
+        live = {i["id"] for i in view_library()["items"]}
+        return one_per_face(r for r, p, ok in face_links(CAT) if p == pid and not ok and r.get("content_id") in live)
+
+
+def rejected_faces():
+    """Obliceje, o kterych nekdo rekl, ze k osobe nepatri; naposledy zamitnute prvni."""
+    with LOCK:
+        live, faces = {i["id"] for i in view_library()["items"]}, CAT.tables["face"]
+        out = one_per_face(r for r in CAT.tables["facecontent"].values() if r.get("content_id") in live
+                           and faces.get(r.get("face_id"), {}).get("status") == FACE_REJECTED)
+        out.sort(key=lambda f: -(faces[f["f"]].get("rej") or 0))
         return out
+
+
+def person_photos(mine):
+    """Fotky (bez videi) vhodne jako fotka osoby: nejdriv ty, kde je sama, pak podle velikosti obliceje.
+
+    Zarizeni dostane jen cislo fotky, ne oblicej, takze fotka s vic lidmi je az nahradni moznost.
+    mine(radek facecontent, id osoby, je_potvrzeno) vybira obliceje te osoby."""
+    with LOCK:
+        live = {i["id"] for i in view_library()["items"] if not i.get("v")}
+        crowd, best = collections.Counter(), {}
+        for r, pid, ok in face_links(CAT):
+            cid = r.get("content_id")
+            if cid in live:
+                crowd[cid] += 1
+                if mine(r, pid, ok) and (cid not in best or face_area(r) > face_area(best[cid])):
+                    best[cid] = r
+        return [face_box(r) for r in sorted(best.values(), key=lambda r: (crowd[r["content_id"]] > 1, -face_area(r)))]
+
+
+def face_area(r):
+    return (r.get("width") or 0) * (r.get("height") or 0)
 
 
 def face_box(r):
@@ -1421,14 +1466,32 @@ def _person_name(p):
         same = [q["id"] for q in CAT.tables["person"].values()
                 if q["id"] != pid and (q.get("name") or "").casefold() == name.casefold()]
     if same and pid:
-        return "POST", "v2/person/merge", {"pids": [same[0], pid], "fids": accept}
+        # slouceni zamitnute obliceje neprijima, musi od skupiny pryc jeste pred nim
+        first = [("PUT", "v2/person/{}".format(pid), {"rejectFaceIds": reject})] if reject else []
+        return first + [("POST", "v2/person/merge", {"pids": [same[0], pid], "fids": accept})]
     if same:
         return "PUT", "v2/person/{}".format(same[0]), {"acceptFaceIds": accept}
     if pid:
         return "PUT", "v2/person/{}".format(pid), {"name": name, "acceptFaceIds": accept, "rejectFaceIds": reject}
-    if len(accept) != 1:
-        raise OpError("Nového člověka jde založit jen z jednoho obličeje")
     return "POST", "v2/person", {"name": name, "fid": accept[0]}
+
+
+def _person_name_rest(p, path, data):
+    """Co po pojmenovani jeste chybi: [(metoda, cesta, telo, co se nepovedlo)]."""
+    accept = p["accept"]
+    if path == "v2/person" and len(accept) > 1:         # zalozit osobu jde jen z jednoho obliceje
+        pid = data.get("personId") if isinstance(data, dict) else None
+        if not pid:
+            raise OpError("Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem")
+        return [("PUT", "v2/person/{}".format(pid), {"acceptFaceIds": accept[1:]},
+                 "Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem")]
+    if p.get("reject") and path == "v2/person/{}".format(p.get("person")):
+        # Skupina uz svou fotku mela a mohl na ni byt prave zamitnuty oblicej
+        photos = person_photos(lambda r, pid, ok: r.get("face_id") in accept)
+        if photos:
+            return [("PUT", path, {"profilePhotoContentId": photos[0]["cid"]},
+                     "Jméno je uložené, ale fotku osoby se nepodařilo nastavit. Vyber ji na stránce osoby přes Změnit fotku")]
+    return []
 
 
 def _person_review(p):
@@ -1490,18 +1553,27 @@ def run_op(p):
         raise OpError("Neznámá akce")
     if p["op"] != "restart" and (CAT is None or NEEDS_FULL):
         raise OpError("Počkej, až se dokončí stažení katalogu")
-    method, path, body = OPS[p["op"]](p)
+    steps = OPS[p["op"]](p)
+    if isinstance(steps, tuple):
+        steps = [steps]
     with LOCK:
         before, rev = set(CAT.tables["album"]) if CAT else set(), REV
         kept = CAT.tables["person"].get(p["ids"][0], {}).get("name") if p["op"] == "person_merge" else None
-    st, data = dev_json(path, method, body, timeout=120)
-    if not 200 <= st < 300:
-        raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))
+    for method, path, body in steps:
+        st, data = dev_json(path, method, body, timeout=120)
+        if not 200 <= st < 300:
+            raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))
     out = {"ok": True}
     if p["op"] == "restart":
         return out
-    if p["op"] == "person_cover":
-        forget_thumb(p["person"], "person")
+    if p["op"] == "person_name":
+        try:
+            for method, path, body, problem in _person_name_rest(p, path, data):
+                st, _ = dev_json(path, method, body, timeout=120)
+                if not 200 <= st < 300:
+                    raise OpError(problem)
+        except OpError as e:
+            out["warning"] = str(e)     # jmeno uz je ulozene, takze to neni chyba cele akce
     # zmena se do logu transakci muze propsat se zpozdenim
     for delay in (0, 0.4, 0.8, 1.5):
         time.sleep(delay)
@@ -1528,6 +1600,12 @@ def run_op(p):
                     sync()
                 except Exception:
                     out["stale"] = True
+    if p["op"] in ("person_name", "person_review", "person_merge", "person_cover", "person_remove"):
+        with LOCK:
+            touched = set(re.findall(r"v2/person/(\d+)", " ".join(s[1] for s in steps)))
+            for pid in {int(i) for i in touched} | {i for s in steps if isinstance(s[2], dict) for i in s[2].get("pids", ())}:
+                forget_person_photo(CAT.tables["person"], pid)
+            set_catalog(CAT)
     if p["op"] == "album_create":
         with LOCK:
             new = set(CAT.tables["album"]) - before
@@ -2662,7 +2740,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-cache"})
         if p == "/api/faces":
-            return self._send(200, {"faces": guessed_faces(int(q["person"])) if CAT else []})
+            if not CAT:
+                return self._send(200, {"faces": []})
+            if "rejected" in q:
+                return self._send(200, {"faces": rejected_faces()})
+            pid = int(q["person"])
+            return self._send(200, {"faces": person_photos(lambda r, owner, ok: ok and owner == pid)
+                                    if "photos" in q else guessed_faces(pid)})
         if p == "/api/compress":
             return self._send(200, compress_status())
         if p == "/api/compress_file":
@@ -2999,6 +3083,7 @@ a{color:var(--link)}
 .tiles.wide{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}.tiles.wide .ph{aspect-ratio:3/2}
 .faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;max-height:44vh;overflow:auto;margin-top:12px;padding:3px}
 .faces button{padding:0;border:0;border-radius:10px;overflow:hidden;aspect-ratio:1;position:relative;opacity:.35}
+.faces.pick button{opacity:1}
 .faces button.on{opacity:1;box-shadow:0 0 0 2px var(--acc)}
 .faces button em{position:absolute;right:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .crop{display:block;position:relative;width:100%;height:100%;overflow:hidden;background:var(--panel2)}
@@ -3007,6 +3092,7 @@ a{color:var(--link)}
 .vfaces button{width:76px;padding:0;background:none;border:0;font-size:12px;white-space:normal;overflow-wrap:anywhere}
 .vfaces .crop{width:56px;height:56px;border-radius:50%;margin:0 auto 4px}
 /* prohlizec: ikony, otaceni */
+#title{min-width:min(9em,30vw)}
 .vtop button,#actions button:has(svg){display:inline-flex;align-items:center;gap:7px}.vtop button svg.i{flex:none}#actions svg.i{width:15px;height:15px}
 .vtop button.on{color:var(--acc)}.vtop button.fill svg{fill:currentColor}
 .stage{overflow:hidden}.stage img.hi{position:relative;transition:transform .25s}
@@ -3194,7 +3280,12 @@ const EN={
 'Dnes':'Today','← Den zpět':'← Day back','Den dopředu →':'Day forward →',
 'Obnovit':'Restore','Obnoveno':'Restored','Odebrat z alba':'Remove from album','Nastavit jako obal':'Set as cover','Obal alba je nastavený':'Album cover set',
 'Tenhle člověk to není':'This is not this person','Odebrat fotky od člověka?':'Remove photos from this person?','Odebrat':'Remove','Odebráno od člověka':'Removed from person',
-'Titulní fotka':'Profile photo','Titulní fotka je nastavená':'Profile photo set','Zrušit oblíbené':'Remove from favorites',
+'Nastavit jako fotku osoby':'Set as profile photo','Fotka osoby je změněná':'Profile photo changed','Změnit fotku':'Change photo',
+'Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.':'Click the photo that should represent this person. Photos where they are alone come first.','Žádná fotka s touhle osobou tu není.':'There is no photo of this person here.',
+'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
+'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
+'Jméno je uložené, ale fotku osoby se nepodařilo nastavit. Vyber ji na stránce osoby přes Změnit fotku':'The name is saved, but the profile photo could not be set. Pick it on the person page with Change photo',
+'Vyber aspoň jeden obličej.':'Select at least one face.','Žádné zamítnuté obličeje tu nejsou.':'There are no rejected faces.','Zrušit oblíbené':'Remove from favorites',
 'Odebráno z oblíbených':'Removed from favorites','Přidáno do oblíbených':'Added to favorites',
 'Ještě dobíhá předchozí změna.':'The previous change is still finishing.','Zařízení změnu ještě zpracovává, objeví se za chvíli.':'The device is still processing the change, it will show up shortly.',
 'Odebráno z alba':'Removed from album','Vráceno do alba':'Returned to album','Přesunout do koše?':'Move to trash?',
@@ -3902,7 +3993,7 @@ function selChanged(){
     if(ROUTE.v==='person'&&who(ROUTE.id)){
       const p=who(ROUTE.id);
       bar.append(button(p.name?tf('Není to {0}',p.name):'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',tf('{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.',items(ids.length),p.name||t('téhle skupině')),'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
-      if(p.name&&ids.length===1)bar.append(button('Titulní fotka',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Titulní fotka je nastavená').then(clearSel,quiet)));
+      if(p.name&&ids.length===1)bar.append(button('Nastavit jako fotku osoby',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Fotka osoby je změněná').then(clearSel,quiet)));
     }
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
@@ -3925,7 +4016,7 @@ async function op(body,done,undo){
   try{
     const r=await api('/api/op',body);
     await refresh();
-    toast(t(done)+'.'+(r.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''),undo?{action:'Vrátit',run:undo}:{});
+    toast(r.warning?t(r.warning)+'.':t(done)+'.'+(r.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''),undo?{action:'Vrátit',run:undo}:{});
     return r;
   }catch(e){fail(e);throw e;}
   finally{BUSY=false;document.body.style.cursor='';}
@@ -4225,7 +4316,7 @@ function albumActions(a){
 }
 
 /* ---- lide ---- */
-const pthumb=id=>`<img alt="" loading="lazy" src="/api/person_thumb?id=${id}" onerror="this.remove()">`;
+const pthumb=p=>`<img alt="" loading="lazy" src="/api/person_thumb?id=${p.id}${p.rv?'&v='+p.rv:''}" onerror="this.remove()">`;
 /* vyrez obliceje z nahledu fotky; maly oblicej si vezme vetsi obrazek */
 const crop=f=>`<span class="crop" data-box="${f.box.join()}"><img alt="" loading="lazy" src="${img(f.cid,f.box[2]&&f.box[2]<1800?'fs':'tn')}"></span>`;
 function placeCrops(root){root.querySelectorAll('.crop').forEach(c=>{const m=c.firstChild,go=()=>{
@@ -4241,7 +4332,8 @@ function peoplePage(){
   if(pp.length+gr.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
   if(PICKP)act.append(button(tf('Sloučit vybrané ({0})',PICKP.length),mergeDlg,'acc'));
   if(PICKP)act.lastChild.disabled=PICKP.length<2;
-  const ptile=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
+  if(CAT.rejected&&!PICKP)act.append(button(tf('Zamítnuté obličeje ({0})',num(CAT.rejected)),rejectedDlg));
+  const ptile=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
   const big=gr.slice(0,GROUPS);
   $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:PREF.user?'<div class="empty">Od tohohle uživatele tu nic není.</div>':'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const id=+b.dataset.p;
@@ -4258,17 +4350,45 @@ function mergeDlg(){
 async function nameGroup(id,review){
   try{const f=(await api('/api/faces?person='+id)).faces;if(!f.length)return toast('Tady už není co potvrzovat.');nameDlg(id,f,review);}catch(e){fail(e);}
 }
+/* mrizka obliceju po 60; click(oblicej, tlacitko) */
+function faceGrid(faces,click){
+  const grid=dlg.querySelector('.faces'),more=$('#fMore');let shown=0;
+  const add=()=>{const part=faces.slice(shown,shown+60);shown+=part.length;
+    part.forEach(f=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',t('Obličej'));b.innerHTML=crop(f)+(f.n>1?`<em>${f.n}×</em>`:'');b.onclick=()=>click(f,b);grid.append(b);});
+    placeCrops(grid);more.hidden=shown>=faces.length;more.textContent=tf('Zobrazit další ({0})',num(faces.length-shown));};
+  more.onclick=add;add();
+}
+async function coverDlg(p){
+  let faces;try{faces=(await api('/api/faces?photos=1&person='+p.id)).faces;}catch(e){return fail(e);}
+  if(!faces.length)return toast('Žádná fotka s touhle osobou tu není.');
+  openDlg(`<h2>${t('Změnit fotku')}</h2><p>${t('Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.')}</p><div class="faces pick"></div><div class="btns"><button type="button" id="fMore"></button><button type="button" data-close>${t('Zrušit')}</button></div>`);
+  faceGrid(faces,f=>{dlg.close();op({op:'person_cover',person:p.id,id:f.cid},'Fotka osoby je změněná').catch(quiet);});
+}
+async function rejectedDlg(){
+  let faces;try{faces=(await api('/api/faces?rejected=1')).faces;}catch(e){return fail(e);}
+  if(!faces.length)return toast('Žádné zamítnuté obličeje tu nejsou.');
+  const on=new Set();
+  openDlg(`<form><h2>${t('Zamítnuté obličeje')}</h2><p>${t('Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.')}</p>${nameInput()}<div class="faces pick"></div><p id="nHint" style="margin:10px 0 0"></p><div class="btns"><button type="button" id="fMore"></button><button type="button" data-close>${t('Zrušit')}</button><button class="acc">${t('Uložit')}</button></div></form>`);
+  faceGrid(faces,(f,b)=>{on.has(f.f)?on.delete(f.f):on.add(f.f);b.classList.toggle('on',on.has(f.f));b.setAttribute('aria-pressed',on.has(f.f));});
+  $('#nName').oninput=nameHint;
+  dlg.querySelector('form').onsubmit=e=>{e.preventDefault();const name=$('#nName').value.trim();if(!name)return;
+    if(!on.size)return toast('Vyber aspoň jeden obličej.');
+    saveName(null,name,[...on],[]);};
+}
+const nameInput=()=>`<input id="nName" maxlength="100" placeholder="Jméno" aria-label="Jméno" list="nKnown" autocomplete="off"><datalist id="nKnown">${CAT.people.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`;
+const knownName=()=>CAT.people.find(p=>p.name.toLowerCase()===$('#nName').value.trim().toLowerCase());
+function nameHint(){const p=knownName();$('#nHint').textContent=p?tf('{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.',p.name,items(p.ids.length)):'';}
+function saveName(person,name,accept,reject){const old=knownName();dlg.close();op({op:'person_name',person,name:old?old.name:name,accept,reject},old?tf('Přidáno k {0}',old.name):tf('{0} je mezi lidmi',name)).catch(quiet);}
 /* review = jmeno uz znamého cloveka, kteremu se jen potvrzuji navrhy */
 function nameDlg(pid,faces,review){
   const off=new Set(),many=faces.length>1,shown=faces.slice(0,60);
-  openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':`<input id="nName" maxlength="100" placeholder="Jméno" aria-label="Jméno" list="nKnown" autocomplete="off"><datalist id="nKnown">${CAT.people.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`}
+  openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':nameInput()}
     ${many?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}</button>`).join('')}</div>
     ${faces.length>60?`<p style="margin:10px 0 0">${tf('Zobrazeno 60 nejčastějších z {0}, potvrdí se jen ty.',num(faces.length))}</p>`:''}<p id="nHint" style="margin:10px 0 0"></p>
     <div class="btns">${pid&&!review?'<button type="button" class="ghost" id="nDrop">Neznám, smazat skupinu</button><button type="button" id="nAll">Zobrazit fotky</button>':''}<button type="button" data-close>Zrušit</button><button class="acc">${review?'Potvrdit':'Uložit'}</button></div></form>`);
   placeCrops(dlg);
   dlg.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(!many)return;const f=+b.dataset.f;off.has(f)?off.delete(f):off.add(f);b.classList.toggle('on',!off.has(f));b.setAttribute('aria-pressed',!off.has(f));});
-  const known=()=>CAT.people.find(p=>p.name.toLowerCase()===$('#nName').value.trim().toLowerCase());
-  if(!review){$('#nName').focus();$('#nName').oninput=()=>{const p=known();$('#nHint').textContent=p?tf('{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.',p.name,items(p.ids.length)):'';};}
+  if(!review){$('#nName').focus();$('#nName').oninput=nameHint;}
   if($('#nAll'))$('#nAll').onclick=()=>{dlg.close();if(!$('#viewer').hidden)closeViewer();location.hash='person/'+pid;};
   if($('#nDrop'))$('#nDrop').onclick=()=>dropPerson(who(pid));
   dlg.querySelector('form').onsubmit=e=>{e.preventDefault();
@@ -4276,7 +4396,7 @@ function nameDlg(pid,faces,review){
     if(review){dlg.close();return op({op:'person_review',person:pid,accept,reject},'Uloženo').catch(quiet);}
     const name=$('#nName').value.trim();if(!name)return;
     if(!accept.length)return toast('Nech vybraný aspoň jeden obličej.');
-    const old=known();dlg.close();op({op:'person_name',person:pid,name:old?old.name:name,accept,reject},old?tf('Přidáno k {0}',old.name):tf('{0} je mezi lidmi',name)).catch(quiet);};
+    saveName(pid,name,accept,reject);};
 }
 function dropPerson(p){if(!p)return;
   ask(p.name?tf('Zrušit osobu {0}?',p.name):'Smazat skupinu obličejů?',tf('Zařízení zapomene, kdo je na {0}. Vrátit to nejde. Fotky v knihovně zůstanou.',items(p.ids.length)),p.name?'Zrušit osobu':'Smazat skupinu',()=>op({op:'person_delete',ids:[p.id]},p.name?'Osoba je zrušená':'Skupina je smazaná').then(()=>{if(ROUTE.v==='person')location.hash='people';},quiet),true);}
@@ -4285,6 +4405,7 @@ function personActions(p){
   if(p.ask)act.append(button(tf('Zkontrolovat návrhy ({0})',num(p.ask)),()=>nameGroup(p.id,p.name),'acc'));
   if(!p.name)act.append(button('Pojmenovat',()=>nameGroup(p.id),'acc'));
   if(p.name){
+    act.append(button('Změnit fotku',()=>coverDlg(p)));
     const n=new Map();scoped(p.ids).forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
     if(n.size){const s=document.createElement('select');s.setAttribute('aria-label','Společné fotky');s.innerHTML='<option value="">Spolu s</option>'+[...n].sort((a,b)=>b[1]-a[1]).map(([o,c])=>`<option value="${o}">${esc(who(o).name)} (${num(c)})</option>`).join('');s.onchange=()=>goFilter({people:[p.id,+s.value]},'library');act.append(s);}
     act.append(button('Na mapě',()=>goFilter({people:[p.id]},'map')));

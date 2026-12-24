@@ -49,6 +49,8 @@ class FakeMonument:
         self.loses_original = False
         self.edit_lag, self.redraw = 0, {}  # kolik dotazu na nahled jeste vrati stary obrazek
         self.persons, self.faces, self.facecontent = {}, {}, {}
+        self.covers = {}        # osoba -> fotka, ze ktere je jeji nahled
+        self.fail_cover = False
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
 
@@ -85,6 +87,7 @@ class FakeMonument:
         for c in cids:
             self.put("FaceContent", self.facecontent, self.new_id(), content_id=c, face_id=fid, posx=3000, posy=2000,
                      width=2500, height=3000, person_id=pid if status == 1 else None)
+            self.covers.setdefault(pid, c)      # skupina ma fotku driv, nez ji nekdo pojmenuje
 
     def assign(self, fid, pid, status):
         self.put("Face", self.faces, fid, person_id=pid, status=status)
@@ -98,6 +101,8 @@ class FakeMonument:
             pid = self.new_id()
             self.person(pid, body["name"])
             self.assign(body["fid"], pid, 1)
+            self.covers[pid] = next(r["content_id"] for r in self.facecontent.values() if r["face_id"] == body["fid"])
+            return 200, {"personId": pid}
         elif (method, path) == ("POST", "person/merge"):
             keep = self.merge_keeps(body["pids"])
             for f in body["fids"]:
@@ -119,6 +124,8 @@ class FakeMonument:
                     self.drop("FaceContent", self.facecontent, k)
         elif m:
             pid = int(m[1])
+            if "profilePhotoContentId" in body and self.fail_cover:
+                return 400
             if body.get("name"):
                 self.person(pid, body["name"])
             for f in body.get("acceptFaceIds", ()):
@@ -126,6 +133,7 @@ class FakeMonument:
             for f in body.get("rejectFaceIds", ()):
                 self.assign(f, 0, 100)
             if "profilePhotoContentId" in body:
+                self.covers[pid] = body["profilePhotoContentId"]
                 self.add("Person", [{"id": pid}], 11)
         return 200
 
@@ -347,7 +355,8 @@ class FakeMonument:
                                           [("Content-Range", "bytes {}-{}/{}".format(a, b, len(raw))), ("Accept-Ranges", "bytes")])
                     return self.reply(200, raw, kind, extra)
                 if path.startswith("person/"):
-                    return self.reply(200, png(int(re.search(r"\d+", path)[0])), "image/png")
+                    pid = int(re.search(r"\d+", path)[0])
+                    return self.reply(200, png(fake.covers.get(pid, pid)), "image/png")
                 self.reply(404, b"", "text/html")
 
             def mutate(self):
@@ -366,7 +375,8 @@ class FakeMonument:
                 fake.calls.append((self.command, path, body))
                 with fake.lock:
                     code = fake.write(self.command, path, body)
-                self.reply(code, {} if code == 200 else {"ui": {"message": "Not changed"}})
+                code, out = code if isinstance(code, tuple) else (code, {})
+                self.reply(code, out if code == 200 else {"ui": {"message": "Not changed"}})
             do_POST = do_PUT = do_DELETE = mutate
 
         srv = ThreadingHTTPServer(("127.0.0.1", port), H)

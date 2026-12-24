@@ -498,10 +498,60 @@ class StudioTest(unittest.TestCase):
     def test_name_group_as_new_person(self):
         self.crowd()
         ms.run_op({"op": "person_name", "person": 3, "name": " Cyril ", "accept": [31], "reject": [32]})
-        self.assertEqual(self.dev.calls[-1], ("PUT", "person/3", {"name": "Cyril", "acceptFaceIds": [31],
+        self.assertEqual(self.dev.calls[-2], ("PUT", "person/3", {"name": "Cyril", "acceptFaceIds": [31],
                                                                   "rejectFaceIds": [32]}))
         self.assertEqual(self.people()[0]["Cyril"], ([5, 6], 0))
         self.assertEqual(self.people()[1], {})
+
+    def test_rejected_face_is_not_the_photo(self):
+        self.crowd()
+        self.dev.covers[3] = 7              # fotka skupiny je prave ten oblicej, ktery tam nepatri
+        self.dev.face(51, [5], 2, 1)        # na fotce 5 je jeste nekdo, lepsi je fotka 6
+        ms.sync()
+        self.assertEqual(ms.get_thumb(3, "person"), png(7))
+        before = ms.view_library()["groups"][0]["rv"]
+        out = ms.run_op({"op": "person_name", "person": 3, "name": "Cyril", "accept": [31], "reject": [32]})
+        self.assertNotIn("warning", out)
+        self.assertEqual(self.dev.calls[-1], ("PUT", "person/3", {"profilePhotoContentId": 6}))
+        self.assertEqual(ms.get_thumb(3, "person"), png(6))
+        cyril = next(p for p in ms.view_library()["people"] if p["name"] == "Cyril")
+        self.assertNotEqual(cyril["rv"], before)        # jinak prohlizec dal ukazuje starou
+
+    def test_photo_not_set_keeps_the_name(self):
+        self.crowd()
+        self.dev.fail_cover = True
+        out = ms.run_op({"op": "person_name", "person": 3, "name": "Cyril", "accept": [31], "reject": [32]})
+        self.assertIn("warning", out)
+        self.assertEqual(self.people()[0]["Cyril"], ([5, 6], 0))
+
+    def test_person_photos(self):
+        self.crowd()
+        self.dev.photo(9, "2020-05-09 10:00:00", type=2)
+        self.dev.face(13, [9], 1, 1)        # video fotkou osoby byt nemuze
+        self.dev.face(51, [1], 2, 1)
+        ms.sync()
+        mine = ms.person_photos(lambda r, pid, ok: ok and pid == 1)
+        self.assertEqual([f["cid"] for f in mine], [2, 1])
+        ms.run_op({"op": "person_cover", "person": 1, "id": 1})
+        self.assertEqual(ms.get_thumb(1, "person"), png(1))
+
+    def test_rejected_faces_can_be_named(self):
+        self.crowd()
+        ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [32]})
+        ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [31]})
+        self.assertEqual([f["f"] for f in ms.rejected_faces()], [31, 32])       # posledni zamitnuty prvni
+        self.assertEqual(ms.view_library()["rejected"], 2)
+        ms.run_op({"op": "person_name", "person": None, "name": "Cyril", "accept": [31, 32], "reject": []})
+        self.assertEqual(self.people()[0]["Cyril"], ([5, 6, 7], 0))
+        self.assertEqual((ms.rejected_faces(), ms.view_library()["rejected"]), ([], 0))
+
+    def test_reject_survives_known_name(self):
+        self.crowd()
+        ms.run_op({"op": "person_name", "person": 3, "name": "Alena", "accept": [31], "reject": [32]})
+        self.assertEqual(self.dev.calls[-2:], [("PUT", "person/3", {"rejectFaceIds": [32]}),
+                                               ("POST", "person/merge", {"pids": [1, 3], "fids": [31]})])
+        self.assertEqual(self.people()[0]["Alena"], ([1, 2, 5, 6], 1))
+        self.assertEqual([f["f"] for f in ms.rejected_faces()], [32])
 
     def test_name_group_as_known_person(self):
         self.crowd()

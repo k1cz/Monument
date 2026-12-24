@@ -155,21 +155,26 @@ def _state(**change):
 
 
 def counts():
-    """Kolik polozek uz je hotovo a kolik jich ma byt."""
+    """({druh: [kolik polozek uz je hotovo, kolik jich ma byt]}, kolik jich precist neslo)."""
     items, _ = ITEMS()
-    done = {}
+    done, bad = {}, set()
     if os.path.isfile(db_file()):
         db = open_index(db_file())
         try:
-            for cid, kind, ver in db.execute("SELECT cid, kind, ver FROM done WHERE ok=1 OR tries>=3"):
+            for cid, kind, ver, ok in db.execute("SELECT cid, kind, ver, ok FROM done WHERE ok=1 OR tries>=3"):
                 done.setdefault(kind, set()).add((cid, ver))
+                if not ok:
+                    bad.add((cid, ver))
         finally:
             db.close()
     out = {}
     for kind, video in (("look", None), ("text", False), ("speech", True)):
         want = {(c, ver) for c, v, ver in items if video is None or bool(v) == video}
-        out[kind] = [len(want & done.get(kind, set())), len(want)]
-    return out
+        ready = done.get(kind, set())
+        if kind == "speech":        # video je hotove, az kdyz jsou i jeho snimky
+            ready = ready & done.get("frames", set())
+        out[kind] = [len(want & ready), len(want)]
+    return out, len(bad & {(c, ver) for c, _, ver in items})
 
 
 def index_start():
@@ -268,7 +273,7 @@ def status():
           "waiting": bool(_index["proc"] and _index.get("waiting"))}
     if ITEMS and (st["installed"] or os.path.isfile(db_file())):
         try:
-            st["done"] = counts()
+            st["done"], st["failed"] = counts()
         except Exception as e:      # katalog se teprve stahuje
             st["error"] = str(e)
         left = [s["left"] for s in list(_index["stages"].values()) if s["left"] and s["done"] < s["total"]]
@@ -301,7 +306,7 @@ def _tick():
                     _look["used"] = time.time()
             if _index["proc"] or time.time() < _index["again"] or not _state().get("enabled") or not ai_env.ai_ready():
                 continue
-            if any(a < b for a, b in counts().values()):
+            if any(a < b for a, b in counts()[0].values()):
                 index_start()
         except Exception as e:
             print("AI:", e)

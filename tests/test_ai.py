@@ -58,7 +58,7 @@ class AiTest(unittest.TestCase):
         ix = self.indexer()
         ix.save("text", self.items[0], texts=[(-1, "stary napis")])
         self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], [2])
-        self.assertEqual(ai.counts()["text"], [1, 2])
+        self.assertEqual(ai.counts()[0]["text"], [1, 2])
         self.items[0][2] = "b"
         ix = self.indexer()
         self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], [1, 2])
@@ -70,6 +70,20 @@ class AiTest(unittest.TestCase):
         for left in ([1, 2], [1, 2], [2]):
             ix.save("text", self.items[0], ok=False)
             self.assertEqual([r[0] for r in ix.todo("text", lambda r: not r[1])], left)
+
+    def test_same_error_on_every_video_is_not_blamed_on_the_videos(self):
+        self.items[:] = [[n, 1, "a"] for n in range(1, 4)]
+        ix = self.indexer()
+
+        def fake(path, dest=None):
+            open(dest, "w").close()
+        with mock.patch.object(aw, "fetch", fake), mock.patch.object(aw, "video_frames", mock.Mock(side_effect=RuntimeError("dtype"))), \
+                mock.patch.object(aw, "video_speech", lambda *a: [(1, "ahoj")]), mock.patch("sys.stderr"):
+            ix.video(self.items[0], None, None, self.tmp.name)
+            ix.video(self.items[1], None, None, self.tmp.name)
+            with self.assertRaises(RuntimeError):
+                ix.video(self.items[2], None, None, self.tmp.name)
+        self.assertEqual(ai.counts(), ({"look": [0, 3], "text": [0, 0], "speech": [0, 3]}, 0))
 
     def test_deleted_photo_leaves_the_index(self):
         ix = self.indexer()

@@ -41,6 +41,7 @@ TRIES = 3                   # kolikrat zkusit polozku, ktera nejde precist
 OCR_SCORE = 0.6
 OCR_THREADS = 3
 STOP = threading.Event()
+LOADING = threading.Lock()   # nacitani modelu meni nastaveni spolecne celemu procesu, dva najednou by se pomichaly
 STUDIO = os.environ.get("STUDIO_URL", "http://127.0.0.1:8787")
 DB_FILE = os.environ.get("AI_DB", os.path.join(ai_env.APP_DIR, "cache", "ai", "index.db"))
 
@@ -174,7 +175,8 @@ class Look:
         self.torch, self.device = torch, device
         self.dtype = torch.float16 if device == "cuda" else torch.float32
         cls = transformers.SiglipVisionModel if part == "image" else transformers.SiglipTextModel
-        self.net = cls.from_pretrained(model_dir(LOOK_MODEL), dtype=self.dtype).to(device).eval()
+        with LOADING:
+            self.net = cls.from_pretrained(model_dir(LOOK_MODEL), dtype=self.dtype).to(device, self.dtype).eval()
         self.batch = BATCH
         if part == "text":
             from tokenizers import Tokenizer
@@ -244,6 +246,7 @@ class Indexer:
     def __init__(self):
         self.db, self.dblock = open_db(), threading.Lock()
         self.prog = Progress()
+        self.broken = collections.Counter()     # nezdary za sebou, podle druhu prace
         self.items = [tuple(r) for r in json.loads(fetch("/api/ai_items"))["items"]]     # (id, video, verze), nejnovejsi prvni
 
     def todo(self, kind, want):
@@ -416,8 +419,11 @@ class Indexer:
                                ("speech", lambda: dict(texts=video_speech(path, whisper)))):
                 try:
                     self.save(kind, r, **work())
+                    self.broken[kind] = 0
                 except Exception as e:
-                    if "out of memory" in str(e).lower():
+                    self.broken[kind] += 1
+                    # nekolik videi po sobe: chyba neni v nich, tak je neoznacovat za vadna a zkusit to cele znovu
+                    if "out of memory" in str(e).lower() or self.broken[kind] >= 3:
                         raise
                     print(kind, r[0], repr(e), file=sys.stderr)
                     self.save(kind, r, ok=False)
@@ -459,7 +465,8 @@ def load_whisper():
         os.environ["PATH"] = os.path.join(os.path.dirname(torch.__file__), "lib") + os.pathsep + os.environ["PATH"]
     from faster_whisper import WhisperModel
     dev = cuda()
-    return WhisperModel(model_dir(SPEECH_MODEL), device=dev, compute_type="int8_float16" if dev == "cuda" else "int8")
+    with LOADING:
+        return WhisperModel(model_dir(SPEECH_MODEL), device=dev, compute_type="int8_float16" if dev == "cuda" else "int8")
 
 
 def video_frames(path, net):

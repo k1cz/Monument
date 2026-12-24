@@ -145,6 +145,58 @@ class FileFixTest(unittest.TestCase):
         self.confirm(1)
         self.assertEqual(m.jobs[1]["state"], ff.DONE)
 
+    def test_page_notices_recognised_people_by_itself(self):
+        self.dev.person(7, "Alena")
+        self.dev.face(9, [1], 7, 1)
+        ms.sync()
+        self.fixed(1)
+        m = self.write(1)
+        self.assertTrue(m.status()["looking"])
+        self.dev.face(10, [m.jobs[1]["new_id"]], 7, 0)      # jen odhad nestaci
+        m.looked = 0
+        m.work()
+        self.assertEqual(m.jobs[1]["lost"], ["people"])
+        self.dev.assign(10, 7, 1)
+        m.work()
+        self.assertEqual(m.jobs[1]["lost"], ["people"])     # dalsi dotaz az za minutu
+        m.looked = 0
+        m.work()
+        self.assertEqual((m.jobs[1]["lost"], m.status()["looking"], self.trashed()), ([], False, []))
+        self.confirm(1)
+        self.assertEqual(m.jobs[1]["state"], ff.DONE)
+
+    def test_looking_for_people_ends_and_rests_after_an_outage(self):
+        self.dev.person(7, "Alena")
+        self.dev.face(9, [1], 7, 1)
+        ms.sync()
+        self.fixed(1)
+        m, calls = self.write(1), []
+
+        def down():
+            calls.append(1)
+            raise cm.Unavailable("ticho")
+        m.sync, m.looked = down, 0
+        m.work()
+        m.looked = 0
+        m.work()
+        self.assertEqual((len(calls), m.status()["resting"]), (1, True))
+        m.resting, m.looked, m.jobs[1]["since"] = 0, 0, 1
+        m.work()
+        self.assertEqual((len(calls), m.status()["looking"]), (1, False))
+
+    def test_yes_covers_only_what_was_listed(self):
+        self.dev.person(7, "Alena")
+        self.dev.face(9, [1], 7, 1)
+        ms.sync()
+        self.fixed(1, 2)
+        m = self.write(1, 2)
+        real = m.dev.transfer
+        m.dev.transfer = lambda old, new: ["albums", "people"] if old == 1 else real(old, new)
+        self.confirm(1, 2, accepted=True)
+        self.assertEqual((m.jobs[1]["state"], m.jobs[1]["lost"], m.jobs[2]["state"]), (ff.REVIEW, ["albums", "people"], ff.DONE))
+        self.confirm(1, accepted=True)
+        self.assertEqual(m.jobs[1]["state"], ff.DONE)
+
     def test_keeping_the_original_trashes_only_the_new_one(self):
         self.fixed(1)
         m = self.write(1)
@@ -243,8 +295,59 @@ class FileFixTest(unittest.TestCase):
 
     def test_other_edits_are_refused(self):
         self.turned(2, [{"type": "transform", "options": {}}])
-        self.assertIn("v mobilu", self.write(2).jobs[2]["error"])
+        m = self.write(2)
+        self.assertEqual((m.jobs[2]["state"], m.status()["n"][cm.ERROR], self.todo()), (ff.EDITED, 0, []))
         self.assertFalse([c for c in self.dev.calls if c[0] == "UPLOAD"])
+        m.skip()
+        self.assertEqual((m.jobs, self.todo()), ({}, [2]))
+
+    def test_phone_edit_can_be_left_out(self):
+        self.turned(2, [{"type": "orientation", "options": {"rotation": 90}}, {"type": "filter", "options": {"identifier": "bw"}}])
+        m = self.write(2)
+        self.assertEqual((m.jobs[2]["state"], m.jobs[2]["turn"]), (ff.EDITED, 90))
+        ff.post(ms, "/api/filefix", {"do": "plain", "turns": [[2, None]]})
+        self.run_all()
+        job = m.jobs[2]
+        self.assertEqual((job["state"], job["turn"], m.status()["review"][0]["plain"], self.trashed()), (ff.REVIEW, 90, True, []), job)
+        self.assertEqual(exif_write.picture(self.dev.files[job["new_id"]]), exif_write.picture(PLAIN + b"2"))
+        self.confirm(2)
+        self.assertEqual((job["state"], self.trashed()), (ff.DONE, [[2]]))
+
+    def test_unreadable_edit_uses_the_rotation_seen_on_the_page(self):
+        self.turned(2, [])
+        m = self.write(2)
+        self.assertEqual((m.jobs[2]["state"], m.jobs[2]["turn"]), (ff.EDITED, None))
+        m.plain({2: None})
+        self.run_all()
+        self.assertIn("Nepoznal", m.jobs[2]["error"])
+        m.jobs[2]["state"] = ff.EDITED
+        with self.assertRaises(ff.FixError):
+            m.plain({2: 45})
+        m.plain({2: 270})
+        self.run_all()
+        self.assertEqual((m.jobs[2]["state"], m.jobs[2]["turn"]), (ff.REVIEW, 270))
+
+    def test_photo_with_a_crop_only_has_nothing_to_write(self):
+        self.turned(2, [{"type": "orientation", "options": {"rotation": 0}}, {"type": "transform", "options": {"start": {"x": 0.1, "y": 0}}}])
+        m = self.write(2)
+        m.plain({2: None})
+        self.run_all()
+        self.assertEqual((m.jobs[2]["state"], m.status()["edited"][0]["nothing"]), (ff.EDITED, True))
+        self.assertFalse([c for c in self.dev.calls if c[0] == "UPLOAD"])
+        with self.assertRaises(ff.FixError):
+            m.plain({2: None})
+
+    def test_crop_over_the_whole_photo_is_no_edit(self):
+        self.turned(2, [{"type": "orientation", "options": {"rotation": 90}},
+                        {"type": "transform", "options": {"start": {"x": 0.0, "y": 0.0}, "end": {"x": 1.0, "y": 1.0}, "rotation": 0.0}}])
+        self.assertEqual(self.write(2).jobs[2]["state"], ff.REVIEW)
+
+    def test_refusals_from_the_older_version_move_to_their_group(self):
+        self.fixed(1)
+        m = self.write(1)
+        m.update(m.jobs[1], state=cm.ERROR, error=ff.OLD_REFUSAL)
+        ff.FIXER = None
+        self.assertEqual(ff.fixer(ms).jobs[1]["state"], ff.EDITED)
 
     def test_http(self):
         self.assertIn("fileFixPage", ff.get(ms, "/file_fix.js", {})[1])

@@ -13,7 +13,6 @@ import hashlib, http.client, json, os, shutil, threading, time
 
 from copy_to_me_page import JS
 from pc_backup import MIME, BackupError, name_key, upload
-from video_compress import paced
 
 QUEUED, WAITING, ERROR, DONE = "queued", "waiting", "error", "done"
 MAX_WAITING = 5             # vic nahranych a nezarazenych souboru najednou zarizeni nedostane
@@ -37,16 +36,38 @@ def _live(row):
     return bool(row and row.get("type") and not row.get("deleted_at"))
 
 
+def _keys(app, row):
+    """Podle ceho se pozna stejny soubor. Datum, misto ani uprava na nich nic nemeni.
+
+    Vetsina videi ma otisk jen z nazvu a velikosti, ale cast z obsahu; u videi se proto porovnava i nazev s velikosti.
+    """
+    size, value = row.get("filesize"), (row.get("checksum") or "").lower()
+    keys = {(value, size)} if value else set()
+    if row.get("type") == 2 and row.get("filename") and size:
+        keys.add((name_key(app.safe_name(row["filename"], row["id"]), size), size))
+    return keys
+
+
+def owned(app, cat):
+    """id polozek jinych uzivatelu, ktere uz mam ve vlastni knihovne. Kopie v kosi se nepocita."""
+    me = app.my_user_id(cat)
+    live = [c for c in cat.tables["content"].values() if _live(c)]
+    if me is None:
+        return set()
+    mine = set().union(*(_keys(app, c) for c in live if c.get("user_id") == me))
+    return {c["id"] for c in live if c.get("user_id") != me and not mine.isdisjoint(_keys(app, c))}
+
+
 def choose(app, ids):
     """Rozdeli vyber na (co se zkopiruje, kolik toho uz mam); vlastni polozky a kos se vynechaji."""
     with app.LOCK:
         me, content = app.my_user_id(app.CAT), app.CAT.tables["content"]
         rows = [dict(content[i]) for i in dict.fromkeys(ids) if _live(content.get(i))]
-        mine = {(c.get("checksum"), c.get("filesize")) for c in content.values() if _live(c) and c.get("user_id") == me}
+        have = owned(app, app.CAT)
     if me is None:
         raise CopyError("Studio neví, který účet je tvůj")
     theirs = [r for r in rows if r.get("user_id") != me]
-    todo = [r for r in theirs if not r.get("checksum") or (r["checksum"], r.get("filesize")) not in mine]
+    todo = [r for r in theirs if r["id"] not in have]
     return todo, len(theirs) - len(todo)
 
 
@@ -216,8 +237,8 @@ class Copier:
         """Stahne original, vrati (velikost, SHA-1) a pripadne ho zapise do out."""
         h, got = hashlib.sha1(), 0
         try:
-            with self.app.dev_open(self.app.image_path(cid, "orig"), timeout=120) as r:
-                for part in paced(r.read):
+            with self.app.open_original(cid) as r:
+                for part in iter(lambda: r.read(1 << 20), b""):
                     h.update(part)
                     got += len(part)
                     progress(got)

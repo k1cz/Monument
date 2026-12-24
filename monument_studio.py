@@ -22,6 +22,7 @@ import collage
 import copy_to_me
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
+import original_read
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
@@ -637,6 +638,7 @@ def view_library(cat):
     live = [c for c in T["content"].values() if c.get("type") and not c.get("deleted_at")]
     live.sort(key=lambda c: c["id"])
     items, seen = [], set()
+    have = copy_to_me.owned(sys.modules[__name__], cat)
     places, place_of = view_places()
     # "bike" i "bicycle" je kolo: stitky se slucuji podle ceskeho nazvu
     tag_list = sorted({tag_name(t) for t in T["tag"].values()})
@@ -648,6 +650,8 @@ def view_library(cat):
             tags_of.setdefault(r.get("content_id"), set()).add(tag_no[r["tag_id"]])
     for c in live:
         it = _item(c, favs)
+        if c["id"] in have:
+            it["have"] = 1      # cizi polozka, kterou uz mam zkopirovanou
         pos = gps(c)
         if pos:
             it["la"], it["lo"] = pos
@@ -1682,6 +1686,12 @@ def fetch_thumb(cid, kind, scan, gone):
     return st, hd, raw
 
 
+def open_original(cid, start=0, end=None, stop=lambda: False):
+    """Original po malych kouscich; velky soubor v jednom kuse zarizeni zahlti."""
+    return original_read.OriginalReader(lambda headers, timeout: dev_open(
+        image_path(cid, "orig"), extra_headers=headers, timeout=timeout), start, end, stop)
+
+
 def get_thumb(cid, kind="tn", store=True, gone=None):
     """Nahled fotky (tn) nebo vyrez obliceje osoby (person). Kdyz zarizeni neodpovida, vyhodi DeviceDown."""
     cache = thumb_path(cid, kind)
@@ -1837,18 +1847,16 @@ def export_one(cid, job, by_month, used):
             raise ExportStop("Do složky nejde zapisovat") from e
         part = os.path.join(folder, "{}.part".format(cid))
         try:
-            with dev_open(image_path(cid, "orig"), timeout=120) as r:
+            with open_original(cid, stop=lambda: job["cancel"]) as r:
                 if not re.match(r"image/|video/|application/octet", r.headers.get("Content-Type", "")):
                     raise RuntimeError("zařízení nevrátilo soubor")
-                expected = int(r.headers.get("Content-Length") or 0)
-                if expected and expected != size and out_size == size:  # velikost v katalogu nesedi, plati skutecna
+                expected = r.total
+                if expected != size and out_size == size:  # velikost v katalogu nesedi, plati skutecna
                     path, here = export_target(folder, name, cid, expected, used)
                 if not here:
                     got = export_save(r, part, job)
-                    if expected and got != expected:
+                    if got != expected:
                         raise ConnectionError("stahování se přerušilo")
-                    if not expected and got != size and out_size == size:
-                        path, here = export_target(folder, name, cid, got, used)
                     if not here:
                         photo_dates.stamp(sys.modules[__name__], c, part)
                         try:
@@ -1900,6 +1908,8 @@ def export_retry(cid, job, by_month, used):
     for n in range(1, EXPORT_TRIES + 1):
         try:
             return export_one(cid, job, by_month, used)
+        except InterruptedError as e:
+            raise ExportStop() from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             gone = isinstance(e, urllib.error.HTTPError) and e.code < 500
             if gone or n == EXPORT_TRIES or job["cancel"]:
@@ -2136,6 +2146,8 @@ def backup_send(path, headers, body, method=None):
         with r:
             raw, hdrs = r.read(), {k.lower(): v for k, v in r.headers.items()}
             st = r.code
+        if path == "v2/content/chunk":
+            time.sleep(1)       # velke soubory jdou po 10 MB, at si zarizeni mezi nimi odpocine
     except (OSError, http.client.HTTPException) as e:
         raise BackupError("Zařízení neodpovídá: {}".format(e))
     try:
@@ -2152,7 +2164,7 @@ def get_backup():
     with LOCK:
         if BACKUP is None:
             BACKUP = Backup(BACKUP_FILE, backup_rows, backup_send,
-                            lambda cid: dev_open(image_path(cid, "orig"), timeout=120), date_from_name)
+                            open_original, date_from_name)
         return BACKUP
 
 
@@ -2215,8 +2227,8 @@ class CompressDevice:
     def safe_name(self, row):
         return safe_name(row.get("filename"), row["id"])
 
-    def open(self, cid):
-        return dev_open(image_path(cid, "orig"), timeout=120)
+    def open(self, cid, start=0, stop=lambda: False):
+        return open_original(cid, start, stop=stop)
 
     def is_gone(self, cid):
         return dev_request("v2/content/{}?size=tn&format=jpeg".format(cid))[0] == 404
@@ -2344,12 +2356,47 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return True
 
+    def _stream_original(self, cid, rng, download):
+        """Prohlizec si rekne o cely zbytek souboru, ze zarizeni se ale cte po kouscich."""
+        m = re.fullmatch(r"bytes=(\d+)-(\d*)", rng or "")
+        try:
+            r = open_original(cid, int(m[1]) if m else 0, int(m[2]) if m and m[2] else None, self._gone)
+        except urllib.error.HTTPError as e:
+            return self._send(e.code, b"", "text/plain")
+        except Exception:
+            return self._send(502, b"", "text/plain")
+        a = int(m[1]) if m else 0
+        with r:
+            self.send_response(206 if m else 200)
+            self.send_header("Content-Type", r.headers.get("Content-Type") or "application/octet-stream")
+            self.send_header("Content-Length", str(r.end - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if m:
+                self.send_header("Content-Range", "bytes {}-{}/{}".format(a, r.end, r.total))
+            if download:
+                c = CAT.tables["content"].get(cid, {}) if CAT else {}
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" +
+                                 urllib.parse.quote(safe_name(c.get("filename"), cid)))
+            else:
+                self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+
     def _stream(self, cid, size, download, bulk=False):
         """Preposle soubor po castech; Range kvuli pretaceni videa. bulk = hromadne cteni na pozadi: deli se
         o omezeni s porovnavanim nahledu a kdyz zarizeni mlci, dostane 503."""
         if bulk and REST.resting():
             return self._send(503, b"", "text/plain")
         rng = self.headers.get("Range")
+        if size == "orig":
+            return self._stream_original(cid, rng, download)
         try:
             r = dev_open(image_path(cid, size), extra_headers={"Range": rng} if rng else None, timeout=60)
         except urllib.error.HTTPError as e:
@@ -2731,6 +2778,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .cell .hit{position:absolute;left:0;right:0;bottom:0;padding:14px 7px 5px;font-size:11px;line-height:1.3;max-height:52px;overflow:hidden;background:linear-gradient(transparent,#000c 45%);z-index:1}
 .cell .hit~.tag{bottom:auto;top:6px}
 .cell .fav{position:absolute;right:6px;top:4px;color:var(--acc);font-size:16px;text-shadow:0 1px 3px #000}
+.cell .have{position:absolute;left:6px;bottom:6px;z-index:2;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
 .cell .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--dim);font-size:11px;overflow-wrap:anywhere}
 .cell .chk{position:absolute;left:6px;top:6px;width:24px;height:24px;padding:0;border-radius:50%;background:#0008;border:2px solid #fffc;color:transparent;font-size:13px;line-height:1;opacity:0}
 .cell:hover .chk,.cell .chk:focus-visible,body.sel .chk{opacity:1}
@@ -3017,7 +3065,9 @@ const EN={
 'Vrátit':'Undo','Zrušit':'Cancel','Název alba':'Album name','Nepojmenovaný člověk':'Unnamed person',
 'Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.':'Downloading the photo list from the device. On a large library this takes a few minutes the first time.',
 'Nejdřív vyplň připojení k zařízení.':'First fill in the connection to the device.','Otevřít nastavení':'Open settings',
-'Bez data':'No date','Vybrat vše':'Select all','Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
+'Bez data':'No date','Vybrat vše':'Select all','Vybrat nezkopírované':'Select not copied yet','Už mám':'Have it','Tuhle fotku už máš ve své knihovně':'You already have this photo in your library',
+'Skrýt zkopírované ({0})':'Hide copied ({0})','Zobrazit i zkopírované ({0})':'Show copied too ({0})','Všechno, co tu je, už máš zkopírované.':'You have already copied everything here.',
+'Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
 'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':'Nothing like that in the library. Try another word or just a year.',
 'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.':'The album is empty. Select photos in the library and use “To album”.',
 'Zatím žádné oblíbené.':'No favorites yet.','Koš je prázdný.':'Trash is empty.',
@@ -3347,6 +3397,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
+    if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
   }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
@@ -3375,6 +3426,7 @@ function buildList(){
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
   if(v!=='deletedalbum')a=a.filter(shown); // smazane album se obnovuje cele, tak je i cele videt
+  const hid=a.length;if(hidingMine())a=a.filter(i=>!i.have);const allMine=hid>0&&!a.length;
   const ai=FOUND&&HITS&&v!=='trash'&&v!=='cleanup';SECS=null; // vysledky hledani podle obsahu, viz ai_search.js
   if(HITS&&v!=='trash'&&!ai)a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
@@ -3386,6 +3438,7 @@ function buildList(){
   }
   LIST=a;$('#sub').textContent=items(a.length)+(ai&&FOUND.wait?t(' · hledám podle obrazu…'):'');
   layout();
+  if(allMine)$('#canvas .empty').textContent=t('Všechno, co tu je, už máš zkopírované.');
 }
 for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
 let qTimer,qSeq=0;
@@ -3438,7 +3491,8 @@ function rowEl(r){
   if(r.head){
     d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>`;
     if(cleanPick(d,r))return d;
-    d.append(button('Vybrat vše',()=>{const ids=LIST.slice(r.a,r.b).map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+    const all0=LIST.slice(r.a,r.b),pick=notMine(all0);
+    d.append(button(pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
     return d;
   }
   d.className='gr';d.style.height=r.h+'px';d.style.gridTemplateColumns=`repeat(${COLS},1fr)`;
@@ -3449,7 +3503,7 @@ function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).
 const hitText=h=>h.x||h.t>0?`<span class="hit">${h.t>0?`<b>${dur(Math.floor(h.t))}</b> `:''}${esc(h.x||'')}</span>`:'';
 function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
-  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
+  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}<button class="chk" aria-label="Vybrat">✓</button>`;
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
   m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
@@ -3752,6 +3806,7 @@ function selChanged(){
     if(window.copyDlg&&CAT.me!=null&&ids.some(i=>BYID.has(i)&&BYID.get(i).u!==CAT.me))bar.append(button('Zkopírovat ke mně',()=>copyDlg(ids)));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
+  const fresh=notMine(LIST);if(fresh.length<LIST.length&&!fresh.every(i=>SEL.has(i.id)))bar.append(button('Vybrat nezkopírované',()=>{fresh.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
   if(SEL.size<LIST.length)bar.append(button('Vybrat vše',()=>{LIST.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
   bar.append(button('Zrušit výběr',clearSel,'ghost'));
 }
@@ -4625,6 +4680,14 @@ function settingsPage(){
 }
 
 /* ---- prepinac uzivatele ---- */
+/* U druheho uzivatele hromadny vyber vynecha, co uz mam; kdyz mam vsechno, vybere vsechno. */
+const notMine=l=>{const n=foreignView()&&ROUTE.v!=='trash'?l.filter(i=>!i.have):l;return n.length?n:l;};
+const hidingMine=()=>PREF.newOnly&&foreignView()&&!['trash','cleanup','deletedalbum'].includes(ROUTE.v);
+function haveAction(){
+  const n=foreignView()?CAT.items.filter(i=>i.have&&shown(i)).length:0;if(!n)return;
+  const b=button(PREF.newOnly?tf('Zobrazit i zkopírované ({0})',num(n)):tf('Skrýt zkopírované ({0})',num(n)),()=>{PREF.newOnly=!PREF.newOnly;savePref();clearSel();$('#photos').scrollTop=0;render();});
+  b.setAttribute('aria-pressed',!!PREF.newOnly);$('#actions').prepend(b);
+}
 const foreignView=()=>PREF.user&&CAT.me!=null&&+PREF.user!==CAT.me;
 function userSwitch(){
   const us=CAT.users.filter(u=>u.has).sort((a,b)=>b.me-a.me),s=$('#user');

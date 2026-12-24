@@ -36,8 +36,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
-- **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
-  profile photo, remove wrong photos, see who appears together
+- **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change
+  a person's photo, remove wrong photos, see who appears together. Faces you reject wait under **Rejected faces**, where you can
+  name several at once
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
   which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by

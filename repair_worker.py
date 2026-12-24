@@ -1,0 +1,244 @@
+# -*- coding: utf-8 -*-
+"""
+Oprava a zvetseni jedne fotky na graficke karte tohoto pocitace. Spousti to photo_repair.py v prostredi ai-env,
+samotna aplikace zadne knihovny nepotrebuje. Fotka pocitac neopusti; ze site se jen jednou stahnou vahy modelu.
+
+    python repair_worker.py run  zadani.json     source.jpg -> before.jpg, after.png, after.jpg
+    python repair_worker.py save zadani.json     smicha original s opravou podle sily a ulozi JPEG s datem a mistem
+
+Modely (vsechny dovoluji i komercni pouziti):
+    verna oprava      SwinIR (Apache 2.0) a SCUNet (Apache 2.0, vahy z KAIR, MIT), obe ve variante PSNR
+    ostrejsi vzhled   Real-ESRGAN general-x4v3 (BSD 3-Clause)
+Varianta PSNR je ucena na co nejmensi odchylku od skutecnosti. Neostre misto necha neostre, kdezto modely ucene na
+"hezky vzhled" (GAN) nebo primo na obliceje si rysy domysli a z babicky udelaji nekoho jineho.
+"""
+import hashlib, json, os, sys, threading, time, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODELS = {
+    "swinir": ("https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/"
+               "003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x4_PSNR.pth",
+               "1fd8fed99684bd271db55563e4906d36459cf535446820053f7a1081d4781dc5"),
+    "scunet": ("https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
+               "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e"),
+    "general": ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+                "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"),
+}
+PAD = 32        # okraj dlazdice, ktery se zahodi, aby nebyly videt svy
+
+
+def say(**kw):
+    print(json.dumps(kw), flush=True)
+
+
+def pick_model(mode, scale):
+    return "general" if mode == "sharp" else "scunet" if scale == 1 else "swinir"
+
+
+def weights(name, folder):
+    """Cesta k vaham modelu. Poprve je stahne a overi otisk, jinak by je slo podvrhnout."""
+    url, want = MODELS[name]
+    path = os.path.join(folder, os.path.basename(url))
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() == want:
+                return path
+    os.makedirs(folder, exist_ok=True)
+    part, h, got = "{}.{}.part".format(path, os.getpid()), hashlib.sha256(), 0
+    say(phase="download", part=0)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                got += len(chunk)
+                say(phase="download", part=got / total if total else 0)
+        if h.hexdigest() != want:
+            raise SystemExit("Stažený model nemá správný otisk")
+        os.replace(part, path)
+    except OSError:
+        raise SystemExit("Model se nepodařilo stáhnout z internetu")
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return path
+
+
+# ======================= obrazek =======================
+def load(job):
+    """(fotka natocena spravne, puvodni EXIF, ICC profil). Fotka je v rezimu RGB, cernobila v L."""
+    import io
+    from PIL import Image, ImageCms, ImageOps
+    Image.MAX_IMAGE_PIXELS = 200_000_000
+    im = Image.open(os.path.join(job["dir"], "source.jpg"))
+    exif, icc = im.getexif(), im.info.get("icc_profile")
+    im = ImageOps.exif_transpose(im)
+    if im.mode not in ("RGB", "L"):
+        if icc and im.mode == "CMYK":
+            try:
+                im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                               ImageCms.createProfile("sRGB"), outputMode="RGB")
+            except ImageCms.PyCMSError:
+                pass
+        im, icc = im.convert("RGB"), None
+    turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+    if job.get("rotate") in turn:       # Pillow toci proti smeru hodin, Studio po smeru
+        im = im.transpose(turn[job["rotate"]])
+    return im, exif, icc
+
+
+def is_gray(im):
+    import numpy as np
+    if im.mode == "L":
+        return True
+    a = np.asarray(im.resize((min(256, im.width), min(256, im.height)))).astype(int)
+    return bool((a.max(2) - a.min(2)).mean() < 3)
+
+
+def revive(a):
+    """Vrati vybledle fotce kontrast a zmirni barevny zavoj. Jen posun urovni, nic se nedokresluje."""
+    import numpy as np
+    small = a[::max(1, a.shape[0] // 600), ::max(1, a.shape[1] // 600)].reshape(-1, 3).astype(np.float32)
+    lo, hi = np.percentile(small, 0.5, axis=0), np.percentile(small, 99.5, axis=0)
+    lo, hi = .3 * lo.min() + .7 * lo, .3 * hi.max() + .7 * hi
+    gain = np.clip(250 / np.maximum(hi - lo, 1), 1, 2.2)
+    mid = (lo + hi) / 2         # pri omezenem zesileni zustane stred tam, kde byl
+    base = np.where(gain < 2.2, 3 - lo * gain, mid - mid * gain)
+    lut = np.clip(np.arange(256)[:, None] * gain + base, 0, 255).round().astype(np.uint8)
+    return np.stack([lut[:, c][a[..., c]] for c in range(3)], 2)
+
+
+# ======================= vypocet =======================
+def enlarge(model, src, scale, tile, progress):
+    """Prozene obrazek modelem po dlazdicich; src i vysledek jsou uint8 pole HxWx3."""
+    import numpy as np
+    import torch
+    H, W = src.shape[:2]
+    out = np.empty((H * scale, W * scale, 3), np.uint8)
+    todo = [(y, x) for y in range(0, H, tile) for x in range(0, W, tile)]
+    for n, (y, x) in enumerate(todo):
+        y0, x0, y1, x1 = max(0, y - PAD), max(0, x - PAD), min(H, y + tile + PAD), min(W, x + tile + PAD)
+        t = torch.from_numpy(src[y0:y1, x0:x1].copy()).to(model.device).permute(2, 0, 1)[None].float() / 255
+        r = model(t)
+        size = ((y1 - y0) * scale, (x1 - x0) * scale)
+        if r.shape[-2:] != size:
+            r = torch.nn.functional.interpolate(r, size=size, mode="bicubic", antialias=True, align_corners=False)
+        r = (r[0].clamp(0, 1) * 255).round().byte().permute(1, 2, 0).cpu().numpy()
+        h, w = min(tile, H - y) * scale, min(tile, W - x) * scale
+        a, b = (y - y0) * scale, (x - x0) * scale
+        out[y * scale:y * scale + h, x * scale:x * scale + w] = r[a:a + h, b:b + w]
+        progress((n + 1) / len(todo))
+    return out
+
+
+def compute(job, src):
+    path = weights(pick_model(job["mode"], job["scale"]), job["models"])
+    import ai_env
+    say(phase="wait", part=0)
+    with ai_env.gpu():
+        import torch
+        from spandrel import ModelLoader
+        torch.set_grad_enabled(False)
+        cuda = torch.cuda.is_available()
+        model = ModelLoader(device="cuda" if cuda else "cpu").load_from_file(path).eval()
+        tile = 384 if cuda else 192
+        while True:
+            try:
+                out = enlarge(model, src, job["scale"], tile, lambda p: say(phase="run", part=p))
+                del model               # nez kartu dostane nekdo dalsi
+                torch.cuda.empty_cache()
+                return out
+            except torch.cuda.OutOfMemoryError:
+                if tile <= 96:
+                    raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
+            torch.cuda.empty_cache()
+            tile //= 2
+
+
+def run(job):
+    import numpy as np
+    from PIL import Image
+    im, _, icc = load(job)
+    gray = is_gray(im)
+    out = compute(job, np.asarray(im.convert("RGB")))
+    if gray:
+        out = np.repeat(np.asarray(Image.fromarray(out).convert("L"))[..., None], 3, 2)
+    if job.get("revive"):
+        out = revive(out)
+    say(phase="finish", part=1)
+    after = Image.fromarray(out)
+    if im.mode == "L":
+        after = after.convert("L")
+    path = lambda n: os.path.join(job["dir"], n)
+    im.save(path("before.jpg"), quality=95, subsampling=0, icc_profile=icc)
+    after.save(path("after.jpg"), quality=92, icc_profile=icc)
+    after.save(path("after.png"), compress_level=1)
+    say(phase="done", w=after.width, h=after.height)
+
+
+# ======================= ulozeni =======================
+def tags(exif, job, size):
+    """EXIF originalu pro novou kopii; co v nem chybi, doplni katalog Monumentu."""
+    from PIL import Image
+    new = Image.Exif()
+    for k, v in exif.items():
+        if k not in (0x0112, 0x8769, 0x8825, 0xA005, 0x0201, 0x0202, 0x0100, 0x0101):
+            new[k] = v
+    sub, gps = dict(exif.get_ifd(0x8769)), dict(exif.get_ifd(0x8825))
+    sub.pop(0x927C, None)       # poznamky vyrobce maji odkazy na misto v puvodnim souboru
+    sub.pop(0xA005, None)
+    sub[0xA002], sub[0xA003] = size
+    if job.get("taken") is not None:
+        when = time.strftime("%Y:%m:%d %H:%M:%S", time.gmtime(job["taken"]))    # mistni cas zapsany jako UTC
+        if sub.get(0x9003) != when:
+            for k in (0x9290, 0x9291, 0x9292, 0x9010, 0x9011, 0x9012):          # zlomky a pasmo jineho casu
+                sub.pop(k, None)
+            sub[0x9003] = sub[0x9004] = when
+    lat, lon = job.get("lat"), job.get("lon")
+    if 2 not in gps and lat and lon:
+        dms = lambda v: (float(int(v)), float(int(v * 60 % 60)), round(v * 3600 % 60, 3))
+        gps = {0: b"\2\3\0\0", 1: "N" if lat >= 0 else "S", 2: dms(abs(lat)), 3: "E" if lon >= 0 else "W", 4: dms(abs(lon))}
+    new[0x0112], new[0x0131] = 1, "Monument Studio (AI restored copy)"
+    new[0x8769] = sub
+    if gps:
+        new[0x8825] = gps
+    return new
+
+
+def save(job):
+    from PIL import Image
+    im, exif, icc = load(job)
+    after = Image.open(os.path.join(job["dir"], "after.png")).convert(im.mode)
+    k = min(100, max(0, job["strength"])) / 100
+    if k < 1:
+        after = Image.blend(im.resize(after.size, Image.Resampling.LANCZOS), after, k)
+    after.save(job["out"], "JPEG", quality=95, subsampling=0, icc_profile=icc, exif=tags(exif, job, after.size))
+    say(phase="done", w=after.width, h=after.height)
+
+
+def main():
+    def parent_gone():      # aplikace drzi stdin otevreny; kdyz skonci, nesmi vypocet zustat viset na karte
+        while os.read(0, 1024):
+            pass
+        os._exit(1)
+    threading.Thread(target=parent_gone, daemon=True).start()
+    with open(sys.argv[2], encoding="utf-8") as f:
+        job = json.load(f)
+    {"run": run, "save": save}[sys.argv[1]](job)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            say(error=e.code)
+            sys.exit(1)
+        raise
+    except Exception as e:
+        say(error="Oprava se nepovedla: {}".format(e))
+        raise

@@ -1,5 +1,7 @@
 package app.homephotos
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.text.format.Formatter
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
@@ -25,7 +27,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -62,6 +67,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -149,6 +155,7 @@ private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, 
 private fun Details(model: Model, item: Item) {
     val d = read(model, item.id) { it.catalog.details(item.id) }.value ?: return
     val place by read(model, item.id) { it.library.place(item.id) }
+    val spot by read(model, item.id) { it.library.spot(item.id) }
     val things = read(model, item.id) { it.library.things(item.id) }.value.orEmpty()
     val locale = locale()
     fun number(v: Double) = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 1 }.format(v)
@@ -157,6 +164,21 @@ private fun Details(model: Model, item: Item) {
         d.shot?.let { Line(R.string.taken, dateTime(it)) }
         if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
         place?.let { Line(R.string.place, it.shown()) }
+        spot?.let { s ->
+            val context = LocalContext.current
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ model.pages += Page.Map(focus = s) }) { Text(stringResource(R.string.show_on_map)) }
+                // the only way a position can leave the app
+                TextButton({
+                    val at = "%.6f,%.6f".format(Locale.ROOT, s.lat, s.lon)
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, "geo:$at?q=$at".toUri()))
+                    } catch (_: ActivityNotFoundException) {
+                        model.say(R.string.no_map_app)
+                    }
+                }) { Text(stringResource(R.string.other_map)) }
+            }
+        }
         val exposure = listOfNotNull(d.camera, d.aperture?.takeIf { it > 0 }?.let { "f/" + number(it) },
             d.exposure?.takeIf { it > 0 }?.let { if (it < 1) "1/${(1 / it).roundToInt()} s" else number(it) + " s" },
             d.focal?.takeIf { it > 0 }?.let { number(it) + " mm" }, d.iso?.takeIf { it > 0 }?.let { "ISO $it" })

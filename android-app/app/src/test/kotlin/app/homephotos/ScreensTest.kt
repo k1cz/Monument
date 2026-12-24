@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -258,6 +259,44 @@ class MemoriesTest : Screens() {
             rule.waitUntilAtLeastOneExists(hasContentDescription("Dnes"), 10_000)
             rule.waitUntilAtLeastOneExists(hasContentDescription("p50", substring = true), 10_000)
             shot("t-vzpominky", 60)
+        }
+    }
+}
+
+class MapTest : Screens() {
+    @Test
+    fun `photos are found on the map and the device says what it is`() {
+        start()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Alba")
+            tap("Alba")
+            wait("Mapa")
+            tap("Mapa")
+            wait("odsud")
+            shot("u-mapa")
+            rule.onNode(hasContentDescription("Rovinj, ", substring = true)).performClick()
+            shot("v-mapa-zblizka", 100)
+            rule.onNode(hasText("odsud", substring = true)).performClick()
+            wait("Oblast na mapě")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            shot("w-oblast", 60)
+            photo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Ukázat na mapě")
+            window("x-podrobnosti")
+            tap("Ukázat na mapě")
+            wait("odsud")
+            shot("y-jedna-na-mape", 100)
+            repeat(4) { rule.onNode(hasContentDescription("Zpět")).performClick() }
+            tap("Záloha")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("O zařízení"))
+            tap("O zařízení")
+            wait("3.3.5")
+            shot("z-zarizeni", 30)
+            tap("Restartovat")
+            wait("Několik minut")
+            window("z2-restart")
         }
     }
 }

@@ -111,7 +111,7 @@ fun BackupScreen(model: Model) = Column {
 }
 
 @Composable
-private fun Block(title: Int, content: @Composable ColumnScope.() -> Unit) =
+fun Block(title: Int, content: @Composable ColumnScope.() -> Unit) =
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
             Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
@@ -238,6 +238,7 @@ private fun Connection(model: Model) = Block(R.string.connection) {
         OutlinedButton({ model.pages += Page.Pairing }) { Text(stringResource(R.string.change)) }
         TextButton({ leave = true }) { Text(stringResource(R.string.disconnect)) }
     }
+    OutlinedButton({ model.pages += Page.AboutDevice }) { Text(stringResource(R.string.about_device)) }
     if (leave) AlertDialog({ leave = false }, title = { Text(stringResource(R.string.disconnect)) },
         text = { Text(stringResource(R.string.disconnect_text)) },
         confirmButton = { TextButton({ leave = false; model.forget() }) { Text(stringResource(R.string.disconnect)) } },

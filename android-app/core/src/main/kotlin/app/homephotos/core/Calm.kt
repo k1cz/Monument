@@ -55,6 +55,11 @@ internal class Calm(private val now: () -> Long) {
         }
     }
 
+    @Synchronized
+    fun rest(time: Long) {
+        until = now() + time
+    }
+
     /** The user asks for something right now: one request may try it, and another failure makes the rest longer still. */
     @Synchronized
     fun wake() {

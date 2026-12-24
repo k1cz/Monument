@@ -11,6 +11,10 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   the thumbnails and the choice is remembered. **Albums**, **people**, **favorites**, **trash**; full screen with zoom, video
 - **Search** by place, person, thing in the photo, camera, file name or date (`2021`, `10/2021`, `24. 10. 2021`), and **filters** with
   the number of photos each option gives. **Memories** from around this day in earlier years. **Trips**, which can be kept as an album
+- **Map** of all photos or of what was found, on outlines of countries that are part of the app, so nothing is downloaded from the
+  internet and nobody learns where the photos were taken. Near photos make a pile, tapping it comes closer. A position leaves the
+  phone only when **Other map app** is tapped in the details of a photo
+- **About the device**: firmware, network, storage, users, and a restart with a confirmation (not while a backup is running)
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -18,8 +22,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
-People can be viewed, not renamed. The map, clean-up and everything that needs the PC stay in Monument Studio for now.
-Search, memories and trips are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
+People can be viewed, not renamed. Clean-up and everything that needs the PC stay in Monument Studio for now.
+Search, memories, trips and the map are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
 before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 
 ## Connecting the phone
@@ -63,5 +67,6 @@ JDK 21 and the Android SDK (platform 37.1); put `sdk.dir=...` into `local.proper
 ```
 
 `key.properties` has `storeFile`, `storePassword` and `keyAlias`. The key and the APK do not belong in the repository.
+The outlines in `world.bin` are the decoded data of `world_map.py` (Natural Earth, public domain).
 `core/` is plain Kotlin without Android (API, catalog, backup), `app/` is the Android part. The screen test leaves pictures in
 `app/build/shots`.

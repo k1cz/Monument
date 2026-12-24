@@ -23,6 +23,7 @@ data class Filter(
     val first: LocalDate? = null,
     val last: LocalDate? = null,
     val traits: Set<Trait> = emptySet(),
+    val area: Area? = null,
 ) {
     val empty get() = this == Filter(together = together)
 }
@@ -48,7 +49,6 @@ class Trip(val id: Long, val first: LocalDate, val last: LocalDate, val place: P
 class Library(private val catalog: Catalog, private val db: Db, private val locale: () -> Locale = Locale::getDefault) {
     /** What is known about a photo besides [Item]. */
     private class Facts(val place: Int, val spot: Spot?, val camera: Long, val things: IntArray, val people: LongArray, val album: Boolean, val words: String)
-    private class Spot(val lat: Double, val lon: Double)
 
     private class Index(val stamp: List<Any?>, val items: List<Item>, val facts: Array<Facts>, val places: List<Place>, val placeWords: List<String>,
                         val things: List<String>, val thingWords: List<String>, val cameras: Map<Long, String>, val people: Map<Long, String>) {
@@ -194,7 +194,14 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
 
     // ---- questions ----
     fun place(id: Long): Place? = index().run { at[id]?.let { facts[it].place }?.let(places::getOrNull) }
+    fun spot(id: Long): Spot? = index().run { at[id]?.let { facts[it].spot } }
     fun things(id: Long): List<String> = index().run { at[id]?.let { i -> facts[i].things.map { things[it] }.sorted() } }.orEmpty()
+
+    /** What of it belongs on the map, from the newest. */
+    fun points(filter: Filter): List<Point> {
+        val items = find(filter).items
+        return index().run { items.mapNotNull { i -> at[i.id]?.let { n -> facts[n].spot?.let { Point(i, it, places.getOrNull(facts[n].place)) } } } }
+    }
 
     fun items(shelf: Shelf): List<Item> = when (shelf) {
         is Shelf.Matching -> find(shelf.filter).items
@@ -272,6 +279,7 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
             if (things != null && f.things.none { things[it] }) out = out or THINGS
             if (filter.cameras.isNotEmpty() && f.camera !in filter.cameras) out = out or CAMERAS
             if ((first != null || last != null) && (item.shot == null || item.shot < (first ?: Long.MIN_VALUE) || item.shot >= (last ?: Long.MAX_VALUE))) out = out or DATES
+            if (filter.area != null && (f.spot == null || f.spot !in filter.area)) out = out or AREA
             if (!filter.traits.all { has(item, f, it) }) out = out or TRAITS
             return out
         }
@@ -291,6 +299,7 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
         private const val CAMERAS = 16
         private const val DATES = 32
         private const val TRAITS = 64
+        private const val AREA = 128
         private val NOTHING = IntArray(0)
         private val NOBODY = LongArray(0)
         private const val HOME_KM = 30

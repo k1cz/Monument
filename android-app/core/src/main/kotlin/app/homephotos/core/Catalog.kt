@@ -16,6 +16,7 @@ data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: 
 }
 
 data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
+data class User(val name: String, val count: Long, val mine: Boolean)
 data class Person(val id: Long, val name: String, val count: Long)
 data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
                    val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>, val aperture: Double?, val exposure: Double?,
@@ -235,6 +236,11 @@ class Catalog(private val db: Db, private val clid: String) {
             "JOIN c_facecontent fc ON fc.face_id=f.id JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL " +
             "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
         Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0)
+    }
+
+    fun users(): List<User> = db.query("SELECT u.name, COUNT(c.id), u.id=? FROM c_user u LEFT JOIN c_content c ON c.user_id=u.id AND c.type>0 " +
+            "AND c.deleted_at IS NULL GROUP BY u.id ORDER BY 2 DESC", me) {
+        User(it.text(0).orEmpty(), it.long(1) ?: 0, it.long(2) == 1L)
     }
 
     fun details(id: Long): Details? {

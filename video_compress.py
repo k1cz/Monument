@@ -190,6 +190,7 @@ class Compressor:
         self.wake = {QUEUED: threading.Event(), SEND: threading.Event()}
         self.now = {}           # stav fronty -> {"id", "phase", "part"}
         self.stopped = set()    # id, ktera uzivatel zastavil uprostred prace
+        self.asked = set()      # id, ktera uzivatel zadal od spusteni Studia; ostatni jen pokracuji sama
         self.jobs, self.resting = {}, 0
         try:
             with open(self.file, encoding="utf-8") as f:
@@ -233,6 +234,7 @@ class Compressor:
             self.allowed(r)
         with self.lock:
             for r in rows:
+                self.asked.add(r["id"])
                 old = self.jobs.get(r["id"])
                 if old and old["state"] in (QUEUED, SEND, REVIEW):
                     continue
@@ -269,6 +271,7 @@ class Compressor:
                     raise CompressError("Převedené video už na disku není, spusť převod znovu")
             for j in jobs:
                 self.stopped.discard(j["id"])
+                self.asked.add(j["id"])
                 j.update(state=SEND, error=None)
             self.save()
         self.wake[SEND].set()
@@ -276,12 +279,14 @@ class Compressor:
     def accept_loss(self, cid):
         """Uzivatel vi, co se neprenslo, a presto chce original do kose."""
         with self.lock:
+            self.asked.add(cid)
             self.update(self.job(cid, REVIEW), state=SEND, accepted=True, error=None)
         self.wake[SEND].set()
 
     def retry(self, cid):
         with self.lock:
             job = self.job(cid, ERROR)
+            self.asked.add(cid)
             again = bool(job.get("confirmed_upload") and self.output(cid))
             self.update(job, state=SEND if again else QUEUED, error=None, since=None)
         self.wake[SEND if again else QUEUED].set()
@@ -313,10 +318,17 @@ class Compressor:
             self.save()
         self.clean(cid)
 
+    def allowed_now(self, job):
+        """Smi se kvuli tomuto videu zatizit zarizeni, nebo se ma nejdriv nechat zotavit?"""
+        return self.dev.may_start(job["id"] in self.asked)
+
     def status(self):
         with self.lock:
+            busy = {n["id"] for n in self.now.values()}
             return {"jobs": sorted((dict(j) for j in self.jobs.values()), key=lambda j: j["at"]),
-                    "now": [dict(n) for n in self.now.values()], "resting": self.resting > time.time()}
+                    "now": [dict(n) for n in self.now.values()], "resting": self.resting > time.time(),
+                    "settling": any(j["state"] in (QUEUED, SEND) and j["id"] not in busy and not self.allowed_now(j)
+                                    for j in self.jobs.values())}
 
     # ---- prace na pozadi ----
     def start(self):
@@ -339,7 +351,8 @@ class Compressor:
         if time.time() < self.resting:
             return False
         with self.lock:
-            todo = sorted((j for j in self.jobs.values() if j["state"] == state and j.get("next", 0) <= time.time()),
+            todo = sorted((j for j in self.jobs.values() if j["state"] == state and j.get("next", 0) <= time.time()
+                           and self.allowed_now(j)),
                           key=lambda j: j["at"])
             if not todo:
                 return False

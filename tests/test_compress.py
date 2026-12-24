@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -297,6 +298,35 @@ class CompressTest(unittest.TestCase):
     def make_rest(self):
         while self.c.work(vc.QUEUED, self.c.make):
             pass
+
+    def test_queue_waits_for_a_recovered_device(self):
+        clock, health = [1000.0], ms.DeviceHealth()
+        for obj, name, value in ((ms.time, "monotonic", lambda: clock[0]), (ms, "HEALTH", health), (ms.ai_search, "HEALTH", health)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.video(2)
+        ms.sync()
+        self.c.add([1], "normal")
+        self.assertFalse(self.c.status()["settling"])       # co clovek prave zadal, zacne hned
+        self.c.asked.clear()                                # jako po novem spusteni Studia
+        self.dev.reads = []
+        self.assertFalse(self.c.work(vc.QUEUED, self.c.make))
+        self.assertTrue(self.c.status()["settling"])
+        self.c.add([2], "normal")                           # nove video nespusti i to stare
+        self.make_rest()
+        self.assertEqual((self.state(1), self.state(2)), (vc.QUEUED, vc.READY))
+        clock[0] += 601
+        self.assertFalse(self.c.status()["settling"])
+        health.note(False)
+        clock[0] += 300
+        health.note(True)
+        self.c.replace([2])                                 # po vypadku pocka i to, co clovek potvrdil
+        self.assertFalse(self.c.work(vc.SEND, self.c.send) or self.c.work(vc.QUEUED, self.c.make))
+        self.assertTrue(self.c.status()["settling"])
+        clock[0] += 601
+        self.make_rest()
+        self.assertEqual(self.state(1), vc.READY)
 
     def test_stop_and_restart(self):
         self.tool.during = lambda: self.c.discard(1)

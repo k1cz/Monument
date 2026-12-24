@@ -21,10 +21,11 @@ class OriginalReader:
     """Chova se jako odpoved serveru: read(n), headers, close. open_range(hlavicky, timeout) otevre spojeni.
 
     stop() se zjistuje i behem cekani a cteni; kdyz vrati True, cteni skonci InterruptedError.
+    failed() se zavola, kdyz kousek neprisel, i kdyz se zarizeni zprvu ozvalo.
     """
 
-    def __init__(self, open_range, start=0, end=None, stop=lambda: False):
-        self.open_range, self.stop = open_range, stop
+    def __init__(self, open_range, start=0, end=None, stop=lambda: False, failed=lambda: None):
+        self.open_range, self.stop, self.failed = open_range, stop, failed
         self.pos, self.end, self.total, self.headers = start, end, None, {}
         self.buffer = self._part()      # chyby jako 404 se ukazou hned pri otevreni
 
@@ -62,6 +63,7 @@ class OriginalReader:
             except InterruptedError:
                 raise
             except OSError:
+                self.failed()
                 if wait is None:
                     raise
             self._sleep(wait)

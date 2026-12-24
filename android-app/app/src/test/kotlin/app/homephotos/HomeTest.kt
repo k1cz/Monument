@@ -1,0 +1,141 @@
+package app.homephotos
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
+import app.homephotos.core.End
+import app.homephotos.core.Shelf
+import app.homephotos.core.State
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+@RunWith(RobolectricTestRunner::class)
+class HomeTest {
+    private val server = FakeServer()
+    private val home get() = app.home
+    private fun bytes(n: Int, size: Int = 3000) = ByteArray(size).also { java.util.Random(n.toLong()).nextBytes(it) }
+    private val counts get() = home.link.value!!.backup.counts()
+    private val items get() = home.link.value!!.catalog.items(Shelf.Library)
+
+    @After
+    fun close() = server.close()
+
+    private fun work() = runBlocking { TestListenableWorkerBuilder<BackupWorker>(app).build().doWork() }
+
+    @Test
+    fun `backs up originals with their place from the chosen folders`() {
+        val photo = bytes(1)
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", photo), FakeMedia.Entry(2, "b.mp4", bytes(2), video = true),
+            FakeMedia.Entry(3, "meme.jpg", bytes(3), folder = "Pictures/WhatsApp/"))
+        allowPhotos()
+        server.pair()
+        assertEquals(End.FINISHED, home.backUp())
+        assertEquals(mapOf(State.SAFE to 2), counts)
+        assertEquals(setOf("a.jpg", "b.mp4"), items.map { it.name }.toSet())
+        val stored = server.call("""["file", [${items.single { it.name == "a.jpg" }.id}], {}]""").trim('"')
+        assertArrayEquals(photo, stored.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+    }
+
+    @Test
+    fun `numbers are bound as numbers`() {
+        val db = AndroidDb(app)
+        db.exec("CREATE TABLE t(untyped)")
+        db.exec("INSERT INTO t VALUES(?)", 5L)
+        assertEquals(listOf(5L), db.query("SELECT untyped FROM t WHERE untyped=?", 5L) { it.long(0) })
+        assertEquals(0, db.query("SELECT untyped FROM t WHERE untyped=?", "5") { it.long(0) }.size)
+    }
+
+    @Test
+    fun `sends nothing without access to the place`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        shadowOf(app as Application).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        server.pair()
+        home.backUp()
+        assertEquals(Trouble.NO_ACCESS, home.backup.value.trouble)
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+    }
+
+    @Test
+    fun `worker waits for the first decision of the user`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        assertEquals(ListenableWorker.Result.success(), work())
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        home.decided = true
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+    }
+
+    @Test
+    fun `worker reports files that failed and takes the report back`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.mp4", bytes(1), video = true))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java))
+        server.call("""["set", [], {"chunk_fail": 1}]""")
+        work()
+        assertEquals(mapOf(State.FAILED to 1), counts)
+        assertTrue(shown.getNotification(2) != null)
+        home.link.value!!.backup.sendAgain(listOf("content://media/external/video/media/1"))
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+        assertNull(shown.getNotification(2))
+    }
+
+    @Test
+    fun `another device on the same address gets nothing`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        home.pair(Pairing(server.credentials, "0".repeat(64)))
+        home.backUp()
+        assertEquals(Trouble.DIFFERENT_DEVICE, home.backup.value.trouble)
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+    }
+
+    @Test
+    fun `key is stored encrypted and disappears after disconnecting`() {
+        server.pair()
+        home.refresh()
+        assertEquals("very-secret-key", home.pairing!!.who.auth)
+        fun files() = app.dataDir.walk().filter(File::isFile).toList()
+        assertTrue(files().any { "pairing" in it.readText() })
+        assertFalse(files().any { "very-secret-key" in it.readText() })
+        home.forget()
+        assertNull(home.pairing)
+        assertNull(home.link.value)
+        server.pair()       // the emptied database can be used again
+        home.refresh()
+        assertNull(home.sync.value.trouble)
+    }
+
+    @Test
+    fun `automatic backup is planned only when it is on`() {
+        fun planned() = listOf("hourly", "watch").flatMap { WorkManager.getInstance(app).getWorkInfosForUniqueWork(it).get() }
+            .count { !it.state.isFinished }
+        server.pair()
+        BackupWorker.schedule(app)
+        assertEquals(0, planned())
+        home.auto = true
+        BackupWorker.schedule(app)
+        assertEquals(2, planned())
+        home.auto = false
+        BackupWorker.schedule(app)
+        assertEquals(0, planned())
+    }
+}

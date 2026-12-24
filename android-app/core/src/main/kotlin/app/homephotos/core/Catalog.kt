@@ -1,0 +1,214 @@
+package app.homephotos.core
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
+
+data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: Long, val name: String, val version: Long,
+                val favorite: Boolean, val mine: Boolean)
+
+data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
+data class Person(val id: Long, val name: String, val count: Long)
+data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
+                   val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>)
+
+/** Which photos to show. */
+sealed interface Shelf {
+    data object Library : Shelf
+    data object Favorites : Shelf
+    data object Trash : Shelf
+    data class InAlbum(val id: Long) : Shelf
+    data class OfPerson(val id: Long) : Shelf
+}
+
+/**
+ * Local copy of the device's catalog. The device gives out no list of photos, only a numbered log of changes to its
+ * tables, so the copy is built by replaying the log. Every page is stored together with its number: an interrupted first
+ * download goes on where it stopped.
+ */
+class Catalog(private val db: Db, private val clid: String) {
+    init {
+        db.exec("CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value INTEGER)")
+        for ((table, columns) in TABLES) {
+            val extra = if (table == "content") ", shot INTEGER, rv INTEGER NOT NULL DEFAULT 0" else ""
+            db.exec("CREATE TABLE IF NOT EXISTS c_$table(id INTEGER PRIMARY KEY, ${columns.joinToString()}$extra)")
+        }
+        db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_size ON c_content(filesize)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_ac ON c_albumcontent(album_id)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_fv ON c_fave(content_id)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_fc ON c_facecontent(face_id)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_fcc ON c_facecontent(content_id)")
+        db.exec("CREATE INDEX IF NOT EXISTS c_fp ON c_face(person_id)")
+    }
+
+    private fun meta(name: String) = db.long("SELECT value FROM meta WHERE name=?", name) ?: 0
+    private fun setMeta(name: String, value: Long) = db.exec("INSERT OR REPLACE INTO meta VALUES(?,?)", name, value)
+
+    /** False until the whole log was read once. Before that nothing can be said about what is missing on the device. */
+    val complete get() = meta("complete") == 1L
+
+    /** Grows when the device was reset and its numbering started again. */
+    val resets get() = meta("resets")
+
+    /** The user these credentials belong to. */
+    val me: Long? get() = db.long("SELECT user_id FROM c_client WHERE id=?", clid.toLongOrNull() ?: -1)
+
+    /** Catches up with the device; true when something changed. */
+    @Synchronized
+    fun sync(device: Device, progress: (Long, Long) -> Unit = { _, _ -> }): Boolean {
+        val target = (device.get("events") as? JsonObject)?.long("lastTransactionId")
+            ?: throw DeviceException("Unexpected answer")
+        var changed = false
+        if (meta("tid") > target) {     // the device was reset
+            db.tx {
+                TABLES.keys.forEach { db.exec("DELETE FROM c_$it") }
+                setMeta("tid", 0)
+                setMeta("complete", 0)
+                setMeta("resets", resets + 1)
+            }
+            changed = true
+        }
+        while (true) {
+            val last = meta("tid")
+            progress(last, target)
+            if (last >= target) break
+            val page = device.get("transactions?since=${last + 1}") as? JsonArray ?: throw DeviceException("Unexpected answer")
+            db.tx {
+                page.forEach { apply(it as JsonObject) }
+                val next = page.maxOfOrNull { (it as JsonObject).long("tid") ?: 0 } ?: target
+                if (next <= last) throw DeviceException("The list of changes does not move on")
+                setMeta("tid", next)
+            }
+            changed = true
+        }
+        if (!complete) setMeta("complete", 1)
+        return changed
+    }
+
+    private fun apply(tx: JsonObject) {
+        val table = tx.text("table")?.lowercase() ?: return
+        val columns = TABLES[table] ?: return
+        val kind = tx.long("type") ?: UPSERT
+        if (kind == DELETE_ALL) return db.exec("DELETE FROM c_$table")
+        for (row in tx["rows"] as? JsonArray ?: return) {
+            val id = (row as? JsonObject)?.long("id") ?: continue
+            when (kind) {
+                DELETE -> db.exec("DELETE FROM c_$table WHERE id=?", id)
+                PICTURE -> if (table == "content") db.exec("UPDATE c_content SET rv=? WHERE id=?", tx.long("tid"), id)
+                UPSERT -> {
+                    // A change carries only the columns that changed.
+                    db.exec("INSERT OR IGNORE INTO c_$table(id) VALUES(?)", id)
+                    val now = columns.filter { it in row }
+                    if (now.isNotEmpty()) {
+                        db.exec("UPDATE c_$table SET ${now.joinToString { "$it=?" }} WHERE id=?",
+                            *now.map { value(row.getValue(it) as? JsonPrimitive) }.toTypedArray(), id)
+                    }
+                    if (table == "content" && now.any { it in DATED }) place(id)
+                }
+            }
+        }
+    }
+
+    private fun value(v: JsonPrimitive?): Any? = when {
+        v == null || v is JsonNull -> null
+        v.isString -> v.contentOrNull
+        else -> v.longOrNull ?: v.doubleOrNull ?: if (v.content == "true") 1L else 0L
+    }
+
+    private fun place(id: Long) {
+        val shot = db.query("SELECT taken_at, taken, tzo, filename FROM c_content WHERE id=?", id) {
+            Dates.shot(it.long(0) ?: 0, it.text(1), it.long(2) ?: 0, it.text(3))
+        }.first()
+        db.exec("UPDATE c_content SET shot=? WHERE id=?", shot, id)
+    }
+
+    // ---- views ----
+    fun items(shelf: Shelf): List<Item> {
+        val mine = me ?: -1
+        val (where, arg) = when (shelf) {
+            Shelf.Library -> "c.deleted_at IS NULL" to null
+            Shelf.Favorites -> "c.deleted_at IS NULL AND f.id IS NOT NULL" to null
+            Shelf.Trash -> "c.deleted_at IS NOT NULL AND c.user_id=$mine" to null
+            is Shelf.InAlbum -> "c.deleted_at IS NULL AND c.id IN (SELECT content_id FROM c_albumcontent WHERE album_id=?)" to shelf.id
+            is Shelf.OfPerson -> "c.deleted_at IS NULL AND c.id IN ($OF_PERSON)" to shelf.id
+        }
+        val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
+        // GROUP BY: a photo must appear once even if the device lists a favorite twice
+        return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id FROM c_content c " +
+            "LEFT JOIN c_fave f ON f.content_id=c.id AND f.user_id=$mine WHERE c.type>0 AND $where GROUP BY c.id ORDER BY $order",
+            *listOfNotNull(arg).toTypedArray()) {
+            Item(it.long(0)!!, it.long(1), it.long(2) == 2L, it.long(3) ?: 0, it.text(4).orEmpty(), it.long(5) ?: 0,
+                it.long(6) != null, it.long(7) == mine)
+        }
+    }
+
+    fun albums(): List<Album> = db.query(
+        "SELECT a.id, a.name, COUNT(DISTINCT c.id), MAX(CASE WHEN c.id=a.cover_photo_id THEN c.id END), MAX(c.id), a.user_id " +
+            "FROM c_album a LEFT JOIN c_albumcontent ac ON ac.album_id=a.id " +
+            "LEFT JOIN c_content c ON c.id=ac.content_id AND c.type>0 AND c.deleted_at IS NULL " +
+            "WHERE COALESCE(a.hidden,0)=0 GROUP BY a.id ORDER BY a.created_at DESC, a.id DESC") {
+        Album(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, it.long(3) ?: it.long(4), it.long(5) == me)
+    }
+
+    /** Named people with at least one confirmed photo. */
+    fun people(): List<Person> = db.query(
+        "SELECT p.id, p.name, COUNT(DISTINCT c.id) n FROM c_person p JOIN c_face f ON f.person_id=p.id AND f.status=1 " +
+            "JOIN c_facecontent fc ON fc.face_id=f.id JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL " +
+            "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
+        Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0)
+    }
+
+    fun details(id: Long): Details? {
+        val albums = db.query("SELECT DISTINCT a.name FROM c_album a JOIN c_albumcontent ac ON ac.album_id=a.id " +
+            "WHERE ac.content_id=? AND COALESCE(a.hidden,0)=0 ORDER BY a.name", id) { it.text(0).orEmpty() }
+        val people = db.query("SELECT DISTINCT p.name FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id AND f.status=1 " +
+            "JOIN c_person p ON p.id=f.person_id WHERE fc.content_id=? AND p.name<>'' ORDER BY p.name", id) { it.text(0)!! }
+        return db.query("SELECT c.filename, c.filesize, c.width, c.height, c.shot, c.stored_at, u.name, " +
+            "COALESCE(k.display_name, k.model) FROM c_content c LEFT JOIN c_user u ON u.id=c.user_id " +
+            "LEFT JOIN c_camera k ON k.id=c.camera_id WHERE c.id=?", id) {
+            Details(it.text(0).orEmpty(), it.long(1) ?: 0, it.long(2) ?: 0, it.long(3) ?: 0, it.long(4), it.long(5),
+                it.text(6), it.text(7), albums, people)
+        }.firstOrNull()
+    }
+
+    // ---- questions of the backup; only own photos count, a copy at somebody else is not a backup ----
+    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean)
+
+    internal fun bySum(sum: String): Stored? = stored("checksum=?", sum).minByOrNull { it.trashed }
+    internal fun bySize(size: Long): List<Stored> = stored("filesize=?", size)
+    internal fun byId(id: Long): Stored? = stored("id=?", id).firstOrNull()
+
+    private fun stored(where: String, arg: Any) = db.query(
+        "SELECT id, deleted_at, taken_at, checksum, type FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
+        Stored(it.long(0)!!, it.long(1) != null, (it.long(2) ?: 0) > 0, it.text(3).orEmpty(), it.long(4) == 2L)
+    }
+
+    private companion object {
+        const val UPSERT = 10L
+        const val PICTURE = 11L
+        const val DELETE = 20L
+        const val DELETE_ALL = 21L
+        const val OF_PERSON = "SELECT fc.content_id FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id " +
+            "WHERE f.status=1 AND f.person_id=?"
+        val DATED = setOf("taken_at", "taken", "tzo", "filename")
+        val TABLES = mapOf(
+            "content" to listOf("type", "user_id", "camera_id", "stored_at", "taken_at", "taken", "tzo", "width", "height",
+                "checksum", "filename", "filesize", "deleted_at", "duration"),
+            "album" to listOf("name", "hidden", "created_at", "cover_photo_id", "user_id"),
+            "albumcontent" to listOf("album_id", "content_id"),
+            "fave" to listOf("content_id", "user_id"),
+            "person" to listOf("name"),
+            "face" to listOf("person_id", "status"),
+            "facecontent" to listOf("content_id", "face_id"),
+            "camera" to listOf("display_name", "model"),
+            "client" to listOf("user_id"),
+            "user" to listOf("name"),
+        )
+    }
+}

@@ -140,6 +140,10 @@ private like the photos; delete that folder to remove it. To remove the AI itsel
 On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.txt && ai-env/bin/python ai_worker.py setup
 && touch ai-env/ready.txt` (not tested).
 
+## Android app
+[`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
+automatic upload of new photos. See its [README](android-app/README.md).
+
 ## Build a standalone .exe (optional)
 ```bash
 pip install pyinstaller

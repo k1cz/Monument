@@ -1,0 +1,29 @@
+package app.homephotos
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+
+class MainActivity : ComponentActivity() {
+    private val model: Model by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        if (savedInstanceState == null) open(intent)
+        setContent { AppTheme { Root(model) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open(intent)
+    }
+
+    private fun open(intent: Intent) {
+        if (intent.getStringExtra("tab") == "backup") model.tab.value = Tab.BACKUP
+    }
+}

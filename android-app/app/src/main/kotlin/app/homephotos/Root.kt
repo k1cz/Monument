@@ -1,0 +1,157 @@
+package app.homephotos
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import app.homephotos.core.Shelf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(
+    darkColorScheme(
+        primary = Color(0xFFF5B301), onPrimary = Color(0xFF1B1400),
+        primaryContainer = Color(0xFF3A2E08), onPrimaryContainer = Color(0xFFFFDF92),
+        secondaryContainer = Color(0xFF2E2A1C), onSecondaryContainer = Color(0xFFF5B301),
+        background = Color(0xFF0E0F13), onBackground = Color(0xFFE7E9EE),
+        surface = Color(0xFF0E0F13), onSurface = Color(0xFFE7E9EE), onSurfaceVariant = Color(0xFF9AA1B1),
+        surfaceContainer = Color(0xFF15171D), surfaceContainerHigh = Color(0xFF1F222B), surfaceContainerHighest = Color(0xFF262A35),
+        surfaceContainerLow = Color(0xFF15171D), surfaceVariant = Color(0xFF1F222B),
+        outline = Color(0xFF4A5062), outlineVariant = Color(0xFF2B2F3B), error = Color(0xFFFF6B79),
+    ), content = content)
+
+/** Reads from the local catalog off the main thread, and again after every change. Null until the first answer. */
+@Composable
+fun <T> read(model: Model, vararg keys: Any?, query: (Link) -> T): State<T?> {
+    val link by model.home.link.collectAsStateWithLifecycle()
+    val changes by model.home.changes.collectAsStateWithLifecycle()
+    return produceState<T?>(null, link, changes, *keys) {
+        value = link?.let { l -> withContext(Dispatchers.IO) { query(l) } }
+    }
+}
+
+@Composable
+fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
+    val link by model.home.link.collectAsStateWithLifecycle()
+    if (link == null) return@Surface PairScreen(model)
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
+
+    val snack = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    LaunchedEffect(resources) { model.messages.collect { snack.showSnackbar(resources.getString(it)) } }
+
+    val saved = rememberSaveableStateHolder()   // coming back from a photo must not lose the place on the timeline
+    val page = model.pages.lastOrNull()
+    val tab by model.tab.collectAsStateWithLifecycle()
+    BackHandler(page != null || tab != Tab.PHOTOS) { if (page != null) model.back() else model.tab.value = Tab.PHOTOS }
+
+    Box {
+        when (page) {
+            is Page.Viewer -> ViewerScreen(model, page)
+            is Page.Photos -> saved.SaveableStateProvider("${page.shelf}") {
+                PhotosScreen(model, page.shelf, page.title, onBack = model::back)
+            }
+            Page.Pairing -> PairScreen(model)
+            null -> Scaffold(bottomBar = {
+                NavigationBar {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(t == tab, { model.tab.value = t }, { Icon(painterResource(t.icon), null) },
+                            label = { Text(stringResource(t.title), maxLines = 1) })
+                    }
+                }
+            }) { pad ->
+                Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
+                    saved.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            Tab.PHOTOS -> PhotosScreen(model, Shelf.Library, stringResource(R.string.tab_photos))
+                            Tab.ALBUMS -> AlbumsScreen(model)
+                            Tab.PEOPLE -> PeopleScreen(model)
+                            Tab.BACKUP -> BackupScreen(model)
+                        }
+                    }
+                }
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Header(title: String, onBack: (() -> Unit)? = null, backIcon: Int = R.drawable.ic_back, actions: @Composable RowScope.() -> Unit = {}) =
+    CenterAlignedTopAppBar({ Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { onBack?.let { IconButton(it) { Icon(painterResource(backIcon), stringResource(R.string.back)) } } },
+        actions = actions)
+
+@Composable
+fun Action(icon: Int, label: Int, enabled: Boolean = true, tint: Color = Color.Unspecified, onClick: () -> Unit) =
+    IconButton(onClick, enabled = enabled) {
+        Icon(painterResource(icon), stringResource(label), tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint)
+    }
+
+@Composable
+fun Empty(text: String) = Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+/** A thin strip under the header: first download, or why the device cannot be reached. */
+@Composable
+fun SyncStrip(model: Model) {
+    val s by model.home.sync.collectAsStateWithLifecycle()
+    val complete by read(model, s.running) { it.catalog.complete }
+    when {
+        s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(s.trouble!!.text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
+        }
+        s.running && complete == false && s.target > 0 -> Column(Modifier.padding(16.dp, 8.dp)) {
+            Text(stringResource(R.string.first_sync, (100 * s.at / s.target).toInt()), style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator({ s.at.toFloat() / s.target }, Modifier.fillMaxWidth().padding(top = 6.dp))
+        }
+    }
+}
+
+val Trouble.text get() = when (this) {
+    Trouble.UNREACHABLE -> R.string.trouble_unreachable
+    Trouble.DIFFERENT_DEVICE -> R.string.trouble_different
+    Trouble.REJECTED -> R.string.trouble_rejected
+    Trouble.NO_ACCESS -> R.string.trouble_access
+}

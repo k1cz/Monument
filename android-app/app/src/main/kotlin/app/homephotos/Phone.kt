@@ -1,0 +1,77 @@
+package app.homephotos
+
+import android.Manifest.permission.ACCESS_MEDIA_LOCATION
+import android.Manifest.permission.READ_EXTERNAL_STORAGE
+import android.Manifest.permission.READ_MEDIA_IMAGES
+import android.Manifest.permission.READ_MEDIA_VIDEO
+import android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
+import app.homephotos.core.LocalFile
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+
+enum class Access { ALL, ONLY_SELECTED, NO_LOCATION, NONE }
+
+data class Folder(val path: String, val count: Int)
+
+/** Photos and videos in the phone. The app has no permission to change them, it can only read. */
+class Phone(private val context: Context) {
+    private fun has(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    fun access(): Access = when {
+        Build.VERSION.SDK_INT >= 33 && !(has(READ_MEDIA_IMAGES) && has(READ_MEDIA_VIDEO)) ->
+            if (Build.VERSION.SDK_INT >= 34 && has(READ_MEDIA_VISUAL_USER_SELECTED)) Access.ONLY_SELECTED else Access.NONE
+        Build.VERSION.SDK_INT < 33 && !has(READ_EXTERNAL_STORAGE) -> Access.NONE
+        !has(ACCESS_MEDIA_LOCATION) -> Access.NO_LOCATION
+        else -> Access.ALL
+    }
+
+    fun folders(): List<Folder> = COLLECTIONS.flatMap { c -> query(c, arrayOf(MediaColumns.RELATIVE_PATH)) { it.getString(0) ?: "" } }
+        .groupingBy { it }.eachCount().map { Folder(it.key, it.value) }.sortedByDescending { it.count }
+
+    /** Files that are still being written or are in the phone's trash are left out by the system. */
+    fun files(folders: Set<String>): List<LocalFile> = COLLECTIONS.flatMap { c ->
+        query(c, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED,
+            MediaColumns.MIME_TYPE, MediaColumns.DATE_TAKEN, MediaColumns.RELATIVE_PATH)) {
+            if (it.getString(6) !in folders || it.getLong(2) == 0L) null
+            else MediaFile(ContentUris.withAppendedId(c, it.getLong(0)), it.getString(1) ?: "${it.getLong(0)}", it.getLong(2),
+                it.getLong(3), it.getString(4) ?: "image/jpeg", if (it.isNull(5) || it.getLong(5) <= 0) null else it.getLong(5) / 1000)
+        }.filterNotNull()
+    }
+
+    private fun <T> query(collection: Uri, columns: Array<String>, read: (android.database.Cursor) -> T): List<T> =
+        context.contentResolver.query(collection, columns, null, null, null)?.use { c ->
+            buildList { while (c.moveToNext()) add(read(c)) }
+        }.orEmpty()
+
+    private inner class MediaFile(private val uri: Uri, override val name: String, override val size: Long,
+                                  override val modified: Long, override val mime: String, override val takenAt: Long?) : LocalFile {
+        override val key = uri.toString()
+
+        // The untouched file with its place. The plain address gives out a copy with the place wiped: a different file, which
+        // would not match what the device already has.
+        override fun open(): InputStream = try {
+            context.contentResolver.openInputStream(MediaStore.setRequireOriginal(uri)) ?: throw FileNotFoundException(name)
+        } catch (e: SecurityException) {
+            throw IOException("No permission to read the original", e)
+        } catch (e: UnsupportedOperationException) {
+            throw IOException("No permission to read the original", e)
+        }
+
+        override fun unchanged() = query(uri, arrayOf(MediaColumns.SIZE, MediaColumns.DATE_MODIFIED)) {
+            it.getLong(0) == size && it.getLong(1) == modified
+        }.singleOrNull() == true
+    }
+
+    companion object {
+        val COLLECTIONS: List<Uri> = listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+        const val CAMERA = "DCIM/Camera/"
+    }
+}

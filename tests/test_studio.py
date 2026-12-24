@@ -38,6 +38,7 @@ class StudioTest(unittest.TestCase):
         ms.THUMB_DIR = os.path.join(self.tmp.name, "thumbs")
         os.makedirs(ms.THUMB_DIR)
         ms.CATALOG_FILE = os.path.join(self.tmp.name, "catalog.json")
+        ms.COVERS_FILE = os.path.join(self.tmp.name, "covers.json")
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
@@ -632,6 +633,43 @@ class StudioTest(unittest.TestCase):
         trips = ms.view_trips()["items"]
         self.assertEqual([(t["place"], t["country"], len(t["ids"]), (t["b"] - t["a"]) // 86400) for t in trips],
                          [("Rovinj", "Chorvatsko", 15, 3)])
+
+    def test_trip_cover_is_kept(self):
+        self.places()
+        for d in range(1, 29):
+            for k in range(5):
+                pos = dict(geo_lat=45.08, geo_lon=13.64, location_id=1) if d in (10, 11, 12) else \
+                    dict(geo_lat=49.59, geo_lon=17.25)
+                self.dev.photo(d * 10 + k, "2020-05-{:02d} 1{}:00:00".format(d, k), **pos)
+        ms.sync()
+
+        def trip(user=None):
+            return ms.trips_shown(user)["items"][0]
+        first = trip()
+        ms.set_trip_cover({"trip": first["id"], "id": 104})
+        ms.set_trip_cover({"trip": first["id"], "id": 112, "user": ME})
+        self.assertEqual((trip()["cover"], trip(ME)["cover"]), (112, 112))
+        for bad in (10, 9999, "x"):         # z domova, neznama, nesmysl
+            with self.assertRaises(ms.OpError):
+                ms.set_trip_cover({"trip": first["id"], "id": bad})
+        for k in range(5):                  # vylet zacne o den driv, ma tedy jine id
+            self.dev.photo(900 + k, "2020-05-09 2{}:00:00".format(k % 4), geo_lat=45.08, geo_lon=13.64, location_id=1)
+            self.dev.photo(90 + k, "2020-05-09 1{}:00:00".format(k), geo_lat=45.08, geo_lon=13.64, location_id=1)
+        ms.sync()
+        self.assertNotEqual(trip()["id"], first["id"])
+        self.assertEqual(trip()["cover"], 112)
+        ms.run_op({"op": "trash", "ids": [112]})
+        self.assertNotIn(trip()["cover"], (104, 112))
+        ms.run_op({"op": "recover", "ids": [112]})
+        self.assertEqual(trip()["cover"], 112)
+        for damaged in ("{", "[]", '{"trips": 5}'):
+            with open(ms.COVERS_FILE, "w") as f:
+                f.write(damaged)
+            self.assertIn(trip()["cover"], trip()["ids"])
+            with self.assertRaises(ms.OpError):
+                ms.set_trip_cover({"trip": trip()["id"], "id": 104})
+            with open(ms.COVERS_FILE) as f:
+                self.assertEqual(f.read(), damaged)
 
     def test_trips_of_one_user(self):
         self.places()

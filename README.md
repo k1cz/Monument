@@ -86,7 +86,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
   changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
   compares it. Date and coordinates carry over; albums, favorites, names of people and edits do not. The other user's items are
-  only read, so deleting the originals is up to them
+  only read, so deleting the originals is up to them. In that user's view, what you already have carries a "Have it"
+  badge, can be hidden with one button and is left out when you select a whole day or everything
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

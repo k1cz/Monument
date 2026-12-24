@@ -517,9 +517,9 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
 }
 
 @Composable
-fun TrashDialog(count: Int, foreign: Int, onDismiss: () -> Unit, onTrash: () -> Unit) = AlertDialog(onDismiss,
+fun TrashDialog(count: Int, foreign: Int, onDismiss: () -> Unit, warning: String? = null, onTrash: () -> Unit) = AlertDialog(onDismiss,
     title = { Text(pluralStringResource(R.plurals.trash_title, count, count)) },
-    text = { Text(stringResource(R.string.trash_text) + if (foreign > 0) "\n\n" + stringResource(R.string.trash_foreign) else "") },
+    text = { Text(stringResource(R.string.trash_text) + (if (foreign > 0) "\n\n" + stringResource(R.string.trash_foreign) else "") + warning?.let { "\n\n" + it }.orEmpty()) },
     confirmButton = { TextButton(onTrash) { Text(stringResource(R.string.to_trash)) } },
     dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 

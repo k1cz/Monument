@@ -78,7 +78,7 @@ class CatalogTest {
         fake.call("face", 901, listOf(3), 50, 0)
         fake.call("face", 902, listOf(3), 51, 0)
         catalog.sync(device)
-        assertEquals(listOf(Person(50, "Alena", 2)), catalog.people())
+        assertEquals(listOf(Person(50, "Alena", 2, guessed = 1)), catalog.people())
         assertEquals(listOf(2L, 1L), ids(Shelf.OfPerson(50)))
         assertEquals(listOf("Alena"), catalog.details(1)!!.people)
     }

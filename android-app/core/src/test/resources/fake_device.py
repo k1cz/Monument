@@ -16,13 +16,16 @@ from fake_monument import PLACES, FakeMonument, demo  # noqa: E402
 
 SHAPES = ((128, 96), (96, 128), (128, 72), (128, 96), (96, 96))
 
+alike = {}      # photos of one moment: which one they look like and how much the camera moved
+
 
 def scenery(cid, size="tn"):
     """A made-up landscape, so that the screens look like with real photos."""
+    cid, moved = alike.get(cid, (cid, 0))
     w, h = SHAPES[cid % len(SHAPES)]
     sky, low, hill = ([(cid * k + n) % 156 + 80 for k in (31, 57, 83)] for n in (0, 40, 90))
-    ridge = [h * (0.55 + 0.12 * math.sin(x / 17 + cid) + 0.06 * math.sin(x / 5 + cid * 3)) for x in range(w)]
-    sun = (cid * 29 % w, h * 0.25, 7 + cid % 5)
+    ridge = [h * (0.55 + 0.12 * math.sin(x / 17 + cid) + 0.06 * math.sin(x / 5 + cid * 3)) for x in range(moved, w + moved)]
+    sun = (cid * 29 % w - moved, h * 0.25, 7 + cid % 5)
     raw = bytearray()
     for y in range(h):
         raw.append(0)
@@ -75,6 +78,9 @@ for line in sys.stdin:
         out = None
     elif name == "jpegs":       # originals that look like JPEG files
         fake_monument.image = lambda cid, size="tn": b"\xff\xd8" + "{} {}".format(cid, size).encode()
+        out = None
+    elif name == "alike":
+        alike[args[0]] = args[1:]
         out = None
     elif name == "crop":        # edited in the device's own app
         fake.edits[args[0]] = b"\xff\xd8cropped", b'{"operations": [{"type": "transform", "options": {}}]}'

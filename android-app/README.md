@@ -19,6 +19,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   album cover, removing a wrongly recognized person, renaming and merging people. Rotation works as in the official app: the device
   gets a rotated copy and keeps the original. The original is kept in the phone as well until the device proves that it still has it.
   A date is changed in the device's catalog, not in the file, and the previous one is offered back
+- **Clean-up** of own photos: the same ones, series, blurred ones, screenshots and large videos. Photos taken within 10 seconds of each
+  other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
+- **Suggested faces** of a person to confirm or refuse, and another photo for a person
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -26,7 +29,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
-Clean-up and everything that needs the PC stay in Monument Studio for now.
+Copies from different times and everything that needs the PC stay in Monument Studio for now.
 Search, memories, trips and the map are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
 before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 
@@ -52,6 +55,7 @@ It is a small computer that stops answering when it is given too much, and needs
 - A thumbnail that only flies by while scrolling is not asked for, and one that is no longer on the screen is cancelled.
 - Every request opens its own connection and closes it, the way the device's own app does it.
 - Rotations and dates wait in one queue, never next to a backup. When the device stops answering, the rest is not sent.
+- Thumbnails for the clean-up are loaded one at a time, resting as long as each of them took, and never during a backup.
 - Requests go one at a time, with a pause after each file and each 10 MB part. Only thumbnails may go two at once, and
   never next to anything else.
 - After an error or silence nobody asks for 5 seconds, then 10, 20 and so on up to 15 minutes.

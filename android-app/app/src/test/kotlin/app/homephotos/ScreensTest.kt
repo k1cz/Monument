@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -385,6 +387,97 @@ class PeopleTest : Screens() {
             tap("Sloučit")
             rule.waitUntil(10_000) { app.home.link.value!!.catalog.people().none { it.name == "Bořek" } }
             wait("Lidé jsou sloučení")
+        }
+    }
+}
+
+class CleanupTest : Screens() {
+    @Test
+    fun `similar photos are compared and the worse ones go to the trash`() {
+        fun add(id: Int, second: Int, like: Int, moved: Int, size: Int, name: String = "IMG_$id.jpg", video: Boolean = false) {
+            server.call("""["alike", [$id, $like, $moved], {}]""")
+            server.call("""["photo", [$id], {"taken": "2025-07-12 18:30:%02d", "taken_at": ${1752345000 + second}, "width": 4000, "height": 3000,
+                "filesize": $size, "filename": "$name", "type": ${if (video) 2 else 1}, "duration": 75}]""".format(second).replace("\n", " "))
+        }
+        repeat(3) { add(701 + it, it, 25, it, 4_100_000 - it * 200_000) }
+        repeat(4) { add(711 + it, 20 + it * 2, 30, it * 6, 5_200_000 + it * 90_000) }
+        repeat(2) { add(721 + it, 50, 40 + it, 0, 900_000, "Screenshot_$it.jpg") }
+        repeat(2) { add(731 + it, 55, 45 + it, 0, 310_000_000 * (it + 1), "VID_$it.mp4", true) }
+        fun tab(text: String) = rule.onNode(hasText(text) and isSelectable()).performScrollTo().performClick()
+        start()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Alba")
+            tap("Alba")
+            wait("Úklid")
+            tap("Úklid")
+            wait("Porovnat fotky")
+            shot("ua-uklid", 10)
+            tap("Porovnat fotky")
+            rule.waitUntil(30_000) { app.home.link.value!!.cleanup.suggestions(null).run { compared == comparable } }
+            wait("12. 7. 2025")
+            tap("Vybrat horší všude")
+            wait("Přesunout do koše")
+            shot("ub-stejne")
+            tap("Série")
+            wait("nechat")
+            shot("uc-serie")
+            tab("Snímky obrazovky")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Screenshot_0.jpg"), 10_000)
+            tab("Velká videa")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_1.mp4"), 10_000)
+            shot("ud-videa")
+            tab("Stejné")
+            wait("Vybrat horší všude")
+            tap("Vybrat horší všude")
+            rule.onNode(hasContentDescription("Vybrat IMG_701.jpg")).performClick()
+            val button = hasText("Přesunout do koše", substring = true)
+            rule.waitUntilAtLeastOneExists(button, 10_000)
+            rule.onNode(button).performClick()
+            wait("nezůstane žádná fotka")
+            window("ue-varovani")
+            tap("Zrušit")
+            rule.onNode(hasContentDescription("Vybrat IMG_701.jpg")).performClick()
+            rule.waitForIdle()
+            rule.onNode(button).performClick()
+            wait("do koše?")
+            window("ug-kos"); tap("Přesunout do koše")
+            fun left() = app.home.link.value!!.catalog.items(Shelf.Library).map { it.id }.filter { it in 701L..703L }
+            rule.waitUntil(10_000) { left().size < 3 }
+            assertEquals(listOf(703L, 701L), left())     // the third one is only in a series
+        }
+    }
+}
+
+class FacesTest : Screens() {
+    @Test
+    fun `suggested faces are confirmed and refused`() {
+        server.call("""["person", [90, "Vendula"], {}]""")
+        server.call("""["face", [900, [502], 90, 1], {}]""")
+        repeat(5) { server.call("""["face", [${901 + it}, [${511 + it * 3}], 90, 0], {}]""") }
+        start()
+        fun guessed() = app.home.link.value!!.catalog.people().first { it.id == 90L }.run { count to guessed }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Lidé")
+            tap("Lidé")
+            wait("Vendula")
+            tap("Vendula")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Navržené obličeje (5)")
+            tap("Navržené obličeje (5)")
+            wait("Je to Vendula?")
+            val faces = hasContentDescription("1 položka")
+            rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 5 }
+            rule.onAllNodes(faces)[0].performClick()
+            rule.onAllNodes(faces)[1].performClick()
+            shot("uf-obliceje")
+            tap("Ano, je")
+            rule.waitUntil(10_000) { guessed() == 3L to 3 }
+            rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 3 }
+            rule.onAllNodes(faces)[0].performClick()
+            wait("Ne, není")
+            tap("Ne, není")
+            rule.waitUntil(10_000) { guessed() == 3L to 2 }
         }
     }
 }

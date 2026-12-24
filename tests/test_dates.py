@@ -147,6 +147,22 @@ class DatesTest(unittest.TestCase):
                 pd.fix(ms, {"id": 1, "s": s})
         self.assertEqual(self.writes(), [])
 
+    def test_refused_place_does_not_cost_the_date(self):
+        """Skutecne zarizeni (firmware 3.3.5) odmita location_id chybou 400 Validation error."""
+        self.dev.photo(1)
+        self.dev.photo(2, "2018-07-14 15:00:00", location_id=7, geo_lat=49.5, geo_lon=18.25)
+        ms.sync()
+
+        def refuse(path, method="GET", body=None, *a, _r=ms.dev_json, **kw):
+            return (400, {"message": "Validation error"}) if method == "PUT" and "location_id" in body else \
+                _r(path, method, body, *a, **kw)
+        with mock.patch.object(ms, "dev_json", side_effect=refuse):
+            r = pd.fix(ms, {"id": 1, "refs": [2], "s": at("2018-07-14 15:00:00"), "place": 2})
+        self.assertEqual((r["done"], r["failed"], r["unplaced"], r["stale"]), ([1], 0, 1, False))
+        self.assertEqual(self.shot(1), at("2018-07-14 15:00:00"))
+        entry = pd.state()["fixed"][1]          # poloha zustane aspon pro EXIF pri exportu
+        self.assertEqual((entry["loc"], tuple(entry["pos"])), (None, (49.5, 18.25)))
+
     def test_lost_answer_is_recognized(self):
         self.dev.photo(1)
         ms.sync()

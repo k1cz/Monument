@@ -20,6 +20,7 @@ import ai_search
 import ffmpeg_tool
 import collage
 import copy_to_me
+import file_fix
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
 import original_read
@@ -2664,7 +2665,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is not None:
                 return self._send(200, data)
         app = sys.modules[__name__]
-        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q)
+        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q) or file_fix.get(app, p, q)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2755,7 +2756,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         app = sys.modules[__name__]
         done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
-                or copy_to_me.post(app, p, payload))
+                or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3039,6 +3040,7 @@ input::placeholder{color:#7f8798}
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
       <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
+      <a href="#filefix" title="Opravy do souborů"><svg class="i" viewBox="0 0 24 24"><path d="M13 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V9z"/><path d="M13 3v6h6M9 15l2.200 2.200L15 13"/></svg><span>Opravy do souborů</span><em class="badge" id="nFix"></em></a>
       <a href="#copies" title="Kopie ke mně"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.500"/><path d="M2 20a6 6 0 0112 0M22 9h-6M18.500 5.500L15 9l3.500 3.500"/></svg><span>Kopie ke mně</span><em class="badge" id="nCopy"></em></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
       <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
@@ -3269,7 +3271,7 @@ const EN={
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
 'Synchronizace se nepovedla, později to zkusím znovu. {0}':'Sync failed, I will try again later. {0}',
 'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
-'Oprava data':'Fix dates','Kopie ke mně':'Copies to me',
+'Oprava data':'Fix dates','Kopie ke mně':'Copies to me','Opravy do souborů':'Fixes into files',
 'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
 'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
 'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
@@ -3457,7 +3459,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',copies:'Kopie ke mně',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',copies:'Kopie ke mně',filefix:'Opravy do souborů',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -3472,7 +3474,7 @@ function render(){
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),filefix:()=>window.fileFixPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -4865,6 +4867,7 @@ if(LANG==='en'){
 <script src="/repair.js"></script>
 <script src="/dates.js"></script>
 <script src="/copies.js"></script>
+<script src="/file_fix.js"></script>
 </body>
 </html>"""
 
@@ -4917,6 +4920,7 @@ def main():
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()
     copy_to_me.copier(sys.modules[__name__]).start()
+    file_fix.fixer(sys.modules[__name__]).start()
     try:
         webbrowser.open(url)
     except Exception:

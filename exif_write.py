@@ -1,8 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Zapis data porizeni a polohy do EXIF v JPEG. Obrazova data se nemeni, prepisuje se jen hlavicka."""
+"""Zapis data porizeni, polohy a otoceni do EXIF v JPEG. Obrazova data se nemeni, prepisuje se jen hlavicka."""
 import struct, time
 
 DROP = {0x9010, 0x9011, 0x9012, 0x9290, 0x9291, 0x9292}     # casove pasmo a zlomky sekund patrily ke starym hodinam
+
+
+# Orientace v EXIF po otoceni o 90 stupnu po smeru hodin; 2, 4, 5, 7 jsou zrcadlene
+TURNED = {1: 6, 6: 3, 3: 8, 8: 1, 2: 7, 7: 4, 4: 5, 5: 2}
 
 
 def _segments(raw):
@@ -38,7 +42,7 @@ def _degrees(order, value):
     return struct.pack(order + "6I", unit // 36000000, 1, unit // 600000 % 60, 1, unit % 600000, 10000)
 
 
-def _new_tiff(tiff, when, pos):
+def _new_tiff(tiff, when, pos, turn):
     order = {b"II*\0": "<", b"MM\0*": ">"}.get(tiff[:4])
     if not order:
         raise ValueError("poskozeny EXIF")
@@ -66,8 +70,13 @@ def _new_tiff(tiff, when, pos):
     first = struct.unpack_from(order + "I", tiff, 4)[0]
     main, after = _ifd(tiff, order, first) if first else ({}, 0)
     sub = _ifd(tiff, order, struct.unpack(order + "I", main[0x8769][8:])[0])[0] if 0x8769 in main else {}
-    sub = {t: r for t, r in sub.items() if t not in DROP}
+    if turn:
+        was = struct.unpack(order + "H", main[0x0112][8:10])[0] if 0x0112 in main else 1
+        for _ in range(turn // 90 % 4):
+            was = TURNED.get(was, 6)
+        main[0x0112] = entry(0x0112, 3, 1, struct.pack(order + "H", was))
     if when is not None:
+        sub = {t: r for t, r in sub.items() if t not in DROP}
         text = time.strftime("%Y:%m:%d %H:%M:%S", time.gmtime(when)).encode("ascii") + b"\0"
         main[0x0132] = entry(0x0132, 2, 20, text)
         for tag in (0x9003, 0x9004):
@@ -84,8 +93,15 @@ def _new_tiff(tiff, when, pos):
     return bytes(out)
 
 
-def stamp(raw, when, pos=None):
-    """Vrati JPEG s novym datem (mistni cas v sekundach, jako by slo o UTC) a s polohou, pokud zadnou nema."""
+def picture(raw):
+    """Obrazova data JPEG bez hlavicky."""
+    segs = _segments(raw)
+    return raw[segs[-1][2] if segs else 2:]
+
+
+def stamp(raw, when, pos=None, turn=0):
+    """Vrati JPEG s novym datem (mistni cas v sekundach, jako by slo o UTC; None = datum nechat) a s polohou, pokud
+    zadnou nema. turn = o kolik stupnu po smeru hodin se ma fotka proti dosavadnimu zobrazeni otocit."""
     segs = _segments(raw)
     old = next(((a, b) for kind, a, b in segs if kind == 0xE1 and raw[a + 4:a + 10] == b"Exif\0\0"), None)
     if old:
@@ -95,7 +111,7 @@ def stamp(raw, when, pos=None):
         a = b = segs[0][2] if segs and segs[0][0] == 0xE0 else 2
         tiff = b"MM\0*\0\0\0\0"
     try:
-        body = b"Exif\0\0" + _new_tiff(tiff, when, pos)
+        body = b"Exif\0\0" + _new_tiff(tiff, when, pos, turn)
     except struct.error as e:
         raise ValueError("poskozeny EXIF") from e
     if len(body) > 65533:

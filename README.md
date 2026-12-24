@@ -33,6 +33,10 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
+- **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app
+  suggests which photo of a group to keep (favorites and album photos always stay), you pick what goes to the
+  trash. Comparing runs in your browser on the device's thumbnails (roughly half an hour for 50,000 photos, can be
+  paused); nothing is sent to the internet
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Export / backup** – originals with their real file names, optionally in year/month folders;
   re‑running it only downloads what is missing

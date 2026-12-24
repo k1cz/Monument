@@ -139,6 +139,82 @@ class StudioTest(unittest.TestCase):
         ms.sync()
         self.assertEqual([i["id"] for i in ms.view_library()["items"] if i.get("dup")], [2])
 
+    # ---- uklid ----
+    @staticmethod
+    def look(bits, rgb="808080", contrast=40, sharp=1.0, ratio=1.5):
+        return ["{:032x}".format(bits), rgb, ratio, contrast, sharp]
+
+    def cleanup(self, looks):
+        ms.LOOKS.clear()
+        ms.sync()
+        ms.add_looks({str(k): v for k, v in looks.items()})
+        self.addCleanup(ms._looks_timer.cancel)
+        return ms.view_cleanup()
+
+    def test_cleanup_copies_and_series(self):
+        far = (1 << 60) - 1
+        for i, sec in ((1, "00"), (2, "01"), (3, "05"), (4, "06")):
+            self.dev.photo(i, "2020-05-01 10:00:" + sec)
+        self.dev.photo(5)                                       # zmensena kopie bez data
+        self.dev.photo(6, "2022-05-01 10:00:00")                # jina doba, podobna jen zhruba
+        self.dev.photo(7, "2020-05-01 10:00:02", user_id=OTHER)
+        self.dev.photo(1, "2020-05-01 10:00:00", width=640, height=640)
+        out = self.cleanup({1: self.look(0), 2: self.look(0b111), 3: self.look((1 << 20) - 1), 4: self.look(far),
+                            5: self.look(1), 6: self.look(0b11111111100), 7: self.look(0)})
+        self.assertEqual([(g["ids"][0], sorted(g["ids"]), g["sure"], g["same"]) for g in out["copies"]],
+                         [(1, [1, 2, 5], False, False)])
+        self.assertEqual([sorted(g["ids"]) for g in out["series"]], [[1, 2, 3]])
+        self.assertEqual((out["seen"], out["photos"]), (6, 6))
+
+    def test_cleanup_keeps_albums_and_favorites(self):
+        for i in (1, 2, 3, 4):
+            self.dev.photo(i, "2020-05-01 10:00:00", checksum="a", filesize=10)
+        ms.sync()
+        ms.run_op({"op": "fav_add", "ids": [3]})
+        ms.run_op({"op": "album_create", "name": "A", "ids": [4]})
+        out = self.cleanup({})                                  # shodne soubory se poznaji i bez otisku
+        g, = out["copies"]
+        self.assertEqual((g["ids"], g["extra"], g["same"], g["sure"]), ([3, 4, 1, 2], [1, 2], True, True))
+        ms.run_op({"op": "trash", "ids": g["extra"]})
+        self.assertEqual(sorted(ms.view_cleanup()["copies"][0]["ids"]), [3, 4])
+
+    def test_cleanup_plain_patterns_are_not_copies(self):
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        self.dev.photo(2, "2021-05-01 10:00:00")
+        self.assertEqual(self.cleanup({1: self.look(0, contrast=3), 2: self.look(0, contrast=3)})["copies"], [])
+        self.assertEqual(self.cleanup({1: self.look(0), 2: self.look(0, rgb="c08080")})["copies"], [])
+        self.assertEqual(len(self.cleanup({1: self.look(0), 2: self.look(0)})["copies"]), 1)
+
+    def test_cleanup_lists(self):
+        self.dev.photo(1, "2020-05-01 10:00:00", filename="Screenshot_20200501.jpg")
+        self.dev.photo(2, "2020-06-01 10:00:00", filename="IMG_1.PNG", width=1170, height=2532)
+        self.dev.photo(3, "2020-07-01 10:00:00", type=2, filesize=5)
+        self.dev.photo(4, "2020-08-01 10:00:00", type=2, filesize=9)
+        self.dev.photo(5, "2020-09-01 10:00:00")
+        self.dev.photo(6, "2020-10-01 10:00:00")
+        out = self.cleanup({1: self.look(1, sharp=0.01), 5: self.look(2 ** 90 - 1, sharp=0.03),
+                            6: self.look(2 ** 40 - 1, sharp=0.01)})
+        self.assertEqual((out["shots"], out["videos"], out["blurry"]), ([2, 1], [4, 3], [6, 5]))
+
+    def test_looks_are_saved_checked_and_forgotten(self):
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        self.dev.photo(2, "2020-05-03 10:00:00")
+        self.dev.photo(3, "2020-05-03 10:00:01")
+        ms.LOOKS.clear()
+        ms.sync()
+        self.assertEqual(sorted(ms.looks_todo()[:2]), [2, 3])   # snimky tesne po sobe jdou prvni
+        self.cleanup({1: self.look(5)})
+        self.assertEqual(sorted(ms.looks_todo()), [2, 3])
+        ms.save_looks()
+        ms.LOOKS.clear()
+        ms.load_looks()
+        self.assertEqual(ms.LOOKS, {1: self.look(5)})
+        for bad in ({"1": None}, {"1": ["x", "808080", 1, 1, 1]}, {"1": self.look(1)[:4]}):
+            self.assertRaises(ms.OpError, ms.add_looks, bad)
+        self.dev.add("Content", [{"id": 1}], 11)                # zmeneny obrazek se musi porovnat znovu
+        ms.sync()
+        self.assertIn(1, ms.looks_todo())
+
     def test_search(self):
         self.dev.add("Location", [{"id": 1, "name": "Pustevny", "district": "Trojanovice", "country_id": 7}])
         self.dev.add("Translation", [{"id": 1, "type": 4, "record_id": 7, "language": "en", "string": "Czechia"}])

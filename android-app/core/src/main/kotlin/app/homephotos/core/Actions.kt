@@ -37,9 +37,12 @@ class Actions(private val device: Device, private val catalog: Catalog) {
 
     fun renamePerson(id: Long, name: String) = change("PUT", "person/$id", JsonObject(mapOf("name" to JsonPrimitive(name))))
 
-    /** Says which of the guessed faces belong to the person and which do not. */
-    fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) =
-        change("PUT", "person/$id", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no))))
+    /** Says which of the guessed faces belong to the person and which do not. The device refuses a change with neither a name nor accepted faces. */
+    fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) = change("PUT", "person/$id", JsonObject(buildMap {
+        put("acceptFaceIds", list(yes))
+        put("rejectFaceIds", list(no))
+        if (yes.isEmpty()) catalog.personName(id)?.let { put("name", JsonPrimitive(it)) }
+    }))
 
     fun personPhoto(id: Long, photo: Long) {
         change("PUT", "person/$id", JsonObject(mapOf("profilePhotoContentId" to JsonPrimitive(photo))))

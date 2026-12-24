@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import ffmpeg_tool                      # noqa: E402
 import monument_studio as ms            # noqa: E402
+import original_read                    # noqa: E402
 import pc_backup as pb                  # noqa: E402
 import test_studio                      # noqa: E402
 import video_compress as vc             # noqa: E402
@@ -220,7 +221,7 @@ class CompressTest(unittest.TestCase):
     def test_lean_video_is_not_even_downloaded(self):
         self.video(2, width=3840, height=2160, duration=202.0, filesize=573 * 10 ** 6)     # 2,7 Mbit/s na milion bodu
         ms.sync()
-        self.c.dev.open = lambda cid: self.fail("downloaded")
+        self.c.dev.open = lambda *a, **kw: self.fail("downloaded")
         self.make(2)
         self.assertEqual(self.state(2), vc.NOGAIN)
 
@@ -253,7 +254,7 @@ class CompressTest(unittest.TestCase):
         ms.sync()
         opened = []
 
-        def fail(cid):
+        def fail(cid, *a, **kw):
             opened.append(cid)
             raise TimeoutError("timed out")
         self.c.dev.open = fail
@@ -266,14 +267,36 @@ class CompressTest(unittest.TestCase):
             pass
         self.assertEqual((self.state(1), self.state(2)), (vc.READY, vc.READY))
 
-    def test_download_speed_is_limited(self):
-        self.addCleanup(setattr, vc, "SPEED", vc.SPEED)
-        vc.SPEED, waits = 1000, []
-        self.addCleanup(setattr, vc.time, "sleep", vc.time.sleep)
-        vc.time.sleep = waits.append
-        parts = [b"x" * 500, b"x" * 500, b""]
-        self.assertEqual(sum(map(len, vc.paced(lambda n: parts.pop(0)))), 1000)
-        self.assertAlmostEqual(waits[-1], 1, delta=0.1)
+    def test_interrupted_download_continues_where_it_stopped(self):
+        self.addCleanup(setattr, original_read, "PART", original_read.PART)
+        self.addCleanup(setattr, original_read, "PAUSE", original_read.PAUSE)
+        self.addCleanup(setattr, original_read, "WAITS", original_read.WAITS)
+        original_read.PART, original_read.PAUSE, original_read.WAITS = 2000, 0, ()
+        real = ms.dev_open
+
+        def broken(path, *a, **kw):
+            if "size=orig" in path and "bytes=4000-" in kw["extra_headers"]["Range"]:
+                raise TimeoutError("timed out")
+            return real(path, *a, **kw)
+        self.addCleanup(setattr, ms, "dev_open", real)
+        ms.dev_open = broken
+        self.make()
+        self.assertEqual((self.state(), os.path.getsize(os.path.join(self.c.home(1), "source.mp4"))), (vc.QUEUED, 4000))
+        ms.dev_open, self.c.resting, self.dev.reads = real, 0, []
+        seen = []
+
+        def look():
+            with open(os.path.join(self.c.home(1), "source.mp4"), "rb") as f:
+                seen.append(f.read())
+        self.tool.during = look
+        self.make_rest()
+        self.assertEqual(self.state(), vc.READY)
+        self.assertEqual(self.dev.reads, ["bytes=4000-5999", "bytes=6000-7999", "bytes=8000-8999"])
+        self.assertEqual(seen[0], self.dev.files[1])
+
+    def make_rest(self):
+        while self.c.work(vc.QUEUED, self.c.make):
+            pass
 
     def test_stop_and_restart(self):
         self.tool.during = lambda: self.c.discard(1)

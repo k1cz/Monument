@@ -13,7 +13,6 @@ import hashlib, http.client, json, os, shutil, threading, time
 
 from copy_to_me_page import JS
 from pc_backup import MIME, BackupError, name_key, upload
-from video_compress import paced
 
 QUEUED, WAITING, ERROR, DONE = "queued", "waiting", "error", "done"
 MAX_WAITING = 5             # vic nahranych a nezarazenych souboru najednou zarizeni nedostane
@@ -216,8 +215,8 @@ class Copier:
         """Stahne original, vrati (velikost, SHA-1) a pripadne ho zapise do out."""
         h, got = hashlib.sha1(), 0
         try:
-            with self.app.dev_open(self.app.image_path(cid, "orig"), timeout=120) as r:
-                for part in paced(r.read):
+            with self.app.open_original(cid) as r:
+                for part in iter(lambda: r.read(1 << 20), b""):
                     h.update(part)
                     got += len(part)
                     progress(got)

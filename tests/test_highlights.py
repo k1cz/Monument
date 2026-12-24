@@ -55,6 +55,11 @@ class PickTest(unittest.TestCase):
         same = [hl.Shot(n, T0 + 100 * n, look=look(12345)) for n in range(20)]
         self.assertEqual(len(self.ids(same)), 1)
 
+    def test_one_scene_does_not_fill_the_film(self):
+        shots = [hl.Shot(n, T0 + 20 * n, fav=n < 12) for n in range(12)]            # 4 minuty oblibenych u jednoho stolu
+        shots += [hl.Shot(100 + n, T0 + 3000 + 600 * n) for n in range(12)]
+        self.assertLessEqual(len([i for i in self.ids(shots, 24) if i < 100]), 2)
+
     def test_clips_are_limited_and_can_be_off(self):
         shots = [hl.Shot(n, T0 + 100 * n, video=n % 2 == 0, dur=20) for n in range(400)]
         shots.append(hl.Shot(900, T0 + 50, video=True, dur=1))      # moc kratke
@@ -101,6 +106,12 @@ class PhotoTest(unittest.TestCase):
         self.assertFalse(hl.framing(4000, 3000, [(.1, .02, .2, .3), (.6, .6, .2, .3)])[0])
         fill, _, y, _, _ = hl.framing(4000, 3000, [(.4, .05, .1, .1)])
         self.assertEqual((fill, y), (True, 0))                          # oblicej nahore: orizne se jen spodek
+
+    def test_zoom_keeps_faces_at_the_edge(self):
+        for a, b in ((0, 0.2), (0.02, 0.6), (0.5, 0.99), (0.3, 0.4), (0.03, 0.98)):
+            c = hl.zoom_center(a, b)
+            left = (1 - 1 / hl.ZOOM) * c
+            self.assertTrue(0 <= c <= 1 and left <= a + 1e-9 and left + 1 / hl.ZOOM >= b - 1e-9 or b - a > 1 / hl.ZOOM, (a, b, c))
 
 
 @unittest.skipUnless(ff.find(), "ffmpeg neni nainstalovany")

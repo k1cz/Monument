@@ -17,6 +17,7 @@ W, H, FPS = 1920, 1080, 30
 PHOTO, CLIP, FADE = 108, 150, 18        # delky ve snimcich; prolinacka se pocita do obou sousedu
 CLIP_MIN = 75                           # kratsi video do sestrihu nejde
 CLIP_SHARE = 0.35                       # nejvys tolik casu zaberou videa
+ZOOM = 1.07                             # o kolik se fotka behem zaberu priblizi
 RATE = 48000
 PAUSE = 0.5                             # sekund klidu pro zarizeni mezi polozkami
 LONG = 120 * 86400                      # delsi obdobi se cleni po mesicich
@@ -82,9 +83,9 @@ def pick(shots, seconds, clips=True, skip=(), blur=0.2):
     used, chosen = {}, []
 
     def gain(k):
-        """Cim vic uz je z tehoz mesice, dne a chvile vybrano, tim mene dalsi polozka prida."""
+        """Cim vic uz je z tehoz mesice, dne, pulhodiny a sceny (4 minuty) vybrano, tim mene dalsi polozka prida."""
         return k.score / ((1 + 0.25 * used.get(k.month, 0) * long) * (1 + 0.5 * used.get(k.day, 0)) *
-                          (1 + used.get(("m", k.moment), 0)))
+                          (1 + used.get(("m", k.moment), 0)) * (1 + 2 * used.get(("s", k.s // 240), 0)))
 
     def fill(pool, frames):
         heap = [(-gain(k), k.id, k) for k in pool]
@@ -98,7 +99,7 @@ def pick(shots, seconds, clips=True, skip=(), blur=0.2):
             if any(abs(k.s - o.s) <= (15 if k.video == o.video else 5) or (k.day == o.day and k.like(o)) for o in chosen):
                 continue
             chosen.append(k)
-            for key in (k.month, k.day, ("m", k.moment)):
+            for key in (k.month, k.day, ("m", k.moment), ("s", k.s // 240)):
                 used[key] = used.get(key, 0) + 1
             frames -= length(k) - FADE
         return frames
@@ -202,22 +203,32 @@ def framing(w, h, faces=()):
     see_x, see_y = min(1, want / ratio), min(1, ratio / want)      # kolik z fotky bude pri vyplneni videt
     if 1.2 <= ratio <= 2.3 and not (box and (box[2] - box[0] > see_x or box[3] - box[1] > see_y)):
         left, top = (min(1 - see, max(0, c - see / 2)) for c, see in ((cx, see_x), (cy, see_y)))
+        box = box or (cx, cy, cx, cy)
         return (True, left / (1 - see_x) if see_x < 1 else 0, top / (1 - see_y) if see_y < 1 else 0,
-                (cx - left) / see_x, (cy - top) / see_y)
+                zoom_center((box[0] - left) / see_x, (box[2] - left) / see_x),
+                zoom_center((box[1] - top) / see_y, (box[3] - top) / see_y))
     fit_w, fit_h = min(1, ratio / want), min(1, want / ratio)
-    return False, 0, 0, 0.5 + (cx - 0.5) * fit_w, 0.5 + (cy - 0.5) * fit_h
+    box = [0.5 + (v - 0.5) * fit for v, fit in zip(box or (cx, cy, cx, cy), (fit_w, fit_h) * 2)]
+    return False, 0, 0, zoom_center(box[0], box[2]), zoom_center(box[1], box[3])
+
+
+def zoom_center(a, b):
+    """Stred priblizeni pro obliceje mezi a-b: co nejbliz jejich stredu, ale aby je zoom neuriznul u kraje."""
+    cut = 1 - 1 / ZOOM          # tolik obrazu zmizi, u kraje a z toho dil podle stredu
+    low, high = max(0, 1 - (1 - b) / cut), min(1, a / cut)
+    return min(high, max(low, (a + b) / 2)) if low <= high else min(1, max(0, (low + high) / 2))
 
 
 def compose(fill, x=0.5, y=0.5):
     """Filtr, ktery z obrazku libovolneho tvaru udela snimek W x H."""
     if fill:
-        return ("scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1}:(iw-ow)*{2:.4f}:(ih-oh)*{3:.4f}"
+        return ("scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1}:(iw-ow)*{2:.4f}:(ih-oh)*{3:.4f},setsar=1"
                 .format(W, H, x, y))
     # pozadi se rozmazava zmensene, vysledek je stejny a mnohem rychlejsi
     return ("split[a][b];[a]scale={2}:{3}:force_original_aspect_ratio=increase,crop={2}:{3},boxblur=12:3,"
             "scale={0}:{1}:flags=bicubic,eq=brightness=-0.12:saturation=0.85[bg];"
             "[b]scale={0}:{1}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2").format(W, H, W // 4, H // 4)
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1").format(W, H, W // 4, H // 4)
 
 
 # ======================= video =======================
@@ -443,7 +454,7 @@ class Film:
         """Vstup a filtr, ktery z dilu vyda `frames` snimku od snimku `skip`."""
         if part.still:
             # pomaly zoom; perspective pocita na zlomky pixelu, zoompan by poskakoval
-            near = 1 / 1.07
+            near = 1 / ZOOM
             s0, s1 = (1, near) if part.turn else (near, 1)
             s = "({:.5f}+({:.6f})*(on+{}))".format(s0, (s1 - s0) / part.frames, skip)
             x, y = ("({:.4f}*(1-{}))".format(f, s) for f in part.focus)

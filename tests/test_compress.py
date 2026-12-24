@@ -41,7 +41,7 @@ class FakeTool:
     def info(length=10.0, place=PLACE, **video):
         return {"format": {"duration": str(length), "tags": {"location": place} if place else {}},
                 "streams": [dict({"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080,
-                                  "pix_fmt": "yuv420p"}, **video), {"index": 1, "codec_type": "audio", "codec_name": "aac"}]}
+                                  "pix_fmt": "yuv420p", "nb_frames": "300"}, **video), {"index": 1, "codec_type": "audio", "codec_name": "aac"}]}
 
     def find(self):
         return "ffmpeg", "ffprobe"
@@ -211,6 +211,11 @@ class CompressTest(unittest.TestCase):
         self.make(2)
         self.assertEqual(self.state(2), vc.NOGAIN)
 
+    def test_no_score_when_frames_cannot_be_paired(self):
+        self.tool.result = FakeTool.info(nb_frames="299")
+        self.make()
+        self.assertEqual((self.state(), self.c.jobs[1]["score"]), (vc.READY, None))
+
     def test_only_own_unedited_library_videos(self):
         self.video(2, user_id=OTHER)
         self.video(3, edited=1)
@@ -371,11 +376,29 @@ class TestRealFfmpeg(unittest.TestCase):
             SoftTool().run(["-xerror", "-i", path, "-f", "null", "-"])
 
     def test_hdr_stays_hdr(self):
-        _, after, _ = self.convert("a.mp4", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc",
-                                   "arib-std-b67", "-colorspace", "bt2020nc")
+        _, after, _ = self.convert("a.mp4", "-pix_fmt", "yuv420p10le", "-vf",
+                                   "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")
         v = vc.video_stream(after)
         self.assertEqual((v["pix_fmt"], v["color_transfer"], v["color_primaries"]), ("yuv420p10le", "arib-std-b67", "bt2020"))
 
+
+    def test_frames_are_paired_by_order(self):
+        """Filtr se zkusi se SSIM, libvmaf vsechna sestaveni ffmpegu nemaji. Zdroj ma nerovnomerne casy snimku."""
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, "source.mp4"), os.path.join(d, "a.mp4")
+            subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2", "-vf",
+                            "setpts=PTS+0.4*mod(N\\,3)/30/TB", "-fps_mode", "passthrough", "-c:v", "libx264", src], check=True)
+            before = ffmpeg_tool.probe(src)
+            SoftTool().run(vc.encode_args(before, src, out, 28))
+            after = ffmpeg_tool.probe(out)
+            self.assertEqual(vc.video_stream(before)["nb_frames"], vc.video_stream(after)["nb_frames"])
+            args = vc.compare_args(before, after, src, out)
+            args = [a.split("libvmaf")[0] + "ssim=stats_file=ssim.txt" if "libvmaf" in a else a for a in args]
+            SoftTool().run(args, cwd=d)
+            with open(os.path.join(d, "ssim.txt")) as f:
+                lines = f.read().splitlines()
+            self.assertEqual(len(lines), 60)
+            self.assertGreater(min(float(x.split("All:")[1].split()[0]) for x in lines), 0.9)
 
     def test_full_range_keeps_brightness(self):
         """GoPro uklada plny rozsah jasu; spatne oznaceni by video zesedlo nebo ztmavilo."""

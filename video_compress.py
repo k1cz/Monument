@@ -116,10 +116,15 @@ def is_lean(row):
     return pixels > 0 and length > 0 and row["filesize"] * 8 / length / pixels < LEAN
 
 
-def compare_args(src, out):
-    """Srovnani s originalem (VMAF 0-100, kazdy desaty snimek); vysledek je v souboru vmaf.json."""
+def compare_args(before, after, src, out):
+    """Srovnani s originalem (VMAF 0-100, kazdy desaty snimek); vysledek je v souboru vmaf.json.
+
+    Snimky se paruji podle poradi: podle casu by se u videi z mobilu s promenlivou frekvenci porovnavaly ruzne.
+    """
+    order = "settb=AVTB,setpts=N/30/TB"
     return ["-xerror", "-hwaccel", "auto", "-i", out, "-hwaccel", "auto", "-i", src, "-lavfi",
-            "[0:v:0][1:v:0]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=10:n_threads=4", "-f", "null", "-"]
+            "[0:{}]{}[a];[1:{}]{}[b];[a][b]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=10:n_threads=4".format(
+                video_stream(after)["index"], order, video_stream(before)["index"], order), "-f", "null", "-"]
 
 
 def read_score(path):
@@ -417,11 +422,12 @@ class Compressor:
             if new > size * (1 - MIN_GAIN):
                 self.clean(cid)
                 return self.update(job, state=NOGAIN, new_size=new)
-            check(before, self.tool.probe(out))
+            after = self.tool.probe(out)
+            check(before, after)
             # cele prehrani odhali i poskozeni uprostred souboru
             self.tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"],
                           self._phase(QUEUED, "check", length), stop)
-            score = self.compare(src, out, self._phase(QUEUED, "compare", length), stop)
+            score = self.compare(before, after, src, out, self._phase(QUEUED, "compare", length), stop)
         except BaseException:
             self.clean(cid)
             raise
@@ -429,11 +435,14 @@ class Compressor:
         self.update(job, state=READY, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
                     losses=losses(before), codec=video_stream(before).get("codec_name"))
 
-    def compare(self, src, out, progress, stop):
+    def compare(self, before, after, src, out, progress, stop):
         """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""
+        frames = [video_stream(i).get("nb_frames") for i in (before, after)]
+        if not frames[0] or frames[0] != frames[1]:
+            return None
         home = os.path.dirname(out)
         try:
-            self.tool.run(compare_args(src, out), progress, stop, cwd=home)
+            self.tool.run(compare_args(before, after, src, out), progress, stop, cwd=home)
         except FfmpegError as e:
             print("Compression, VMAF:", e)
         log = os.path.join(home, "vmaf.json")

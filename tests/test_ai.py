@@ -98,6 +98,13 @@ class AiTest(unittest.TestCase):
         th.join(5)
         self.assertEqual(log, ["in"])
 
+    def test_known_word_is_not_left_to_the_translator(self):
+        cz = aw.Czech.__new__(aw.Czech)
+        cz.known = {}
+        for en, cs in aw.TAG_CS.items():
+            cz.known.setdefault(aw.fold(cs), en)
+        self.assertEqual((cz.english("Kolo"), cz.english("pláž")), ("bicycle", "beach"))
+
     def pace(self, up):
         """Pace s kratkym cekanim; vrati (pace, seznam dotazu na zarizeni)."""
         asked = []

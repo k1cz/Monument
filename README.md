@@ -108,7 +108,9 @@ The app works without it. To add it on Windows with an NVIDIA card (8 GB of memo
    by themselves. The device is read slowly on purpose (two requests at a time, with rests) and left alone when it stops answering.
 
 Models: [SigLIP 2](https://huggingface.co/google/siglip2-so400m-patch14-384) for pictures,
-[Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) for speech, PP-OCRv6 (via RapidOCR) for text.
+[Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) for speech, PP-OCRv6 (via RapidOCR) for text,
+[opus-mt-cs-en](https://huggingface.co/Helsinki-NLP/opus-mt-cs-en) to translate Czech descriptions. Search by picture always shows
+the closest matches, even when nothing in the library really fits.
 The internet is used only for the installation. The index in `cache/ai/` holds texts from your photos and videos, so keep it
 private like the photos; delete that folder to remove it. To remove the AI itself, delete `ai-env/` and `ai-models/`.
 

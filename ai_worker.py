@@ -28,9 +28,11 @@ import urllib.request
 
 import ai_env
 from ai_search import fold, open_index
+from tag_names import TAG_CS
 
 LOOK_MODEL = ("google/siglip2-so400m-patch14-384", "e8e487298228002f3d8a82e0cd5c8ea9c567f57f")
 SPEECH_MODEL = ("Systran/faster-whisper-large-v3", "edaa852ec7e145841d8ffdb056a99866b5f0a478")
+CZECH_MODEL = ("Helsinki-NLP/opus-mt-cs-en", "577d2053d249b476aefec9524a37ec945ccbd331")
 SIDE = 384                  # strana obrazku, na kterou je model uceny
 BATCH = 32
 FRAME_EVERY = 4             # sekund mezi snimky videa
@@ -58,9 +60,9 @@ def model_dir(model):
 def setup():
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     from huggingface_hub import snapshot_download
-    for model in (LOOK_MODEL, SPEECH_MODEL):
+    for model in (LOOK_MODEL, SPEECH_MODEL, CZECH_MODEL):
         print("Downloading", model[0], flush=True)
-        snapshot_download(model[0], revision=model[1], local_dir=model_dir(model), ignore_patterns=["*.md"])
+        snapshot_download(model[0], revision=model[1], local_dir=model_dir(model), ignore_patterns=["*.md", "tf_model.h5"])
     import torch
     print("Graphics card:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "not usable, the CPU will be slow")
 
@@ -544,31 +546,65 @@ class Vectors:
             self.t = np.concatenate([self.t, np.array([r[2] for r in rows], "float32")])
 
     def best(self, q, limit=3000):
-        """[[id, shoda, cas], ...] od nejlepsiho; z videa jen jeho nejlepsi snimek."""
+        """[[id, shoda, cas], ...] od nejlepsiho; z videa jen jeho nejlepsi snimek.
+
+        Shoda je pocet smerodatnych odchylek nad prumerem knihovny: samotna podobnost ma pro kazdy dotaz jiny
+        zaklad a mezi dotazy se neda srovnavat.
+        """
         self.refresh()
         if self.m is None:
             return []
         s = self.m @ q
+        s = (s - s.mean()) / max(float(s.std()), 1e-6)
         order = self.np.argsort(-s)[:limit * 4]
         seen, out = set(), []
         for i in order:
             c = int(self.cid[i])
             if c not in seen:
                 seen.add(c)
-                out.append([c, round(float(s[i]), 4), round(float(self.t[i]), 1)])
+                out.append([c, round(float(s[i]), 2), round(float(self.t[i]), 1)])
                 if len(out) == limit:
                     break
         return out
 
 
+class Czech:
+    """Cestine rozumi model obrazu hur nez anglictine, proto se dotaz zkusi i v mistnim prekladu."""
+
+    def __init__(self):
+        import transformers
+        path = model_dir(CZECH_MODEL)
+        self.tok = transformers.MarianTokenizer.from_pretrained(path)
+        self.net = transformers.MarianMTModel.from_pretrained(path).eval()
+        self.known = {}         # samotna slova presne: "kolo" by jinak bylo "wheel"
+        for en, cs in TAG_CS.items():
+            self.known.setdefault(fold(cs), en)
+
+    def english(self, q):
+        if fold(q) in self.known:
+            return self.known[fold(q)]
+        import torch
+        with torch.inference_mode():
+            out = self.net.generate(**self.tok([q[:300]], return_tensors="pt"), num_beams=4, max_length=64)
+        return self.tok.decode(out[0], skip_special_tokens=True)
+
+
+def query_vector(net, czech, q):
+    """Dotaz a jeho preklad dohromady; spatny preklad tak dotaz nepokazi uplne."""
+    v = net.texts([q, czech.english(q)] if czech else [q]).sum(0)
+    return v / float((v * v).sum()) ** 0.5
+
+
 def look():
-    vec, net = Vectors(), Look("text", "cpu")
+    vec, net, czech = Vectors(), Look("text", "cpu"), None
     vec.refresh()
     say(ready=True)
     for line in sys.stdin:
         req = json.loads(line)
         try:
-            say(n=req["n"], hits=vec.best(net.texts([req["q"]])[0]))
+            if req.get("lang") == "cs" and czech is None:
+                czech = Czech()
+            say(n=req["n"], hits=vec.best(query_vector(net, czech if req.get("lang") == "cs" else None, req["q"])))
         except Exception as e:
             say(n=req["n"], error=str(e))
 

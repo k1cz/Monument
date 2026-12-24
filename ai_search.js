@@ -1,7 +1,7 @@
 "use strict";
 /* Hledani podle obsahu: nacita se za hlavnim skriptem a pouziva jeho funkce ($, api, t, tf, num, ...). */
 Object.assign(EN,{
-'Název, místo, lidé':'Name, place, people','Text na fotce':'Text in the photo','Zaznělo ve videu':'Said in the video','Podle toho, co je vidět':'By what is in the picture',
+'Název, místo, lidé':'Name, place, people','Text na fotce':'Text in the photo','Zaznělo ve videu':'Said in the video','Nejpodobnější podle obrazu':'Closest match by picture',
 'Hledat: pes na pláži, účtenka, místo, osoba, 10/2021':'Search: dog on a beach, receipt, place, person, 10/2021',
 ' · hledám podle obrazu…':' · searching by picture…',
 'Hledání podle obsahu':'Content search',
@@ -17,7 +17,7 @@ Object.assign(EN,{
 'Instalace jedním kliknutím je jen pro Windows, postup je v README':'One-click installation is for Windows only, see the README',
 'Katalog ještě není stažený':'The catalog is not downloaded yet','Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.':'The device is not responding. Leaving it alone and trying again later.','Text':'Text','Řeč':'Speech','Přehrát od {0}':'Play from {0}',
 });
-const LOOK_FLOOR=.08,LOOK_NEAR=.6,LOOK_MAX=300; // nejslabsi shoda, ktera jeste neco znamena; podil nejlepsi shody; kolik nejvys
+const LOOK_FLOOR=2.5,LOOK_MAX=300; // o kolik odchylek nad prumerem knihovny a kolik fotek nejvys
 let AI={installed:false,done:{}},aiSeq=0;
 const aiOn=()=>AI.installed||Object.values(AI.done).some(d=>d[0]);
 async function aiStatus(){try{AI=await api('/api/ai');}catch(e){}$('#q').placeholder=t(aiOn()?'Hledat: pes na pláži, účtenka, místo, osoba, 10/2021':'Hledat: místo, 10/2021, osoba, název');return AI;}
@@ -29,7 +29,7 @@ async function aiFind(q,seq){
   const f=await api('/api/ai_find?q='+encodeURIComponent(q));if(!live())return;
   FOUND={years:f.years,text:f.text,speech:f.speech,look:[],wait:AI.installed};aiShow();
   if(!AI.installed)return;
-  try{const r=await api('/api/ai_look?q='+encodeURIComponent(q));if(live())FOUND.look=r.hits;}catch(e){if(live())fail(e);}
+  try{const r=await api('/api/ai_look?lang='+LANG+'&q='+encodeURIComponent(q));if(live())FOUND.look=r.hits;}catch(e){if(live())fail(e);}
   if(live()){FOUND.wait=false;aiShow();}
 }
 function aiShow(){const s=$('#photos').scrollTop;buildList();$('#photos').scrollTop=s;}
@@ -40,9 +40,9 @@ function aiSections(all,named){
   const add=(title,rows)=>{const list=[];for(const r of rows){const i=ok.get(r.id);if(i&&!seen.has(r.id)&&year(i)){seen.add(r.id);list.push(i);if(r.x||r.t>0)HIT.set(r.id,r);}}if(list.length)out.push({title:t(title),list});};
   add('Název, místo, lidé',named.map(i=>({id:i.id})));
   add('Text na fotce',FOUND.text);add('Zaznělo ve videu',FOUND.speech);
-  const top=FOUND.look.length?FOUND.look[0][1]:0,look=[];
-  for(const [id,s,at] of FOUND.look){if(s<LOOK_FLOOR||s<top*LOOK_NEAR||look.length>=LOOK_MAX)break;const i=ok.get(id);if(i&&year(i))look.push({id,t:at});}
-  add('Podle toho, co je vidět',look);
+  const look=[];
+  for(const [id,s,at] of FOUND.look){if(s<LOOK_FLOOR||look.length>=LOOK_MAX)break;const i=ok.get(id);if(i&&year(i))look.push({id,t:at});}
+  add('Nejpodobnější podle obrazu',look);
   return out;
 }
 const aiTime=s=>dur(Math.floor(s));

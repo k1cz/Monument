@@ -230,7 +230,7 @@ def look_start():
     threading.Thread(target=follow, daemon=True).start()
 
 
-def find_look(q, timeout=90):
+def find_look(q, lang="", timeout=90):
     """[[id, shoda, cas], ...] od nejlepsi shody; poprve chvili trva, nez se model nacte."""
     q = split_years(q)[0]
     if not re.search(r"[^\W\d_]{2}", q):
@@ -245,7 +245,7 @@ def find_look(q, timeout=90):
             _look_cond.wait(1)
         _look["n"] += 1
         n = _look["n"]
-        _tell(proc, json.dumps({"n": n, "q": q}))
+        _tell(proc, json.dumps({"n": n, "q": q, "lang": lang}))
         while n not in _look["answers"] and _look["proc"] is proc and time.time() < end:
             _look_cond.wait(1)
         m = _look["answers"].pop(n, None)
@@ -325,7 +325,7 @@ def get(path, q):
         text, years = split_years(q.get("q", ""))
         return dict(find_text(text), years=years)
     if path == "/api/ai_look":
-        return {"hits": find_look(q.get("q", ""))}
+        return {"hits": find_look(q.get("q", ""), q.get("lang", ""))}
     if path == "/api/ai_item":
         return item_text(int(q["id"]))
     return None

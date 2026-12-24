@@ -177,6 +177,7 @@ class Look:
         if part == "text":
             from tokenizers import Tokenizer
             self.tok = Tokenizer.from_file(os.path.join(model_dir(LOOK_MODEL), "tokenizer.json"))
+            self.tok.no_padding()       # soubor ma zapnute doplneni na 64, <eos> by pak skoncilo az za nim
             self.eos = self.tok.token_to_id("<eos>")
 
     def _norm(self, v):

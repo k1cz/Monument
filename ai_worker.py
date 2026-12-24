@@ -73,27 +73,75 @@ class Offline(Exception):
     pass
 
 
+class Pace:
+    """Setrne cteni ze zarizeni. Monument je maly pocitac a pod soustavnym ctenim se umi odpojit od site.
+
+    Bezi nejvys READERS cteni najednou a po kazdem se odpociva aspon tak dlouho, jak trvalo; kdyz zarizeni
+    zpomali, prestavky se samy prodlouzi. Po nekolika chybach v rade se cte az po klidu a jedinem dotazu,
+    jestli uz odpovida.
+    """
+    READERS = 2
+    REST = 1.0                      # odpocinek jako nasobek delky cteni
+    BAD_ROW = 4                     # tolik chyb za sebou uz neni vada jedne fotky
+    WAITS = (60, 180, 600)          # vterin klidu pred dalsim pokusem, potom konec
+
+    def __init__(self):
+        self.slots, self.lock, self.bad = threading.Semaphore(self.READERS), threading.Lock(), 0
+
+    def read(self, work):
+        while True:
+            with self.slots:
+                if STOP.is_set():
+                    raise InterruptedError
+                start = time.monotonic()
+                try:
+                    out = work()
+                    self.bad = 0
+                    return out
+                except urllib.error.HTTPError:
+                    self.bad += 1
+                    if self.bad < self.BAD_ROW:
+                        raise
+                except OSError:             # neodpovida ani Studio
+                    self.bad = self.BAD_ROW
+                finally:
+                    STOP.wait(min((time.monotonic() - start) * self.REST, 30))
+            self.calm_down()
+
+    def calm_down(self):
+        with self.lock:                     # ceka jedno vlakno, ostatni stoji za nim
+            if self.bad < self.BAD_ROW:
+                return
+            for wait in self.WAITS:
+                say(waiting=True)
+                if STOP.wait(wait):
+                    raise InterruptedError
+                if device_up():
+                    self.bad = 0
+                    say(waiting=False)
+                    return
+            STOP.set()
+            raise Offline("Zařízení neodpovídá")
+
+
+PACE = Pace()
+
+
 def fetch(path, dest=None):
-    """Precte neco ze Studia. Kdyz neodpovida Studio nebo zarizeni, pocka; chyba jedne polozky je HTTPError."""
-    for i in range(20):
-        try:
-            with urllib.request.urlopen(STUDIO + path, timeout=120) as r:
-                if dest is None:
-                    return r.read()
-                size = int(r.headers.get("Content-Length") or 0)
-                if size + 2 ** 30 > shutil.disk_usage(os.path.dirname(dest)).free:
-                    raise RuntimeError("Na disku není dost místa")
-                with open(dest, "wb") as f:
-                    shutil.copyfileobj(r, f, 1 << 20)
-                if size and os.path.getsize(dest) != size:
-                    raise OSError("incomplete download")
-                return dest
-        except (OSError, urllib.error.URLError) as e:
-            if isinstance(e, urllib.error.HTTPError) and device_up():
-                raise
-            if STOP.wait(min(5 * (i + 1), 60)):
-                raise InterruptedError
-    raise Offline("Zařízení neodpovídá")
+    """Precte neco ze Studia svym tempem. Chyba jedne polozky je HTTPError, vypadek zarizeni Offline."""
+    def work():
+        with urllib.request.urlopen(STUDIO + path, timeout=120) as r:
+            if dest is None:
+                return r.read()
+            size = int(r.headers.get("Content-Length") or 0)
+            if size + 2 ** 30 > shutil.disk_usage(os.path.dirname(dest)).free:
+                raise RuntimeError("Na disku není dost místa")
+            with open(dest, "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+            if size and os.path.getsize(dest) != size:
+                raise OSError("incomplete download")
+            return dest
+    return PACE.read(work)
 
 
 def device_up():
@@ -236,7 +284,7 @@ class Indexer:
             it, q = iter(todo), collections.deque()
             try:
                 while not STOP.is_set():
-                    while len(q) < workers * 6:
+                    while len(q) < workers * 4:
                         r = next(it, None)
                         if r is None:
                             break
@@ -260,7 +308,7 @@ class Indexer:
         self.prog.start("look", len(todo))
         if not todo:
             return
-        source = self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=tn&nc=1".format(r[0]))).resize((SIDE, SIDE), 2), 6)
+        source = self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=tn&nc=1".format(r[0]))).resize((SIDE, SIDE), 2), 2)
         pending = True
         while pending and not STOP.is_set():
             pending = False
@@ -300,7 +348,7 @@ class Indexer:
         import numpy as np
         from rapidocr import RapidOCR
         ocr = RapidOCR(params={"Global.log_level": "error", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})
-        for r, pic in self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=fs".format(r[0]))), 2):
+        for r, pic in self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=fs".format(r[0]))), 1):
             try:
                 if pic is None:
                     raise ValueError("no image")
@@ -380,7 +428,10 @@ class Indexer:
                 errors.put(e)
         th = threading.Thread(target=reading, daemon=True)      # text cte procesor, videa karta, nezdrzuji se
         th.start()
-        self.videos()
+        try:
+            self.videos()
+        except InterruptedError:
+            pass                    # mohlo ho zastavit druhe vlakno, duvod je v errors
         th.join()
         if not errors.empty():
             raise errors.get()
@@ -526,6 +577,8 @@ def index():
         say(end="stopped" if STOP.is_set() else "done")
     except InterruptedError:
         say(end="stopped")
+    except Offline as e:
+        say(end="offline", error=str(e))
     except Exception as e:
         import traceback
         traceback.print_exc()

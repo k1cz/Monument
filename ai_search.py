@@ -20,6 +20,7 @@ AI_CACHE = ""               # nastavi start()
 ITEMS = None                # funkce, ktera vrati ([(id, je_video, verze)], [vsechna zname id])
 LOOK_IDLE = 600             # po tolika sekundach bez dotazu model z pameti zmizi
 RETRY = 300                 # za jak dlouho zkusit indexovani znovu po chybe
+RETRY_OFFLINE = 1800        # odpojenemu zarizeni dat delsi klid
 _lock = threading.RLock()
 _index = {"proc": None, "stages": {}, "error": None, "again": 0, "left": None, "key": None}
 _look = {"proc": None, "n": 0, "used": 0.0, "answers": {}, "ready": False, "error": None}
@@ -177,21 +178,23 @@ def index_start():
             return
         os.makedirs(AI_CACHE, exist_ok=True)
         proc = _index["proc"] = _spawn("index")
-        _index.update(stages={}, error=None)
+        _index.update(stages={}, error=None, waiting=False)
 
     def follow():
         end = None
         for m in _messages(proc):
-            if "stage" in m:
+            if "waiting" in m:
+                _index["waiting"] = m["waiting"]
+            elif "stage" in m:
                 _index["stages"][m["stage"]] = m
             elif "end" in m:
                 end = m
         proc.wait()
         with _lock:
             _index["proc"] = None
-            if end is None or end["end"] == "error":
+            if end is None or end["end"] in ("error", "offline"):
                 _index["error"] = (end or {}).get("error") or "Zpracování nečekaně skončilo"
-                _index["again"] = time.time() + RETRY
+                _index["again"] = time.time() + (RETRY_OFFLINE if end and end["end"] == "offline" else RETRY)
     threading.Thread(target=follow, daemon=True).start()
 
 
@@ -261,7 +264,8 @@ def install():
 
 def status():
     st = {"installed": ai_env.ai_ready(), "enabled": bool(_state().get("enabled")), "running": bool(_index["proc"]),
-          "error": _index["error"], "done": {}, "left": None}
+          "error": _index["error"], "done": {}, "left": None,
+          "waiting": bool(_index["proc"] and _index.get("waiting"))}
     if ITEMS and (st["installed"] or os.path.isfile(db_file())):
         try:
             st["done"] = counts()

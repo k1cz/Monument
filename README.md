@@ -96,7 +96,7 @@ The app works without it. To add it on Windows with an NVIDIA card (8 GB of memo
    packages) and `ai-models/` next to the app; the downloads are several GB.
 2. Click **Start**. The app goes through the library in the background: first what is in the pictures, then text in photos and
    speech in videos. You can pause it, close the app and continue later, and search what is already done. New photos are added
-   by themselves.
+   by themselves. The device is read slowly on purpose (two requests at a time, with rests) and left alone when it stops answering.
 
 Models: [SigLIP 2](https://huggingface.co/google/siglip2-so400m-patch14-384) for pictures,
 [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) for speech, PP-OCRv6 (via RapidOCR) for text.

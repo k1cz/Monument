@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,59 @@ class AiTest(unittest.TestCase):
             self.assertEqual(log, [])
         th.join(5)
         self.assertEqual(log, ["in"])
+
+    def pace(self, up):
+        """Pace s kratkym cekanim; vrati (pace, seznam dotazu na zarizeni)."""
+        asked, stop = [], threading.Event()
+        for name, value in (("device_up", lambda: asked.append(1) or up), ("STOP", stop), ("say", lambda **kw: None)):
+            p = mock.patch.object(aw, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        pace = aw.Pace()
+        pace.WAITS = (0.01, 0.01, 0.01)
+        return pace, asked
+
+    @staticmethod
+    def broken():
+        raise urllib.error.HTTPError("u", 502, "x", {}, None)
+
+    def test_one_bad_photo_is_not_an_outage(self):
+        pace, asked = self.pace(True)
+        for _ in range(3):
+            with self.assertRaises(urllib.error.HTTPError):
+                pace.read(self.broken)
+            self.assertEqual(pace.read(lambda: 5), 5)
+        self.assertEqual(asked, [])
+
+    def test_outage_stops_everything_after_three_questions(self):
+        pace, asked = self.pace(False)
+        for _ in range(3):
+            with self.assertRaises(urllib.error.HTTPError):
+                pace.read(self.broken)
+        with self.assertRaises(aw.Offline):
+            pace.read(self.broken)
+        self.assertEqual(len(asked), 3)
+        self.assertTrue(aw.STOP.is_set())
+        with self.assertRaises(InterruptedError):       # nikdo dalsi uz se zarizeni ani nezepta
+            pace.read(self.fail)
+
+    def test_never_more_than_two_reads_and_rests_between(self):
+        pace, _ = self.pace(True)
+        now, most, guard = [0], [0], threading.Lock()
+
+        def work():
+            with guard:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(0.05)
+            with guard:
+                now[0] -= 1
+        start = time.monotonic()
+        ths = [threading.Thread(target=pace.read, args=(work,)) for _ in range(6)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+        self.assertLessEqual(most[0], 2)
+        self.assertGreater(time.monotonic() - start, 0.28)      # 3 kola po 0,05 s cteni a 0,05 s klidu
 
     def test_not_installed(self):
         with mock.patch.object(ai_env, "READY_FILE", os.path.join(self.tmp.name, "none")):

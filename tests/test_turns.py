@@ -55,6 +55,8 @@ class TurnsTest(unittest.TestCase):
         return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
 
     def test_offers_only_own_undecided_photos_by_certainty(self):
+        self.judged(p1=(180, .99), p2=(180, .9), p3=(270, .3))
+        self.assertEqual((self.offers(), self.offers("flip")), ([], [(1, 180)]))      # vzhuru nohama se nepredvybira
         self.judged(p1=(90, .99), p2=(180, .9), p3=(270, .3), p4=(90, .99))
         self.assertEqual((self.offers(), self.offers("unsure")), ([(1, 90)], [(2, 180)]))
         self.m.confirm([], [1, 2])
@@ -77,7 +79,9 @@ class TurnsTest(unittest.TestCase):
         self.judged(p1=(90, .99))
         self.m.confirm([{"id": 1, "deg": 90}], [])
         self.assertEqual(self.offers(), [])
+        self.assertTrue(self.m.busy())
         self.assertTrue(self.m.work())
+        self.assertFalse(self.m.busy())
         self.assertEqual(self.sent, [(ORIG, 90)])
         self.assertEqual(ms.rotation_source(1), (90, ORIG))
         self.assertEqual(os.listdir(ms.SAFE_DIR), [])

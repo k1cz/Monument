@@ -10,11 +10,14 @@ Object.assign(EN,{
 'Stahuji model':'Downloading the model','Procházím popisy fotek':'Going through the photo descriptions','Ověřuji podezřelé fotky: {0} z {1}':'Checking suspicious photos: {0} of {1}',
 'Monument neodpovídá, hledání chvíli počká.':'The Monument is not responding, the search will wait a while.','Zastavit':'Stop','Hledat dál':'Continue searching',
 'Posouzeno {0} z {1} fotek.':'{0} of {1} photos checked.','Zbytek přibude, až je projde Hledání podle obsahu.':'The rest will be added once Content search goes through them.',
-'Tady to vypadá jasně. Fotky vidíš už narovnané: co je špatně, dotoč šipkou, a co má zůstat, jak je, odklikni.':'These look clear. You see the photos already straightened: if one is wrong, turn it with the arrow, and click off what should stay as it is.',
-'Tady si Studio není jisté. Fotky vidíš v navrženém natočení, klikni na ty, které se tak mají otočit.':'Studio is not sure here. You see the photos turned as suggested, click the ones that should be turned that way.',
 'Žádné jasné případy tu nejsou.':'There are no clear cases here.','Žádné nejisté případy tu nejsou.':'There are no uncertain cases here.','Zatím není nic narovnané.':'Nothing has been straightened yet.',
 'Otočit {0} a {1} nechat':'Turn {0} and leave {1}','Otočit {0}':'Turn {0}','Nechat všech {0}, jak jsou':'Leave all {0} as they are',
-'Vybrat všechny':'Select all','Nevybrat nic':'Select none','doprava':'to the right','doleva':'to the left','vzhůru nohama':'upside down','beze změny':'no change','Otočit o čtvrt otáčky':'Turn by a quarter',
+'Vybrat všechny':'Select all','Nevybrat nic':'Select none','doprava':'to the right','doleva':'to the left','o půl otáčky':'by half a turn','zůstane, jak je':'stays as it is','teď':'now','po otočení':'after turning','Vzhůru nohama':'Upside down','Žádné fotky vzhůru nohama tu nejsou.':'There are no upside-down photos here.',
+'zbývá asi {0}':'about {0} left','Nejpodezřelejší jsou první, potvrzovat můžeš už teď.':'The most suspicious ones come first, you can already confirm.','Hledání počká, až se dootáčejí potvrzené fotky.':'The search waits until the confirmed photos are turned.',
+'Vlevo je fotka, jak leží teď, vpravo jak bude vypadat po otočení. Když je vpravo špatně, dotoč ji šipkou. Co má zůstat, jak je, odklikni.':'On the left is the photo as it lies now, on the right after turning. If the right one is wrong, turn it with the arrow. Click off what should stay as it is.',
+'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady se Studio plete častěji, proto není nic vybrané. Klikni na ty, které jsou správně vpravo.':'On the left is the photo as it lies now, on the right after turning. Studio is wrong more often here, so nothing is selected. Click the ones that are right on the right.',
+'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady si Studio není jisté. Klikni na ty, které jsou správně vpravo.':'On the left is the photo as it lies now, on the right after turning. Studio is not sure here. Click the ones that are right on the right.',
+'beze změny':'no change','Otočit o čtvrt otáčky':'Turn by a quarter',
 'Zařazeno na otočení: {0}':'Queued for turning: {0}','Fotky zůstanou, jak jsou':'The photos stay as they are',
 'Otáčím, zbývá {0}.':'Turning, {0} left.','Na otočení čeká {0}.':'{0} waiting to be turned.','Jde to schválně pomalu, aby to Monument nezatížilo. Stránku můžeš zavřít, Studio musí běžet.':'It is slow on purpose, to go easy on the Monument. You can close this page, but Studio has to keep running.',
 'Monument neodpovídal, za pár minut to zkusím znovu.':'The Monument did not respond, I will try again in a few minutes.','Začnu, až bude Monument 10 minut bez potíží odpovídat.':'I will start once the Monument has been answering without trouble for 10 minutes.',
@@ -32,7 +35,9 @@ Object.assign(EN,{
 });
 document.head.insertAdjacentHTML('beforeend',`<style>
 .tn .tnc{position:relative;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
-.tn .tnc.on{border-color:var(--acc)}.tn .tnc:not(.on):not(.full) .tnp{opacity:.45}
+.tn .tnc.on{border-color:var(--acc)}.tn .tnc:not(.on):not(.full) .tnp.two span+span{opacity:.4}
+.tn .tnp.two{display:flex;gap:2px;background:var(--line)}.tn .tnp.two span{flex:1;min-width:0;padding:0;background:#08090c}
+.tn .tnp em{display:block;font-style:normal;font-size:11px;padding:4px 10px;color:var(--dim)}.tn .tnc.on .two span+span em{color:var(--acc)}
 .tn .tnp{display:block;width:100%;padding:0;border:0;border-radius:0;background:#08090c;overflow:hidden}
 .tn .tnp img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:none;transition:transform .15s}
 .tn .tnc p{margin:0;padding:5px 8px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:38px}
@@ -40,9 +45,9 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 @media(prefers-reduced-motion:reduce){.tn .tnp img{transition:none}}
 </style>`);
 let TN=null,tnT=0; // {data, tab, pick: id -> stupne, off: vybrano/nevybrano}
-const TNTABS=[['clear','Jasné případy'],['unsure','Nejisté'],['fixed','Narovnané']],TNPAGE=48;
+const TNTABS=[['clear','Jasné případy'],['flip','Vzhůru nohama'],['unsure','Nejisté'],['fixed','Narovnané']],TNPAGE=48;
 const tnHere=()=>ROUTE.v==='turns';
-const tnWay=d=>t({90:'doprava',270:'doleva',180:'vzhůru nohama'}[d]||'beze změny');
+const tnWay=d=>t({90:'doprava',270:'doleva',180:'o půl otáčky'}[d]||'beze změny');
 async function tnDo(body){const r=await api('/api/turns',body);if(TN)Object.assign(TN.data,r);return r;}
 async function turnsPage(){
   $('#page').innerHTML='<div class="dt tn"><div class="empty">…</div></div>';
@@ -56,7 +61,7 @@ async function tnLoad(){
   try{
     const data=await api('/api/turns');if(!tnHere())return;
     TN=Object.assign(TN||{tab:null,deg:new Map(),on:new Map()},{data});
-    if(!TN.tab)TN.tab=data.clear.length||!data.unsure.length?'clear':'unsure';
+    if(!TN.tab)TN.tab=['clear','flip','unsure'].find(k=>data[k].length)||'clear';
     tnDraw();tnPoll();
   }catch(e){if(tnHere())$('#page').innerHTML=`<div class="empty">${esc(t(e.message))}</div>`;}
 }
@@ -79,7 +84,7 @@ function tnPoll(){
 }
 /* Nove nalezene pripady se pridaji za ty, ktere uz jsou videt. */
 function tnMerge(d){
-  for(const k of ['clear','unsure']){const now=new Map(d[k].map(x=>[x.id,x])),old=TN.data[k].filter(x=>now.has(x.id)),had=new Set(old.map(x=>x.id));d[k]=old.concat(d[k].filter(x=>!had.has(x.id)));}
+  for(const k of ['clear','flip','unsure']){const now=new Map(d[k].map(x=>[x.id,x])),old=TN.data[k].filter(x=>now.has(x.id)),had=new Set(old.map(x=>x.id));d[k]=old.concat(d[k].filter(x=>!had.has(x.id)));}
   const shown=()=>tnList().slice(0,TNPAGE).map(x=>x.id).join(),was=shown();
   TN.data=d;tnTop();tnTabs();if(shown()!==was)tnGrid();
 }
@@ -102,7 +107,7 @@ function tnTop(){
   const settings=()=>button(t('Otevřít Nastavení'),()=>{location.hash='settings';});
   const part=(a,b)=>`<progress style="width:100%;margin-top:8px" max="${b||1}" value="${a}"></progress>`;
   if(!D.installed)card(intro+'<br><br>'+t('Hledání potřebuje místní AI. Nainstaluješ ji v Nastavení, Hledání podle obsahu.'),settings());
-  else if(S.phase)card(S.waiting?t('Monument neodpovídá, hledání chvíli počká.'):S.phase==='model'?t('Stahuji model'):S.total?tf('Ověřuji podezřelé fotky: {0} z {1}',num(S.done),num(S.total))+part(S.done,S.total):t('Procházím popisy fotek'),button(t('Zastavit'),run({do:'scan_stop'})));
+  else if(S.phase)card(S.waiting?t('Monument neodpovídá, hledání chvíli počká.'):S.paused?t('Hledání počká, až se dootáčejí potvrzené fotky.'):S.phase==='model'?t('Stahuji model'):S.total?tf('Ověřuji podezřelé fotky: {0} z {1}',num(S.done),num(S.total))+(S.left?' · '+tf('zbývá asi {0}',S.left>5400?tf('{0} h',num(Math.round(S.left/3600))):tf('{0} min',num(Math.max(1,Math.round(S.left/60))))):'')+'<br><span class="muted">'+t('Nejpodezřelejší jsou první, potvrzovat můžeš už teď.')+'</span>'+part(S.done,S.total):t('Procházím popisy fotek'),button(t('Zastavit'),run({do:'scan_stop'})));
   else if(!D.seen&&!D.todo)card(intro+'<br><br>'+t('Nejdřív musí proběhnout Hledání podle obsahu (stačí část Co je na fotce). Spustíš ho v Nastavení.'),settings());
   else if(!D.model||D.todo||S.error)card((D.seen?tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos)):intro)+(D.model?'':'<br><br>'+t('Poprvé se stáhne model (80 MB). Všechno běží na tomhle počítači, fotky ho neopustí.'))+(S.error?`<br><br>${esc(t(S.error))}`:''),button(t(D.seen?'Hledat dál':'Hledat otočené fotky'),run({do:'scan_start'}),'acc'));
   else if(D.seen<D.photos)box.insertAdjacentHTML('beforeend',`<p class="muted">${tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos))} ${t('Zbytek přibude, až je projde Hledání podle obsahu.')}</p>`);
@@ -117,9 +122,9 @@ function tnTop(){
 }
 function tnGrid(){
   const m=$('#tnMain'),D=TN.data,tab=TN.tab,list=tnList(),part=list.slice(0,tab==='fixed'?300:TNPAGE);
-  if(!list.length){m.innerHTML=D.seen||D.fixed.length?`<div class="empty">${t({clear:'Žádné jasné případy tu nejsou.',unsure:'Žádné nejisté případy tu nejsou.',fixed:'Zatím není nic narovnané.'}[tab])}</div>`:'';return;}
-  m.innerHTML=(tab==='fixed'?'':`<p class="muted" style="margin:0 0 12px">${t(tab==='clear'?'Tady to vypadá jasně. Fotky vidíš už narovnané: co je špatně, dotoč šipkou, a co má zůstat, jak je, odklikni.':'Tady si Studio není jisté. Fotky vidíš v navrženém natočení, klikni na ty, které se tak mají otočit.')}</p>`)
-    +`<div class="dgrid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))"></div>${tab==='fixed'?'':'<div class="dbar"></div>'}`;
+  if(!list.length){m.innerHTML=D.seen||D.fixed.length?`<div class="empty">${t({clear:'Žádné jasné případy tu nejsou.',flip:'Žádné fotky vzhůru nohama tu nejsou.',unsure:'Žádné nejisté případy tu nejsou.',fixed:'Zatím není nic narovnané.'}[tab])}</div>`:'';return;}
+  m.innerHTML=(tab==='fixed'?'':`<p class="muted" style="margin:0 0 12px">${t({clear:'Vlevo je fotka, jak leží teď, vpravo jak bude vypadat po otočení. Když je vpravo špatně, dotoč ji šipkou. Co má zůstat, jak je, odklikni.',flip:'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady se Studio plete častěji, proto není nic vybrané. Klikni na ty, které jsou správně vpravo.',unsure:'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady si Studio není jisté. Klikni na ty, které jsou správně vpravo.'}[tab])}</p>`)
+    +`<div class="dgrid" style="grid-template-columns:repeat(auto-fill,minmax(${tab==='fixed'?170:270}px,1fr))"></div>${tab==='fixed'?'':'<div class="dbar"></div>'}`;
   const grid=m.querySelector('.dgrid');
   if(tab==='fixed'){
     const pick=TN.write||(TN.write=new Set()),able=part.filter(x=>x.jpeg),bar=document.createElement('div');bar.className='dbar';
@@ -141,9 +146,9 @@ function tnGrid(){
   const paint=[];
   part.forEach(x=>{
     const d=document.createElement('div'),name=BYID.get(x.id)?.n||'';
-    d.innerHTML=`<button class="tnp" title="${esc(name)}"><img alt="${esc(name)}" loading="lazy" src="${img(x.id)}"></button><p><span></span></p>`;
+    d.innerHTML=`<button class="tnp two" title="${esc(name)}"><span><em>${t('teď')}</em><img alt="" loading="lazy" src="${img(x.id)}"></span><span><em>${t('po otočení')}</em><img alt="${esc(name)}" loading="lazy" src="${img(x.id)}"></span></button><p><span></span></p>`;
     const [b,p]=d.children,turn=iconBtn(button('',()=>{TN.deg.set(x.id,(deg(x)+90)%360);TN.on.set(x.id,true);draw();}),'right','Otočit o čtvrt otáčky',true);p.append(turn);
-    const draw=()=>{const y=on(x)&&!!deg(x);d.className='tnc'+(y?' on':'');b.setAttribute('aria-pressed',y);b.firstChild.style.transform=`rotate(${deg(x)}deg)`;p.firstChild.textContent=tnWay(y||tab==='unsure'?deg(x):0);count();};
+    const draw=()=>{const y=on(x)&&!!deg(x);d.className='tnc'+(y?' on':'');b.setAttribute('aria-pressed',y);b.querySelector('span+span img').style.transform=`rotate(${deg(x)}deg)`;p.firstChild.textContent=y?tnWay(deg(x)):t('zůstane, jak je');count();};
     b.onclick=()=>{if(!deg(x)){TN.deg.delete(x.id);TN.on.set(x.id,true);}else TN.on.set(x.id,!on(x));draw();};
     paint.push(draw);grid.append(d);
   });

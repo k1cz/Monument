@@ -122,7 +122,8 @@ python tests/fake_monument.py 20000    # try the UI with a made-up library
 - Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
 - The device cannot undo merging or deleting people. The requests for people follow the Android app; they are
   tested against the fake device only.
-- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app and is tested against the fake device only.
+- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app. The device redraws its previews a few
+  seconds after it answers, so saving waits for the new preview.
   Before saving, the original is copied to `cache/originals/`; the copy is removed only after the device has returned the
   original unchanged. Export and "download original" give the original, unrotated file. Videos, other users' photos and
   photos edited on the phone (crop, filters) cannot be rotated here.

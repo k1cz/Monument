@@ -441,6 +441,16 @@ class StudioTest(unittest.TestCase):
         ms.save_rotation(1, 0, b"", (64, 48))
         self.assertEqual((self.dev.edits, ms.get_thumb(1)), ({}, b"\xff\xd8tn1"))
 
+    def test_rotation_waits_until_device_redraws(self):
+        self.rotatable()
+        self.dev.edit_lag = 4
+        self.assertFalse(ms.save_rotation(1, 90, b"\xff\xd8turned", (64, 48))["stale"])
+        self.assertEqual(ms.dev_request(ms.image_path(1, "fs"))[2], b"\xff\xd8turned")
+        rv = ms.view_library()["items"][0]["r"]
+        self.assertEqual(rv, ms.CAT.last_tid)       # verze z logu, dalsi synchronizace ji uz nezmeni
+        ms.save_rotation(1, 180, b"\xff\xd8again", (64, 48))
+        self.assertEqual(ms.rotation_source(1)[0], 180)
+
     def test_rotation_keeps_backup_when_device_loses_original(self):
         self.rotatable()
         self.dev.loses_original = True

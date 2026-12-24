@@ -3239,11 +3239,11 @@ async function faceScan(){
         try{const r=await fetch(img(id,'fs'),{cache:'no-store'});if(!r.ok)throw new Error(r.status);
           const bmp=await createImageBitmap(await r.blob());try{rows[id]=facesAt(lm,bmp,boxes,cv,small);}finally{bmp.close();}
           n++;job.done++;down=0;}
-        catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
+        catch(e){job.bad++;if(++down>=5){job.stop=true;job.down=true;}}
         if(n>=50)await send();
         if(job.done&&job.done%10===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
       }};
-    await Promise.all([1,2,3,4].map(worker));await send();
+    await worker();await send(); // schvalne po jedne: velke fotky ve ctyrech naraz zarizeni pretezuji
     if(job.down)toast('Zařízení přestalo posílat fotky. Posouzení zkus spustit později.',{err:true});
     else if(!job.stop)toast(job.bad?tf('Obličeje jsou posouzené, {0} se nepodařilo načíst.',items(job.bad)):'Obličeje jsou posouzené.');
   }catch(e){fail(e);}

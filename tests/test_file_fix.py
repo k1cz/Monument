@@ -18,7 +18,7 @@ import pc_backup as pb                  # noqa: E402
 import photo_dates as pd                # noqa: E402
 import test_studio                      # noqa: E402
 from fake_monument import OTHER         # noqa: E402
-from test_dates import PLAIN, at        # noqa: E402
+from test_dates import PLAIN as BARE, at        # noqa: E402
 
 try:
     from PIL import Image, ImageOps
@@ -26,6 +26,7 @@ except ImportError:
     Image = None
 
 WHEN = at("2018-07-14 15:20:01")
+PLAIN = BARE[:8] + b"\xff\xc0\x00\x0b\x08\x00\x40\x00\x40\x01\x01\x11\x00" + BARE[8:]     # hlavicka s rozmerem 64 x 64
 
 
 class FileFixTest(unittest.TestCase):
@@ -195,7 +196,7 @@ class FileFixTest(unittest.TestCase):
         self.confirm(1)
         self.assertEqual((m.jobs[1]["state"], self.trashed()), (cm.ERROR, []))
 
-    def test_queue_stops_after_two_deleted_versions(self):
+    def test_queue_stops_after_a_deleted_version(self):
         for i in range(3, 7):
             self.file(i, PLAIN + bytes([i]))
         ms.sync()
@@ -203,13 +204,29 @@ class FileFixTest(unittest.TestCase):
         release = self.dev.release
         self.dev.release = lambda drop=False: release(drop=True)
         m = self.write(1, 2, 3, 4, 5, 6)
-        self.assertEqual([j["state"] for j in m.jobs.values()], [cm.ERROR] * 2)
-        self.assertEqual((m.status()["halted"], len([c for c in self.dev.calls if c[0] == "UPLOAD"]), self.trashed()), (4, 2, []))
+        self.assertEqual([j["state"] for j in m.jobs.values()], [cm.ERROR])
+        self.assertEqual((m.status()["halted"], len([c for c in self.dev.calls if c[0] == "UPLOAD"]), self.trashed()), (5, 1, []))
         self.assertEqual(len(self.todo()), 6)
         self.dev.release = release
         m.retry()
         self.run_all()
         self.assertEqual(({j["state"] for j in m.jobs.values()}, m.status()["halted"]), ({ff.REVIEW}, 0))
+
+    def test_photo_that_cannot_be_written_does_not_stop_the_others(self):
+        self.file(3, b"neni to JPEG")
+        self.file(4, b"ani tohle")
+        ms.sync()
+        self.fixed(1, 3, 4)
+        m = self.write(3, 4, 1)
+        self.assertEqual([m.jobs[i]["state"] for i in (3, 4, 1)], [cm.ERROR, cm.ERROR, ff.REVIEW])
+
+    def test_only_an_unrotated_photo_is_trimmed(self):
+        size = lambda raw: next(raw[a + 5:a + 9] for k, a, b in exif_write._segments(raw) if k == 0xC0)
+        self.fixed(1)
+        self.turned(2, [{"type": "orientation", "options": {"rotation": 90}}])
+        m = self.write(1, 2)
+        self.assertNotEqual(size(self.dev.files[m.jobs[1]["new_id"]]), size(PLAIN))
+        self.assertEqual(size(self.dev.files[m.jobs[2]["new_id"]]), size(PLAIN))
 
     def test_survives_a_restart(self):
         self.fixed(1)
@@ -256,6 +273,28 @@ class OrientationTest(unittest.TestCase):
             for turn in (90, 180, 270):
                 out = ImageOps.exif_transpose(Image.open(io.BytesIO(exif_write.stamp(buf.getvalue(), None, None, turn))))
                 self.assertEqual((out.size, out.tobytes()), ((want := seen.rotate(-turn, expand=True)).size, want.tobytes()), (first, turn))
+
+    def test_trim_drops_one_line_and_moves_nothing(self):
+        import random
+        rnd = random.Random(1)
+        pic = Image.frombytes("RGB", (80, 64), bytes(rnd.randrange(256) for _ in range(80 * 64 * 3))).resize((120, 100))
+        for mode in ("RGB", "L"):
+            for sub in (0, 1, 2):
+                for prog in (False, True):
+                    for size in ((120, 100), (112, 96), (113, 97), (105, 90), (106, 89)):
+                        buf = io.BytesIO()
+                        pic.convert(mode).crop((0, 0) + size).save(buf, "JPEG", quality=90, subsampling=sub, progressive=prog)
+                        raw = buf.getvalue()
+                        try:
+                            new = exif_write.trim(raw)
+                        except ValueError:
+                            self.assertEqual(size, (113, 97))
+                            continue
+                        a, b = Image.open(io.BytesIO(raw)), Image.open(io.BytesIO(new))
+                        self.assertEqual((a.width - b.width) + (a.height - b.height), 1, size)
+                        self.assertEqual(exif_write.picture(raw), exif_write.picture(new))
+                        box = (0, 0, b.width - 2, b.height - 2)     # u okraje se barva dopocitava ze sousedu
+                        self.assertEqual(a.crop(box).tobytes(), b.crop(box).tobytes(), (mode, sub, prog, size))
 
     def test_time_zone_stays_when_the_date_does(self):
         exif = Image.Exif()

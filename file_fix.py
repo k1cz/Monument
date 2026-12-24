@@ -4,7 +4,9 @@ Opravy zapsane primo do souboru fotky, aby platily i mimo Monument.
 
 Oprava data a otoceni meni na zarizeni jen katalog, ulozeny original zustava. Prepsat ho na miste nejde bezpecne
 (katalog drzi jeho otisk), proto se opraveny soubor nahraje jako nova fotka:
-  1. original se stahne a do jeho EXIF se zapise datum, poloha a otoceni; obrazova data se nemeni
+  1. original se stahne a do jeho EXIF se zapise datum, poloha a otoceni; obrazova data se neprekoduji
+     Zarizeni smaze nahranou fotku se stejnym obrazem, jaky uz ma, i kdyz je predloha v kosi (overeno 24. 12. 2026 na
+     umelych obrazcich). Neotocene fotce se proto v hlavicce ubere posledni radek bodu.
   2. nahraje se pod novym nazvem, stahne zpatky a porovna, prenesou se alba a oblibene
   3. ceka se na cloveka; teprve po jeho potvrzeni jde puvodni fotka do kose
 Co se neprenese (treba lide), to se ukaze a puvodni fotka zustane, dokud to clovek zvlast nepotvrdi.
@@ -17,7 +19,7 @@ from file_fix_page import JS
 from pc_backup import upload
 
 REVIEW = "review"           # nova fotka je v Monumentu a overena, ceka se na potvrzeni
-STOP_AFTER = 2              # po tolika chybach za sebou se zbytek fronty zrusi
+STOP_AFTER = 2              # po tolika chybach za sebou se zbytek fronty zrusi; po smazani zarizenim hned
 SUFFIX = "_exif"            # jiny nazev je nutny: soubor se stejnym zarizeni po nahrani jednou zahodilo. _opraveno dava photo_repair
 
 
@@ -44,8 +46,7 @@ def state_of(row):
 
 
 class Fixer(Copier):
-    # Pri prvnim pouziti (24. 12. 2026) zarizeni smazalo vsech 23 fotek s opravenym datem (prosla jen otocena), pokazde i pri opakovani. Znovu se
-    # proto neposila nic a po dvou chybach se skonci.
+    # Co zarizeni jednou smazalo, smaze znovu: podruhe se to neposila a fronta se zastavi.
     drops, dropped = 1, "Monument novou verzi hned po nahrání smazal. Původní fotka zůstala."
 
     def __init__(self, app, folder):
@@ -78,7 +79,9 @@ class Fixer(Copier):
     def fail(self, job, e):
         super().fail(job, e)
         with self.lock:
-            self.bad += 1
+            if not job.get("since"):    # k nahrani nedoslo, vada je v te jedne fotce
+                return
+            self.bad += STOP_AFTER if str(e) == self.dropped else 1
             if self.bad >= STOP_AFTER:
                 rest = [k for k, j in self.jobs.items() if j["state"] == QUEUED and not j.get("new_id")]
                 for k in rest:
@@ -185,6 +188,8 @@ class Fixer(Copier):
             raw = f.read()
         try:
             new = exif_write.stamp(raw, when, pos, turn)
+            if not turn:
+                new = exif_write.trim(new)
             same = exif_write.picture(raw) == exif_write.picture(new)
         except ValueError as e:
             raise FixError("Do tohohle souboru opravu zapsat nejde") from e

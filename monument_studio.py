@@ -11,7 +11,7 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import calendar, collections, concurrent.futures, gzip, itertools, json, math, os, re, shutil, socket, ssl
+import base64, calendar, collections, concurrent.futures, gzip, hashlib, itertools, json, math, os, re, shutil, socket, ssl
 import string, subprocess, sys, threading, time, unicodedata, webbrowser
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +35,7 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(APP_DIR, "cache")
 THUMB_DIR = os.path.join(CACHE_DIR, "thumbs")
 TILE_DIR = os.path.join(CACHE_DIR, "tiles")
+SAFE_DIR = os.path.join(CACHE_DIR, "originals")     # pojistka po dobu, nez se overi ulozene otoceni
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 CATALOG_FILE = os.path.join(CACHE_DIR, "catalog.json")
 
@@ -88,7 +89,9 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     h = dev_headers()
     h.update(extra_headers or {})
     data = None
-    if body is not None:
+    if isinstance(body, bytes):
+        data = body     # hotove telo, Content-Type je v extra_headers
+    elif body is not None:
         data = json.dumps(body).encode("utf-8")
         h["Content-Type"] = "application/json; charset=UTF-8"
     elif method == "POST":
@@ -97,11 +100,11 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
 
 
-def dev_request(path, method="GET", body=None, timeout=30):
+def dev_request(path, method="GET", body=None, timeout=30, extra_headers=None):
     """Vrati (status, headers_dict, bytes). Status 0 = zarizeni neodpovedelo."""
     try:
         try:
-            r = dev_open(path, method, body, timeout=timeout)
+            r = dev_open(path, method, body, extra_headers, timeout)
         except urllib.error.HTTPError as e:
             r = e
         with r:
@@ -249,6 +252,8 @@ class Catalog:
                     forget_thumb(rid, "person")
             elif kind == TX_RESOURCE and table == "content":
                 forget_thumb(rid)
+                if rid in t:
+                    t[rid]["rv"] = tid      # verze obrazku, aby prohlizec neukazoval stary z cache
             elif kind == TX_RESOURCE and table == "person":
                 forget_thumb(rid, "person")
 
@@ -499,6 +504,8 @@ def _item(c, favs):
         it["dur"] = round(c.get("duration") or 0)
     if c["id"] in favs:
         it["fav"] = 1
+    if c.get("rv"):
+        it["r"] = c["rv"]
     return it
 
 
@@ -1243,6 +1250,128 @@ def run_op(p):
     return out
 
 
+# ======================= otaceni fotek =======================
+# Stejny postup jako editor v Android appce: na zarizeni se posle upravena kopie a popis uprav. Original
+# zustava, vraci se jako size=orig a DELETE .../edit upravu zase zrusi.
+SOURCES = {}    # id -> otisk originalu v JPEG, ze ktereho se otaci
+
+
+def edit_rotation(header):
+    """Otoceni ve stupnich z hlavicky X-Monument-Edits; None, kdyz uprava obsahuje i neco jineho."""
+    if not header:
+        return 0
+    try:
+        ops = json.loads(base64.b64decode(header).decode("utf-8")).get("operations") or []
+        deg = 0
+        for o in ops:
+            opt = o.get("options") or {}
+            if o.get("type") != "orientation" or opt.get("flipHorizontally") or opt.get("flipVertically"):
+                return None
+            deg += int(opt.get("rotation") or 0)
+        return deg % 360 if ops and deg % 90 == 0 else None
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def get_original(cid, jpeg=False):
+    st, hd, raw = dev_request(image_path(cid, "orig") + ("&format=jpeg" if jpeg else ""), timeout=120)
+    if st != 200 or not raw:
+        raise OpError("Originál fotky se nepodařilo stáhnout ze zařízení")
+    return hd, raw
+
+
+def rotation_source(cid):
+    """Vrati (soucasne otoceni, neupraveny original v JPEG)."""
+    with LOCK:
+        c = CAT.tables["content"].get(cid) if CAT else None
+        me = my_user_id(CAT) if CAT else None
+        if not c or c.get("type") != 1 or c.get("deleted_at"):
+            raise OpError("Otočit jde jen fotka z knihovny")
+        if me is not None and c.get("user_id") != me:
+            raise OpError("Otočit jde jen vlastní fotky")
+        edited = c.get("edited")
+    hd, raw = get_original(cid, True)
+    header = hd.get("x-monument-edits")
+    deg = edit_rotation(header)
+    if deg is None or (edited and not header):
+        raise OpError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")
+    if not raw.startswith(b"\xff\xd8"):
+        raise OpError("Tenhle formát fotky neumím otočit")
+    SOURCES[cid] = hashlib.sha256(raw).digest()
+    return deg, raw
+
+
+def send_rotation(cid, deg, jpeg, size):
+    path = "v2/content/{}/edit".format(cid)
+    if deg == 0:
+        return dev_request(path, "DELETE", timeout=120)
+    # Format editoru v appce (PhotoEditor SDK), aby mobil upravu umel otevrit a vratit
+    edits = {"version": "3.10.0", "image": {"width": size[0], "height": size[1], "type": "image/jpeg"},
+             "meta": {"platform": "android", "version": "3.10.0",
+                      "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())},
+             "operations": [{"type": "orientation", "options": {
+                 "rotation": deg, "flipHorizontally": False, "flipVertically": False}}]}
+    mark = "studio" + os.urandom(16).hex()
+    out = ['--{}\r\nContent-Disposition: form-data; name="file"; filename="image_{}.jpg"\r\n'
+           'Content-Type: image/jpg\r\n\r\n'.format(mark, cid).encode(), jpeg, b"\r\n"]
+    for k, v in (("filesize", len(jpeg)), ("edits", json.dumps(edits)), ("editor_version", 1)):
+        out.append('--{}\r\nContent-Disposition: form-data; name="{}"\r\n\r\n{}\r\n'.format(mark, k, v).encode())
+    out.append("--{}--\r\n".format(mark).encode())
+    return dev_request(path, "POST", b"".join(out), 120,
+                       {"Content-Type": "multipart/form-data; boundary=" + mark})
+
+
+def save_rotation(cid, deg, jpeg, size):
+    """Ulozi na zarizeni fotku otocenou o deg stupnu proti originalu (0 = zpet original).
+
+    Original se predem ulozi do cache a maze se, az kdyz ho zarizeni po zmene vrati beze zmeny.
+    """
+    if deg not in (0, 90, 180, 270) or (deg and not jpeg.startswith(b"\xff\xd8")):
+        raise OpError("Neplatné otočení")
+    rotation_source(cid)        # znovu overi, ze fotku mezitim nikdo neupravil
+    before, source = get_original(cid)[1], SOURCES.pop(cid)
+    os.makedirs(SAFE_DIR, exist_ok=True)
+    with LOCK:
+        name = safe_name(CAT.tables["content"].get(cid, {}).get("filename"), cid)
+    backup = os.path.join(SAFE_DIR, "{}_{}".format(cid, name))
+    with open(backup, "wb") as f:
+        f.write(before)
+
+    def untouched():
+        return (get_original(cid)[1] == before or
+                hashlib.sha256(get_original(cid, True)[1]).digest() == source)
+    st, _, raw = send_rotation(cid, deg, jpeg, size)
+    try:
+        safe = untouched()
+    except OpError:
+        raise OpError("Zařízení přestalo odpovídat, otočení není ověřené. Záloha originálu je v {}".format(backup))
+    if not safe:
+        send_rotation(cid, 0, b"", size)
+        raise OpError("Zařízení po otočení nevrátilo původní originál, změnu jsem zrušil. "
+                      "Záloha originálu je v {}".format(backup))
+    os.remove(backup)
+    if not 200 <= st < 300:
+        try:
+            msg = dev_message(json.loads(raw.decode("utf-8", "replace")))
+        except ValueError:
+            msg = None
+        raise OpError("Zařízení otočení odmítlo: {} (HTTP {})".format(msg or "bez vysvětlení", st))
+    try:
+        sync()
+    except Exception as e:
+        print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+    forget_thumb(cid)
+    global REV
+    with LOCK:
+        rv = int(time.time() * 1000)
+        if cid in CAT.tables["content"]:
+            CAT.tables["content"][cid]["rv"] = rv
+        REV += 1
+        VIEWS.clear()
+    save_catalog_soon()
+    return {"ok": True, "r": rv}
+
+
 # ======================= obrazky =======================
 # Velikosti, ktere zarizeni opravdu zna: tn (nahled), fs (obrazovka / prehratelne video), orig.
 SIZES = ("tn", "fs", "orig")
@@ -1707,6 +1836,12 @@ class Handler(BaseHTTPRequestHandler):
             if raw is None:
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+        if p == "/api/rotate_source":
+            try:
+                deg, raw = rotation_source(int(q["id"]))
+            except OpError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-store", "X-Rotation": str(deg)})
         if p == "/api/person_thumb":
             raw = get_thumb(int(q["id"]), "person")
             if raw is None:
@@ -1729,6 +1864,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return self._send(403, {"error": "Nepovolený přístup"})
         try:
+            u = urllib.parse.urlparse(self.path)
+            if u.path == "/api/rotate":     # telo je primo otoceny JPEG
+                q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(u.query).items()}
+                return self._send(200, save_rotation(q["id"], q["deg"], body, (q.get("w", 0), q.get("h", 0))))
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
         except (OpError, ValueError) as e:
             self._send(400, {"error": str(e)})
@@ -1960,6 +2099,46 @@ a{color:var(--link)}
 .vfaces{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .vfaces button{width:76px;padding:0;background:none;border:0;font-size:12px;white-space:normal;overflow-wrap:anywhere}
 .vfaces .crop{width:56px;height:56px;border-radius:50%;margin:0 auto 4px}
+/* prohlizec: ikony, otaceni */
+.vtop button,#actions button:has(svg){display:inline-flex;align-items:center;gap:7px}.vtop button svg.i{flex:none}#actions svg.i{width:15px;height:15px}
+.vtop button.on{color:var(--acc)}.vtop button.fill svg{fill:currentColor}
+.stage{overflow:hidden}.stage img.hi{position:relative;transition:transform .25s}
+@media(max-width:1320px){.vtop button span{display:none}}
+/* promitani */
+#show{position:fixed;inset:0;background:#000;z-index:80;overflow:hidden;cursor:none}
+#show.ui{cursor:default}
+.slide{position:absolute;inset:0;opacity:0;transition:opacity 1.1s}
+.slide.in{opacity:1}
+.slide .back{position:absolute;inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);object-fit:cover;filter:blur(36px) brightness(.38)}
+.slide .pic{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.slide img.pic{animation:drift var(--t,8s) linear forwards}
+#show.pause .pic{animation-play-state:paused}
+@keyframes drift{to{transform:scale(1.045)}}
+#sCap{position:absolute;left:34px;bottom:30px;max-width:60%;text-shadow:0 1px 8px #000,0 0 2px #000;pointer-events:none}
+#sCap b{display:block;font-size:22px;font-weight:600}#sCap span{color:#ffffffd0}
+#sBar{position:absolute;right:26px;bottom:24px;display:flex;gap:6px;align-items:center;background:#15171dd9;border:1px solid var(--line);border-radius:12px;padding:7px;opacity:0;transition:opacity .3s}
+#show.ui #sBar{opacity:1}
+#sBar button{display:flex;padding:8px;background:none;border-color:transparent}#sBar button:hover{background:var(--panel2)}#sBar button.on{color:var(--acc)}
+#sBar span{padding:0 6px;color:var(--dim);font-variant-numeric:tabular-nums}
+/* doladeni vzhledu */
+button{transition:background .15s,border-color .15s,color .15s}
+select{appearance:none;padding-right:30px;background:var(--panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239aa1b1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.500 4.500L6 8l3.500-3.500'/%3E%3C/svg%3E") no-repeat right 10px center;cursor:pointer}
+select:hover{border-color:#3d4354}
+input::placeholder{color:#7f8798}
+.nav a{transition:background .15s,color .15s;margin-bottom:1px}
+.nav a.on{font-weight:600}
+.nav a[href="#device"]{margin-top:17px;position:relative}
+.nav a[href="#device"]::before{content:"";position:absolute;left:11px;right:11px;top:-9px;border-top:1px solid var(--line)}
+.cell img{transition:opacity .2s,transform .35s}
+.cell:hover img.ld{transform:scale(1.035)}
+.cell::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .2s;background:linear-gradient(#0007,transparent 38%)}
+.cell:hover::after,body.sel .cell::after{opacity:1}
+.cell .chk,.cell .fav,.cell .tag{z-index:1}
+.tile .ph{transition:box-shadow .2s}.tile .ph img{transition:transform .35s}
+.tile:hover .ph img{transform:scale(1.04)}
+.tiles{gap:20px 16px}
+.selbar,dialog{box-shadow:0 12px 44px #000b}
+@media(prefers-reduced-motion:reduce){.slide img.pic{animation:none}.cell:hover img.ld,.tile:hover .ph img{transform:none}}
 @media(max-width:760px){
   #filt{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(310px,100%)}
   .side{width:56px}.brand span,.nav a span,.nav .badge,.foot span:not(.dot){display:none}
@@ -2024,11 +2203,19 @@ a{color:var(--link)}
   <div class="vtop">
     <button class="ghost" id="vClose">✕ Zavřít</button><b id="vTitle"></b><span class="sp"></span>
     <span class="muted" id="vPos"></span>
-    <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb">Do alba</button>
-    <button class="ghost" id="vDl">Stáhnout originál</button><button class="ghost" id="vDel">Do koše</button>
-    <button class="ghost" id="vInf">Informace</button>
+    <button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vPlay"></button>
+    <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb"></button>
+    <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button>
+    <button class="ghost" id="vInf"></button>
   </div>
   <div class="vbody"><div class="stage"><button id="vPrev" aria-label="Předchozí">‹</button><div id="vMedia" style="display:contents"></div><button id="vNext" aria-label="Další">›</button></div><aside id="vInfo" hidden></aside></div>
+</div>
+<div id="show" hidden>
+  <div id="sStage"></div>
+  <div id="sCap"><b id="sTitle"></b><span id="sText"></span></div>
+  <div id="sBar"><button id="sPrev"></button><button id="sPause"></button><button id="sNext"></button><span id="sPos"></span>
+    <select id="sSec" aria-label="Délka snímku"><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option><option value="15">15 s</option></select>
+    <button id="sMix"></button><button id="sEnd"></button></div>
 </div>
 <dialog id="dlg"></dialog>
 <div id="toasts" role="status"></div>
@@ -2053,7 +2240,12 @@ const EN={
 'Malé náhledy':'Small thumbnails','Střední náhledy':'Medium thumbnails','Velké náhledy':'Large thumbnails',
 'Filtry':'Filters','Přiblížit':'Zoom in','Oddálit':'Zoom out','Zobrazit všechny fotky':'Show all photos',
 '✕ Zavřít':'✕ Close','Do alba':'To album','Stáhnout originál':'Download original','Do koše':'To trash',
-'Informace':'Info','Předchozí':'Previous','Další':'Next','Export':'Export',
+'Informace':'Info','Otočit doleva':'Rotate left','Otočit doprava':'Rotate right','Otočení je uložené.':'Rotation saved.','Otočení se nepodařilo uložit.':'The rotation could not be saved.',
+'Otočit jde jen vlastní fotky':'You can only rotate your own photos','Otočit jde jen fotka z knihovny':'Only photos in the library can be rotated','Tenhle formát fotky neumím otočit':'This photo format cannot be rotated',
+'Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.':'This photo was edited on the phone (crop, filter). Rotating it here would lose that edit, so rotate it on the phone.',
+'Originál fotky se nepodařilo stáhnout ze zařízení':'The original photo could not be downloaded from the device','Fotka je na otočení moc velká.':'The photo is too large to rotate.',
+'Promítat':'Slideshow','Pozastavit':'Pause','Pokračovat':'Resume','Zamíchat':'Shuffle','Ukončit promítání':'End slideshow','Délka snímku':'Seconds per slide','Není co promítat.':'There is nothing to show.','Fotky se nepodařilo načíst.':'The photos could not be loaded.',
+'Předchozí':'Previous','Další':'Next','Export':'Export',
 'Monument Studio neodpovídá. Běží ještě jeho okno?':'Monument Studio is not responding. Is its window still open?',
 'Vrátit':'Undo','Zrušit':'Cancel','Název alba':'Album name','Nepojmenovaný člověk':'Unnamed person',
 'Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.':'Downloading the photo list from the device. On a large library this takes a few minutes the first time.',
@@ -2177,7 +2369,8 @@ const UNITS={items:[['položka','položky','položek'],['item','items']],trips:[
   merge:[['osobu','osoby','osob'],['person','people']],groups:[['nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin'],['unnamed group','unnamed groups']]};
 const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0]:n>=2&&n<=4?u[0][1]:u[0][2]):(n===1?u[1][0]:u[1][1]));};
 const items=n=>unit(n,'items');
-const img=(id,size)=>`/api/img?id=${id}&size=${size||'tn'}`;
+let VER=new Map(); // id -> verze obrazku; po otoceni se zmeni a prohlizec nevezme stary z cache
+const img=(id,size)=>`/api/img?id=${id}&size=${size||'tn'}${VER.has(id)?'&v='+VER.get(id):''}`;
 async function api(path,body){
   let r,d;
   try{
@@ -2251,11 +2444,17 @@ function render(){
     if(v==='trip'&&!TRIPS){loadTrips();return;}
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
+    if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
   }else({device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
+/* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
+const ICON={left:'<path d="M4 4v5h5M4.600 9A8 8 0 1 1 4 13"/>',right:'<path d="M20 4v5h-5M19.400 9A8 8 0 1 0 20 13"/>',play:'<path d="M7 4.500v15l12-7.500z"/>',pause:'<path d="M8 5v14M16 5v14"/>',
+  star:'<path d="M12 3l2.800 5.800 6.200.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/>',album:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M6 3.500h12M12 11v6M9 14h6"/>',down:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  bin:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',back:'<path d="M4 9h10a6 6 0 0 1 0 12H8M8 5L4 9l4 4"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',prev:'<path d="M15 5l-7 7 7 7"/>',next:'<path d="M9 5l7 7-7 7"/>',mix:'<path d="M3 7h4l9 10h5M3 17h4l3-3.300M13.500 9.700L16 7h5M18 4l3 3-3 3M18 14l3 3-3 3"/>',end:'<path d="M6 6l12 12M18 6L6 18"/>'};
+function iconBtn(b,icon,label,bare){b.innerHTML=`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>${bare?'':`<span>${esc(t(label))}</span>`}`;b.title=t(label);b.setAttribute('aria-label',t(label));return b;}
 function firstRun(){
   $('#page').innerHTML=CFG.configured
     ?'<div class="empty">Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.</div>'
@@ -2893,17 +3092,19 @@ function show(){
   const M=$('#vMedia');M.innerHTML='';
   if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.src=img(it.id,'fs');v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);}
   else{
-    const lo=new Image();lo.className='blur';lo.alt='';lo.src=img(it.id);const hi=new Image();hi.alt=it.n||'';hi.style.position='relative';
-    hi.onload=()=>lo.remove();hi.onerror=()=>{if(hi.isConnected)toast('Velký náhled se nepodařilo načíst.',{err:true});};hi.src=img(it.id,'fs');M.append(lo,hi);
+    const lo=new Image();lo.className='blur';lo.alt='';lo.src=img(it.id);const hi=new Image();hi.alt=it.n||'';hi.className='hi';
+    hi.onload=()=>{lo.remove();turn();};hi.onerror=()=>{if(hi.isConnected)toast('Velký náhled se nepodařilo načíst.',{err:true});};hi.src=img(it.id,'fs');M.append(lo,hi);
     const nx=LIST[VP+1];if(nx&&!nx.v)new Image().src=img(nx.id,'fs');
   }
   $('#vTitle').textContent=it.s==null?(it.n||''):fmt(it.s,DAY)+' '+new Date(it.s*1000).toISOString().slice(11,16);
   $('#vPos').textContent=num(VP+1)+' / '+num(LIST.length);
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
-  const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=tr;
-  $('#vFav').textContent=t(it.fav?'★ Oblíbené':'☆ Oblíbené');$('#vDel').textContent=t(tr?'Obnovit':'Do koše');
-  $('#vInfo').hidden=!PREF.info;if(PREF.info)info(it.id);
+  const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=$('#vPlay').hidden=tr;
+  $('#vRotL').hidden=$('#vRotR').hidden=tr||!!it.v;
+  favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
+  $('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(it.id);
 }
+function favBtn(it){iconBtn($('#vFav'),'star','Oblíbené').classList.toggle('on',!!it.fav);$('#vFav').classList.toggle('fill',!!it.fav);$('#vFav').setAttribute('aria-pressed',!!it.fav);}
 async function info(id){
   const box=$('#vInfo');
   try{
@@ -2929,17 +3130,133 @@ async function info(id){
 }
 const step=d=>{if(LIST[VP+d]){VP+=d;show();}};
 $('#vClose').onclick=closeViewer;$('#vPrev').onclick=()=>step(-1);$('#vNext').onclick=()=>step(1);
-$('#vInf').onclick=()=>{PREF.info=!PREF.info;savePref();$('#vInfo').hidden=!PREF.info;if(PREF.info)info(VID);};
+$('#vInf').onclick=()=>{PREF.info=!PREF.info;savePref();$('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(VID);};
 $('#vDl').onclick=()=>{const a=document.createElement('a');a.href=img(VID,'orig')+'&dl=1';a.download='';a.click();};
 $('#vAlb').onclick=()=>pickAlbum([VID]);
 $('#vFav').onclick=()=>{const f=LIST[VP].fav;op({op:f?'fav_remove':'fav_add',ids:[VID]},f?'Odebráno z oblíbených':'Přidáno do oblíbených').catch(quiet);};
 $('#vDel').onclick=()=>ROUTE.v==='trash'?op({op:'recover',ids:[VID]},'Obnoveno').catch(quiet):toTrash([VID]);
 addEventListener('keydown',e=>{
   if(dlg.open)return;
-  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();}
+  if(SHOW)return showKey(e);
+  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
   else if(e.key==='Escape'&&SEL.size)clearSel();
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
 });
+
+/* ---- otaceni ---- */
+/* Fotka se na obrazovce otoci hned; na zarizeni se ulozi az po chvili klidu, aby dve kliknuti byly jedna zmena. */
+const ROT=new Map(); // id -> stupne, ktere jeste nejsou ulozene
+let rotT;
+iconBtn($('#vRotL'),'left','Otočit doleva',true).onclick=()=>rotate(-90);
+iconBtn($('#vRotR'),'right','Otočit doprava',true).onclick=()=>rotate(90);
+iconBtn($('#vPlay'),'play','Promítat').onclick=()=>slideshow(VP);
+iconBtn($('#vAlb'),'album','Do alba');iconBtn($('#vDl'),'down','Stáhnout originál');iconBtn($('#vInf'),'info','Informace');
+function rotate(d){
+  const it=LIST[VP];if(!it||it.v)return;
+  if(CAT.me!=null&&it.u!==CAT.me)return toast('Otočit jde jen vlastní fotky');
+  ROT.set(it.id,(ROT.get(it.id)||0)+d);turn();
+  clearTimeout(rotT);rotT=setTimeout(saveRotations,900);
+}
+function turn(){
+  const m=$('#vMedia .hi'),deg=ROT.get(VID)||0,s=$('.stage');if(!m||!m.naturalWidth)return;
+  const w=m.offsetWidth,h=m.offsetHeight,k=deg%180?Math.min(s.clientWidth/h,s.clientHeight/w,Math.max(1,m.naturalWidth/w)):1;
+  m.style.transform=deg?`rotate(${deg}deg) scale(${k})`:'';
+}
+new ResizeObserver(turn).observe($('.stage'));
+async function saveRotations(){
+  clearTimeout(rotT);
+  if(BUSY){rotT=setTimeout(saveRotations,500);return;}
+  const next=[...ROT].find(([id,d])=>{if(d%360===0&&id!==VID)ROT.delete(id);return d%360;});
+  if(!next)return;
+  const [id,deg]=next;BUSY=true;
+  try{
+    const r=await fetch('/api/rotate_source?id='+id);if(!r.ok)throw new Error((await r.json()).error);
+    const to=((+r.headers.get('X-Rotation')+deg)%360+360)%360,src=await createImageBitmap(await r.blob());
+    let body='';
+    if(to){
+      const c=document.createElement('canvas'),side=to%180;c.width=side?src.height:src.width;c.height=side?src.width:src.height;
+      const g=c.getContext('2d');if(!g)throw new Error('Fotka je na otočení moc velká.');
+      g.translate(c.width/2,c.height/2);g.rotate(to*Math.PI/180);g.drawImage(src,-src.width/2,-src.height/2);
+      body=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.95));if(!body)throw new Error('Fotka je na otočení moc velká.');
+    }
+    const s=await fetch(`/api/rotate?id=${id}&deg=${to}&w=${src.width}&h=${src.height}`,{method:'POST',body}),d=await s.json();
+    if(!s.ok)throw new Error(d.error);
+    const pre=new Image();pre.src=`/api/img?id=${id}&size=fs&v=${d.r}`;await pre.decode().catch(quiet); // at neprobliknou obe verze
+    const left=ROT.get(id)-deg;left?ROT.set(id,left):ROT.delete(id);
+    await refresh();if(VID===id&&!$('#viewer').hidden&&!SHOW)show();
+    toast('Otočení je uložené.');
+  }catch(e){ROT.delete(id);turn();fail(e instanceof TypeError||e.name==='InvalidStateError'?new Error('Otočení se nepodařilo uložit.'):e);}
+  finally{BUSY=false;if(ROT.size)rotT=setTimeout(saveRotations,300);}
+}
+addEventListener('beforeunload',e=>{if([...ROT.values()].some(d=>d%360))e.preventDefault();});
+
+/* ---- promitani ---- */
+let SHOW=null;
+function slideshow(from){
+  if(!LIST.length)return toast('Není co promítat.');
+  const viewer=!$('#viewer').hidden;
+  SHOW={list:LIST.slice(),at:from,from,viewer,pause:false,seq:0,bad:0,el:null};
+  $('#vMedia').innerHTML='';$('#sStage').innerHTML='';$('#show').hidden=false;$('#show').classList.remove('pause');
+  $('#sTitle').textContent=viewer?'':$('#title').textContent;$('#sText').textContent='';
+  $('#sSec').value=PREF.showSec||5;if(PREF.showMix)mix();
+  document.documentElement.requestFullscreen?.().catch(quiet);
+  navigator.wakeLock?.request('screen').then(l=>{SHOW?SHOW.lock=l:l.release();},quiet);
+  document.activeElement?.blur();showUi();slide();
+}
+/* zamicha poradi, soucasny snimek zustane prvni */
+function mix(){const S=SHOW,first=S.list.splice(S.at,1);for(let i=S.list.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[S.list[i],S.list[j]]=[S.list[j],S.list[i]];}S.list=first.concat(S.list);S.at=0;}
+function slide(){
+  const S=SHOW,it=S.list[S.at],seq=++S.seq,d=document.createElement('div');clearTimeout(S.t);
+  d.className='slide';d.innerHTML=`<img class="back" alt="" src="${img(it.id)}">`;
+  const m=document.createElement(it.v?'video':'img');m.className='pic';d.append(m);
+  const ready=()=>{
+    if(SHOW!==S||seq!==S.seq||d.isConnected)return;
+    S.bad=0;const old=[...$('#sStage').children];$('#sStage').append(d);d.offsetWidth;d.classList.add('in');S.el=m;
+    old.forEach(o=>{o.querySelector('video')?.pause();setTimeout(()=>o.remove(),1200);});
+    $('#sTitle').textContent=it.s==null?(it.n||''):fmt(it.s,DAY);$('#sText').textContent=it.p!=null?CAT.places[it.p]?.n||'':'';
+    $('#sPos').textContent=num(S.at+1)+' / '+num(S.list.length);
+    if(it.v){if(!S.pause)m.play().catch(()=>{m.muted=true;m.play().catch(quiet);});}else arm();
+    const nx=S.list[(S.at+1)%S.list.length];if(!nx.v)new Image().src=img(nx.id,'fs');
+  };
+  const bad=()=>{if(SHOW!==S||seq!==S.seq)return;if(++S.bad>=Math.min(S.list.length,10)){endShow();toast('Fotky se nepodařilo načíst.',{err:true});}else slideStep(1);};
+  m.onerror=bad;
+  if(it.v){m.playsInline=true;m.onloadeddata=ready;m.onended=()=>{if(SHOW===S&&seq===S.seq)S.list.length>1?slideStep(1):m.play();};}
+  else{m.alt=it.n||'';m.style.setProperty('--t',(+$('#sSec').value+2)+'s');m.onload=ready;}
+  m.src=img(it.id,'fs');
+}
+function arm(){const S=SHOW;clearTimeout(S.t);if(!S.pause&&S.list.length>1&&S.el?.tagName==='IMG')S.t=setTimeout(()=>slideStep(1),$('#sSec').value*1000);}
+function slideStep(d){const S=SHOW;S.at=(S.at+d+S.list.length)%S.list.length;slide();}
+function pauseShow(){
+  const S=SHOW;S.pause=!S.pause;$('#show').classList.toggle('pause',S.pause);
+  if(S.el?.tagName==='VIDEO')S.pause?S.el.pause():S.el.play().catch(quiet);
+  arm();showUi();
+}
+let uiT;
+function showUi(){
+  const S=SHOW;if(!S)return;
+  iconBtn($('#sPause'),S.pause?'play':'pause',S.pause?'Pokračovat':'Pozastavit',true);$('#sMix').classList.toggle('on',!!PREF.showMix);$('#sMix').setAttribute('aria-pressed',!!PREF.showMix);
+  $('#show').classList.add('ui');clearTimeout(uiT);uiT=setTimeout(()=>{if(!SHOW?.pause)$('#show').classList.remove('ui');},2600);
+}
+function endShow(){
+  const S=SHOW;if(!S)return;SHOW=null;clearTimeout(S.t);S.lock?.release().catch(quiet);
+  $('#sStage').innerHTML='';$('#show').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(quiet);
+  if(S.viewer){const n=LIST.findIndex(i=>i.id===S.list[S.at].id);if(n>=0)VP=n;show();$('#vPlay').focus();}
+}
+function showKey(e){
+  if(!e.key.startsWith('Arrow'))showUi();
+  if(e.key==='Escape')endShow();
+  else if(e.target.tagName==='SELECT')return;
+  else if(e.key==='ArrowRight')slideStep(1);else if(e.key==='ArrowLeft')slideStep(-1);
+  else if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();pauseShow();}
+}
+iconBtn($('#sPrev'),'prev','Předchozí',true).onclick=()=>slideStep(-1);iconBtn($('#sNext'),'next','Další',true).onclick=()=>slideStep(1);
+iconBtn($('#sMix'),'mix','Zamíchat',true).onclick=()=>{PREF.showMix=!PREF.showMix;savePref();const S=SHOW,cur=S.list[S.at];if(PREF.showMix)mix();else{S.list=LIST.slice();S.at=Math.max(0,S.list.findIndex(i=>i.id===cur.id));}$('#sPos').textContent=num(S.at+1)+' / '+num(S.list.length);showUi();};
+iconBtn($('#sEnd'),'end','Ukončit promítání',true).onclick=endShow;
+$('#sPause').onclick=pauseShow;
+$('#sSec').onchange=()=>{PREF.showSec=$('#sSec').value;savePref();arm();};
+$('#show').addEventListener('pointermove',showUi);
+$('#sStage').onclick=pauseShow;
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)endShow();});
 
 /* ---- vyber slozky na tomto pocitaci: done(cesta), pri zruseni done(null) ---- */
 function pickFolder(start,done){
@@ -3078,7 +3395,7 @@ function settingsPage(){
 async function refresh(){
   const [c,t]=await Promise.all([api('/api/catalog'),api('/api/trash')]);
   if(!c.ready)return;
-  const first=!CAT;CAT=c;REV=c.rev;TRASH=t.items;BYID=new Map(c.items.map(i=>[i.id,i]));
+  const first=!CAT;CAT=c;REV=c.rev;TRASH=t.items;BYID=new Map(c.items.map(i=>[i.id,i]));VER=new Map(c.items.concat(t.items).filter(i=>i.r).map(i=>[i.id,i.r]));
   $('#nLib').textContent=num(c.items.length);$('#nAlb').textContent=num(c.albums.length);$('#nPpl').textContent=num(c.people.length);$('#nMap').textContent=num(c.items.filter(i=>i.la!=null).length);
   TRIPS=null;OF=new Map();c.people.forEach(p=>p.ids.forEach(i=>OF.has(i)?OF.get(i).push(p.id):OF.set(i,[p.id])));
   INALB=new Set(c.albums.flatMap(a=>a.ids));
@@ -3088,8 +3405,8 @@ async function refresh(){
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
-    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);$('#vFav').textContent=t(LIST[n].fav?'★ Oblíbené':'☆ Oblíbené');if(PREF.info)info(VID);}
-    else{VP=Math.min(VP,LIST.length-1);show();}
+    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
+    else{VP=Math.min(VP,LIST.length-1);if(!SHOW)show();}
   }
 }
 let pollT;

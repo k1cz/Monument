@@ -60,7 +60,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to
   the trash only after you compare both and confirm; anything that did not carry over (such as people) is listed first.
-  Not yet tried on a real device, so start with one photo
+  In the first real trial the device kept a rotated photo but deleted the ones with a fixed date right after upload (cause
+  not known yet, originals untouched). The queue stops after two failures in a row
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
   way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it

@@ -186,16 +186,30 @@ class FileFixTest(unittest.TestCase):
         with self.assertRaises(ff.FixError):
             m.confirm([1])
 
-    def test_dropped_new_version_needs_a_new_confirmation(self):
+    def test_new_version_deleted_before_confirmation(self):
         self.fixed(1)
         m = self.write(1)
         new = m.jobs[1]["new_id"]
-        del self.dev.stored[m.jobs[1]["sha1"]]
         self.dev.gone.add(new)
         self.dev.add("Content", [{"id": new}], 20)
         self.confirm(1)
-        self.assertEqual((m.jobs[1]["state"], self.trashed()), (ff.REVIEW, []))
-        self.assertNotEqual(m.jobs[1]["new_id"], new)
+        self.assertEqual((m.jobs[1]["state"], self.trashed()), (cm.ERROR, []))
+
+    def test_queue_stops_after_two_deleted_versions(self):
+        for i in range(3, 7):
+            self.file(i, PLAIN + bytes([i]))
+        ms.sync()
+        self.fixed(1, 2, 3, 4, 5, 6)
+        release = self.dev.release
+        self.dev.release = lambda drop=False: release(drop=True)
+        m = self.write(1, 2, 3, 4, 5, 6)
+        self.assertEqual([j["state"] for j in m.jobs.values()], [cm.ERROR] * 2)
+        self.assertEqual((m.status()["halted"], len([c for c in self.dev.calls if c[0] == "UPLOAD"]), self.trashed()), (4, 2, []))
+        self.assertEqual(len(self.todo()), 6)
+        self.dev.release = release
+        m.retry()
+        self.run_all()
+        self.assertEqual(({j["state"] for j in m.jobs.values()}, m.status()["halted"]), ({ff.REVIEW}, 0))
 
     def test_survives_a_restart(self):
         self.fixed(1)

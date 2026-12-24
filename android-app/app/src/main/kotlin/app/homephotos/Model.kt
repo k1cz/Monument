@@ -70,13 +70,15 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     /** Runs while the app is on the screen. */
     suspend fun keepFresh() {
+        var opened = true
         while (true) {
-            withContext(Dispatchers.IO) { home.refresh() }
+            withContext(Dispatchers.IO) { home.refresh(byUser = opened) }
+            opened = false
             delay(60_000)
         }
     }
 
-    fun refresh() = viewModelScope.launch(Dispatchers.IO) { home.refresh() }
+    fun refresh() = viewModelScope.launch(Dispatchers.IO) { home.refresh(byUser = true) }
 
     fun back() {
         pages.removeLastOrNull()
@@ -86,6 +88,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
         val link = home.link.value ?: return@launch
         try {
+            link.device.wake()
             link.actions.what()
             done?.let { _messages.emit(it) }
         } catch (_: DeviceException) {
@@ -112,7 +115,7 @@ class Model(app: Application) : AndroidViewModel(app) {
             val p = Pairing(who, identify(who.host, who.port).fingerprint)
             app.homephotos.core.Device(p.who, p.fingerprint).run {
                 try {
-                    get("events", attempts = 1)     // checks the credentials before they are stored
+                    get("events")     // checks the credentials before they are stored
                 } finally {
                     close()
                 }
@@ -138,7 +141,10 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- backup ----
-    fun check() = viewModelScope.launch(Dispatchers.IO) { home.backUp(send = false) }
+    fun check() = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.device?.wake()
+        home.backUp(send = false)
+    }
 
     fun startBackup(sendOld: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         if (!sendOld) home.link.value?.backup?.skipMissing()

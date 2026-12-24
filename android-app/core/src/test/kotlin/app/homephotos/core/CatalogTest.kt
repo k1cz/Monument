@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
 
 class CatalogTest {
     private val fake = FakeDevice()
-    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"))
+    private var clock = 0L
+    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"), now = { clock })
     private val catalog = Catalog(JdbcDb(), "1")
     private val actions = Actions(device, catalog)
 
@@ -83,8 +84,11 @@ class CatalogTest {
     }
 
     @Test
-    fun `short outage is survived`() {
+    fun `short outage is survived without hurrying the device`() {
         fake.set("fail_next" to 1)
+        assertFailsWith<DeviceException> { catalog.sync(device) }
+        assertFailsWith<DeviceResting> { catalog.sync(device) }
+        clock += 5000
         assertTrue(catalog.sync(device))
     }
 

@@ -53,10 +53,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
             val end = withContext(Dispatchers.IO) {
                 val first = home.backUp(stop = ::isStopped)
-                if (first == End.UNREACHABLE && home.backup.value.trouble == Trouble.UNREACHABLE && home.networks().isNotEmpty() &&
-                    home.pairing?.let { it.who.host.substringBeforeLast('.') in home.networks() } == true && home.findAgain()) {
-                    home.backUp(stop = ::isStopped)
-                } else first
+                if (first == End.UNREACHABLE && home.findAgain()) home.backUp(stop = ::isStopped) else first
             }
             show.cancel()
             end
@@ -80,6 +77,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val status = home.backup.value
         val days = (System.currentTimeMillis() / 1000 - status.checked) / 86400
         val text = when {
+            status.trouble == Trouble.HALTED -> c.getString(R.string.trouble_halted)
             status.trouble == Trouble.NO_ACCESS -> c.getString(R.string.trouble_access)
             status.trouble == Trouble.DIFFERENT_DEVICE -> c.getString(R.string.trouble_different)
             status.trouble == Trouble.REJECTED -> c.getString(R.string.trouble_rejected)
@@ -135,8 +133,10 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         /** The button: any network will do, the user is asking for it right now. */
-        fun now(c: Context) = WorkManager.getInstance(c).enqueueUniqueWork("now", ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<BackupWorker>().build())
+        fun now(c: Context) {
+            c.home.resume()
+            WorkManager.getInstance(c).enqueueUniqueWork("now", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackupWorker>().build())
+        }
 
         fun stop(c: Context) = WorkManager.getInstance(c).cancelUniqueWork("now")
     }

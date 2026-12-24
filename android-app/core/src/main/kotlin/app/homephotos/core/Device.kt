@@ -11,6 +11,7 @@ import java.security.cert.X509Certificate
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlinx.serialization.json.Json
@@ -28,10 +29,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.ForwardingSource
+import okio.buffer
 
 /** What the user enters once. [auth] is the key to every photo on the device. */
 data class Credentials(val host: String, val port: Int, val clid: String, val auth: String, val serial: String) {
@@ -79,6 +84,11 @@ private fun pinnedClient(trust: PinnedKey, connectSeconds: Long): OkHttpClient {
     return OkHttpClient.Builder()
         .sslSocketFactory(ssl.socketFactory, trust)
         .hostnameVerifier { _, _ -> true }      // identity is the pinned key, the name in the certificate is not used
+        // The device expects a new connection for every request, as its own app makes them. Connections kept open stay
+        // open on its side too, and it may have only a few to give.
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .addInterceptor { it.proceed(it.request().newBuilder().header("Connection", "close").build()) }
+        .retryOnConnectionFailure(false)
         .followRedirects(false)                 // a redirect could carry the credentials elsewhere
         .followSslRedirects(false)
         .connectTimeout(connectSeconds, TimeUnit.SECONDS)
@@ -144,7 +154,12 @@ fun search(networks: Collection<String>, port: Int, fingerprint: String? = null)
     }
 }
 
-class Device internal constructor(private val base: HttpUrl, private val who: Credentials, private val trust: PinnedKey) {
+class Device internal constructor(
+    private val base: HttpUrl,
+    private val who: Credentials,
+    private val trust: PinnedKey,
+    now: () -> Long = ::uptime,
+) {
     constructor(who: Credentials, fingerprint: String) :
         this(HttpUrl.Builder().scheme("https").host(who.host).port(who.port).build(), who, PinnedKey(fingerprint))
 
@@ -160,37 +175,44 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
                 .build())
         }.build()
 
-    /** A few requests at once at most: the device stops responding under load. */
+    private val calm = Calm(now)
+
+    /** The user asks for something right now, see [Calm.wake]. */
+    fun wake() = calm.wake()
+
+    /** For small pictures and playing videos. Waits while anything else is being sent. */
     val pictures: OkHttpClient = client.newBuilder()
-        .dispatcher(Dispatcher().apply { maxRequests = PICTURES_AT_ONCE; maxRequestsPerHost = PICTURES_AT_ONCE })
-        .readTimeout(30, TimeUnit.SECONDS).addInterceptor(Rest()).build()
+        .dispatcher(Dispatcher().apply { maxRequests = Calm.PICTURES; maxRequestsPerHost = Calm.PICTURES })
+        .readTimeout(30, TimeUnit.SECONDS).addInterceptor(::picture).build()
 
-    /** After a few unanswered requests in a row the device gets half a minute of peace instead of a queue of more. */
-    private class Rest : Interceptor {
-        private var failures = 0
-        private var since: Long? = null
-
-        @Synchronized
-        private fun resting() = since?.let { System.nanoTime() - it < 30_000_000_000 } == true
-
-        @Synchronized
-        private fun note(ok: Boolean) {
-            failures = if (ok) 0 else failures + 1
-            since = if (failures >= 4) System.nanoTime() else null
-        }
-
-        override fun intercept(chain: Interceptor.Chain): Response {
-            if (resting()) throw IOException("The device is resting")
-            try {
-                return chain.proceed(chain.request()).also { note(it.code !in 502..504) }
-            } catch (e: IOException) {
-                if (!chain.call().isCanceled()) note(false)
-                throw e
+    private fun picture(chain: Interceptor.Chain): Response {
+        calm.picture()
+        var reading = false
+        try {
+            if (chain.call().isCanceled()) throw IOException("Canceled")    // scrolled away while waiting
+            val r = chain.proceed(chain.request())
+            calm.note(!Calm.down(r.code))
+            // A video is read as long as it plays, it must not hold up everything else.
+            if (r.body.contentType()?.type != "image") return r
+            val once = AtomicBoolean()
+            val source = object : ForwardingSource(r.body.source()) {
+                override fun close() = try {
+                    super.close()
+                } finally {
+                    if (once.compareAndSet(false, true)) calm.done()
+                }
             }
+            reading = true
+            return r.newBuilder().body(source.buffer().asResponseBody(r.body.contentType(), r.body.contentLength())).build()
+        } catch (e: IOException) {
+            if (!chain.call().isCanceled() && !e.badKey()) calm.note(false)
+            throw e
+        } finally {
+            if (!reading) calm.done()
         }
     }
 
-    private val slow = client.newBuilder().readTimeout(5, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build()
+    private val slow = client.newBuilder().readTimeout(2, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build()
 
     fun url(path: String) = "${base}v2/$path".toHttpUrl()
     fun thumbnail(id: Long) = url("content/$id?size=tn&format=jpeg")
@@ -198,14 +220,18 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
     fun original(id: Long) = url("content/$id?size=orig")
     fun face(person: Long) = url("person/$person/thumbnail")
 
-    internal fun <T> run(call: Call, read: (Response) -> T): T {
+    private fun Throwable.badKey() = generateSequence(this) { it.cause }.any { it is CertificateException }
+
+    private fun <T> run(call: Call, read: (Response) -> T): T = calm.alone {
         try {
-            return call.execute().use(read)
+            call.execute().use { r ->
+                calm.note(!Calm.down(r.code))
+                read(r)
+            }
         } catch (e: IOException) {
             if (e is DeviceException) throw e
-            if (generateSequence(e as Throwable) { it.cause }.any { it is CertificateException }) {
-                throw DifferentDevice(trust.seen.orEmpty())
-            }
+            if (e.badKey()) throw DifferentDevice(trust.seen.orEmpty())
+            calm.note(false)
             throw DeviceException(e.message ?: "No answer", cause = e)
         }
     }
@@ -225,23 +251,13 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
         return r
     }
 
-    /** The device drops out for a while after a restart, so reading is tried again before giving up. */
-    fun get(path: String, attempts: Int = 4, pause: (Long) -> Unit = Thread::sleep): JsonElement {
-        for (n in 0 until attempts) {
-            try {
-                return json("GET", path).json
-            } catch (e: DeviceException) {
-                if (e is DifferentDevice || e.status in 400..499 || n == attempts - 1) throw e
-                pause(1000L shl n)
-            }
-        }
-        error("unreachable")
-    }
+    /** Not tried again here: a device that is starting up needs peace, and the next refresh comes anyway. */
+    fun get(path: String): JsonElement = json("GET", path).json
 
     /** Opens part of the original; the callback gets the position where the stream starts and the full size. */
     internal fun <T> piece(id: Long, from: Long, length: Int, read: (InputStream, Long, Long?) -> T): T {
         val req = Request.Builder().url(original(id)).header("Range", "bytes=$from-${from + length - 1}").build()
-        return run(pictures.newCall(req)) { r ->
+        return run(slow.newCall(req)) { r ->
             when (r.code) {
                 206 -> read(r.body.byteStream(), from, r.header("Content-Range")?.substringAfter('/')?.toLongOrNull())
                 200 -> read(r.body.byteStream(), 0, r.body.contentLength().takeIf { it >= 0 })
@@ -261,6 +277,7 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
         do {
             if (stop()) throw Stopped()
             val began = System.nanoTime()
+            var rest = 0L
             try {
                 val (data, total) = piece(id, at, part) { input, start, total ->
                     if (start != at || total == null) throw DeviceException("Parts are not supported")
@@ -273,9 +290,11 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
                 failures = 0
             } catch (e: DeviceException) {
                 if (e is DifferentDevice || e.status in 400..499 || ++failures > 3) throw e
+                rest = (e as? DeviceResting)?.left ?: 5000
                 size = Long.MAX_VALUE
             }
-            if (at < size) pause(maxOf(1000L, (System.nanoTime() - began) / 1_000_000) shl failures)
+            // a failure makes the device rest, and asking earlier would only be refused
+            if (at < size) pause(maxOf(1000L, (System.nanoTime() - began) / 1_000_000, rest) shl failures)
         } while (at < size)
     }
 
@@ -284,12 +303,13 @@ class Device internal constructor(private val base: HttpUrl, private val who: Cr
     }
 
     companion object {
-        const val PICTURES_AT_ONCE = 4
         private const val PART = 4 * 1024 * 1024
         private val JSON = "application/json; charset=UTF-8".toMediaType()
 
         /** Tests talk to the fake device over plain HTTP. */
-        internal fun plain(port: Int, who: Credentials) =
-            Device("http://127.0.0.1:$port/".toHttpUrl(), who, PinnedKey(null))
+        internal fun plain(port: Int, who: Credentials, now: () -> Long = ::uptime) =
+            Device("http://127.0.0.1:$port/".toHttpUrl(), who, PinnedKey(null), now)
+
+        private fun uptime() = System.nanoTime() / 1_000_000
     }
 }

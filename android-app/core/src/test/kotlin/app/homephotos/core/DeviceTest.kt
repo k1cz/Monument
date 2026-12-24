@@ -1,13 +1,21 @@
 package app.homephotos.core
 
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -75,5 +83,79 @@ class DeviceTest {
     fun `something else on the address is recognized`() {
         real.answer("<html>router</html>")
         assertFailsWith<DeviceException> { identify("127.0.0.1", real.port) }
+    }
+
+    private fun paired(now: () -> Long = { 0 }): Device {
+        real.answer("""{"version":"1"}""")
+        val pin = identify("127.0.0.1", real.port).fingerprint
+        real.takeRequest()
+        return Device("https://127.0.0.1:${real.port}/".toHttpUrl(), who(real), PinnedKey(pin), now)
+    }
+
+    @Test
+    fun `every request has its own connection that is closed afterwards`() {
+        val device = paired()
+        repeat(3) { real.answer("{}") }
+        real.enqueue(MockResponse.Builder().addHeader("Content-Type", "image/jpeg").body("x").build())
+        repeat(3) { device.get("events") }
+        device.pictures.newCall(Request.Builder().url(device.thumbnail(1)).build()).execute().close()
+        val asked = List(4) { real.takeRequest() }
+        assertEquals(4, asked.map { it.connectionIndex }.distinct().size)
+        assertTrue(asked.all { it.headers["Connection"] == "close" && it.version == "HTTP/1.1" })
+    }
+
+    @Test
+    fun `nothing runs next to an upload`() {
+        val device = paired()
+        val running = AtomicInteger()
+        val together = ConcurrentLinkedQueue<Pair<Boolean, Int>>()      // is it a picture, how many ran with it
+        real.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val picture = "size=tn" in request.url.toString()
+                together += picture to running.incrementAndGet()
+                Thread.sleep(40)
+                together += picture to running.getAndDecrement()
+                return MockResponse.Builder().addHeader("Content-Type", if (picture) "image/jpeg" else "application/json").body("{}").build()
+            }
+        }
+        val pool = Executors.newFixedThreadPool(12)
+        repeat(24) { n ->
+            pool.execute {
+                if (n % 4 == 0) device.send("POST", "content")
+                else device.pictures.newCall(Request.Builder().url(device.thumbnail(n.toLong())).build()).execute().close()
+            }
+        }
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS))
+        assertEquals(48, together.size)
+        assertEquals(1, together.filter { !it.first }.maxOf { it.second })
+        assertEquals(2, together.maxOf { it.second })
+    }
+
+    @Test
+    fun `failing device is asked less and less`() {
+        var now = 0L
+        val device = paired { now }
+        real.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(502).build()
+        }
+        val before = real.requestCount
+        // an hour of refreshing every minute and a picture every second
+        repeat(3600) {
+            now += 1000
+            if (it % 60 == 0) assertFailsWith<DeviceException> { device.get("events") }
+            assertTrue(runCatching {
+                device.pictures.newCall(Request.Builder().url(device.thumbnail(1)).build()).execute().use { r -> check(r.isSuccessful) }
+            }.isFailure)
+        }
+        val asked = real.requestCount - before
+        assertTrue(asked in 8..13, "$asked requests")
+        // the user tries at once, and success ends the waiting
+        real.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse.Builder().body("{}").build()
+        }
+        assertFailsWith<DeviceResting> { device.get("events") }
+        device.wake()
+        repeat(3) { device.get("events") }
     }
 }

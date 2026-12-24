@@ -51,6 +51,7 @@
     <string name="trouble_unreachable">Zařízení neodpovídá. Je telefon v domácí síti?</string>
     <string name="trouble_different">Na téhle adrese odpovídá jiné zařízení, proto se mu nic neposlalo. Pokud jsi svoje vyměnil/a nebo resetoval/a, připoj ho znovu.</string>
     <string name="trouble_rejected">Zařízení odmítlo přihlašovací údaje</string>
+    <string name="trouble_halted">Zařízení při nahrávání přestalo odpovídat, proto se záloha zastavila a sama dál nepokračuje. Nech ho vzpamatovat a pak dej Zálohovat teď.</string>
     <string name="trouble_access">Aplikace nesmí číst fotky v telefonu</string>
     <string name="pair_title">Připojit zařízení s fotkami</string>
     <string name="pair_intro">Telefon musí být ve stejné síti jako zařízení. V Monument Studiu na počítači otevři Nastavení a u Připojit telefon zobraz kód.</string>
@@ -91,7 +92,7 @@
     <string name="state_refused">Nepodporovaný typ</string>
     <string name="state_skipped">Vynecháno</string>
     <string name="state_failed">Nepodařilo se</string>
-    <string name="explain_waiting">Zařízení soubory přijalo, ale ještě je nemá v seznamu. Když některý ztratí, pošle se znovu.</string>
+    <string name="explain_waiting">Zařízení soubory přijalo, ale ještě je nemá v seznamu. Když některý ztratí, pošle se znovu. Videa se kontrolují nejdřív deset minut po odeslání, aby je zařízení stihlo zpracovat.</string>
     <string name="explain_deleted">Tyhle jsi na zařízení smazal/a, proto se samy znovu neposílají.</string>
     <string name="explain_refused">Zařízení tyhle soubory nebere. Ulož si je jinam.</string>
     <string name="explain_failed">Zkouší se znovu automaticky, postupně méně často.</string>

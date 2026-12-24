@@ -51,6 +51,7 @@
     <string name="trouble_unreachable">The device does not answer. Is the phone on the home network?</string>
     <string name="trouble_different">A different device answers on this address, so nothing was sent to it. If yours was replaced or reset, connect it again.</string>
     <string name="trouble_rejected">The device refused the credentials</string>
+    <string name="trouble_halted">The device stopped answering during an upload, so the backup was stopped and will not go on by itself. Let the device recover, then tap Back up now.</string>
     <string name="trouble_access">The app may not read photos in the phone</string>
     <string name="pair_title">Connect your photo device</string>
     <string name="pair_intro">The phone has to be on the same network as the device. In Monument Studio on the computer, open Settings and show the code to connect a phone.</string>
@@ -91,7 +92,7 @@
     <string name="state_refused">Unsupported type</string>
     <string name="state_skipped">Left out</string>
     <string name="state_failed">Failed</string>
-    <string name="explain_waiting">The device accepted these files but does not list them yet. If it loses one, it is sent again.</string>
+    <string name="explain_waiting">The device accepted these files but does not list them yet. If it loses one, it is sent again. Videos are checked ten minutes after sending at the earliest, so that the device can finish converting them.</string>
     <string name="explain_deleted">You deleted these from the device, so they are not sent again by themselves.</string>
     <string name="explain_refused">The device does not take these files. Keep them somewhere else.</string>
     <string name="explain_failed">Tried again automatically, less and less often.</string>

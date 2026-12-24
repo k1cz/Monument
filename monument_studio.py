@@ -20,6 +20,7 @@ import ai_search
 from pc_backup import MIME, Backup, BackupError
 from tag_names import TAG_CS
 from world_map import WORLD
+import photo_repair
 
 # ======================= CONFIG (vychozi hodnoty) =======================
 CONFIG = {
@@ -2234,6 +2235,9 @@ class Handler(BaseHTTPRequestHandler):
             data = ai_search.get(p, q)
             if data is not None:
                 return self._send(200, data)
+        found = photo_repair.get(sys.modules[__name__], p, q)
+        if found:
+            return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
 
     def do_POST(self):
@@ -2291,6 +2295,9 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("id") in EXPORT_JOBS:
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
+        done = photo_repair.post(sys.modules[__name__], p, payload)
+        if done:
+            return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
 
 
@@ -2599,7 +2606,7 @@ input::placeholder{color:#7f8798}
   <div class="vtop">
     <button class="ghost" id="vClose">✕ Zavřít</button><b id="vTitle"></b><span class="sp"></span>
     <span class="muted" id="vPos"></span>
-    <button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vPlay"></button>
+    <button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
     <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb"></button>
     <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button>
     <button class="ghost" id="vInf"></button>
@@ -3615,7 +3622,7 @@ function show(){
   $('#vPos').textContent=num(VP+1)+' / '+num(LIST.length);
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
   const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=$('#vPlay').hidden=tr;
-  $('#vRotL').hidden=$('#vRotR').hidden=tr||!!it.v;
+  $('#vRotL').hidden=$('#vRotR').hidden=$('#vFix').hidden=tr||!!it.v;
   favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
   $('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(it.id);
 }
@@ -3651,7 +3658,7 @@ $('#vAlb').onclick=()=>pickAlbum([VID]);
 $('#vFav').onclick=()=>{const f=LIST[VP].fav;op({op:f?'fav_remove':'fav_add',ids:[VID]},f?'Odebráno z oblíbených':'Přidáno do oblíbených').catch(quiet);};
 $('#vDel').onclick=()=>ROUTE.v==='trash'?op({op:'recover',ids:[VID]},'Obnoveno').catch(quiet):toTrash([VID]);
 addEventListener('keydown',e=>{
-  if(dlg.open)return;
+  if(dlg.open||$('#fix')?.open)return;
   if(SHOW)return showKey(e);
   if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
   else if(e.key==='Escape'&&SEL.size)clearSel();
@@ -4077,6 +4084,7 @@ if(LANG==='en'){
 })();
 </script>
 <script src="/ai.js"></script>
+<script src="/repair.js"></script>
 </body>
 </html>"""
 

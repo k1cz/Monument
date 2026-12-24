@@ -20,7 +20,8 @@ AI_CACHE = ""               # nastavi start()
 ITEMS = None                # funkce, ktera vrati ([(id, je_video, verze)], [vsechna zname id])
 LOOK_IDLE = 600             # po tolika sekundach bez dotazu model z pameti zmizi
 RETRY = 300                 # za jak dlouho zkusit indexovani znovu po chybe
-RETRY_OFFLINE = 1800        # odpojenemu zarizeni dat delsi klid
+SETTLE = 600                # po startu Studia a po vypadku musi zarizeni tak dlouho v poradku odpovidat
+HEALTH = None               # DeviceHealth ze Studia
 _lock = threading.RLock()
 _index = {"proc": None, "stages": {}, "error": None, "again": 0, "left": None, "key": None}
 _look = {"proc": None, "n": 0, "used": 0.0, "answers": {}, "ready": False, "error": None}
@@ -177,6 +178,11 @@ def counts():
     return out, len(bad & {(c, ver) for c, _, ver in items})
 
 
+def settled():
+    """Odpovida zarizeni dost dlouho na to, aby se z nej zase smelo hromadne cist?"""
+    return HEALTH is None or HEALTH.steady() >= SETTLE
+
+
 def index_start():
     with _lock:
         if _index["proc"] or not ai_env.ai_ready():
@@ -199,7 +205,7 @@ def index_start():
             _index["proc"] = None
             if end is None or end["end"] in ("error", "offline"):
                 _index["error"] = (end or {}).get("error") or "Zpracování nečekaně skončilo"
-                _index["again"] = time.time() + (RETRY_OFFLINE if end and end["end"] == "offline" else RETRY)
+                _index["again"] = time.time() + RETRY
     threading.Thread(target=follow, daemon=True).start()
 
 
@@ -270,7 +276,8 @@ def install():
 def status():
     st = {"installed": ai_env.ai_ready(), "enabled": bool(_state().get("enabled")), "running": bool(_index["proc"]),
           "error": _index["error"], "done": {}, "left": None,
-          "waiting": bool(_index["proc"] and _index.get("waiting"))}
+          "waiting": bool(_index["proc"] and _index.get("waiting")) or bool(HEALTH and HEALTH.failing),
+          "settling": not settled()}
     if ITEMS and (st["installed"] or os.path.isfile(db_file())):
         try:
             st["done"], st["failed"] = counts()
@@ -287,7 +294,8 @@ def control(what):
     elif what == "start":
         _state(enabled=True)
         _index["again"] = 0
-        index_start()
+        if HEALTH is None or not HEALTH.had_outage() or settled():
+            index_start()           # jinak zacne _tick, az se zarizeni vzpamatuje
     elif what == "pause":
         _state(enabled=False)
         index_stop()
@@ -304,7 +312,7 @@ def _tick():
                 if _look["proc"] and time.time() - _look["used"] > LOOK_IDLE:
                     _look["proc"].stdin.close()
                     _look["used"] = time.time()
-            if _index["proc"] or time.time() < _index["again"] or not _state().get("enabled") or not ai_env.ai_ready():
+            if _index["proc"] or time.time() < _index["again"] or not settled() or not _state().get("enabled") or not ai_env.ai_ready():
                 continue
             if any(a < b for a, b in counts()[0].values()):
                 index_start()
@@ -312,8 +320,9 @@ def _tick():
             print("AI:", e)
 
 
-def start(url, cache, items):
-    global STUDIO_URL, AI_CACHE, ITEMS
+def start(url, cache, items, health=None):
+    global STUDIO_URL, AI_CACHE, ITEMS, HEALTH
+    HEALTH = health
     STUDIO_URL, AI_CACHE, ITEMS = url, os.path.join(cache, "ai"), items
     threading.Thread(target=_tick, daemon=True).start()
 
@@ -323,6 +332,8 @@ def get(path, q):
     """Odpoved na GET /api/ai..., nebo None."""
     if path == "/api/ai":
         return status()
+    if path == "/api/ai_settled":
+        return {"settled": settled()}
     if path == "/api/ai_items":
         items, known = ITEMS()
         return {"items": items, "known": known}

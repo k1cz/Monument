@@ -119,6 +119,27 @@ class StudioTest(unittest.TestCase):
         self.assertTrue(ms.REST.resting())
         self.assertEqual(status(""), 200)       # co si clovek otevre sam, se neomezuje
 
+    def test_background_sync_backs_off(self):
+        class Enough(Exception):
+            pass
+        waits, calls, real_json, real_sleep = [], [], ms.dev_json, ms.time.sleep
+        up = [False]
+
+        def sleep(s):
+            waits.append(s)
+            if len(waits) == 6:
+                up[0] = True
+            if len(waits) == 7:
+                raise Enough
+        self.addCleanup(setattr, ms, "dev_json", real_json)
+        self.addCleanup(setattr, ms.time, "sleep", real_sleep)
+        ms.dev_json = lambda path, *a, **kw: calls.append(path) or \
+            ((200, {"lastTransactionId": 0}) if up[0] else (502, {}))
+        ms.time.sleep = sleep
+        self.assertRaises(Enough, ms.auto_sync)
+        self.assertEqual(waits, [120, 240, 480, 600, 600, 600, 60])
+        self.assertEqual(len(calls), 7)         # pri vypadku jediny dotaz na pokus
+
     def test_newest_first_unknown_dates_last(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
         self.dev.photo(2, "2024-05-01 10:00:00")

@@ -21,6 +21,7 @@ from pc_backup import upload
 
 REVIEW = "review"           # nova fotka je v Monumentu a overena, ceka se na potvrzeni
 EDITED = "edited"           # fotka je upravena v mobilu, ceka se, jestli se ma ulozit bez te upravy
+LEFT = "left"               # clovek ji chce nechat, jak je; znovu se nabidne, az kdyz se zmeni
 OLD_REFUSAL = "Fotka je upravená v mobilu (ořez, filtr), taková úprava se do souboru zapsat nedá"     # tak to hlasila starsi verze
 STOP_AFTER = 2              # po tolika chybach za sebou se zbytek fronty zrusi; po smazani zarizenim hned
 LOOK = 60                   # jak casto (s) se zjistuje, jestli uz zarizeni na novych fotkach rozpoznalo lidi
@@ -104,10 +105,22 @@ class Fixer(Copier):
             self.save()
         self.wake.set()
 
-    def skip(self):
-        """Fotky upravene v mobilu necha, jak jsou."""
+    def leave(self, ids):
+        """Fotky necha, jak jsou, a prestane je nabizet. Bez vyberu jde o vsechny upravene v mobilu."""
+        can = {c["id"]: c["n"] for c in candidates(self.app)}
         with self.lock:
-            self.jobs = {k: j for k, j in self.jobs.items() if j["state"] != EDITED}
+            for i in ids or [k for k, j in self.jobs.items() if j["state"] == EDITED]:
+                old = self.jobs.get(i)
+                if i in can and not (old and old["state"] in (QUEUED, WAITING, REVIEW)):
+                    self.jobs[i] = {"id": i, "name": can[i] or "", "state": LEFT, "at": time.time(), "was": state_of(self.row(i))}
+                elif old and old["state"] == EDITED:
+                    del self.jobs[i]
+            self.save()
+
+    def offer(self):
+        """Ponechane fotky zacne znovu nabizet."""
+        with self.lock:
+            self.jobs = {k: j for k, j in self.jobs.items() if j["state"] != LEFT}
             self.save()
 
     def fail(self, job, e):
@@ -161,9 +174,10 @@ class Fixer(Copier):
             out["n"][REVIEW], out["halted"], out["looking"] = len(jobs), self.halted, bool(self.awaited(jobs))
             out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost", "plain")} for j in jobs[:SHOWN]]
             edited = sorted((j for j in self.jobs.values() if j["state"] == EDITED), key=lambda j: j["at"])
-            out["n"][EDITED] = len(edited)
+            left = {j["id"] for j in self.jobs.values() if j["state"] == LEFT and j["was"] == state_of(self.row(j["id"]))}
+            out["n"][EDITED], out["n"][LEFT] = len(edited), len(left)
             out["edited"] = [{k: j.get(k) for k in ("id", "name", "turn", "nothing")} for j in edited[:SHOWN]]
-        out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy]
+        out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy | left]
         return out
 
     # ---- lide ----
@@ -334,7 +348,9 @@ def post(app, path, p):
         if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and type(r[0]) is int for r in rows):
             raise FixError("Nejsou vybrané žádné položky")
         m.plain(dict(rows))
-    elif act in ("retry", "cancel", "clear", "skip"):
+    elif act == "leave":
+        m.leave(app._ids(p) if p.get("ids") else [])
+    elif act in ("retry", "cancel", "clear", "offer"):
         getattr(m, act)()
     else:
         raise FixError("Neznámá akce")

@@ -63,7 +63,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   The device deletes an upload whose picture it already holds, even one in the trash, so a photo that is not rotated loses
   its last row (or column) of pixels in the header. The queue stops as soon as the device deletes a version.
   A crop or a filter made on the phone cannot be written into the file; such photos have their own group and can be saved
-  whole, without that edit.
+  whole, without that edit. Photos you leave as they are stop being offered.
   The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one
   button confirms all photos, including those where people are still missing
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**

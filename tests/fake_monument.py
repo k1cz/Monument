@@ -317,7 +317,13 @@ class FakeMonument:
                     return self.reply(200, fake.files[int(m[1])], "video/mp4")
                 if m:
                     raw, extra = fake.picture(int(m[1]), m[2])
-                    return self.reply(200, raw, "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg", extra)
+                    kind = "image/png" if raw.startswith(b"\x89PNG") else "video/mp4" if raw[4:8] == b"ftyp" else "image/jpeg"
+                    r = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+                    if r:
+                        a, b = int(r[1]), min(int(r[2] or len(raw)), len(raw) - 1)
+                        return self.reply(206, raw[a:b + 1], kind,
+                                          [("Content-Range", "bytes {}-{}/{}".format(a, b, len(raw))), ("Accept-Ranges", "bytes")])
+                    return self.reply(200, raw, kind, extra)
                 if path.startswith("person/"):
                     return self.reply(200, png(int(re.search(r"\d+", path)[0])), "image/png")
                 self.reply(404, b"", "text/html")

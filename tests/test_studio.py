@@ -95,6 +95,27 @@ class StudioTest(unittest.TestCase):
         ms.get_thumb(2, gone=lambda: True)      # o tenhle uz prohlizec nestoji
         self.assertEqual(len(calls), 5)
 
+    def test_bulk_reading_shares_the_rest(self):
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        ms.sync()
+        srv = ms.Server(("127.0.0.1", 0), ms.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        def status(extra):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
+            c.request("GET", "/api/img?id=1&size=fs" + extra, headers={"Host": "127.0.0.1:{}".format(ms.UI_PORT)})
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status
+        self.assertEqual(status("&bulk=1"), 200)
+        self.dev.fail_next = 3
+        self.assertEqual([status("&bulk=1") for _ in range(4)], [503] * 4)
+        self.assertTrue(ms.REST.resting())
+        self.assertEqual(status(""), 200)       # co si clovek otevre sam, se neomezuje
+
     def test_newest_first_unknown_dates_last(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
         self.dev.photo(2, "2024-05-01 10:00:00")

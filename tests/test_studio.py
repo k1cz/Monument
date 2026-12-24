@@ -345,7 +345,7 @@ class StudioTest(unittest.TestCase):
     def test_best_of_series_open_eyes_and_sharp(self):
         f = self.face
         g = self.burst([[f(shut=0.7), f(0.7)], [f(sharp=0.05), f(0.7)], [f(), f(0.7)], [f()]])
-        self.assertEqual(g["ids"], [3, 4, 1, 2])
+        self.assertEqual((g["ids"], g["faces"]), ([3, 4, 1, 2], True))
         self.assertEqual(g["marks"], {1: [1, 0, 0], 2: [0, 1, 0], 4: [0, 0, 1]})
 
     def test_best_of_series_profile_without_eyes(self):
@@ -370,6 +370,7 @@ class StudioTest(unittest.TestCase):
 
     def test_faces_todo_looks_where_other_shots_have_a_face(self):
         g = self.burst([None, [self.face()]], boxes=[1, 0])
+        self.assertIs(g["faces"], False)
         self.assertNotIn("marks", g)                            # dokud neni posouzena cela skupina, nic se nemeni
         ms.FACES.clear()
         ms.LOOKS_REV += 1

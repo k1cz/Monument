@@ -27,6 +27,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   Every option shows how many photos it gives; combinations can be saved
 - **Map** – photos grouped by place; works **offline** on built‑in country outlines, a detailed
   OpenStreetMap background is opt‑in. Filters and search apply to the map too
+- **User switch** – when the device has more than one user, a menu above the navigation shows everyone's photos or just
+  one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
+  in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
@@ -132,7 +135,8 @@ python tests/fake_monument.py 20000    # try the UI with a made-up library
 - Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
 - The device cannot undo merging or deleting people. The requests for people follow the Android app; they are
   tested against the fake device only.
-- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app and is tested against the fake device only.
+- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app. The device redraws its previews a few
+  seconds after it answers, so saving waits for the new preview.
   Before saving, the original is copied to `cache/originals/`; the copy is removed only after the device has returned the
   original unchanged. Export and "download original" give the original, unrotated file. Videos, other users' photos and
   photos edited on the phone (crop, filters) cannot be rotated here.

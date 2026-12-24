@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+"""Zapis data porizeni a polohy do EXIF v JPEG. Obrazova data se nemeni, prepisuje se jen hlavicka."""
+import struct, time
+
+DROP = {0x9010, 0x9011, 0x9012, 0x9290, 0x9291, 0x9292}     # casove pasmo a zlomky sekund patrily ke starym hodinam
+
+
+def _segments(raw):
+    """[(znacka, zacatek, konec)] hlavicky JPEG az po obrazova data."""
+    if raw[:2] != b"\xff\xd8":
+        raise ValueError("neni JPEG")
+    out, pos = [], 2
+    while True:
+        while raw[pos:pos + 2] == b"\xff\xff":
+            pos += 1
+        if raw[pos:pos + 1] != b"\xff" or pos + 4 > len(raw):
+            raise ValueError("poskozena hlavicka JPEG")
+        kind, size = raw[pos + 1], struct.unpack_from(">H", raw, pos + 2)[0]
+        if kind == 0xDA:
+            return out
+        if size < 2 or pos + 2 + size > len(raw):
+            raise ValueError("poskozena hlavicka JPEG")
+        out.append((kind, pos, pos + 2 + size))
+        pos += 2 + size
+
+
+def _ifd(tiff, order, pos):
+    """({tag: 12 bajtu zaznamu}, odkaz na dalsi IFD)"""
+    n = struct.unpack_from(order + "H", tiff, pos)[0]
+    if pos + 6 + 12 * n > len(tiff):
+        raise ValueError("poskozeny EXIF")
+    rows = [tiff[pos + 2 + 12 * i:pos + 14 + 12 * i] for i in range(n)]
+    return {struct.unpack(order + "H", r[:2])[0]: r for r in rows}, struct.unpack_from(order + "I", tiff, pos + 2 + 12 * n)[0]
+
+
+def _degrees(order, value):
+    unit = round(abs(value) * 3600 * 10000)
+    return struct.pack(order + "6I", unit // 36000000, 1, unit // 600000 % 60, 1, unit % 600000, 10000)
+
+
+def _new_tiff(tiff, when, pos):
+    order = {b"II*\0": "<", b"MM\0*": ">"}.get(tiff[:4])
+    if not order:
+        raise ValueError("poskozeny EXIF")
+    # Vse nove se pripoji na konec. Puvodni bajty se nehnou, takze plati i odkazy vyrobcu fotaku (MakerNote).
+    out = bytearray(tiff)
+
+    def put(data):
+        if len(out) % 2:
+            out.append(0)
+        at = len(out)
+        out.extend(data)
+        return at
+
+    def entry(tag, kind, count, data):
+        value = data.ljust(4, b"\0") if len(data) <= 4 else struct.pack(order + "I", put(data))
+        return struct.pack(order + "HHI", tag, kind, count) + value
+
+    def put_ifd(rows, after=0):
+        return put(struct.pack(order + "H", len(rows)) + b"".join(rows[t] for t in sorted(rows)) +
+                   struct.pack(order + "I", after))
+
+    def link(tag, at):
+        return struct.pack(order + "HHII", tag, 4, 1, at)
+
+    first = struct.unpack_from(order + "I", tiff, 4)[0]
+    main, after = _ifd(tiff, order, first) if first else ({}, 0)
+    sub = _ifd(tiff, order, struct.unpack(order + "I", main[0x8769][8:])[0])[0] if 0x8769 in main else {}
+    sub = {t: r for t, r in sub.items() if t not in DROP}
+    if when is not None:
+        text = time.strftime("%Y:%m:%d %H:%M:%S", time.gmtime(when)).encode("ascii") + b"\0"
+        main[0x0132] = entry(0x0132, 2, 20, text)
+        for tag in (0x9003, 0x9004):
+            sub[tag] = entry(tag, 2, 20, text)
+    sub.setdefault(0x9000, struct.pack(order + "HHI", 0x9000, 7, 4) + b"0230")
+    main[0x8769] = link(0x8769, put_ifd(sub))
+    if pos and 0x8825 not in main:
+        lat, lon = pos
+        main[0x8825] = link(0x8825, put_ifd({
+            0: struct.pack(order + "HHI", 0, 1, 4) + b"\2\3\0\0",
+            1: entry(1, 2, 2, b"N\0" if lat >= 0 else b"S\0"), 2: entry(2, 5, 3, _degrees(order, lat)),
+            3: entry(3, 2, 2, b"E\0" if lon >= 0 else b"W\0"), 4: entry(4, 5, 3, _degrees(order, lon))}))
+    struct.pack_into(order + "I", out, 4, put_ifd(main, after))
+    return bytes(out)
+
+
+def stamp(raw, when, pos=None):
+    """Vrati JPEG s novym datem (mistni cas v sekundach, jako by slo o UTC) a s polohou, pokud zadnou nema."""
+    segs = _segments(raw)
+    old = next(((a, b) for kind, a, b in segs if kind == 0xE1 and raw[a + 4:a + 10] == b"Exif\0\0"), None)
+    if old:
+        a, b = old
+        tiff = raw[a + 10:b]
+    else:
+        a = b = segs[0][2] if segs and segs[0][0] == 0xE0 else 2
+        tiff = b"MM\0*\0\0\0\0"
+    try:
+        body = b"Exif\0\0" + _new_tiff(tiff, when, pos)
+    except struct.error as e:
+        raise ValueError("poskozeny EXIF") from e
+    if len(body) > 65533:
+        raise ValueError("EXIF je moc velky")
+    return raw[:a] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + raw[b:]

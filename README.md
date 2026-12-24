@@ -45,6 +45,13 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   paused); nothing is sent to the internet. **Judge faces** then looks at groups with people in full-screen size and
   prefers the shot where everyone is sharp and has open eyes, and labels what is wrong with the others. It uses
   Google's MediaPipe model, downloaded once (10 MB) and run locally in the browser; photos never leave the computer
+- **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
+  camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
+  neighboring file numbers and, if the content search index exists, similar content. You click the ones that belong
+  together, check the date and confirm; related undated photos can be fixed along with it and the place can be taken over.
+  The device only changes its own catalog, the stored original keeps its EXIF, so the corrected date and location are
+  written into EXIF when a JPEG is exported (other formats only get the right file time). Original values are kept in
+  the git‑ignored `dates.json`; a wrong date can be put back, but the device probably cannot store an empty one
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
   way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it

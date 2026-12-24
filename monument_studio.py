@@ -19,8 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ai_search
 import ffmpeg_tool
 import highlights
+import video_compress
 from highlights_page import PAGE as FILM_PAGE
-from pc_backup import MIME, Backup, BackupError
+from pc_backup import MIME, Backup, BackupError, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
 import photo_dates
@@ -2139,6 +2140,123 @@ def auto_backup():
             print("Backup:", e)
 
 
+# ======================= zmenseni videi =======================
+COMPRESS = None
+FFMPEG_JOB = {}         # prubeh stahovani ffmpegu
+
+
+class CompressDevice:
+    """Co potrebuje video_compress od zarizeni a katalogu."""
+    send = staticmethod(backup_send)
+    sync = staticmethod(sync)
+    op = staticmethod(run_op)
+
+    def ready(self):
+        return CAT is not None and not NEEDS_FULL
+
+    def row(self, cid):
+        with LOCK:
+            return dict(CAT.tables["content"].get(cid) or {}) if CAT else {}
+
+    def mine(self, row):
+        with LOCK:
+            me = my_user_id(CAT)
+        return me is not None and row.get("user_id") == me
+
+    def safe_name(self, row):
+        return safe_name(row.get("filename"), row["id"])
+
+    def open(self, cid):
+        return dev_open(image_path(cid, "orig"), timeout=120)
+
+    def is_gone(self, cid):
+        return dev_request("v2/content/{}?size=tn&format=jpeg".format(cid))[0] == 404
+
+    def remember(self, row):
+        """Aby zaloha z PC zmenseny original po vysypani kose nenahrala znovu."""
+        b = get_backup()
+        with b.lock:
+            for key in {row.get("checksum"), name_key(row.get("filename") or "", row["filesize"])} - {None}:
+                b.seen[key] = [row["id"], row["filesize"]]
+            b.save()
+
+    def links(self, cid):
+        """Co je na polozku navazane: (alba, alba s ni jako obalem, je oblibena, pojmenovani lide)."""
+        with LOCK:
+            T, me = CAT.tables, my_user_id(CAT)
+            albums = {r.get("album_id") for r in T["albumcontent"].values() if r.get("content_id") == cid} & set(T["album"])
+            covers = {a["id"] for a in T["album"].values() if a.get("cover_photo_id") == cid}
+            fav = any(f.get("content_id") == cid and f.get("user_id") == me for f in T["fave"].values())
+            people = {pid for r, pid, ok in face_links(CAT)
+                      if ok and r.get("content_id") == cid and T["person"].get(pid, {}).get("name")}
+        return albums, covers, fav, people
+
+    def transfer(self, old, new):
+        """Prenese datum, alba a oblibene na novou polozku. Vrati seznam toho, co se neprenslo."""
+        albums, covers, fav, people = self.links(old)
+        has = self.links(new)
+        a, b = self.row(old), self.row(new)
+        when, dated = shot_time(a), (a.get("taken_at") or 0) > 86400
+
+        def try_op(**p):
+            try:
+                run_op(p)
+            except OpError as e:
+                print("Compression:", e)        # chybu ukaze zaverecne porovnani
+        if dated and when != shot_time(b):
+            dev_json("v2/content", "PUT", {"cids": [new], "taken_at": when}, timeout=120)
+        for aid in sorted(albums - has[0]):
+            try_op(op="album_add", album=aid, ids=[new])
+        for aid in sorted(covers - has[1]):
+            try_op(op="album_cover", album=aid, id=new)
+        if fav and not has[2]:
+            try_op(op="fav_add", ids=[new])
+        for delay in (0, 1, 2, 4):      # zmena se do logu transakci muze propsat se zpozdenim
+            time.sleep(delay)
+            sync()
+            b, has = self.row(new), self.links(new)
+            lost = [k for k, bad in (("date", dated and shot_time(b) != when), ("place", gps(a) and not gps(b)),
+                                     ("albums", albums - has[0]), ("cover", covers - has[1]), ("fav", fav and not has[2]),
+                                     ("people", people - has[3])) if bad]
+            if not lost:
+                break
+        return lost
+
+
+def get_compress():
+    global COMPRESS
+    with LOCK:
+        if COMPRESS is None:
+            COMPRESS = video_compress.Compressor(os.path.join(CACHE_DIR, "compress"), CompressDevice(), ffmpeg_tool)
+        return COMPRESS
+
+
+def compress_status():
+    have = ffmpeg_tool.find() is not None
+    return dict(get_compress().status(), ffmpeg=have, gpu=have and ffmpeg_tool.has_encoder("hevc_nvenc"),
+                can_install=ffmpeg_tool.can_install(), install=dict(FFMPEG_JOB))
+
+
+def ffmpeg_install():
+    """Stahne ffmpeg na pozadi; vola se jen po kliknuti."""
+    with LOCK:
+        if FFMPEG_JOB.get("running"):
+            return
+        if not ffmpeg_tool.can_install():
+            raise OpError("Na tomhle počítači nainstaluj ffmpeg ručně")
+        FFMPEG_JOB.clear()
+        FFMPEG_JOB.update(running=True, bytes=0, size=0, error=None)
+
+    def run():
+        try:
+            ffmpeg_tool.install(FFMPEG_JOB)
+        except Exception as e:
+            FFMPEG_JOB["error"] = str(e)
+        finally:
+            FFMPEG_JOB["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
 # ======================= HTTP server (UI + proxy) =======================
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -2219,14 +2337,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
 
     def _file(self, path):
-        """Posle fotku nebo video z pocitace po castech."""
+        """Posle fotku nebo video z pocitace po castech; Range kvuli pretaceni videa."""
         with open(path, "rb") as f:
-            self.send_response(200)
+            size = os.fstat(f.fileno()).st_size
+            m = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+            a, b = (int(m[1]), min(int(m[2] or size), size - 1)) if m else (0, size - 1)
+            if m and a > b:
+                return self._send(416, b"", "text/plain", {"Content-Range": "bytes */{}".format(size)})
+            self.send_response(206 if m else 200)
             self.send_header("Content-Type", MIME[path.rsplit(".", 1)[-1].lower()])
-            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if m:
+                self.send_header("Content-Range", "bytes {}-{}/{}".format(a, b, size))
             self.end_headers()
+            f.seek(a)
+            left = b - a + 1
             try:
-                shutil.copyfileobj(f, self.wfile, 262144)
+                while left > 0:
+                    chunk = f.read(min(left, 262144))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
             except OSError:
                 self.close_connection = True
 
@@ -2331,6 +2464,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-cache"})
         if p == "/api/faces":
             return self._send(200, {"faces": guessed_faces(int(q["person"])) if CAT else []})
+        if p == "/api/compress":
+            return self._send(200, compress_status())
+        if p == "/api/compress_file":
+            path = get_compress().output(int(q["id"]))
+            return self._file(path) if path else self._send(404, {"error": "Položka nenalezena"})
         if p == "/api/backup":
             return self._send(200, get_backup().status())
         if p == "/api/backup_files":
@@ -2375,7 +2513,8 @@ class Handler(BaseHTTPRequestHandler):
                 name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
                 return self._send(200, {"music": get_films().set_music(name, body)})
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
-        except (OpError, BackupError, ValueError, highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
+        except (OpError, BackupError, ValueError, video_compress.CompressError, highlights.FilmError,
+                ffmpeg_tool.FfmpegError) as e:
             self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -2392,6 +2531,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/compress":
+            if payload.get("action") == "install":
+                ffmpeg_install()
+            else:
+                video_compress.action(get_compress(), payload)
+            return self._send(200, compress_status())
         if p == "/api/ai":
             ai_search.control(payload.get("do"))
             return self._send(200, {"ok": True})
@@ -2565,6 +2710,18 @@ dialog h2{margin:0 0 12px;font-size:16px}
 dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 dialog input:not([type=checkbox]),dialog select{width:100%}
 dialog p{margin:0 0 12px;color:var(--dim)}
+dialog.wide{width:min(1100px,94vw);max-height:94vh}
+dialog input[type=range]{accent-color:var(--acc)}
+.cwipe{position:relative;background:#000;border-radius:8px;overflow:hidden;height:min(60vh,600px)}
+.cwipe video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#cOld{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+.cwipe i{position:absolute;top:0;bottom:0;left:var(--cut);width:2px;background:var(--acc)}
+.cwipe span{position:absolute;top:8px;left:8px;background:#000a;padding:2px 8px;border-radius:6px;font-size:12px}
+.cwipe span:last-child{left:auto;right:8px}
+.cjob{padding:8px 0;border-top:1px solid var(--line)}
+.cjob:first-of-type{border-top:0}
+.cjob>img{width:72px;height:48px;object-fit:cover;border-radius:6px;background:var(--panel2)}
+.cjob>div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
 .pick{max-height:44vh;overflow:auto;margin-top:10px}
 .pick button{display:flex;width:100%;gap:10px;align-items:center;background:none;border-color:transparent;padding:6px;text-align:left}
 .pick button:hover{background:var(--panel2)}
@@ -2702,6 +2859,7 @@ input::placeholder{color:#7f8798}
       <a href="#people" title="Lidé"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg><span>Lidé</span><em class="badge" id="nPpl"></em></a>
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
+      <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
       <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
       <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
@@ -2933,12 +3091,102 @@ const EN={
 'Taková složka na tomto počítači není':'There is no such folder on this computer','Tahle složka už se zálohuje':'This folder is already backed up','Kontrola nebo zálohování už běží':'A check or backup is already running',
 'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes',
 'Zařízení soubor nepřijalo celý':'The device did not accept the whole file','Zařízení chce pokračovat od nesmyslného místa':'The device asked to continue from an invalid position','Nahrávání se neposouvá':'The upload is not progressing','Soubor se během nahrávání změnil':'The file changed during the upload',
+'Komprese videí':'Video compression',
+'Zkomprimovat':'Compress',
+'Zkomprimovat {0}':'Compress {0}',
+'Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.':'The conversion runs on the graphics card of this computer. Nothing changes on the Monument yet. You compare the result and confirm the replacement.',
+'Kvalita':'Quality',
+'Vysoká':'High',
+'Vyvážená':'Balanced',
+'Nejmenší soubor':'Smallest file',
+'Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.':'The Monument did not respond. Compression will wait a while and then try to continue.',
+'Porovnávám obraz s originálem':'Comparing the picture with the original','obraz {0} ze 100':'picture {0} out of 100','rozdíl může být vidět, porovnej':'a difference may be visible, please compare',
+'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.':'HDR stays, but any HDR10+ scene adjustments are not carried over.','Nahradit ta bez viditelného rozdílu ({0})':'Replace those without a visible difference ({0})',
+'Připravuji':'Preparing',
+'Stahuji originál':'Downloading the original',
+'Převádím na grafické kartě':'Converting on the graphics card',
+'Kontroluji výsledek':'Checking the result',
+'Nahrávám do Monumentu':'Uploading to the Monument',
+'Čekám, až Monument video zařadí':'Waiting for the Monument to add the video',
+'Ověřuji nahrané video':'Verifying the uploaded video',
+'Přenáším datum a alba':'Transferring the date and albums',
+'datum':'date',
+'poloha':'location',
+'zařazení do alba':'album membership',
+'obal alba':'album cover',
+'oblíbené':'favourite',
+'označení lidé':'tagged people',
+'Dolby Vision se převede na běžné HDR.':'Dolby Vision becomes regular HDR.',
+'Údaje z kamery (GPS trasa, senzory) se nepřenesou.':'Camera data (GPS track, sensors) is not carried over.',
+'Stahuji ffmpeg':'Downloading ffmpeg',
+'Chybí program ffmpeg':'ffmpeg is missing',
+'Převod videí dělá volně dostupný program ffmpeg.':'Videos are converted by the free program ffmpeg.',
+'Studio ho stáhne z GitHubu (asi 200 MB) do své složky.':'Studio downloads it from GitHub (about 200 MB) into its own folder.',
+'Stáhnout ffmpeg':'Download ffmpeg',
+'Tenhle počítač nemá grafickou kartu NVIDIA, která umí převod videa, nebo potřebuje novější ovladač.':'This computer has no NVIDIA graphics card that can convert video, or it needs a newer driver.',
+'Čeká na tvoje potvrzení':'Waiting for your confirmation',
+'Porovnat':'Compare',
+'Nahradit':'Replace',
+'Zahodit':'Discard',
+'Nahradit všechna ({0})':'Replace all ({0})',
+'Nepřeneslo se všechno':'Not everything was carried over',
+'Na novém videu chybí: {0}.':'Missing on the new video: {0}.',
+'V Monumentu jsou teď obě verze.':'Both versions are on the Monument now.',
+'Dát originál do koše':'Move the original to trash',
+'Nechat originál':'Keep the original',
+'Nepovedlo se':'Failed',
+'Zkusit znovu':'Try again',
+'Potvrzené, čeká na nahrání':'Confirmed, waiting for upload',
+'Ve frontě':'In the queue',
+'Zmenšit se nevyplatí':'Not worth compressing',
+'Video už je úsporně uložené, originál zůstává.':'The video is already stored efficiently, the original stays.',
+'Hotovo':'Done',
+'Odebrat ze seznamu':'Remove from the list',
+'Místo ({0}) se uvolní, až se originály smažou z koše Monumentu.':'The space ({0}) is freed once the originals are deleted from the Monument trash.',
+'Zmenšení velkých videí':'Shrink large videos',
+'Vyber videa a dej Zkomprimovat. Originál půjde do koše, až výsledek porovnáš a potvrdíš.':'Select videos and choose Compress. The original goes to the trash only after you compare the result and confirm.',
+'Vybrat z největších videí':'Choose from the largest videos',
+'Dát originál do koše?':'Move the original to trash?',
+'Údaje, které se nepřenesly, na novém videu chybět zůstanou.':'The data that was not carried over will stay missing on the new video.',
+'Nahradit originál?':'Replace the original?',
+'Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.':'{0} will be uploaded and the original goes to the Monument trash, where it can be restored.',
+'Originál':'Original',
+'Nové':'New',
+'Rozdělení obrazu':'Split position',
+'Místo ve videu':'Position in the video',
+'Přehrát':'Play',
+'Zavřít':'Close',
+'Prohlížeč jednu z verzí neumí přehrát. Stáhni si obě a porovnej je v přehrávači:':'The browser cannot play one of the versions. Download both and compare them in a player:',
+'Na tomhle počítači nainstaluj ffmpeg ručně':'Install ffmpeg manually on this computer',
+'Soubor neobsahuje video':'The file contains no video',
+'Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality':'Interlaced video from an older camera cannot be compressed without losing quality',
+'Převedené video je poškozené':'The converted video is damaged',
+'Převedené video má jinou délku než originál':'The converted video has a different length than the original',
+'Převedené video má jiné rozlišení než originál':'The converted video has a different resolution than the original',
+'V převedeném videu chybí zvuk':'The converted video has no sound',
+'Převedené video ztratilo HDR':'The converted video lost HDR',
+'Převedené video ztratilo polohu':'The converted video lost its location',
+'Zmenšit jde jen video z knihovny':'Only a video from the library can be compressed',
+'Zmenšit jde jen vlastní videa':'You can only compress your own videos',
+'Video je upravené v mobilu, úprava by se ztratila':'The video was edited on the phone and the edit would be lost',
+'Zařízení neuvádí velikost videa':'The device does not report the size of the video',
+'Video už je v jiném stavu, obnov stránku':'The video is already in another state, reload the page',
+'Převedené video už na disku není, spusť převod znovu':'The converted video is no longer on the disk, start the conversion again',
+'Na počítači chybí program ffmpeg':'ffmpeg is missing on this computer',
+'Grafická karta převod videa neumí, nebo potřebuje novější ovladač':'The graphics card cannot convert video or needs a newer driver',
+'Stažený originál nemá správnou velikost':'The downloaded original has a wrong size',
+'Originál se mezitím změnil, spusť převod znovu':'The original has changed, start the conversion again',
+'Zařízení nové video nepřijalo jako samostatný soubor':'The device did not accept the new video as a separate file',
+'Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž':'The same video is already in the Monument trash, restore or delete it there first',
+'Zařízení nové video opakovaně zahodilo':'The device keeps dropping the new video',
+'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
+'Video v Monumentu se liší od převedeného, originál zůstal na místě':'The video on the Monument differs from the converted one, the original stayed in place',
 };
 const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
 const tf=(s,...a)=>t(s).replace(/\{(\d+)\}/g,(_,i)=>a[i]??'');
 const num=n=>n.toLocaleString(LOC);
 /* mnozna cisla: cestina ma tri tvary, anglictina dva. */
-const UNITS={files:[['soubor','soubory','souborů'],['file','files']],items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
+const UNITS={videos:[['video','videa','videí'],['video','videos']],files:[['soubor','soubory','souborů'],['file','files']],items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
   albums:[['album','alba','alb'],['album','albums']],people:[['osoba','osoby','osob'],['person','people']],
   merge:[['osobu','osoby','osob'],['person','people']],groups:[['nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin'],['unnamed group','unnamed groups']]};
 const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0]:n>=2&&n<=4?u[0][1]:u[0][2]):(n===1?u[1][0]:u[1][1]));};
@@ -3011,7 +3259,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',trash:'Koš',backup:'Záloha z PC',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -3025,7 +3273,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v))filmAction();
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({dates:()=>window.datesPage?.(),backup:backupPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({dates:()=>window.datesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -3422,6 +3670,8 @@ function selChanged(){
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
     bar.append(button('Export',()=>exportDlg(ids)));
+    const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
+    if(vids.length)bar.append(button('Zkomprimovat',()=>compressDlg(vids)));
     if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
@@ -4086,6 +4336,101 @@ async function backupFiles(){
 }
 
 /* ---- zarizeni, explorer, nastaveni ---- */
+/* ---- komprese videi ---- */
+let CMP=null,cmpT;
+const CPHASE={start:'Připravuji',sync:'Připravuji',download:'Stahuji originál',encode:'Převádím na grafické kartě',check:'Kontroluji výsledek',compare:'Porovnávám obraz s originálem',upload:'Nahrávám do Monumentu',wait:'Čekám, až Monument video zařadí',verify:'Ověřuji nahrané video',transfer:'Přenáším datum a alba'};
+const CLOST={date:'datum',place:'poloha',albums:'zařazení do alba',cover:'obal alba',fav:'oblíbené',people:'označení lidé'};
+const CNOTE={hdr10:'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.',dolby:'Dolby Vision se převede na běžné HDR.',telemetry:'Údaje z kamery (GPS trasa, senzory) se nepřenesou.'};
+const CQ=[['high','Vysoká'],['normal','Vyvážená'],['small','Nejmenší soubor']];
+/* hromadne jen to, co je obrazem blizko originalu a o nic neprijde */
+const SAFE=90,cmpSafe=j=>j.score>=SAFE&&!(j.losses||[]).length;
+const likeness=j=>j.score==null?'':' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
+const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
+async function cmp(body){try{CMP=await api('/api/compress',body);compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
+function compressDlg(ids){
+  const list=ids.map(i=>BYID.get(i)),q=PREF.cq||'normal';
+  openDlg(`<h2>${tf('Zkomprimovat {0}',unit(ids.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>
+    <label for="cQ">Kvalita</label><select id="cQ" style="margin-top:4px">${CQ.map(([k,n])=>`<option value="${k}" ${k===q?'selected':''}>${t(n)}</option>`).join('')}</select>
+    <div class="btns"><button data-close>Zrušit</button><button class="acc" id="cGo">Zkomprimovat</button></div>`);
+  $('#cGo').onclick=async()=>{PREF.cq=$('#cQ').value;savePref();dlg.close();if(await cmp({action:'add',ids:list.map(i=>i.id),quality:PREF.cq})){clearSel();location.hash='compress';}};
+}
+async function compressPage(){
+  $('#page').innerHTML='<div id="cTop"></div>';
+  try{CMP=await api('/api/compress');}catch(e){return fail(e);}
+  compressDraw();compressPoll();
+}
+function compressPoll(){
+  clearTimeout(cmpT);
+  if(!CMP)return;
+  const busy=CMP.now.length||CMP.install.running||CMP.jobs.some(j=>['queued','send'].includes(j.state));
+  if(!busy&&ROUTE.v!=='compress')return;
+  cmpT=setTimeout(async()=>{
+    const was=JSON.stringify(CMP);
+    try{CMP=await api('/api/compress');}catch(e){return ROUTE.v==='compress'&&fail(e);}
+    if(was!==JSON.stringify(CMP))compressDraw();
+    compressPoll();
+  },busy&&ROUTE.v==='compress'?1000:10000);
+}
+function compressDraw(){
+  const by=s=>CMP.jobs.filter(j=>j.state===s),ready=by('ready'),safe=ready.filter(cmpSafe),review=by('review');
+  $('#nCmp').textContent=ready.length+review.length?num(ready.length+review.length):'';
+  if(ROUTE.v!=='compress'||!$('#cTop'))return;
+  const act=(id,a,label,cls)=>`<button data-act="${a}" data-id="${id}" class="${cls||''}">${t(label)}</button>`;
+  const line=(j,text,btns)=>`<div class="row cjob"><img alt="" loading="lazy" src="${img(j.id)}"><div><b>${esc(j.name)}</b><div class="muted">${text}</div></div><span class="row">${btns}</span></div>`;
+  const card=(title,rows,extra='')=>rows.length?`<div class="card"><h2>${t(title)}</h2>${rows.join('')}${extra}</div>`:'';
+  const I=CMP.install;let h='';
+  if(I.running)h+=`<div class="card"><h2>Stahuji ffmpeg</h2><div class="bar"><i style="width:${I.size?100*I.bytes/I.size:0}%"></i></div><div class="muted">${tf('{0} z {1}',bytes(I.bytes),bytes(I.size))}</div></div>`;
+  else if(!CMP.ffmpeg)h+=`<div class="card"><h2>Chybí program ffmpeg</h2><p class="muted" style="margin-top:0">Převod videí dělá volně dostupný program ffmpeg.${CMP.can_install?' '+t('Studio ho stáhne z GitHubu (asi 200 MB) do své složky.'):''}</p>${I.error?`<p style="color:var(--bad)">${esc(t(I.error))}</p>`:''}${CMP.can_install?'<button class="acc" id="cInst">Stáhnout ffmpeg</button>':''}</div>`;
+  else if(!CMP.gpu)h+='<div class="card">Tenhle počítač nemá grafickou kartu NVIDIA, která umí převod videa, nebo potřebuje novější ovladač.</div>';
+  const working=new Set(CMP.now.map(n=>n.id));
+  for(const n of CMP.now){const j=CMP.jobs.find(j=>j.id===n.id);if(!j)continue;
+    h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
+  if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
+  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join(''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
+    safe.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button></div>`:'');
+  h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
+  h+=card('Nepovedlo se',by('error').map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
+  h+=card('Potvrzené, čeká na nahrání',by('send').filter(j=>!working.has(j.id)).map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Zastavit','ghost'))));
+  h+=card('Ve frontě',by('queued').filter(j=>!working.has(j.id)).map(j=>line(j,bytes(j.size),act(j.id,'discard','Odebrat','ghost'))));
+  h+=card('Zmenšit se nevyplatí',by('nogain').map(j=>line(j,t('Video už je úsporně uložené, originál zůstává.'),act(j.id,'discard','Odebrat','ghost'))));
+  const done=by('done'),saved=done.reduce((s,j)=>s+j.size-j.new_size,0);
+  h+=card('Hotovo',done.map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Odebrat ze seznamu','ghost'))),done.length?`<p class="muted" style="margin-bottom:0">${tf('Místo ({0}) se uvolní, až se originály smažou z koše Monumentu.',bytes(saved))}</p>`:'');
+  if(!CMP.jobs.length)h+='<div class="card"><h2>Zmenšení velkých videí</h2><p class="muted" style="margin-top:0">Vyber videa a dej Zkomprimovat. Originál půjde do koše, až výsledek porovnáš a potvrdíš.</p></div>';
+  h+=`<button id="cPick" ${CMP.jobs.length?'':'class="acc"'}>${t('Vybrat z největších videí')}</button>`;
+  $('#cTop').innerHTML=h;
+  $('#cPick').onclick=()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='videos');};
+  if($('#cInst'))$('#cInst').onclick=()=>cmp({action:'install'});
+  if($('#cAll'))$('#cAll').onclick=()=>compressReplace(safe);
+  $('#cTop').querySelectorAll('[data-cmp]').forEach(b=>b.onclick=()=>compressCompare(+b.dataset.cmp));
+  $('#cTop').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
+    const id=+b.dataset.id,a=b.dataset.act;
+    if(a==='replace')compressReplace(ready.filter(j=>j.id===id));
+    else if(a==='accept_loss')ask('Dát originál do koše?','Údaje, které se nepřenesly, na novém videu chybět zůstanou.','Do koše',()=>cmp({action:a,ids:[id]}),true);
+    else{b.disabled=true;cmp({action:a,ids:[id]});}
+  });
+}
+function compressReplace(js){
+  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos')),'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
+}
+/* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
+function compressCompare(id){
+  const j=CMP.jobs.find(j=>j.id===id);if(!j)return;
+  openDlg(`<h2>${esc(j.name)}</h2><p>${gain(j.size,j.new_size)+likeness(j)}</p><div class="cwipe"><video id="cNew" src="/api/compress_file?id=${id}" playsinline preload="auto"></video><video id="cOld" src="${img(id,'orig')}" muted playsinline preload="auto"></video><i></i><span>${t('Originál')}</span><span>${t('Nové')}</span></div>
+    <input type="range" id="cCut" min="0" max="100" value="50" aria-label="Rozdělení obrazu"><div class="row" style="flex-wrap:nowrap"><button id="cPlay">Přehrát</button><input type="range" id="cSeek" min="0" max="1" step="any" value="0" aria-label="Místo ve videu"></div>
+    <p id="cErr" hidden style="margin:10px 0 0"></p><div class="btns"><button data-close>Zavřít</button><button class="acc" id="cYes">Nahradit</button></div>`);
+  dlg.classList.add('wide');
+  const N=$('#cNew'),O=$('#cOld'),wipe=dlg.querySelector('.cwipe'),cut=()=>wipe.style.setProperty('--cut',$('#cCut').value+'%');
+  const bad=()=>{if($('#cErr')){$('#cErr').hidden=false;$('#cErr').textContent=t('Prohlížeč jednu z verzí neumí přehrát. Stáhni si obě a porovnej je v přehrávači:')+' ';$('#cErr').insertAdjacentHTML('beforeend',`<a href="${img(id,'orig')}&dl=1">${t('Originál')}</a> · <a href="/api/compress_file?id=${id}" download="${esc(j.out)}">${t('Nové')}</a>`);}};
+  N.onerror=O.onerror=bad;cut();$('#cCut').oninput=cut;
+  N.onloadedmetadata=()=>{if($('#cSeek'))$('#cSeek').max=N.duration;if(!N.videoWidth)bad();};O.onloadedmetadata=()=>{if(!O.videoWidth)bad();};
+  N.ontimeupdate=()=>{if(!$('#cSeek'))return;$('#cSeek').value=N.currentTime;if(!N.paused&&Math.abs(O.currentTime-N.currentTime)>.15)O.currentTime=N.currentTime;};
+  $('#cSeek').oninput=e=>{N.currentTime=O.currentTime=+e.target.value;};
+  $('#cPlay').onclick=()=>{if(N.paused){O.currentTime=N.currentTime;N.play().catch(bad);O.play().catch(bad);}else{N.pause();O.pause();O.currentTime=N.currentTime;}};
+  N.onplay=N.onpause=()=>{if($('#cPlay'))$('#cPlay').textContent=t(N.paused?'Přehrát':'Pozastavit');if(N.paused)O.pause();};
+  $('#cYes').onclick=()=>{dlg.close();compressReplace([j]);};
+}
+dlg.addEventListener('close',()=>{if(dlg.classList.contains('wide')){dlg.classList.remove('wide');dlg.innerHTML='';}});
+
 async function devicePage(){
   $('#page').innerHTML='<div class="empty">Načítám údaje ze zařízení</div>';
   let d;try{d=await api('/api/device');}catch(e){return fail(e);}
@@ -4226,6 +4571,7 @@ if(LANG==='en'){
   route();ping();poll();
   filmWatch();
   api('/api/export_running').then(r=>r.job&&exportWatch(r.job),()=>{});
+  if(!CMP)api('/api/compress').then(r=>{if(!CMP){CMP=r;compressDraw();compressPoll();}},()=>{});
 })();
 </script>
 <script src="/ai.js"></script>
@@ -4275,6 +4621,7 @@ def main():
     ai_search.start(url, CACHE_DIR, ai_items)
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
+    get_compress().start()
     try:
         webbrowser.open(url)
     except Exception:

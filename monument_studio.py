@@ -11,8 +11,8 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import base64, calendar, collections, concurrent.futures, gzip, hashlib, io, itertools, json, math, os, re, shutil, socket, ssl
-import string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser, zlib
+import base64, calendar, collections, concurrent.futures, contextlib, gzip, hashlib, io, itertools, json, math, os, re
+import select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1570,8 +1570,54 @@ def image_path(cid, size):
     return path
 
 
-def get_thumb(cid, kind="tn", store=True):
-    """Nahled fotky (tn) nebo vyrez obliceje osoby (person)."""
+# Zarizeni je slaby pocitac a mnoho soubeznych dotazu ho umi zahltit. Nahledu se proto stahuje jen par naraz,
+# porovnavani v uklidu smi zabrat nejvys polovinu, a kdyz zarizeni prestane odpovidat, dostane pauzu.
+THUMB_SLOTS = threading.BoundedSemaphore(4)
+SCAN_SLOTS = threading.BoundedSemaphore(2)
+REST_AFTER, REST_MAX = 3, 60        # po kolika nezdarech za sebou a na kolik sekund nejvys
+
+
+class DeviceRest:
+    """Pocita nezdary za sebou; po nekolika se zarizeni chvili nechava byt, pokazde dvakrat dele."""
+    def __init__(self):
+        self.lock, self.fails, self.until = threading.Lock(), 0, 0.0
+
+    def resting(self):
+        return time.monotonic() < self.until
+
+    def note(self, ok):
+        with self.lock:
+            if ok:
+                self.fails, self.until = 0, 0.0
+            elif not self.resting():        # nezdary dotazu poslanych jeste pred pauzou ji neprodluzuji
+                self.fails += 1
+                if self.fails >= REST_AFTER:
+                    self.until = time.monotonic() + min(5 * 2 ** (self.fails - REST_AFTER), REST_MAX)
+
+
+REST = DeviceRest()
+
+
+class DeviceDown(Exception):
+    """Zarizeni neodpovida, nahled pujde zkusit pozdeji."""
+
+
+def fetch_thumb(cid, kind, scan, gone):
+    with SCAN_SLOTS if scan else contextlib.nullcontext(), THUMB_SLOTS:
+        if gone and gone():         # prohlizec mezitim odroloval jinam
+            return 0, {}, b""
+        if REST.resting():
+            raise DeviceDown()
+        st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid),
+                                  timeout=15)       # bezne odpovi do 0,2 s, zahlcene vubec
+        REST.note(st not in (0, 502, 503, 504))
+    if st in (0, 502, 503, 504):
+        raise DeviceDown()
+    return st, hd, raw
+
+
+def get_thumb(cid, kind="tn", store=True, gone=None):
+    """Nahled fotky (tn) nebo vyrez obliceje osoby (person). Kdyz zarizeni neodpovida, vyhodi DeviceDown."""
     cache = thumb_path(cid, kind)
     try:
         with open(cache, "rb") as f:
@@ -1580,7 +1626,7 @@ def get_thumb(cid, kind="tn", store=True):
             return raw
     except OSError:
         pass
-    st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid))
+    st, hd, raw = fetch_thumb(cid, kind, not store, gone)
     if st != 200 or not raw or not hd.get("content-type", "").startswith("image/"):
         return None
     if not store:       # porovnani cele knihovny by na disk ulozilo pres gigabajt nahledu
@@ -1991,6 +2037,14 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin is None or origin in {"http://" + a for a in allowed}
 
+    def _gone(self):
+        """Zavrel uz prohlizec spojeni, takze o odpoved nikdo nestoji?"""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and \
+                not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+
     def _stream(self, cid, size, download):
         """Preposle soubor po castech; Range kvuli pretaceni videa."""
         rng = self.headers.get("Range")
@@ -2111,7 +2165,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Neznámá velikost"})
             if size != "tn":
                 return self._stream(cid, size, "dl" in q)
-            raw = get_thumb(cid, store="nc" not in q)
+            try:
+                raw = get_thumb(cid, store="nc" not in q, gone=self._gone)
+            except DeviceDown:
+                return self._send(503, b"", "text/plain")
             if raw is None:
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
@@ -2122,7 +2179,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-store", "X-Rotation": str(deg)})
         if p == "/api/person_thumb":
-            raw = get_thumb(int(q["id"]), "person")
+            try:
+                raw = get_thumb(int(q["id"]), "person", gone=self._gone)
+            except DeviceDown:
+                return self._send(503, b"", "text/plain")
             if raw is None:
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-cache"})
@@ -2278,6 +2338,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 #photos{padding:0 58px 0 16px}
 /* fotomrizka: v DOM jsou jen viditelne radky */
 #canvas{position:relative}
+.cell[data-off]::before{content:attr(data-off);position:absolute;inset:0;padding:10px;display:grid;place-items:center;text-align:center;font-size:12px;color:var(--dim)}
 .gh{position:absolute;left:0;right:0;height:44px;display:flex;align-items:flex-end;gap:10px;padding-bottom:8px;font-weight:600}
 .gh span{color:var(--dim);font-weight:400;font-size:13px}
 .gh button{margin-left:4px;padding:1px 8px;font-size:12px;font-weight:400;opacity:0;color:var(--dim)}
@@ -2534,6 +2595,7 @@ const EN={
 'Knihovna':'Library','Mapa':'Map','Výlety':'Trips','Vzpomínky':'Memories','Alba':'Albums','Lidé':'People',
 'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
 '← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
+'Pozastavuji':'Pausing','Monument neodpovídá, zkouším to znovu':'The Monument is not responding, trying again',
 'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Uživatel {0}':'User {0}','(ty)':'(you)',
 'Od tohohle uživatele tu nic není.':'Nothing here from this user.',
 'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Studio only shows your own trash. Another user\'s trash is visible only from their account.',
@@ -2877,8 +2939,22 @@ function cell(it,n){
   d.innerHTML=`<img alt="" data-src="${img(it.id)}">${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
-  m.onerror=()=>{if(m.getAttribute('src')){const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);}};
+  m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
   return d;
+}
+/* Obrazek se nenacetl. Kdyz zarizeni jen neodpovida, zkousi se znovu cim dal rideji; true = nahled opravdu neni. */
+async function imgBack(m){
+  const src=m.getAttribute('src');
+  for(let wait=1500;;wait=Math.min(wait*2,30000)){
+    await new Promise(ok=>setTimeout(ok,wait));
+    if(!m.isConnected)return false;
+    let r;try{r=await fetch(src);}catch(e){continue;}
+    if(r.status===503){const c=m.closest('.cell');if(c){c.dataset.off=t('Monument neodpovídá, zkouším to znovu');}continue;}
+    delete m.closest('.cell')?.dataset.off;
+    if(!r.ok)return true;
+    const url=URL.createObjectURL(await r.blob());
+    m.onload=()=>{m.classList.add('ld');URL.revokeObjectURL(url);};m.onerror=null;m.src=url;return false;
+  }
 }
 $('#canvas').onclick=e=>{
   const c=e.target.closest('.cell');if(!c)return;
@@ -3264,7 +3340,7 @@ function cleanStatus(){
   s.innerHTML='';
   if(!CSCAN&&done>=all&&!wait)return;
   s.insertAdjacentHTML('beforeend',`<span class="muted">${tf(faces?'Obličeje: {0} z {1}':'Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
-  s.append(CSCAN?button('Pozastavit',()=>{CSCAN.stop=true;}):faces?button('Posoudit obličeje',faceScan,'acc'):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  s.append(CSCAN?CSCAN.stop?t('Pozastavuji'):button('Pozastavit',()=>{CSCAN.stop=true;CSCAN.ac.abort();cleanStatus();}):faces?button('Posoudit obličeje',faceScan,'acc'):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
   if(wait&&!faces)s.append(button('Posoudit obličeje',faceScan)); // porovnani jeste neskoncilo, hotove skupiny uz posoudit jde
   if(wait)s.lastChild.title=t('Najde snímky, kde jsou všichni ostří a mají otevřené oči. Při prvním spuštění stáhne model (10 MB), fotky zůstávají v počítači.');
 }
@@ -3290,29 +3366,33 @@ function lookOf(px,W,H){
   const h2=v=>Math.round(v/n).toString(16).padStart(2,'0'),r4=v=>Math.round(v*1e4)/1e4;
   return [hex,h2(R)+h2(Gr)+h2(B),r4(W/H),r4(con),r4(sharp[Math.floor(sharp.length*.1)]||0)];
 }
-async function lookAt(id,cv){
-  const r=await fetch(img(id)+'&nc=1');if(!r.ok)throw new Error(r.status);
+async function lookAt(id,cv,signal){
+  const r=await fetch(img(id)+'&nc=1',{signal});if(!r.ok)throw new Error(r.status);
   const bmp=await createImageBitmap(await r.blob()),W=cv.width=bmp.width,H=cv.height=bmp.height,g=cv.getContext('2d',{willReadFrequently:true});
   g.drawImage(bmp,0,0);bmp.close();return lookOf(g.getImageData(0,0,W,H).data,W,H);
 }
+/* Prohlizec drzi k serveru jen 6 spojeni a zarizeni je pomale: nahledy, na ktere clovek ceka, maji prednost. */
+const imgsWaiting=()=>[...document.querySelectorAll('#canvas img,#vMedia img,#sStage img')].some(m=>m.getAttribute('src')&&!m.complete);
 /* Bezi, i kdyz se clovek v aplikaci prepne jinam; hotove otisky zustavaji ulozene, takze jde kdykoli pokracovat. */
 async function cleanScan(){
-  if(CSCAN)return;const job=CSCAN={stop:false,done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
+  if(CSCAN)return;const job=CSCAN={stop:false,ac:new AbortController(),done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
   let rows={},n=0,last=0,down=0;
   const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/looks',{rows:out});};
   try{
     const todo=(await api('/api/looks_todo')).ids;let next=0;job.base=CLEAN.photos-todo.length;
     const worker=async()=>{const cv=document.createElement('canvas');
       while(next<todo.length&&!job.stop){
+        if(imgsWaiting()){await new Promise(ok=>setTimeout(ok,150));continue;}
         const id=todo[next++];
-        try{const look=await lookAt(id,cv);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
+        try{const look=await lookAt(id,cv,job.ac.signal);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
           job.done++;down=0;}
-        catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
+        catch(e){if(job.stop)break;job.bad++;if(++down>=5){job.stop=true;job.down=true;}
+          await new Promise(ok=>setTimeout(ok,2000));}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
         if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden)cleanLoad();}
       }};
-    await Promise.all([1,2,3,4].map(worker));await send();
+    await Promise.all([1,2].map(worker));await send();
     if(job.down)toast('Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.',{err:true});
     else if(!job.stop)toast(job.bad?tf('Porovnání je hotové, {0} se nepodařilo načíst.',items(job.bad)):'Porovnání je hotové.');
   }catch(e){fail(e);}
@@ -3345,7 +3425,7 @@ function facesAt(lm,bmp,boxes,cv,small){
   return out;
 }
 async function faceScan(){
-  if(CSCAN)return;const job=CSCAN={faces:true,stop:false,done:0,base:CLEAN.faces[0],all:CLEAN.faces[1],rate:0,bad:0},start=Date.now();cleanStatus();
+  if(CSCAN)return;const job=CSCAN={faces:true,stop:false,ac:new AbortController(),done:0,base:CLEAN.faces[0],all:CLEAN.faces[1],rate:0,bad:0},start=Date.now();cleanStatus();
   let rows={},n=0,down=0,lm=null;
   const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/faces',{rows:out});};
   try{
@@ -3355,11 +3435,12 @@ async function faceScan(){
     const todo=(await api('/api/faces_todo')).items,cv=document.createElement('canvas'),small=document.createElement('canvas');let next=0;job.base=job.all-todo.length;
     const worker=async()=>{
       while(next<todo.length&&!job.stop){
+        if(imgsWaiting()){await new Promise(ok=>setTimeout(ok,150));continue;}
         const [id,boxes]=todo[next++];
-        try{const r=await fetch(img(id,'fs'),{cache:'no-store'});if(!r.ok)throw new Error(r.status);
+        try{const r=await fetch(img(id,'fs'),{cache:'no-store',signal:job.ac.signal});if(!r.ok)throw new Error(r.status);
           const bmp=await createImageBitmap(await r.blob());try{rows[id]=facesAt(lm,bmp,boxes,cv,small);}finally{bmp.close();}
           n++;job.done++;down=0;}
-        catch(e){job.bad++;if(++down>=5){job.stop=true;job.down=true;}}
+        catch(e){if(job.stop)break;job.bad++;if(++down>=5){job.stop=true;job.down=true;}}
         if(n>=50)await send();
         if(job.done&&job.done%10===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
       }};

@@ -27,6 +27,7 @@ class StudioTest(unittest.TestCase):
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
+        ms.REST = ms.DeviceRest()
         self.dev = FakeMonument()
         self.srv = self.dev.serve()
         port = self.srv.server_address[1]
@@ -47,6 +48,52 @@ class StudioTest(unittest.TestCase):
 
     def album(self, aid):
         return next((a for a in ms.view_library()["albums"] if a["id"] == aid), None)
+
+    def test_thumbnails_are_fetched_a_few_at_a_time(self):
+        now, most, lock, real = {True: 0, False: 0}, {True: 0, False: 0, "all": 0}, threading.Lock(), time.perf_counter
+
+        def slow(path, *a, **kw):
+            scan = int(path.split("/")[-1].split("?")[0]) < 100
+            with lock:
+                now[scan] += 1
+                most[scan] = max(most[scan], now[scan])
+                most["all"] = max(most["all"], sum(now.values()))
+            end = real() + 0.03
+            while real() < end:
+                pass
+            with lock:
+                now[scan] -= 1
+            return 200, {"content-type": "image/jpeg"}, b"x"
+        old, ms.dev_request = ms.dev_request, slow
+        self.addCleanup(setattr, ms, "dev_request", old)
+        jobs = [threading.Thread(target=ms.get_thumb, args=(n,), kwargs={"store": n >= 100})
+                for n in list(range(1, 11)) + list(range(100, 110))]
+        [j.start() for j in jobs]
+        [j.join() for j in jobs]
+        self.assertLessEqual(most["all"], 4)
+        self.assertLessEqual(most[True], 2)
+
+    def test_silent_device_gets_a_rest(self):
+        calls, answer, clock = [], [0], [1000.0]
+        old, mono = ms.dev_request, ms.time.monotonic
+        self.addCleanup(setattr, ms, "dev_request", old)
+        self.addCleanup(setattr, ms.time, "monotonic", mono)
+        ms.time.monotonic = lambda: clock[0]
+        ms.dev_request = lambda path, *a, **kw: calls.append(path) or (answer[0], {"content-type": "image/jpeg"}, b"x")
+        for n in range(10):
+            self.assertRaises(ms.DeviceDown, ms.get_thumb, n)
+        self.assertEqual(len(calls), 3)
+        clock[0] += 6                           # po pauze jeden pokus, pak delsi pauza
+        for n in range(5):
+            self.assertRaises(ms.DeviceDown, ms.get_thumb, n)
+        clock[0] += 6
+        self.assertRaises(ms.DeviceDown, ms.get_thumb, 1)
+        self.assertEqual(len(calls), 4)
+        clock[0], answer[0] = clock[0] + 6, 404     # odpoved "nahled neni" znamena, ze zarizeni zije
+        self.assertIsNone(ms.get_thumb(1))
+        self.assertFalse(ms.REST.resting())
+        ms.get_thumb(2, gone=lambda: True)      # o tenhle uz prohlizec nestoji
+        self.assertEqual(len(calls), 5)
 
     def test_newest_first_unknown_dates_last(self):
         self.dev.photo(1, "2020-05-01 10:00:00")

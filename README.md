@@ -70,7 +70,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   down. Clear cases are preselected and shown already straightened; click off what should stay, fix the direction with
   the arrow and confirm a whole page at once. Ambiguous ones are listed separately with nothing preselected. Confirmed
   photos are turned one by one in a slow queue that survives a restart, and each can be undone. On 1,000 public
-  photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm
+  photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm.
+  Straightened JPEGs can be sent on to **Fixes into files** from the same page
 - **Restore old photos** (optional, needs the local AI install) – removes noise and grain, enlarges 2× or 4× and revives
   faded colors. A before/after slider with a zoom on every face shows what changed; the result is saved as a **new copy**
   with the original's date and place, the original is only read. The default method stays close to the source; the

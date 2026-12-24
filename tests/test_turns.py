@@ -8,6 +8,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import ai_search                        # noqa: E402
+import file_fix                         # noqa: E402
 import fake_monument                    # noqa: E402
 import monument_studio as ms            # noqa: E402
 import orientation_worker as ow         # noqa: E402
@@ -80,7 +81,8 @@ class TurnsTest(unittest.TestCase):
         self.assertEqual(self.sent, [(ORIG, 90)])
         self.assertEqual(ms.rotation_source(1), (90, ORIG))
         self.assertEqual(os.listdir(ms.SAFE_DIR), [])
-        self.assertEqual(self.m.overview()["fixed"], [{"id": 1}])
+        self.assertEqual(self.m.overview()["fixed"], [{"id": 1, "jpeg": True}])
+        self.assertEqual([c["id"] for c in file_fix.candidates(ms)], [1])      # nabidne ji i zapis do souboru
         self.assertFalse(self.m.work())
         self.m.undo([1])
         self.assertTrue(self.m.work())

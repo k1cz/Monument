@@ -45,6 +45,9 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 - **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
   folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
   overwrites a different file, and re‑running it only downloads what is missing
+- **User switch** – when the device has more than one user, a menu above the navigation shows everyone's photos or just
+  one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
+  in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

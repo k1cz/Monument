@@ -113,7 +113,7 @@ class FileFixTest(unittest.TestCase):
         self.assertEqual(exif_write.picture(new), exif_write.picture(PLAIN))
         self.assertEqual(self.dev.files[1], PLAIN)
         row = self.row(job["new_id"])
-        self.assertEqual((row["filename"], ms.shot_time(row)), ("p1_opraveno.jpg", WHEN))
+        self.assertEqual((row["filename"], ms.shot_time(row)), ("p1_exif.jpg", WHEN))
         self.assertEqual([len(x) if isinstance(x, set) else x for x in m.dev.links(job["new_id"])[::2]], [1, True])
         self.assertFalse(m.work())
         self.confirm(1)

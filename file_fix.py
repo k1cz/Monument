@@ -17,7 +17,7 @@ from file_fix_page import JS
 from pc_backup import upload
 
 REVIEW = "review"           # nova fotka je v Monumentu a overena, ceka se na potvrzeni
-SUFFIX = "_opraveno"        # soubor se stejnym nazvem zarizeni po nahrani jednou zahodilo
+SUFFIX = "_exif"            # jiny nazev je nutny: soubor se stejnym zarizeni po nahrani jednou zahodilo. _opraveno dava photo_repair
 
 
 class FixError(CopyError):

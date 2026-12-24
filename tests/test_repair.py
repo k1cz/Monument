@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import time
 import types
@@ -50,7 +51,7 @@ class RepairTest(unittest.TestCase):
                                     MODEL_DIR=os.path.join(self.tmp.name, "models"))
         self.photo = jpeg(10, 5)
         for p in (mock.patch.object(photo_repair, "WORKER", worker), mock.patch.object(photo_repair, "JOB", None),
-                  mock.patch.dict(sys.modules, ai_env=env),
+                  mock.patch.object(photo_repair, "ai_env", env),
                   mock.patch.object(fake_monument, "image", lambda cid, size="tn": self.photo)):
             p.start()
             self.addCleanup(p.stop)
@@ -105,8 +106,11 @@ class RepairTest(unittest.TestCase):
                 photo_repair.start(ms, dict({"id": 1, "mode": "faithful", "scale": 1}, **bad))
         self.photo = jpeg(6000, 4000)
         self.assertIn("moc velký", self.run_job()[1]["error"])
-        sys.modules["ai_env"].ai_ready = lambda *m: False
-        self.assertFalse(photo_repair.info(ms, 1)["ready"])
+        photo_repair.ai_env.ai_ready = lambda *m: False
+        with mock.patch.object(photo_repair, "HERE", self.tmp.name):        # neposilat na soubor, ktery tu neni
+            self.assertEqual([photo_repair.info(ms, 1)[k] for k in ("ready", "installer")], [False, False])
+            open(os.path.join(self.tmp.name, "install-ai.bat"), "w").close()
+            self.assertTrue(photo_repair.info(ms, 1)["installer"])
         with self.assertRaises(ValueError):
             photo_repair.start(ms, {"id": 1, "mode": "faithful", "scale": 1})
 
@@ -165,6 +169,30 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((sub[0x9003], sub[0x829A], sub.get(0x9291)), ("1984:07:14 15:20:00", 0.5, None))
         self.assertEqual((gps[1], gps[3], gps[2], gps[4]), ("N", "W", (49, 30, 0), (18, 15, 0)))
 
+    def start_worker(self, code, parent):
+        with open(self.path("job.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(self.job, parent=parent), f)
+        return subprocess.Popen([sys.executable, "-c", code, "save", self.path("job.json")], cwd=os.path.dirname(HERE),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+
+    def test_real_process_imports_numpy_while_watching_the_app(self):
+        code = "import repair_worker as w; w.save = lambda job: (__import__('numpy'), w.say(phase='done')); w.main()"
+        p = self.start_worker(code, os.getpid())
+        self.addCleanup(p.kill)
+        self.assertIn(b"done", p.communicate(timeout=60)[0])
+        self.assertEqual(p.returncode, 0)
+
+    def test_worker_ends_with_the_app(self):
+        app = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        code = "import repair_worker as w, time; w.save = lambda job: (w.say(phase='on'), time.sleep(60)); w.main()"
+        p = self.start_worker(code, app.pid)
+        self.addCleanup(p.kill)
+        self.assertIn(b"on", p.stdout.readline())
+        self.assertIsNone(p.poll())
+        app.communicate(b"\n")
+        self.assertEqual(p.wait(20), 1)
+        p.stdout.close()
+
     def test_strength_mixes_original_and_result(self):
         Image.new("L", (32, 32), 100).save(self.path("source.jpg"))
         Image.new("L", (64, 64), 200).save(self.path("after.png"))
@@ -180,6 +208,19 @@ class WorkerTest(unittest.TestCase):
         im, _, _ = self.w.load(dict(self.job, rotate=90))
         self.assertEqual(im.size, (16, 32))
         self.assertGreater(im.getpixel((8, 4))[0], 200)     # po otoceni doprava je nahore
+
+    def test_tiles_fit_the_free_memory(self):
+        self.assertEqual([self.w.tile_size("swinir", mb) for mb in (7000, 4000, 2000, 900)], [256, 192, 128, 96])
+        self.assertEqual([self.w.tile_size("scunet", mb) for mb in (7000, 900)], [384, 192])
+
+    def test_free_memory_counts_other_programs(self):
+        with mock.patch.object(self.w.subprocess, "run") as run:
+            run.return_value.stdout = b"4390\r\n"
+            self.assertEqual(self.w.free_memory(7032), 4390)
+            run.return_value.stdout = b"[N/A]\r\n"
+            self.assertEqual(self.w.free_memory(7032), 7032)
+            run.side_effect = FileNotFoundError
+            self.assertEqual(self.w.free_memory(7032), 7032)
 
     def test_revive_stretches_levels_only_as_needed(self):
         ramp = np.repeat(np.linspace(80, 180, 256).astype(np.uint8)[None, :, None], 3, 2).repeat(8, 0)

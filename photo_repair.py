@@ -7,6 +7,7 @@ lokalni AI se jen ukaze, jak ji nainstalovat, zbytek aplikace na ni nezavisi.
 """
 import json, os, shutil, struct, subprocess, sys, threading, time
 
+import ai_env
 import pc_backup
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,11 +25,7 @@ class RepairError(ValueError):
 
 def ai():
     """Modul ai_env, kdyz je lokalni AI nainstalovana; jinak None."""
-    try:
-        import ai_env
-        return ai_env if ai_env.ai_ready("torch", "spandrel") else None
-    except ImportError:
-        return None
+    return ai_env if ai_env.ai_ready("torch", "spandrel") else None
 
 
 def jpeg_size(raw):
@@ -58,7 +55,8 @@ def scales(w, h):
 def info(app, cid):
     c = row(app, cid)
     w, h = c.get("width") or 0, c.get("height") or 0
-    return {"ready": ai() is not None, "w": w, "h": h, "scales": scales(w, h),
+    return {"ready": ai() is not None, "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat")),
+            "w": w, "h": h, "scales": scales(w, h),
             "scale": 2 if 0 < max(w, h) <= SMALL else 1}
 
 
@@ -70,9 +68,9 @@ def spawn(kind, job, spec):
         raise RepairError("Lokální AI není nainstalovaná")
     path = os.path.join(job["dir"], kind + ".json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(spec, f)
+        json.dump(dict(spec, parent=os.getpid()), f)
     with open(os.path.join(job["dir"], "worker.log"), "ab") as log:
-        proc = subprocess.Popen([env.ai_python(), WORKER, kind, path], cwd=HERE, stdin=subprocess.PIPE,
+        proc = subprocess.Popen([env.ai_python(), WORKER, kind, path], cwd=HERE, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=log, env=dict(os.environ, PYTHONIOENCODING="utf-8"),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     job["proc"] = proc
@@ -88,7 +86,6 @@ def spawn(kind, job, spec):
             error, done = msg.get("error") or error, done or msg.get("phase") == "done"
             yield msg
     finally:
-        proc.stdin.close()
         proc.stdout.close()
         proc.wait()
         job["proc"] = None
@@ -267,7 +264,9 @@ Object.assign(EN,{
 'Uloženo: {0}':'Saved: {0}','Kopie je nahraná. V knihovně se objeví, až ji Monument zpracuje, může to trvat několik minut.':'The copy is uploaded. It appears in the library once the Monument has processed it, which can take a few minutes.',
 'Úplně stejná kopie už v Monumentu je.':'An identical copy is already on the Monument.',
 'Fotka je upravená v mobilu (ořez, filtr). Oprava vychází z neupraveného originálu.':'The photo was edited on the phone (crop, filter). The restoration starts from the unedited original.',
-'Oprava běží na grafické kartě tohoto počítače, fotky ho neopustí. Je k ní potřeba jednou nainstalovat lokální AI: spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.':'Restoring runs on this computer\'s graphics card and photos never leave it. It needs a one-time install of the local AI: run install-ai.bat in the Monument Studio folder (it downloads several GB), then open this window again.',
+'Oprava běží na grafické kartě tohoto počítače, fotky ho neopustí. Potřebuje lokální AI, která tu zatím není nainstalovaná.':'Restoring runs on this computer\'s graphics card and photos never leave it. It needs the local AI, which is not installed here yet.',
+'Spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.':'Run install-ai.bat in the Monument Studio folder (it downloads several GB), then open this window again.',
+'Její instalace v téhle verzi Monument Studia ještě není, přibude s aktualizací.':'This version of Monument Studio does not include its installer yet, an update will add it.',
 'Fotka je na opravu moc velká.':'The photo is too large to restore.',
 'Opravit jde jen fotka z knihovny':'Only photos in the library can be restored','Lokální AI není nainstalovaná':'The local AI is not installed',
 'Tenhle formát fotky neumím opravit':'This photo format cannot be restored','Výsledek by byl moc velký, zvol menší zvětšení':'The result would be too large, choose a smaller size',
@@ -319,7 +318,7 @@ async function fixOpen(it){
   try{
     const d=await api('/api/repair?id='+it.id);if(FIX!==X)return;
     Object.assign(X,d);
-    if(!d.ready){$('#xOpts').innerHTML='<p>Oprava běží na grafické kartě tohoto počítače, fotky ho neopustí. Je k ní potřeba jednou nainstalovat lokální AI: spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.</p>';return;}
+    if(!d.ready){$('#xOpts').innerHTML='<p>Oprava běží na grafické kartě tohoto počítače, fotky ho neopustí. Potřebuje lokální AI, která tu zatím není nainstalovaná.</p><p>'+(d.installer?'Spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.':'Její instalace v téhle verzi Monument Studia ještě není, přibude s aktualizací.')+'</p>';return;}
     if(!d.scales.length){fixSay(t('Fotka je na opravu moc velká.'),'bad');return;}
     if(!d.scales.includes(X.scale))X.scale=d.scales[0];
     fixOpts();

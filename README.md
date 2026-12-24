@@ -29,13 +29,14 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   OpenStreetMap background is opt‑in. Filters and search apply to the map too
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
-- **Albums** – create, rename, set cover, delete, add and remove photos
+- **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
-- **Export / backup** – originals with their real file names, optionally in year/month folders;
-  re‑running it only downloads what is missing
+- **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
+  folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
+  overwrites a different file, and re‑running it only downloads what is missing
 - **PC backup** – pick folders on this computer; Studio shows which photos and videos are missing on the
   Monument and uploads them, once or automatically every 15 minutes while it runs. Files are matched by content,
   so a photo that is already there under another name is not uploaded again, and one you deleted on the Monument

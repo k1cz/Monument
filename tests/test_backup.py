@@ -122,6 +122,12 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((self.run_job()["error"], self.b.errors), (None, {}))
         self.assertEqual(list(self.dev.files.values()), [bytes(range(250)) * 10])
 
+    def test_chunked_photo_gets_its_date(self):
+        path = self.write("velka.jpg", b"b" * 2500, age=86400 * 200)
+        self.assertEqual(self.run_job()["undated"], 0)
+        wall = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(os.stat(path).st_mtime)))
+        self.assertEqual(next(iter(ms.CAT.tables["content"].values()))["taken"], wall)
+
     def test_unsupported_is_tried_once(self):
         self.dev.unsupported = ("webp",)
         self.write("a.webp", b"a")

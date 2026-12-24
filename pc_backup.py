@@ -199,7 +199,7 @@ def _reply(status, data):
 
 
 def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False):
-    """Nahraje soubor a vrati id obsahu. send(cesta, hlavicky, telo) -> (status, hlavicky, json)."""
+    """Nahraje soubor a vrati id obsahu. send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json)."""
     name = os.path.basename(path)
     ext = name.rsplit(".", 1)[-1].lower()
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}
@@ -260,7 +260,7 @@ class Backup:
         self.errors = {}        # cesta -> text chyby z posledniho behu
         self.checked = self.saved = self.tried = 0
         self.summary = (0, [])
-        self.job = {"phase": None, "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
+        self.job = {"phase": None, "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "undated": 0, "error": None}
         self.load()
 
     # ---- ulozeny stav ----
@@ -347,7 +347,7 @@ class Backup:
         if not self.busy.acquire(False):
             raise BackupError("Kontrola nebo zálohování už běží")
         self.cancel, self.tried = False, time.time()
-        self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
+        self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "undated": 0, "error": None}
         threading.Thread(target=self._work, args=(send_missing, again), daemon=True).start()
 
     def _work(self, send_missing, again):
@@ -451,7 +451,7 @@ class Backup:
             todo = sorted(p for p, v in self.files.items() if v[0] in states)
             self.errors = {}
             self.job.update(phase="send", done=0, total=len(todo), bytes=0, all_bytes=sum(self.files[p][1] for p in todo))
-        sent, bad_row = {}, 0       # otisk -> id
+        sent, bad_row = {}, 0       # otisk -> kdy fotka vznikla
         for path in todo:
             if self.cancel:
                 break
@@ -488,7 +488,7 @@ class Backup:
             when = taken_at(path, self.from_name)
             for attempt in range(3):
                 try:
-                    cid = upload(path, size, when, self.send, progress, self._stop)
+                    upload(path, size, when, self.send, progress, self._stop)
                     break
                 except Refused:
                     with self.lock:
@@ -501,7 +501,7 @@ class Backup:
                     time.sleep(2 * (attempt + 1))
             if os.stat(path).st_mtime_ns != mtime:
                 raise BackupError("Soubor se během nahrávání změnil")
-            sent[value] = cid
+            sent[value] = when
             self.job["sent"] += 1
         with self.lock:
             self.files[path] = (OK, size)
@@ -517,6 +517,7 @@ class Backup:
             lost = [p for p, size, value in mine if value not in on.by_sum and name_key(p, size) not in on.by_sum]
             if not lost:
                 break
+        self._fix_dates([on.by_sum.get(v) or on.by_sum.get(name_key(p, size)) for p, size, v in mine], mine, sent)
         with self.lock:
             for path, size, value in mine:
                 if path in lost:
@@ -524,6 +525,26 @@ class Backup:
                     self.errors[path] = "Zařízení nahrání nepotvrdilo"
                 else:
                     self.files[path] = (self._state(on, path, size, value), size)
+
+
+    def _fix_dates(self, rows, mine, sent):
+        """Po nahrani po castech zarizeni datum nepouzije; u souboru bez vlastniho data ho proto doplni."""
+        todo = {}
+        for row, (_, _, value) in zip(rows, mine):
+            if row and not row.get("taken_at") and not row.get("deleted_at"):
+                todo[row["id"]] = sent[value]
+        for cid, when in todo.items():
+            # bez casoveho pasma zarizeni bere taken_at jako mistni cas
+            wall = calendar.timegm(time.localtime(when))
+            try:
+                st, _, _ = self.send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
+                                     json.dumps({"cids": [cid], "taken_at": wall}).encode("ascii"), "PUT")
+            except BackupError:
+                st = 0
+            if not 200 <= st < 300:
+                self.job["undated"] += 1
+        if todo:
+            self.rows(True)
 
 
 class _Device:

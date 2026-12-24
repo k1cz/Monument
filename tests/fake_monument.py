@@ -161,6 +161,10 @@ class FakeMonument:
                     self.add("Fave", [{"id": self.faves[c], "content_id": c, "user_id": ME}])
                 else:
                     self.add("Fave", [{"id": self.faves.pop(c)}], 20)
+        elif (method, path) == ("PUT", "content"):
+            for c in body["cids"]:
+                self.add("Content", [{"id": c, "taken_at": body["taken_at"], "tzo": None, "taken": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.gmtime(body["taken_at"]))}])
         elif (method, path) == ("DELETE", "content"):
             for c in body:
                 self.add("Content", [{"id": c, "deleted_at": int(time.time())}])
@@ -172,16 +176,17 @@ class FakeMonument:
         return 200
 
     # ---- nahravani ----
-    def store(self, name, raw, by_name, taken=0, tzo=0):
+    def store(self, name, raw, chunked, taken=0, tzo=0):
         """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
         if name.rsplit(".", 1)[-1].lower() in self.unsupported:
             return 400, {"status": 6}
-        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if by_name else raw).hexdigest()
+        video = chunked and name.lower().endswith(".mp4")
+        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video else raw).hexdigest()
         if value in self.stored:
             return 409, {"status": 3, "contentId": self.stored[value]}
         cid = self.stored[value] = self.new_id()
-        self.photo(cid, filename=name, filesize=len(raw), checksum=value, type=2 if by_name else 1,
-                   taken_at=taken, tzo=tzo, taken=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(taken + 60 * tzo)))
+        self.photo(cid, filename=name, filesize=len(raw), checksum=value, type=2 if video else 1,
+                   taken_at=taken, tzo=tzo, taken=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(taken + 60 * tzo)) if taken else "")
         self.files[cid] = raw
         return 200, {"status": 1, "contentId": cid}
 
@@ -301,7 +306,7 @@ def demo(count):
         row = {"id": i, "type": 2 if i % 17 == 0 else 1, "status": 7, "user_id": OTHER if i % 3 == 0 else ME,
                "taken": t, "taken_at": at, "filename": "IMG_{}.jpg".format(i), "duration": 75.4 if i % 17 == 0
                else None, "checksum": "c{}".format(i - (i % 10 == 0)), "deleted_at": 5 if i % 50 == 0 else None,
-               "camera_id": 1 + (i % 4 == 0), "width": 64, "height": 64, "stored_at": at}
+               "camera_id": 1 + (i % 4 == 0), "width": 64, "height": 64, "stored_at": at, "filesize": len(png(i))}
         if i % 5 < 3:
             row.update(geo_lat=PLACES[place][2] + (i * 37 % 100 - 50) / 2500,
                        geo_lon=PLACES[place][3] + (i * 53 % 100 - 50) / 2000)
@@ -328,6 +333,8 @@ def demo(count):
     f.face(999, [5, 6])
     for name, a in (("Beskydy", 100), ("Vánoce", 400), ("Kola", 900)):
         f.write("POST", "album", {"name": name, "cids": list(range(a, a + 45))})
+    f.write("POST", "album", {"name": "Hory", "cids": list(range(600, 630))})
+    f.write("DELETE", "album/{}".format(next(t["rows"][0]["id"] for t in reversed(f.log) if t["table"] == "Album")), None)
     return f
 
 

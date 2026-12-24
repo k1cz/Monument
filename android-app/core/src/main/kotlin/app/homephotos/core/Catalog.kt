@@ -210,6 +210,11 @@ class Catalog(private val db: Db, private val clid: String) {
             is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip -> error("A question for Library")
         }
         val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
+        return select(where, arg, order)
+    }
+
+    private fun select(where: String, arg: Any?, order: String): List<Item> {
+        val mine = me ?: -1
         // GROUP BY: a photo must appear once even if the device lists a favorite twice
         return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id, c.width, c.height FROM c_content c " +
             "LEFT JOIN c_fave f ON f.content_id=c.id AND f.user_id=$mine WHERE c.type>0 AND $where GROUP BY c.id ORDER BY $order",
@@ -237,6 +242,27 @@ class Catalog(private val db: Db, private val clid: String) {
             "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
         Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0)
     }
+
+    /** People with the same name written in any case, without [id]. */
+    fun namesakes(id: Long, name: String): List<Person> = people().filter { it.id != id && it.name.equals(name, ignoreCase = true) }
+
+    internal fun personName(id: Long): String? = db.query("SELECT name FROM c_person WHERE id=?", id) { it.text(0).orEmpty() }.firstOrNull()
+
+    /** Faces the device gives to these people, confirmed or only guessed. */
+    internal fun faces(people: Collection<Long>): List<Long> = people.flatMap { p ->
+        db.query("SELECT id FROM c_face WHERE person_id=? AND status IN (0,1) ORDER BY id", p) { it.long(0)!! }
+    }
+
+    /** Grows with every new picture the device draws. */
+    internal fun version(id: Long): Long = db.long("SELECT rv FROM c_content WHERE id=?", id) ?: 0
+
+    /** The wall time stored on the device; null when it has none and the date is at best read from the name. */
+    fun taken(id: Long): Long? = db.query("SELECT shot, taken_at FROM c_content WHERE id=?", id) { r ->
+        r.long(0)?.takeIf { (r.long(1) ?: 0) > 86_400 }
+    }.firstOrNull()
+
+    /** The photo as it is now; null when it is no longer in the library. */
+    fun item(id: Long): Item? = select("c.deleted_at IS NULL AND c.id=?", id, "c.id").firstOrNull()
 
     fun users(): List<User> = db.query("SELECT u.name, COUNT(c.id), u.id=? FROM c_user u LEFT JOIN c_content c ON c.user_id=u.id AND c.type>0 " +
             "AND c.deleted_at IS NULL GROUP BY u.id ORDER BY 2 DESC", me) {

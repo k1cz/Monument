@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -85,6 +86,11 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
         if (items.isEmpty()) model.back()
     }
 
+    // The photo may have been turned or got another date.
+    val now by read(model, item.id) { it.catalog.item(item.id) }
+    LaunchedEffect(now) { now?.let { n -> items = items.map { if (it.id == n.id) n else it } } }
+    val turning by model.editor.turning.collectAsStateWithLifecycle()
+
     LaunchedEffect(item.id) { model.viewed = item.id.takeIf { it != page.items[page.start].id } }
     // Pulling the photo down closes it.
     val scope = rememberCoroutineScope()
@@ -108,8 +114,9 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
         }, key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
             val here = items[n]
             if (here.video) {
-                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, {}, {})
-            } else Zoomable(device, here, thumbnailOnly = false, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, {}, {})
+            } else Zoomable(device, here, thumbnailOnly = false,
+                turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
         }
         if (bars) Bars(model, page.shelf, item, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
     }
@@ -125,6 +132,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, gone: () -> Unit, starr
     Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
         Action(R.drawable.ic_back, R.string.back) { model.back() }
         Text(item.shot?.let { dateTime(it) } ?: stringResource(R.string.no_date), Modifier.weight(1f), Color.White)
+        if (shelf != Shelf.Trash) MoreEdits(model, shelf, listOf(item)) {}
         Action(R.drawable.ic_info, R.string.details) { info = true }
     }
     Box(Modifier.weight(1f))
@@ -138,6 +146,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, gone: () -> Unit, starr
                 model.change { favorite(listOf(item.id), !item.favorite) }; starred()
             }
             Action(R.drawable.ic_add, R.string.add_to_album) { albums = true }
+            if (item.mine && !item.video) Action(R.drawable.ic_turn, R.string.turn_right) { model.editor.turn(listOf(item), 90) }
             Action(R.drawable.ic_share, R.string.share) { model.share(item) { context.startActivity(it) } }
             Action(R.drawable.ic_trash, R.string.to_trash, enabled = item.mine) { ask = true }
         }
@@ -197,7 +206,7 @@ private fun Line(label: Int, value: String) = Column {
 }
 
 @Composable
-private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned: Int, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
@@ -230,7 +239,16 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, onTap: 
                 } while (e.changes.any { it.pressed })
             }
         }
-        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y },
+        .graphicsLayer {
+            // lying on its side it has to fit the screen again
+            val wide = minOf(size.width, size.height * item.ratio)
+            val fit = if (turned % 180 == 0) 1f else minOf(size.width / (wide / item.ratio), size.height / wide)
+            scaleX = scale * fit
+            scaleY = scale * fit
+            rotationZ = turned.toFloat()
+            translationX = shift.x
+            translationY = shift.y
+        },
         ContentScale.Fit)
 }
 

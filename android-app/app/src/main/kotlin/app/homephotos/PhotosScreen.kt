@@ -175,6 +175,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
             if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
             LookMenu(model, dated = shelf != Shelf.Trash)
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
+            if (shelf is Shelf.OfPerson) PersonMenu(model, shelf.id, title)
             if (shelf is Shelf.OfTrip) TripAlbum(model, shelf.id, title)
         } else Header(pluralStringResource(R.plurals.selected, picked.size, picked.size), { picked = emptySet() }, R.drawable.ic_close) {
             Selection(model, shelf, items.orEmpty().filter { it.id in picked }) { picked = emptySet() }
@@ -510,6 +511,7 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
     Action(R.drawable.ic_add, R.string.add_to_album) { albums = true }
     if (shelf is Shelf.InAlbum) Action(R.drawable.ic_close, R.string.remove_from_album) { model.change { removeFromAlbum(shelf.id, ids) }; done() }
     Action(R.drawable.ic_trash, R.string.to_trash, enabled = mine.isNotEmpty()) { ask = true }
+    MoreEdits(model, shelf, items, done)
     if (albums) AlbumPicker(model, ids, { albums = false }, { albums = false; done() })
     if (ask) TrashDialog(mine.size, ids.size - mine.size, { ask = false }) { model.change(R.string.trashed) { trash(mine) }; ask = false; done() }
 }
@@ -542,11 +544,11 @@ fun AlbumPicker(model: Model, ids: List<Long>, onDismiss: () -> Unit, onDone: ()
 }
 
 @Composable
-fun NameDialog(title: Int, old: String, onDismiss: () -> Unit, suggested: String = old, onDone: (String) -> Unit) {
+fun NameDialog(title: Int, old: String, onDismiss: () -> Unit, suggested: String = old, label: Int = R.string.album_name, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(suggested) }
     val ok = name.isNotBlank() && name.trim() != old
     AlertDialog(onDismiss, title = { Text(stringResource(title)) },
-        text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.album_name)) }, singleLine = true) },
+        text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(label)) }, singleLine = true) },
         confirmButton = { TextButton({ onDone(name.trim()) }, enabled = ok) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 }

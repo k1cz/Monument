@@ -1,14 +1,22 @@
 package app.homephotos
 
+import android.app.ActivityManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.media.ExifInterface
+import android.os.Looper
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
@@ -21,15 +29,17 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.core.app.ActivityScenario
 import app.homephotos.core.End
 import app.homephotos.core.Filter
+import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.Turned
 import coil3.SingletonImageLoader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.time.Duration
 import java.time.LocalDate
 import kotlin.concurrent.thread
 import org.junit.After
@@ -40,6 +50,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Walks through the app against the fake device and leaves pictures of the screens in build/shots. */
@@ -259,6 +270,121 @@ class MemoriesTest : Screens() {
             rule.waitUntilAtLeastOneExists(hasContentDescription("Dnes"), 10_000)
             rule.waitUntilAtLeastOneExists(hasContentDescription("p50", substring = true), 10_000)
             shot("t-vzpominky", 60)
+        }
+    }
+}
+
+class EditingTest : Screens() {
+    private val library get() = app.home.link.value!!.catalog.items(Shelf.Library)
+    private fun rotation(id: Long) = server.call("""["rotation", [$id], {}]""").toInt()
+    /** The made-up phone has no memory until it is given some. */
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java))
+        .setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    /** The queue of changes waits by the clock of the phone, not by the one of the screen. */
+    private fun pass() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        rule.mainClock.advanceTimeBy(100)
+    }
+
+    private fun more() = rule.onNode(hasContentDescription("Další")).performClick()
+
+    @Test
+    fun `photos are turned and get another date`() {
+        start()
+        val one = library.first { it.mine && !it.video }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription(one.name), 10_000)
+            rule.onNode(hasContentDescription(one.name)).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Otočit doprava"), 10_000)
+            shot("ea-pred", 40)
+            rule.onNode(hasContentDescription("Otočit doprava")).performClick()
+            rule.onNode(hasContentDescription("Otočit doprava")).performClick()
+            rule.onNode(hasContentDescription("Otočit doprava")).performClick()
+            shot("eb-otocena", 5)
+            rule.waitUntil(40_000) { pass(); rotation(one.id) == 270 }
+            wait("Otočení je uložené")
+            more()
+            wait("Změnit datum")
+            window("ec-nabidka")
+            tap("Změnit datum")
+            wait("Den")
+            window("ed-datum")
+            tap("Den")
+            wait("Hotovo")
+            window("ee-den")
+            tap("Hotovo")
+            tap("Čas")
+            window("ef-cas")
+            tap("Hotovo")
+            tap("Uložit")
+            wait("Datum je uložené")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+
+            val two = library.filter { it.mine && !it.video && it.id != one.id }.take(2)
+            rule.waitUntilAtLeastOneExists(hasContentDescription(two[0].name), 10_000)
+            rule.onNode(hasContentDescription(two[0].name)).performTouchInput { longClick() }
+            rule.onNode(hasContentDescription(two[1].name)).performClick()
+            wait("Vybrány 2")
+            more()
+            wait("Změnit datum")
+            tap("Změnit datum")
+            wait("Den")
+            window("eg-vic-dat")
+            tap("Zrušit")
+            more()
+            wait("Otočit doleva")
+            tap("Otočit doleva")
+            wait("Otočit 2 fotky?")
+            window("eh-vic-otoceni")
+            tap("Otočit doleva")
+            wait("Ukládají se změny")
+            shot("ei-postup", 5)
+            rule.waitUntil(60_000) { pass(); two.all { rotation(it.id) == 270 } }
+        }
+    }
+
+    @Test
+    fun `picture is turned as it was held`() {
+        val b = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888)
+        Canvas(b).drawColor(Color.BLUE)
+        Canvas(b).drawRect(0f, 0f, 10f, 10f, Paint().apply { color = Color.RED })    // upper left
+        val jpeg = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray()
+        fun red(t: Turned, x: Int, y: Int) =
+            BitmapFactory.decodeByteArray(t.jpeg, 0, t.jpeg.size).getPixel(x, y).let { Color.red(it) > 200 }
+        val right = turnJpeg(app, jpeg, 90)!!
+        assertEquals(40 to 20, right.width to right.height)
+        assertTrue(red(right, 17, 2) && !red(right, 2, 2))
+        // the same with a note that it has to be shown turned right
+        val file = File.createTempFile("held", ".jpg").apply { writeBytes(jpeg) }
+        ExifInterface(file).apply { setAttribute(ExifInterface.TAG_ORIENTATION, "6"); saveAttributes() }
+        val held = turnJpeg(app, file.readBytes(), 90)!!
+        assertEquals(20 to 40, held.width to held.height)
+        assertTrue(red(held, 37, 17) && !red(held, 2, 2))
+    }
+}
+
+class PeopleTest : Screens() {
+    @Test
+    fun `two people are put together`() {
+        start()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Lidé")
+            tap("Lidé")
+            wait("Alena")
+            tap("Alena")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Sloučit s…")      // a text field in a dialog never comes to rest in Robolectric, so names are tested without the screen
+            tap("Sloučit s…")
+            wait("Kdo je stejný člověk")
+            rule.onAllNodesWithText("Bořek").onLast().performClick()
+            wait("Jsou Bořek a Alena jeden člověk?")
+            window("ej-slouceni")
+            tap("Sloučit")
+            rule.waitUntil(10_000) { app.home.link.value!!.catalog.people().none { it.name == "Bořek" } }
+            wait("Lidé jsou sloučení")
         }
     }
 }

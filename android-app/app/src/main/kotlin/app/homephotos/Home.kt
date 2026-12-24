@@ -10,6 +10,7 @@ import app.homephotos.core.Backup
 import app.homephotos.core.Catalog
 import app.homephotos.core.Device
 import app.homephotos.core.DeviceException
+import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
 import app.homephotos.core.LocalFile
@@ -52,7 +53,7 @@ class Link(val device: Device, db: AndroidDb, clid: String) {
     val actions = Actions(device, catalog)
 }
 
-enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS }
+enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED }
 
 data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null)
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
@@ -72,7 +73,8 @@ class Home(private val context: Application, private val vault: Vault) {
 
     private val _sync = MutableStateFlow(SyncStatus())
     val sync = _sync.asStateFlow()
-    private val _backup = MutableStateFlow(BackupStatus(checked = prefs.getLong("checked", 0)))
+    private val _backup = MutableStateFlow(BackupStatus(checked = prefs.getLong("checked", 0),
+        trouble = Trouble.HALTED.takeIf { prefs.getBoolean("halted", false) }))
     val backup = _backup.asStateFlow()
 
     // ---- settings ----
@@ -80,6 +82,9 @@ class Home(private val context: Application, private val vault: Vault) {
     var mobileData by Setting("mobile_data", false)
     /** The user has decided what to do with the photos that were in the phone before. */
     var decided by Setting("decided", false)
+    /** The device stopped answering during an upload. Nothing more is sent until the user says so. */
+    var halted by Setting("halted", false)
+        private set
     var folders: Set<String>
         get() = prefs.getStringSet("folders", null) ?: setOf(Phone.CAMERA)
         set(v) = prefs.edit { putStringSet("folders", v) }
@@ -127,8 +132,10 @@ class Home(private val context: Application, private val vault: Vault) {
     }
 
     // ---- work with the device; everything here blocks and belongs to a background thread ----
-    fun refresh() {
+    fun refresh(byUser: Boolean = false) {
         val l = link.value ?: return
+        if (busy.get()) return      // a running backup reads the changes itself
+        if (byUser) l.device.wake()
         _sync.update { it.copy(running = true, trouble = null) }
         try {
             var shown = 0L
@@ -155,9 +162,17 @@ class Home(private val context: Application, private val vault: Vault) {
     private val busy = AtomicBoolean()
     @Volatile private var leaving = false
 
-    /** Returns null when a backup is already running. */
+    /** The user wants to go on after the device stopped answering. */
+    fun resume() {
+        halted = false
+        link.value?.device?.wake()
+        _backup.update { it.copy(trouble = null) }
+    }
+
+    /** Returns null when a backup is already running or waits for the user. */
     fun backUp(send: Boolean = true, stop: () -> Boolean = { false }): End? {
         val l = link.value ?: return null
+        if (send && halted) return null
         if (!busy.compareAndSet(false, true)) return null
         try {
             if (phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) {
@@ -175,7 +190,11 @@ class Home(private val context: Application, private val vault: Vault) {
                 prefs.edit { putLong("checked", now) }
                 _backup.update { it.copy(checked = now) }
             }
-            if (end == End.UNREACHABLE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
+            // Losing the home network in the middle of a file is normal, silence or an error on it is not.
+            if (end == End.BROKE && (l.backup.error?.status != 0 || atHome())) {
+                halted = true
+                _backup.update { it.copy(trouble = Trouble.HALTED) }
+            } else if (end == End.UNREACHABLE || end == End.BROKE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
             return end
         } catch (e: DeviceException) {
             _backup.update { it.copy(trouble = trouble(e)) }
@@ -187,11 +206,20 @@ class Home(private val context: Application, private val vault: Vault) {
         }
     }
 
-    /** The router may have given the device another address. It is recognized by its key, not by what it says. */
+    /** The phone is in the same network as the device. */
+    fun atHome() = pairing?.let { it.who.host.substringBeforeLast('.') in networks() } == true
+
+    /**
+     * The router may have given the device another address. It is recognized by its key, not by what it says.
+     * True only when the address did change: a device that is silent on the known one is left alone.
+     */
     fun findAgain(): Boolean {
+        val error = link.value?.backup?.error ?: return false
+        if (error is DeviceResting || error.status != 0 || !atHome()) return false
         val p = vault.load() ?: return false
         val host = search(networks(), p.who.port, p.fingerprint).keys.firstOrNull() ?: return false
-        if (host != p.who.host) pair(p.copy(who = p.who.copy(host = host)))
+        if (host == p.who.host) return false
+        pair(p.copy(who = p.who.copy(host = host)))
         return true
     }
 

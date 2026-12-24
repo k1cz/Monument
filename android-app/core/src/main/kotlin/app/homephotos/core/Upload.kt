@@ -78,7 +78,27 @@ private fun InputStream.skipFully(count: Long) {
 
 data class Sent(val id: Long?, val fresh: Boolean)
 
-class Uploader(private val device: Device, private val part: Int = 10 * 1024 * 1024) {
+class Uploader(
+    private val device: Device,
+    private val part: Int = 10 * 1024 * 1024,
+    private val pause: (Long) -> Unit = Thread::sleep,
+) {
+    /** Gives the device time to breathe after work that began at [began]. */
+    fun breathe(began: Long) = pause(((System.nanoTime() - began) / 1_000_000).coerceIn(1000, 10_000))
+
+    /** A picture on the screen may have made the device rest. Nothing was sent then, so a short rest is waited out. */
+    private fun <T> patiently(ask: () -> T): T {
+        repeat(3) {
+            try {
+                return ask()
+            } catch (e: DeviceResting) {
+                if (e.left > 60_000) throw e
+                pause(e.left)
+            }
+        }
+        return ask()
+    }
+
     /** Photos below one part go in one piece, everything else in parts that can be continued after an interruption. */
     fun upload(f: LocalFile, takenAt: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent {
         val mark = mapOf("Content-Fingerprint-Encoded" to Base64.getEncoder().encodeToString("${f.name}.${f.size}".toByteArray()))
@@ -86,14 +106,14 @@ class Uploader(private val device: Device, private val part: Int = 10 * 1024 * 1
             val body = f.open().use { it.fill(f.size.toInt()) }
             if (body.size.toLong() != f.size) throw FileChanged()
             val tzo = (Dates.toWall(takenAt) - takenAt) / 60
-            val r = answer(device.send("POST", "content", form(f, body) {
+            val r = answer(patiently { device.send("POST", "content", form(f, body) {
                 addFormDataPart("taken_at", "$takenAt")
                 addFormDataPart("filesize", "${f.size}")
                 addFormDataPart("tzo", "$tzo")
-            }, mark))
+            }, mark) })
             return r.sent ?: throw DeviceException("The device did not take the whole file")
         }
-        val status = device.send("GET", "content/upload-status", headers = mark + ("taken_at" to "$takenAt"))
+        val status = patiently { device.send("GET", "content/upload-status", headers = mark + ("taken_at" to "$takenAt")) }
         var at = if (status.status == 200) {
             status.header("content-offset")?.toLongOrNull() ?: status.obj.long("contentOffset") ?: 0
         } else {
@@ -108,11 +128,13 @@ class Uploader(private val device: Device, private val part: Int = 10 * 1024 * 1
             val want = minOf(part.toLong(), f.size - at).toInt()
             val body = f.open().use { it.skipFully(at); it.fill(want) }
             if (body.size != want) throw FileChanged()
-            val a = answer(device.send("POST", "content/chunk", form(f, body) {}, mark + ("Content-Offset" to "$at")))
+            val began = System.nanoTime()
+            val a = answer(patiently { device.send("POST", "content/chunk", form(f, body) {}, mark + ("Content-Offset" to "$at")) })
             a.sent?.let { return it }
             val next = a.next
             if (next == null || next <= at) throw DeviceException("The upload does not move on")
             at = next
+            breathe(began)
         }
     }
 
@@ -150,6 +172,7 @@ class Uploader(private val device: Device, private val part: Int = 10 * 1024 * 1
     fun same(f: LocalFile, id: Long): Same = try {
         val length = minOf(PROBE.toLong(), f.size).toInt()
         val checks = listOf(0L, f.size - length).distinct().map { from ->
+            pause(1000)
             device.piece(id, from, length) { input, start, total ->
                 when {
                     total != null && total != f.size -> Same.NO
@@ -165,7 +188,8 @@ class Uploader(private val device: Device, private val part: Int = 10 * 1024 * 1
         if (Same.NO in checks) Same.NO else if (checks.all { it == Same.YES }) Same.YES else Same.UNKNOWN
     } catch (e: DifferentDevice) {
         throw e
-    } catch (_: DeviceException) {
+    } catch (e: DeviceException) {
+        if (e.status == 0 || e.status >= 500) throw e
         Same.UNKNOWN
     }
 

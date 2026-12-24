@@ -154,4 +154,5 @@ val Trouble.text get() = when (this) {
     Trouble.DIFFERENT_DEVICE -> R.string.trouble_different
     Trouble.REJECTED -> R.string.trouble_rejected
     Trouble.NO_ACCESS -> R.string.trouble_access
+    Trouble.HALTED -> R.string.trouble_halted
 }

@@ -9,17 +9,27 @@ import kotlin.test.assertTrue
 
 class BackupTest {
     private val fake = FakeDevice()
-    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"))
+    private var clock = 1_800_000_000L
+    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"), now = { clock * 1000 })
     private val db = JdbcDb()
     private val catalog = Catalog(db, "1")
-    private var clock = 1_800_000_000L
-    private val backup = Backup(db, catalog, device, Uploader(device, part = 1000), now = { clock }, pause = {})
+    private val pauses = mutableListOf<Long>()
+    private val uploader = Uploader(device, part = 1000, pause = { pauses += it })
+    private val backup = Backup(db, catalog, device, uploader, now = { clock }, pause = { pauses += it })
 
     @AfterTest
     fun close() = fake.close()
 
     private fun photo(n: Int, name: String = "IMG_$n.jpg", size: Int = 500) = MemoryFile("k$n", name, bytes(n, size))
     private fun video(n: Int, name: String = "VID_$n.mp4", size: Int = 3500) = MemoryFile("k$n", name, bytes(n, size), "video/mp4")
+
+    /** Videos are confirmed by a later run, once the device had time to convert them. */
+    private fun runTwice(files: List<LocalFile>) {
+        backup.run(files)
+        clock += 700
+        assertEquals(End.FINISHED, backup.run(files))
+    }
+
     private fun state(f: LocalFile) = State.entries.single { s -> backup.rows(s).any { it.key == f.key } }
     private fun only() = catalog.items(Shelf.Library).single()
 
@@ -27,6 +37,9 @@ class BackupTest {
     fun `sends photos and videos once and byte for byte`() {
         val files = listOf(photo(1), photo(2, size = 2500), video(3))
         assertEquals(End.FINISHED, backup.run(files))
+        assertEquals(mapOf(State.SAFE to 2, State.WAITING to 1), backup.counts())
+        clock += 700
+        backup.run(files)
         assertEquals(mapOf(State.SAFE to 3), backup.counts())
         val sent = fake.uploads
         for (item in catalog.items(Shelf.Library)) {
@@ -63,7 +76,7 @@ class BackupTest {
         val sent = fake.uploads
         // a new phone: nothing remembered, photo renamed, one video renamed
         val db2 = JdbcDb()
-        val fresh = Backup(db2, Catalog(db2, "1"), device, Uploader(device, 1000), pause = {})
+        val fresh = Backup(db2, Catalog(db2, "1"), device, uploader, pause = {})
         fresh.run(listOf(MemoryFile("a", "other.jpg", p.bytes), v, renamed))
         assertEquals(mapOf(State.SAFE to 3), fresh.counts())
         assertEquals(sent, fake.uploads)
@@ -119,7 +132,7 @@ class BackupTest {
         backup.run(listOf(v))
         assertEquals(State.FAILED, state(v))
         clock += 1000
-        backup.run(listOf(v))
+        runTwice(listOf(v))
         assertEquals(State.SAFE, state(v))
         assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
     }
@@ -127,8 +140,21 @@ class BackupTest {
     @Test
     fun `stops bothering a device that does not answer`() {
         fake.set("chunk_fail" to 100)
-        assertEquals(End.UNREACHABLE, backup.run((1..10).map { video(it) }))
-        assertEquals(2, fake.uploads)
+        val files = (1..10).map { video(it) }
+        assertEquals(End.BROKE, backup.run(files))
+        assertEquals(1, fake.uploads)
+        // the next run comes too early and sends nothing at all
+        assertEquals(End.UNREACHABLE, backup.run(files))
+        assertTrue(backup.error is DeviceResting)
+        assertEquals(1, fake.uploads)
+    }
+
+    @Test
+    fun `device gets time to breathe between parts and files`() {
+        backup.run(listOf(photo(1), video(2)))
+        // two of the four parts have a successor of their own, then come the next file and the wait for the list
+        assertTrue(pauses.count { it >= 1000 } >= 5, "$pauses")
+        assertTrue(pauses.all { it >= 1000 }, "$pauses")
     }
 
     @Test
@@ -138,7 +164,7 @@ class BackupTest {
         assertEquals(End.STOPPED, backup.run(listOf(v), stop = { ++asked > 6 }))
         val before = fake.uploads
         assertTrue(before in 1..3, "$before parts")
-        backup.run(listOf(v))
+        runTwice(listOf(v))
         assertEquals(State.SAFE, state(v))
         assertEquals(4, fake.uploads)
         assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
@@ -152,6 +178,7 @@ class BackupTest {
         fake.call("release")
         catalog.sync(device)
         fake.call("damage", only().id)
+        clock += 700
         backup.run(listOf(v))
         assertEquals(State.FAILED, state(v))
     }

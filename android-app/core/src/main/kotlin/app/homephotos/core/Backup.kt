@@ -31,7 +31,14 @@ data class BackupRow(val key: String, val name: String, val size: Long, val stat
 
 data class Progress(val done: Int, val total: Int, val name: String?)
 
-enum class End { FINISHED, STOPPED, UNREACHABLE }
+enum class End {
+    FINISHED,
+    STOPPED,
+    /** No answer before anything was sent, for example away from home. */
+    UNREACHABLE,
+    /** The device stopped answering while it was being sent files. */
+    BROKE,
+}
 
 /**
  * Keeps the device up to date with the phone. Nothing in the phone is ever changed or deleted, and nothing is reported as
@@ -84,19 +91,21 @@ class Backup(
     /** With [send] false it only finds out what is missing. */
     @Synchronized
     fun run(files: List<LocalFile>, send: Boolean = true, stop: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): End {
+        var sending = false
         try {
             catalog.sync(device)
             forgetAfterReset()
             confirm(files.associateBy { it.key }, stop)
             compare(files, stop)
             if (!send) return End.FINISHED
+            sending = true
             val sent = sendMissing(files, stop, progress)
-            // The device usually lists a file within seconds. What takes longer is confirmed by the next run.
-            for (wait in longArrayOf(1, 2, 4, 8, 15, 30)) {
-                if (!sent || stop() || db.long("SELECT COUNT(*) FROM b_sent") == 0L) break
+            // The device usually lists a photo within seconds. What takes longer is confirmed by the next run.
+            for (wait in longArrayOf(2, 5, 15, 40)) {
+                if (!sent || stop()) break
                 pause(wait * 1000)
                 catalog.sync(device)
-                confirm(files.associateBy { it.key }, stop)
+                if (confirm(files.associateBy { it.key }, stop) == 0) break
             }
             if (fixDates()) catalog.sync(device)
             return End.FINISHED
@@ -106,9 +115,14 @@ class Backup(
             throw e
         } catch (e: DeviceException) {
             if (e.status in 400..499) throw e       // wrong credentials will not get better by waiting
-            return End.UNREACHABLE
+            error = e
+            return if (sending) End.BROKE else End.UNREACHABLE
         }
     }
+
+    /** What the last run that did not get through ended with. */
+    @Volatile var error: DeviceException? = null
+        private set
 
     /** A wiped device has none of the photos it used to have, so "deleted there" no longer says what the user wants. */
     private fun forgetAfterReset() {
@@ -205,28 +219,25 @@ class Backup(
     private fun sendMissing(files: List<LocalFile>, stop: () -> Boolean, progress: (Progress) -> Unit): Boolean {
         val due = db.query("SELECT file FROM b_file WHERE state='MISSING' OR (state='FAILED' AND retry_at<=?)", now()) { it.text(0)!! }.toHashSet()
         val todo = files.filter { it.key in due }.sortedByDescending { it.modified }    // the newest photos matter most
-        var inARow = 0
         todo.forEachIndexed { n, f ->
             if (stop()) throw Stopped()
             progress(Progress(n, todo.size, f.name))
+            val began = System.nanoTime()
             try {
                 sendOne(f, stop)
-                inARow = 0
             } catch (_: Refused) {
                 set(f.key, State.REFUSED)
             } catch (e: DifferentDevice) {
                 throw e
             } catch (e: DeviceException) {
-                if (e.status == 401 || e.status == 403) throw e
-                // No answer says nothing about the file. The device is left alone and the run is tried later.
-                if (e.status == 0 || e.status >= 500) {
-                    if (++inARow >= 2) throw e
-                    pause(5000)
-                }
+                if (e is DeviceResting || e.status == 401 || e.status == 403) throw e
                 fail(f.key, if (e.status == 0) Why.NO_ANSWER else Why.REJECTED, e.message)
+                // The device is in trouble, and another file would only add to it.
+                if (e.status == 0 || e.status >= 500) throw e
             } catch (e: IOException) {
                 fail(f.key, reason(e), e.message)
             }
+            if (n < todo.lastIndex) uploader.breathe(began)
         }
         progress(Progress(todo.size, todo.size, null))
         return todo.isNotEmpty()
@@ -249,8 +260,9 @@ class Backup(
     private class Pending(val sum: String, val id: Long?, val key: String, val name: String, val size: Long, val taken: Long,
                           val fresh: Boolean, val at: Long)
 
-    /** Looks for accepted files in the catalog and finds out about those the device threw away. */
-    private fun confirm(files: Map<String, LocalFile>, stop: () -> Boolean) {
+    /** Looks for accepted files in the catalog and finds out about those the device threw away. Returns how many are not listed. */
+    private fun confirm(files: Map<String, LocalFile>, stop: () -> Boolean): Int {
+        var unlisted = 0
         val pending = db.query("SELECT sum, id, file, name, size, taken_at, fresh, sent_at FROM b_sent") {
             Pending(it.text(0)!!, it.long(1), it.text(2)!!, it.text(3)!!, it.long(4)!!, it.long(5)!!, it.long(6) == 1L, it.long(7)!!)
         }
@@ -258,8 +270,12 @@ class Backup(
             if (stop()) throw Stopped()
             val exact = catalog.bySum(p.sum)
             val row = exact ?: p.id?.let(catalog::byId)
+            if (row == null) unlisted++
             when {
-                row != null && exact == null -> {       // listed, but identified by name only: look at the content
+                // Listed, but identified by name only, so its content has to be looked at. Not right after the upload: the
+                // device is still busy converting the video.
+                row != null && exact == null && p.fresh && now() - p.at < PATIENCE -> Unit
+                row != null && exact == null -> {
                     val f = files[p.key]
                     if (f == null || f.size != p.size || !f.unchanged()) forget(p)  // changed in the phone, judged anew
                     else when (uploader.same(f, row.id)) {
@@ -273,6 +289,7 @@ class Backup(
                 now() - p.at > PATIENCE && gone(p.id) -> dropped(p)
             }
         }
+        return unlisted
     }
 
     private fun forget(p: Pending) = db.exec("DELETE FROM b_sent WHERE sum=?", p.sum)

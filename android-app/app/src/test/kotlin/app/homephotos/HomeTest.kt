@@ -44,7 +44,7 @@ class HomeTest {
         allowPhotos()
         server.pair()
         assertEquals(End.FINISHED, home.backUp())
-        assertEquals(mapOf(State.SAFE to 2), counts)
+        assertEquals(mapOf(State.SAFE to 1, State.WAITING to 1), counts)    // videos are confirmed later
         assertEquals(setOf("a.jpg", "b.mp4"), items.map { it.name }.toSet())
         val stored = server.call("""["file", [${items.single { it.name == "a.jpg" }.id}], {}]""").trim('"')
         assertArrayEquals(photo, stored.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
@@ -110,9 +110,13 @@ class HomeTest {
         work()
         assertEquals(mapOf(State.FAILED to 1), counts)
         assertTrue(shown.getNotification(2) != null)
+        assertEquals(Trouble.HALTED, home.backup.value.trouble)
+        work()      // the automatic run leaves the device alone until the user says so
+        assertEquals("1", server.call("""["uploads", [], {}]"""))
+        home.resume()
         home.link.value!!.backup.sendAgain(listOf("content://media/external/video/media/1"))
         work()
-        assertEquals(mapOf(State.SAFE to 1), counts)
+        assertEquals(mapOf(State.WAITING to 1), counts)
         assertNull(shown.getNotification(2))
     }
 

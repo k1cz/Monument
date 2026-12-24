@@ -39,17 +39,20 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
-- **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app
-  suggests which photo of a group to keep (favorites and album photos always stay), you pick what goes to the
-  trash. Filter by year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you
-  see; you adjust the marks, nothing is deleted until you confirm. Comparing runs in your browser on the device's
-  thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet. **Judge faces** then looks at groups with people in full-screen size and
-  prefers the shot where everyone is sharp and has open eyes, and labels what is wrong with the others. It uses
-  Google's MediaPipe model, downloaded once (10 MB) and run locally in the browser; photos never leave the computer
+- **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
+  which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by
+  year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you see; you adjust the
+  marks, nothing is deleted until you confirm. From different dates it takes only clear smaller copies of the same
+  picture; if only the smaller one has a date, the larger can take it over first. Comparing runs in your browser on
+  the device's thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet.
+  **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
+  and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
+  MB) and run locally in the browser; photos never leave the computer
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
   camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
-  neighboring file numbers and, if the content search index exists, similar content. You click the ones that belong
-  together, check the date and confirm; related undated photos can be fixed along with it and the place can be taken over.
+  neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file
+  name (also `010520071917.jpg`; other photos of that series tell whether the end is a time or a counter) or from the best
+  match, ready to confirm. **Clear cases** lists the ones that can be checked at a glance and confirmed together; related undated photos can be fixed along with it and the place can be taken over.
   The device only changes its own catalog, the stored original keeps its EXIF, so the corrected date and location are
   written into EXIF when a JPEG is exported (other formats only get the right file time). Original values are kept in
   the git‑ignored `dates.json`; a wrong date can be put back, but the device probably cannot store an empty one
@@ -80,6 +83,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash
+- **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
+  changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
+  compares it. Date and coordinates carry over; albums, favorites, names of people and edits do not. The other user's items are
+  only read, so deleting the originals is up to them
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 

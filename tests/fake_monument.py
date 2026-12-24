@@ -165,7 +165,13 @@ class FakeMonument:
         self.redraw[cid] = old, self.edit_lag   # skutecne zarizeni kresli nahledy az po odpovedi
         return 200
 
+    def owner(self, cid):
+        return next((r["user_id"] for t in reversed(self.log) if t["table"] == "Content" and t["type"] == 10
+                     for r in t["rows"] if r["id"] == cid and "user_id" in r), None)
+
     def write(self, method, path, body):
+        if path == "content" and any(self.owner(c) == OTHER for c in (body["cids"] if method == "PUT" else body)):
+            return 403
         if re.fullmatch(r"content/\d+/edit", path):
             return self.write_edit(method, int(path.split("/")[1]), body)
         if path.startswith("person"):

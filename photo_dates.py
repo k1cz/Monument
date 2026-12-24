@@ -23,8 +23,11 @@ SEQ_GAP, MATE_GAP = 5, 12           # o kolik se smi lisit cislo souboru u fotky
 MATE_TIME = 12 * 3600               # vadne fotky jednoho fotaku s podobne spatnym casem vznikly nejspis spolu
 AI_FLOOR = 0.75
 LIMIT = 24
+DAY = 86400
 
 _NUMBER = re.compile(r"^(.*?)(\d{3,6})(?:[ _-]?\(\d+\))?\.\w+$")
+# 01052007.jpg, 01-05-2007 1917.jpg, 010520071917.jpg: datum pozpatku a za nim cas, nebo pocitadlo fotek (Nokia)
+_BACKWARDS = re.compile(r"(?<!\d)(\d\d)([-_ ]?)(\d\d)\2((?:19|20)\d\d)(?:[-_ ]*(\d{6}|\d{3,4}))?(?!\d)")
 _dot = getattr(math, "sumprod", None) or (lambda a, b: sum(map(operator.mul, a, b)))
 
 
@@ -95,22 +98,188 @@ def view(app):
             if VIEW["key"] == key:
                 return VIEW["data"]
             now = time.time()
-            rows, bad, seq = {}, {}, {}
+            rows, bad, seq, series = {}, {}, {}, Series(app)
             for c in app.own_items(app.CAT):
                 rows[c["id"]] = c
                 if c["type"] == 1:
                     why = suspect(app, c, now)
                     if why and ok.get(c["id"], 0) != app.shot_time(c):
                         bad[c["id"]] = why
+                    if c["id"] not in bad:
+                        series.learn(c)
                 n = number(app, c.get("filename"))
                 if n:
                     seq.setdefault(n[0], {}).setdefault(n[1], []).append(c["id"])
-            VIEW.update(key=key, data=(rows, bad, seq))
+            VIEW.update(key=key, data=(rows, bad, seq, series))
             return VIEW["data"]
 
 
+# ======================= navrh data =======================
+class Series:
+    """Datum z nazvu typu 010520071917. Jestli je prvni den, nebo mesic a jestli je konec cas, nebo pocitadlo,
+    se pozna podle nazvu fotek z te doby, ktere datum maji."""
+
+    def __init__(self, app):
+        self.app, self.order, self.clock, self.days = app, [], [], {}
+
+    def parse(self, name):
+        """([den.mesic, mesic.den] jako zacatek dne nebo None, konec nazvu, cas z konce, osm cislic data)"""
+        m = _BACKWARDS.search(name or "")
+        if not m:
+            return None
+        a, b, y, tail = int(m[1]), int(m[3]), int(m[4]), m[5]
+        days = [self.app._wall(y, b, a), self.app._wall(y, a, b)]
+        if days[0] == days[1]:
+            days[1] = None
+        clock = None
+        if tail and len(tail) > 3 and int(tail[:2]) < 24 and int(tail[2:4]) < 60 and int(tail[4:] or 0) < 60:
+            clock = int(tail[:2]) * 3600 + int(tail[2:4]) * 60 + int(tail[4:] or 0)
+        return (days, tail, clock, m[1] + m[3] + m[4]) if any(d is not None for d in days) else None
+
+    def learn(self, c):
+        found, s = self.parse(c.get("filename")), self.app.shot_time(c)
+        if not found:
+            return
+        days, tail, clock, key = found
+        hit = [d is not None and d <= s < d + DAY for d in days]
+        if not any(hit):
+            return
+        self.order.append((s, hit[1]))
+        if tail and len(tail) > 3:
+            self.clock.append((s, clock is not None and abs(s % DAY - clock) <= 120))
+        if tail:
+            self.days.setdefault(key, []).append((int(tail), s, c["id"]))
+
+    @staticmethod
+    def vote(seen, s, least=1):
+        """Co plati u patnacti casove nejblizsich fotek; None = nevi se, nebo je jich min nez least."""
+        close = [v for _, v in sorted(seen, key=lambda x: abs(x[0] - s))[:15]]
+        part = sum(close) / len(close) if len(close) >= least else 0.5
+        return True if part >= 0.8 else False if part <= 0.2 else None
+
+    def read(self, name):
+        """{"days": [nejspis, jinak], "sure", "sec": cas nebo None, "guess": mozny cas, ...} nebo None"""
+        s = self.app.date_from_name(name)
+        if s is not None:
+            return {"days": [s - s % DAY], "sure": True, "sec": s % DAY or None, "guess": None, "near": []}
+        found = self.parse(name)
+        if not found:
+            return None
+        days, tail, clock, key = found
+        sure, swap = None in days, days[0] is None
+        if not sure:
+            swap = self.vote(self.order, days[0], 3)
+            sure, swap = swap is not None, bool(swap)
+        days = [d for d in (days[::-1] if swap else days) if d is not None]
+        timed = self.vote(self.clock, days[0]) if tail and len(tail) == 4 else bool(tail and len(tail) == 6)
+        near = sorted((abs(n - int(tail)), n - int(tail), t, i) for n, t, i in self.days.get(key, ())) if tail else []
+        return {"days": days, "sure": sure, "sec": clock if timed else None, "near": [] if timed else near,
+                "guess": clock if timed is None else None}
+
+
+def suggest(app, c, copies, sides, series):
+    """Datum k potvrzeni, nebo None.
+
+    copies = [(rozdil, id, cas)] temer stejnych fotek, sides = [(rozdil cisel, id, cas)] sousedu podle cisla souboru.
+    sure = jde potvrdit hromadne, rough = den je znamy, ale hodina jen odhadnuta.
+    """
+    hint, out = series.read(c.get("filename")), None
+    shown = {t // DAY * DAY for _, _, t in copies}
+    if hint:
+        days, sure = hint["days"], hint["sure"]
+        # den a mesic rozhodne podobna fotka nebo fotka se stejnym datem v nazvu
+        for known in (shown, {t // DAY * DAY for _, _, t, _ in hint["near"]}):
+            if not sure and len(known & set(days)) == 1:
+                days, sure = sorted(days, key=lambda d: d not in known), True
+        day, ref, rough = days[0], None, False
+        if shown and day not in shown:
+            sure = False
+        near = [(n, t, i) for _, n, t, i in hint["near"] if day <= t < day + DAY]
+        same = [(t, i) for _, i, t in copies if day <= t < day + DAY]
+        if hint["sec"] is not None:
+            s = day + hint["sec"]
+            ref = same[0][1] if same else None
+        elif near:
+            n, t, ref = near[0]
+            other = next((x for x in near if x[0] * n < 0), None)
+            s = t + (other[1] - t) * n // (n - other[0]) if other else t - n        # mezi sousedy, nebo o vterinu vedle
+            s = min(max(s, day), day + DAY - 1)
+        elif same:
+            s, ref = same[0]
+        else:
+            s, rough = day + (12 * 3600 if hint["guess"] is None else hint["guess"]), True
+        out = {"s": s, "src": "name", "ref": ref, "sure": sure, "rough": rough,
+               "timed": hint["sec"] is not None, "alt": [d + s - day for d in days[1:]] if not hint["sure"] else []}
+    elif copies:
+        out = {"s": copies[0][2], "src": "copy", "ref": copies[0][1], "sure": len(shown) == 1}
+    elif sides and len({t // DAY for _, _, t in sides}) == 1:
+        sides = sorted(sides, key=lambda x: abs(x[0]))
+        other = next((x for x in sides if x[0] * sides[0][0] < 0), None)
+        s = (sides[0][2] + other[2]) // 2 if other else sides[0][2]
+        out = {"s": s, "src": "seq", "ref": sides[0][1], "sure": other is not None}
+    if out and not NO_DATE < out["s"] < time.time() + DAY:
+        return None
+    return out
+
+
+def neighbours(app, rows, bad, seq, c):
+    """[(rozdil cisel, id, cas)] fotek s datem a skoro stejnym cislem souboru."""
+    n = number(app, c.get("filename"))
+    # vic ruznych fotek se stejnym cislem = pocitadlo uz bezelo znovu a soused nic nedokazuje
+    return [(k - n[1], i, app.shot_time(rows[i])) for k in range(n[1] - SEQ_GAP, n[1] + SEQ_GAP + 1) if k != n[1]
+            for i in seq[n[0]].get(k, ()) if i not in bad and app.shot_time(rows[i]) is not None
+            and not (c.get("camera_id") and rows[i].get("camera_id") and c["camera_id"] != rows[i]["camera_id"])] if n else []
+
+
+CLEAR = {"key": None, "data": None}
+
+
+def clear_cases(app):
+    """Fotky, u kterych je datum jasne a staci ho potvrdit: [{id, s, src, ref, rough, place}]."""
+    with app.LOCK:
+        rows, bad, seq, series = view(app)
+        key = (VIEW["key"], app.LOOKS_REV)
+        if CLEAR["key"] == key:
+            return CLEAR["data"]
+        looks = {i: app.LOOKS[i] for i in rows if i in app.LOOKS and rows[i]["type"] == 1}
+        places, place_of = app.view_places()
+    # temer stejne fotky se hledaji pres shodne dilky otisku, jako v join_far_copies
+    bands, mine, copies = {}, {}, {}
+    for i in bad:
+        if i in looks and looks[i][3] >= app.FAR_CONTRAST:
+            mine[i] = k = app._Look(i, None, looks[i])
+            for n in range(app.LOOK_BITS // 16):
+                bands.setdefault((n, k.bits >> 16 * n & 0xffff), []).append(i)
+    for i, v in looks.items() if mine else ():
+        if i in bad or v[3] < app.FAR_CONTRAST:
+            continue
+        bits = int(v[0], 16)
+        for j in {j for n in range(app.LOOK_BITS // 16) for j in bands.get((n, bits >> 16 * n & 0xffff), ())}:
+            d = mine[j].differs(app._Look(i, None, v), 16)
+            if d <= app.FAR_BITS:
+                copies.setdefault(j, []).append((d, i, app.shot_time(rows[i])))
+    out = []
+    for i in bad:
+        near = sorted(copies.get(i, ()))
+        got = suggest(app, rows[i], near, neighbours(app, rows, bad, seq, rows[i]), series)
+        if not got or not got["sure"]:
+            continue
+        ref = got["ref"]
+        # misto jen od temer stejne fotky, soused v cisle mohl vzniknout jinde
+        place = ref if ref in {x[1] for x in near} and rows[ref].get("location_id") and ref in place_of and \
+            not rows[i].get("location_id") and not app.gps(rows[i]) else None
+        out.append({"id": i, "n": rows[i].get("filename"), "old": app.shot_time(rows[i]), "s": got["s"], "src": got["src"],
+                    "ref": ref, "rough": got.get("rough", False), "timed": got.get("timed", True), "from": place,
+                    "place": places[place_of[place]]["n"] if place else None})
+    out.sort(key=lambda x: (x["s"], x["id"]))
+    with app.LOCK:
+        CLEAR.update(key=key, data=out)
+    return out
+
+
 def overview(app):
-    rows, bad, _ = view(app)
+    clear = clear_cases(app)
+    rows, bad, *_ = view(app)
     with app.LOCK:
         photos = [i for i, c in rows.items() if c["type"] == 1]
         seen = sum(i in app.LOOKS for i in photos)
@@ -122,7 +291,7 @@ def overview(app):
         order = sorted(bad, key=lambda i: (app.shot_time(rows[i]) or 0, rows[i].get("filename") or "", i))
         items = [{"id": i, "n": rows[i].get("filename"), "why": bad[i]} for i in order]
     fixed.sort(key=lambda f: (-f["at"], f["id"]))
-    return {"items": items, "fixed": fixed, "seen": seen, "photos": len(photos), "ai": os.path.exists(ai_file(app))}
+    return {"items": items, "fixed": fixed, "seen": seen, "photos": len(photos), "clear": clear, "ai": os.path.exists(ai_file(app))}
 
 
 def ai_file(app):
@@ -149,7 +318,7 @@ def ai_similar(app, cid):
 
 def near(app, cid):
     """Fotky s duveryhodnym datem, ktere se podobaji zadane, a dalsi vadne fotky, ktere k ni nejspis patri."""
-    rows, bad, seq = view(app)
+    rows, bad, seq, series = view(app)
     if cid not in bad:
         raise DateError("Tahle fotka už opravu nepotřebuje")
     me, why = rows[cid], bad[cid]
@@ -200,8 +369,11 @@ def near(app, cid):
         return [{"id": i, "n": rows[i].get("filename"), "s": times[i], "why": sorted(r[1]), "v": rows[i]["type"] == 2,
                  "place": places[place_of[i]]["n"] if i in place_of else None,
                  "loc": bool(rows[i].get("location_id"))} for i, r in best]
-    return {"id": cid, "n": me.get("filename"), "s": times[cid], "why": why, "look": cid in looks,
-            "named": times[cid] if why == "name" else None,
+    copies = sorted((r[0], i, times[i]) for i, r in refs.items() if "copy" in r[1])
+    guess = suggest(app, me, copies, neighbours(app, rows, bad, seq, me), series)
+    if guess and guess["ref"] and guess["ref"] not in refs:     # soused z tehoz dne muze mit cislo dal nez SEQ_GAP
+        refs[guess["ref"]] = [-1, {"seq"}]
+    return {"id": cid, "guess": guess, "n": me.get("filename"), "s": times[cid], "why": why, "look": cid in looks,
             "placed": bool(me.get("location_id") or app.gps(me)), "refs": out(refs, LIMIT), "mates": out(mates, 60)}
 
 
@@ -284,57 +456,86 @@ def fix(app, p):
     if not NO_DATE < when < time.time() + 86400:
         raise DateError("Datum musí být od roku 1970 do dneška")
     with writing():
-        rows, bad, _ = view(app)
+        rows, bad, *_ = view(app)
         if cid not in bad or any(i not in bad or i == cid for i in mates):
             raise DateError("Tahle fotka už opravu nepotřebuje")
         dates = plan(app, rows, bad, cid, mates, when)
         if not all(NO_DATE < s < time.time() + 86400 for s in dates.values()):
             raise DateError("Některá z fotek by dostala datum mimo rozsah, oprav ji zvlášť")
         source = rows.get(p["place"]) if type(p.get("place")) is int else None
-        loc = source.get("location_id") if source else None
-        pos = app.gps(source) if source else None
-        moved = [i for i in dates if loc and not rows[i].get("location_id") and not app.gps(rows[i])]
-        with LOCK:
-            fixed, before = state()["fixed"], {}
-            for i, s in dates.items():
-                c, last = rows[i], record(rows[i])
-                before[i] = fixed.get(i)
-                old = last["old"] if last else {"s": app.shot_time(c), "at": c.get("taken_at"), "loc": c.get("location_id")}
-                fixed[i] = {"old": old, "s": s, "at": int(time.time()), "sum": c.get("checksum"), "refs": refs,
-                            "loc": loc if i in moved else (last or {}).get("loc"),
-                            "pos": pos if i in moved else (last or {}).get("pos")}
-            save(app)       # puvodni hodnoty musi byt na disku driv, nez je zarizeni prepise
-        # misto jde prvni: kdyby ho zarizeni bralo jako prepis celeho zaznamu, datum se zapise az po nem
-        place_error = put(app, {"cids": moved, "location_id": loc}) if moved else None
-        errors = put_dates(app, dates)
-        done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in dates.items() if i not in errors)
-                               and (place_error or all(t.get(i, {}).get("location_id") == loc for i in moved)))
-        with app.LOCK, LOCK:
-            now = app.CAT.tables["content"]
-            for i in list(errors):
-                if app.shot_time(now.get(i, {})) == dates[i]:      # odpoved se ztratila, zmena ne
-                    del errors[i]
-                elif fresh:
-                    if before[i]:
-                        fixed[i] = before[i]
-                    else:
-                        fixed.pop(i, None)
-            unplaced = [i for i in moved if now.get(i, {}).get("location_id") != loc]
-            if place_error and fresh:
-                for i in unplaced:
-                    if i in fixed:
-                        fixed[i].update(loc=None)
-            save(app)
-        if len(errors) == len(dates):
-            raise DateError("Zařízení změnu data nepřijalo: {}".format(errors[cid]))
-        return {"done": [i for i in dates if i not in errors], "failed": len(errors), "unplaced": len(unplaced),
-                "stale": not done}
+        return write(app, rows, dates, {i: source for i in dates} if source else {}, {i: refs for i in dates})
+
+
+def fix_many(app, p):
+    """Potvrzeny seznam jasnych pripadu. Bere jen to, co server sam nabidl a clovek videl."""
+    with writing():
+        rows, *_ = view(app)
+        offer = {x["id"]: x for x in clear_cases(app)}
+        items = p.get("items")
+        if not isinstance(items, list) or not 0 < len(items) <= 200:
+            raise DateError("Nejsou vybrané žádné položky")
+        dates = {}
+        for x in items:
+            if not isinstance(x, dict) or x.get("id") not in offer or offer[x["id"]]["s"] != x.get("s"):
+                raise DateError("Návrhy se mezitím změnily, zkontroluj je znovu")
+            dates[x["id"]] = x["s"]
+        return write(app, rows, dates, {i: rows[offer[i]["from"]] for i in dates if offer[i]["from"]},
+                     {i: [offer[i]["ref"]] if offer[i]["ref"] else [] for i in dates})
+
+
+def write(app, rows, dates, sources, refs):
+    """Zapise data {id: cas} a mista podle fotek {id: radek}, overi je a puvodni hodnoty ulozi pro vraceni."""
+    where = {i: (c["location_id"], app.gps(c)) for i, c in sources.items()
+             if c.get("location_id") and not rows[i].get("location_id") and not app.gps(rows[i])}
+    with LOCK:
+        fixed, before = state()["fixed"], {}
+        for i, s in dates.items():
+            c, last = rows[i], record(rows[i])
+            before[i] = fixed.get(i)
+            old = last["old"] if last else {"s": app.shot_time(c), "at": c.get("taken_at"), "loc": c.get("location_id")}
+            loc, pos = where.get(i) or ((last or {}).get("loc"), (last or {}).get("pos"))
+            fixed[i] = {"old": old, "s": s, "at": int(time.time()), "sum": c.get("checksum"), "refs": refs[i],
+                        "loc": loc, "pos": pos}
+        save(app)       # puvodni hodnoty musi byt na disku driv, nez je zarizeni prepise
+    # misto jde prvni: kdyby ho zarizeni bralo jako prepis celeho zaznamu, datum se zapise az po nem
+    groups, unwritten = {}, set()
+    for i, (loc, _) in where.items():
+        groups.setdefault(loc, []).append(i)
+    down = None
+    for loc, ids in groups.items():
+        error = down or put(app, {"cids": ids, "location_id": loc})
+        if error:
+            unwritten.update(ids)
+            down = error if isinstance(error, Down) else None
+    errors = put_dates(app, dates)
+    done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in dates.items() if i not in errors)
+                           and all(t.get(i, {}).get("location_id") == w[0] for i, w in where.items() if i not in unwritten))
+    with app.LOCK, LOCK:
+        now = app.CAT.tables["content"]
+        first = next(iter(errors.values()), None)
+        for i in list(errors):
+            if app.shot_time(now.get(i, {})) == dates[i]:      # odpoved se ztratila, zmena ne
+                del errors[i]
+            elif fresh:
+                if before[i]:
+                    fixed[i] = before[i]
+                else:
+                    fixed.pop(i, None)
+        unplaced = [i for i, w in where.items() if now.get(i, {}).get("location_id") != w[0]]
+        if fresh:
+            for i in set(unplaced) & unwritten & set(fixed):
+                fixed[i].update(loc=None)
+        save(app)
+    if len(errors) == len(dates):
+        raise DateError("Zařízení změnu data nepřijalo: {}".format(first))
+    return {"done": [i for i in dates if i not in errors], "failed": len(errors), "unplaced": len(unplaced),
+            "stale": not done}
 
 
 def undo(app, p):
     ids = _ids(p.get("ids"))
     with writing():
-        rows, _, _ = view(app)
+        rows, *_ = view(app)
         with LOCK:
             old = {i: dict(record(rows[i])) for i in ids if i in rows and record(rows[i])}
         if not old:
@@ -372,7 +573,7 @@ def undo(app, p):
 
 def keep(app, p):
     """Datum je v poradku (treba u skenu), fotka se uz nebude nabizet; on=false to vrati."""
-    rows, _, _ = view(app)
+    rows, *_ = view(app)
     with LOCK:
         for i in _ids(p.get("ids")):
             if p.get("on") is False:
@@ -431,7 +632,7 @@ def get(app, path, q):
 def post(app, path, p):
     if path != "/api/dates":
         return None
-    act = {"fix": fix, "undo": undo, "keep": keep}.get(p.get("do"))
+    act = {"fix": fix, "fix_many": fix_many, "undo": undo, "keep": keep}.get(p.get("do"))
     if not act:
         raise DateError("Neznámá akce")
     return act(app, p)

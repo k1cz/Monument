@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ai_search
 import ffmpeg_tool
 import collage
+import copy_to_me
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
 import video_compress
@@ -978,6 +979,23 @@ def join_far_copies(looks, groups):
     return list({id(g): g for g in of.values()}.values())
 
 
+# Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Zmereno na 150
+# verejnych fotkach: zmenseni a silna komprese posune prumernou barvu do 2,2 a kontrast do 2 %, orez o 4 % aspon 5 bitu.
+COPY_TINT, COPY_CONTRAST = 4, 0.03
+_REPAIRED = re.compile(r"_(opraveno|restored)\b", re.I)     # zvetsena oprava (photo_repair) neni lepsi nez jeji predloha
+
+
+def is_reduced(big, small, a, b):
+    """big, small = radky katalogu, a, b = jejich _Look."""
+    w, h, x, y = (c.get(k) or 0 for c in (big, small) for k in ("width", "height"))
+    if not (w and h and x and y) or x * y * 2 > w * h or not (small.get("filesize") or 0) < (big.get("filesize") or 0):
+        return False
+    if min(abs(x - y * w / h), abs(y - x * h / w)) > 1.5 or _REPAIRED.search(big.get("filename") or ""):
+        return False
+    return min(a.contrast, b.contrast) >= FAR_CONTRAST and abs(a.contrast - b.contrast) <= COPY_CONTRAST * a.contrast and \
+        a.differs(b, COPY_TINT) <= FAR_BITS
+
+
 # ------- nejlepsi ze serie -------
 # Oci a ostrost obliceju posoudi v prohlizeci model MediaPipe Face Landmarker. Hodnoti se jen rozdily mezi snimky
 # jedne serie: kdo ma oci privrene vsude (smich, bryle, spici dite), nikde se neoznaci.
@@ -1096,7 +1114,11 @@ def view_cleanup():
     """Navrhy k uklidu. Pocita se mimo LOCK, u velke knihovny to trva par sekund."""
     with CLEANUP_LOCK:
         with LOCK:
-            key = (REV, LOOKS_REV)
+            try:
+                fine = dict(photo_dates.state()["ok"])      # podezrela data, ktera clovek potvrdil jako spravna
+            except photo_dates.DateError:
+                fine = {}
+            key = (REV, LOOKS_REV, len(fine))
             if CLEANUP["key"] == key:
                 return CLEANUP["data"]
             own = {c["id"]: dict(c) for c in own_items(CAT)}
@@ -1106,15 +1128,20 @@ def view_cleanup():
             for r in CAT.tables["facecontent"].values():
                 if r.get("content_id") in looks and r.get("width") and r.get("height"):
                     boxes.setdefault(r["content_id"], []).append([v / 10000 for v in face_box(r)["box"]])
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes)
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
+    look_of, now = {k.id: k for k in photos}, time.time()
+
+    def dated(i):
+        """Ma fotka datum, kteremu se da verit?"""
+        return fine.get(i, 0) == times[i] or photo_dates.suspect(sys.modules[__name__], own[i], now) in (None, "name")
 
     def size(i):
         return own[i].get("filesize") or 0
@@ -1143,6 +1170,13 @@ def build_cleanup(own, looks, lib, key, faces, boxes):
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
         if any(any(j[2]) for j in judged.values()):
             out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
+        if not sure and ids[0] in look_of:
+            # z ruzne doby se predvybiraji jen jiste zmensene kopie; kdyz ma dobre datum jen ta mensi, napred se prevezme
+            small = [i for i in out["extra"] if i in look_of and is_reduced(own[ids[0]], own[i], look_of[ids[0]], look_of[i])]
+            better = [] if dated(ids[0]) else [i for i in small if dated(i)]
+            if better:
+                out["date"] = max(better, key=lambda i: (pixels(i), i))
+            out["small"] = [i for i in small if i not in better]
         # podle ceho je navrh: posouzene obliceje, nebo zatim jen velikost a ostrost cele fotky
         if judged or any(i in look_at for i in ids):
             out["faces"] = bool(judged)
@@ -2500,7 +2534,8 @@ class Handler(BaseHTTPRequestHandler):
             data = ai_search.get(p, q)
             if data is not None:
                 return self._send(200, data)
-        found = photo_repair.get(sys.modules[__name__], p, q) or photo_dates.get(sys.modules[__name__], p, q)
+        app = sys.modules[__name__]
+        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2588,7 +2623,8 @@ class Handler(BaseHTTPRequestHandler):
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
         app = sys.modules[__name__]
-        done = photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
+        done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
+                or copy_to_me.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -2757,6 +2793,7 @@ a{color:var(--link)}
 ::-webkit-scrollbar-thumb{background:#353b49;border-radius:6px;border:3px solid var(--bg)}
 .cell .keep{position:absolute;left:36px;top:8px;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
 .cell .flaw{position:absolute;left:8px;top:34px;background:#000a;color:#ffc9ce;border-radius:5px;padding:1px 6px;font-size:11px}
+.cell .when{color:var(--txt)}
 .cleanup .gh button{opacity:1}
 #cScanBox{margin-left:auto;display:flex;gap:9px;align-items:center;font-variant-numeric:tabular-nums}
 #cScanBox .bar{width:110px;margin:0}
@@ -2870,6 +2907,7 @@ input::placeholder{color:#7f8798}
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
       <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
+      <a href="#copies" title="Kopie ke mně"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.500"/><path d="M2 20a6 6 0 0112 0M22 9h-6M18.500 5.500L15 9l3.500 3.500"/></svg><span>Kopie ke mně</span><em class="badge" id="nCopy"></em></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
       <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
       <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
@@ -3044,7 +3082,10 @@ const EN={
 'podle obličejů':'by faces','obličeje neposouzené':'faces not judged','Skupin: {0}':'Groups: {0}','návrh podle obličejů: {0}':'suggested by faces: {0}',
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.':'Nothing here. Try another period or kind of groups.',
-'Označí horší fotky ve skupinách, které teď vidíš. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. Skips favorites and album photos. Deletes nothing.',
+'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. From different dates it takes only clear smaller copies. Skips favorites and album photos. Deletes nothing.',
+'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
+'Větší fotka nemá správné datum. Dostane ho z menší kopie, a když jí chybí místo, tak i to.':'The larger photo has no correct date. It gets the one from the smaller copy, and the place too if it has none.',
+'datum má jen menší kopie, napřed ho převezmi: {0}':'only the smaller copy has a date, take it over first: {0}',
 'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.':'Marks everything you see now except favorites and album photos. Deletes nothing.',
 'Není co vybrat.':'There is nothing to select.',
 'Pozor, z některých skupin nezůstane žádná fotka (počet skupin: {0}).':'Careful: some groups will have no photo left (groups: {0}).',
@@ -3277,7 +3318,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',copies:'Kopie ke mně',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -3291,7 +3332,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({dates:()=>window.datesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -3692,6 +3733,7 @@ function selChanged(){
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
     if(vids.length)bar.append(button('Zkomprimovat',()=>compressDlg(vids)));
     if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
+    if(window.copyDlg&&CAT.me!=null&&ids.some(i=>BYID.has(i)&&BYID.get(i).u!==CAT.me))bar.append(button('Zkopírovat ke mně',()=>copyDlg(ids)));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
   if(SEL.size<LIST.length)bar.append(button('Vybrat vše',()=>{LIST.forEach(i=>SEL.add(i.id));selChanged();},'ghost'));
@@ -3756,9 +3798,19 @@ const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
 const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
+const cleanFar=g=>new Set(g.small||[]);
+const cleanTime=s=>s==null?t('Bez data'):new Date(s*1000).toLocaleString(LOC,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
+/* Vetsi fotka datum nema nebo ma nesmyslne: prevezme ho z mensi kopie, jinak by se smazanim ztratilo. */
+async function cleanDate(g,b){
+  b.disabled=true;const id=g.ids[0],from=BYID.get(g.date),had=BYID.get(id).s!=null; // prazdne datum uz zarizeni zpatky zapsat neumi
+  try{
+    const r=await api('/api/dates',{do:'fix',id,mates:[],refs:[from.id],s:from.s,place:from.id});await refresh();cleanLoad();
+    toast(t('Větší fotka má datum menší kopie.')+(r.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''),had?{action:'Vrátit',run:()=>api('/api/dates',{do:'undo',ids:[id]}).then(refresh).then(cleanLoad).catch(fail)}:{});
+  }catch(e){fail(e);b.disabled=false;}
+}
 function cleanPreselect(){
   const seen=new Set(LIST.map(i=>i.id)),g=cleanGroups();
-  const ids=g?[...new Set(LIST.map(i=>CGROUP.get(i.id)))].filter(k=>g[k].sure||cleanTab()==='series').flatMap(k=>cleanSuggest(g[k],seen))
+  const ids=g?[...new Set(LIST.map(i=>CGROUP.get(i.id)))].flatMap(k=>{const ids=cleanSuggest(g[k],seen);if(g[k].sure||cleanTab()==='series')return ids;const small=cleanFar(g[k]);return ids.filter(i=>small.has(i));})
     :LIST.filter(i=>!i.fav&&!INALB.has(i.id)).map(i=>i.id);
   ids.forEach(i=>SEL.add(i));selChanged();
   toast(ids.length?tf('Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.',items(ids.length)):'Není co vybrat.');
@@ -3783,12 +3835,12 @@ function cleanFilt(list){
   }
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
   if(cleanTab()!=='videos'&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
-    b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
+    b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(!list.length)return;
   const s=document.createElement('span');s.className='muted';s.textContent=mb(cleanBytes(list.map(i=>i.id)));
-  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),far=cleanTab()==='copies'?n(x=>!x.sure):0;
+  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!x.small?.length&&!x.date):0,date=copies?n(x=>x.date):0;
     s.textContent=[tf('Skupin: {0}',num(ks.length)),mb(cleanBytes(list.map(i=>i.id))),tf('návrh podle obličejů: {0}',num(n(x=>x.faces===true))),
-      wait?tf('obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}',num(wait)):'',far?tf('z různé doby, vyber ručně: {0}',num(far)):''].filter(Boolean).join(' · ');}
+      wait?tf('obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}',num(wait)):'',date?tf('datum má jen menší kopie, napřed ho převezmi: {0}',num(date)):'',far?tf('z různé doby, vyber ručně: {0}',num(far)):''].filter(Boolean).join(' · ');}
   box.append(s);
 }
 /* z cele skupiny musi zbyt aspon dve fotky, jinak neni co porovnavat */
@@ -3809,6 +3861,8 @@ function cleanPick(d,r){
   const g=ROUTE.v==='cleanup'&&cleanGroups()?.[CGROUP.get(LIST[r.a].id)];if(!g)return false;
   const ids=cleanSuggest(g,new Set(LIST.slice(r.a,r.b).map(i=>i.id)));
   if(ids.length)d.append(button('Vybrat horší',()=>{const all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+  if(g.date&&LIST[r.a].id===g.ids[0]&&BYID.has(g.date)){const b=button('Převzít datum',()=>cleanDate(g,b));
+    b.title=t('Větší fotka nemá správné datum. Dostane ho z menší kopie, a když jí chybí místo, tak i to.');d.append(b);}
   if(cleanTab()==='series')d.append(button('GIF',()=>collageDlg({ids:g.ids.filter(i=>BYID.has(i)),exact:true,gif:true})));
   return true;
 }
@@ -3817,6 +3871,8 @@ function cleanCell(d,it){
   d.querySelector('.tag')?.remove();
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
+  if(g&&!g.sure&&cleanTab()==='copies'){const main=BYID.get(g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
+    d.insertAdjacentHTML('beforeend',`<span class="flaw when">${cleanTime(it.s)}${g.date===it.id?'<br>'+t('datum jen tady'):old&&g.small?.includes(it.id)?'<br>'+t('starší datum'):''}${cleanFar(g).has(it.id)||g.date===it.id?'<br>'+t('zmenšená kopie'):''}</span>`);}
   const m=g?.marks?.[it.id];
   if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', ')}</span>`);
 }
@@ -4640,6 +4696,7 @@ if(LANG==='en'){
 <script src="/ai.js"></script>
 <script src="/repair.js"></script>
 <script src="/dates.js"></script>
+<script src="/copies.js"></script>
 </body>
 </html>"""
 
@@ -4685,6 +4742,7 @@ def main():
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()
+    copy_to_me.copier(sys.modules[__name__]).start()
     try:
         webbrowser.open(url)
     except Exception:

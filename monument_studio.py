@@ -11,9 +11,9 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import calendar, collections, concurrent.futures, gzip, json, math, os, re, socket, ssl
-import threading, time, unicodedata, webbrowser
-import urllib.error, urllib.parse, urllib.request
+import calendar, collections, concurrent.futures, gzip, itertools, json, math, os, re, shutil, socket, ssl
+import string, subprocess, sys, threading, time, unicodedata, webbrowser
+import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tag_names import TAG_CS
@@ -188,7 +188,7 @@ def scan_network(port=8201, timeout=1.0):
 # ======================= katalog (transactions -> stav DB) =======================
 # Zarizeni nevydava seznam fotek, ale log zmen. Typy transakci (overeno v Android appce):
 TX_UPSERT, TX_RESOURCE, TX_DELETE, TX_DELETE_ALL = 10, 11, 20, 21
-CATALOG_VERSION = 3
+CATALOG_VERSION = 4
 
 # Sloupce, ktere aplikace pouziva; zbytek by jen nafukoval cache. None = vsechny.
 KEEP = {
@@ -209,6 +209,7 @@ class Catalog:
 
     def __init__(self):
         self.tables = {t: {} for t in KEEP}
+        self.deleted_albums = {}    # posledni znama podoba smazanych alb: id -> radek + "cids"
         self.last_tid = 0
         self.built = 0
 
@@ -221,6 +222,14 @@ class Catalog:
         if table not in KEEP:
             return
         t = self.tables[table]
+        if table == "album":
+            if kind == TX_DELETE_ALL:
+                self.deleted_albums.clear()     # reset zarizeni: fotky zmizely taky a cisla se muzou opakovat
+            elif kind == TX_DELETE:
+                self.remember_albums([row.get("id") for row in rows])
+            elif kind == TX_UPSERT:
+                for row in rows:
+                    self.deleted_albums.pop(row.get("id"), None)
         if kind == TX_DELETE_ALL:
             t.clear()
             return
@@ -243,6 +252,14 @@ class Catalog:
             elif kind == TX_RESOURCE and table == "person":
                 forget_thumb(rid, "person")
 
+    def remember_albums(self, ids):
+        """Ulozi si nazev a obsah alb tesne pred smazanim, aby sla v aplikaci obnovit."""
+        for aid in ids:
+            row = self.tables["album"].get(aid)
+            if row:
+                cids = {r.get("content_id") for r in self.tables["albumcontent"].values() if r.get("album_id") == aid}
+                self.deleted_albums[aid] = dict(row, cids=sorted(cids - {None}))
+
     def prune(self):
         """Zahodi vazby na uz neexistujici fotky (po uplnem stazeni jich jsou desetitisice)."""
         content = self.tables["content"]
@@ -251,7 +268,8 @@ class Catalog:
 
     def dumps(self):
         return json.dumps({"version": CATALOG_VERSION, "built": self.built, "last_tid": self.last_tid,
-                           "tables": {t: list(v.values()) for t, v in self.tables.items()}},
+                           "tables": {t: list(v.values()) for t, v in self.tables.items()},
+                           "deleted_albums": list(self.deleted_albums.values())},
                           separators=(",", ":"))
 
     @classmethod
@@ -263,6 +281,7 @@ class Catalog:
         for t, rows in data.get("tables", {}).items():
             if t in KEEP:
                 c.tables[t] = {r["id"]: r for r in rows if r.get("id") is not None}
+        c.deleted_albums = {r["id"]: r for r in data.get("deleted_albums", [])}
         current = data.get("version") == CATALOG_VERSION
         if current:
             c.last_tid = data.get("last_tid") or 0
@@ -558,6 +577,26 @@ def view_places(cat):
     return places, out
 
 
+def deleted_album_rows(cat, albums, in_album, order):
+    """Smazana alba, ze kterych na zarizeni zbyly fotky.
+
+    Zarizeni po smazani alba nemaze vazby na fotky. Album, ktere v logu zmen nema ani nazev, se pozna jen podle nich.
+    Obnova zaklada nove album, proto se uz obnovene (stejny nazev a vsechny fotky) znovu nenabizi.
+    """
+    alive, out = {a["id"] for a in albums}, []
+    for aid in (set(cat.deleted_albums) | set(in_album)) - alive - {None}:
+        a = cat.deleted_albums.get(aid, {})
+        found = (set(a.get("cids", ())) | in_album.get(aid, set())) & order.keys()
+        name = a.get("name") or "Album {}".format(aid)
+        if not found or any(b["name"] == name and found <= set(b["ids"]) for b in albums):
+            continue
+        ids = sorted(found, key=order.get)
+        cover = a.get("cover_photo_id")
+        out.append({"id": aid, "name": name, "ids": ids, "cover": cover if cover in found else ids[0],
+                    "created": a.get("created_at") or 0})
+    return out
+
+
 @cached_view
 def view_library(cat):
     T = cat.tables
@@ -610,6 +649,7 @@ def view_library(cat):
                        "cover": cover if cover in order else (ids[0] if ids else None),
                        "hidden": bool(a.get("hidden")), "created": a.get("created_at") or 0,
                        "u": a.get("user_id"), "folder": folder.get("name")})
+    deleted_albums = deleted_album_rows(cat, albums, in_album, order)
     sure, maybe = {}, {}
     for r, pid, ok in face_links(cat):
         if pid and r.get("content_id") in order:
@@ -628,7 +668,8 @@ def view_library(cat):
              for u in T["user"].values()]
     cameras = [{"id": k, "name": camera_name(v)} for k, v in T["camera"].items()]
     tags = [{"id": k, "name": n} for k, n in enumerate(tag_list)]
-    return {"built": cat.built, "items": items, "albums": albums, "people": people, "groups": groups, "users": users,
+    return {"built": cat.built, "items": items, "albums": albums, "deleted_albums": deleted_albums,
+            "people": people, "groups": groups, "users": users,
             "places": places, "cameras": cameras, "tags": tags,
             "me": me, "trash": len(trash_rows(cat, me))}
 
@@ -1285,52 +1326,117 @@ def get_tile(z, x, y):
 
 # ======================= export / zaloha =======================
 EXPORT_JOBS = {}
+EXPORT_TRIES = 3                # zarizeni obcas na chvili vypadne
+_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\.|$)")      # tak se soubor na Windows jmenovat nesmi
+
+
+class ExportStop(Exception):
+    """Dal nema smysl pokracovat: export nekdo zastavil, nebo do slozky nejde zapisovat."""
 
 
 def safe_name(name, cid):
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.basename(name or "")).strip(" .")
+    name = _BAD_CHARS.sub("_", os.path.basename(name or "")).strip(" .")
+    if _RESERVED.match(name):
+        name = "_" + name
     return name or "{}.jpg".format(cid)
 
 
-def export_one(cid, out_dir, by_month, used):
+def safe_folder(name):
+    """Nazev alba nebo vyletu jako jedna slozka (lomitka v nazvu nesmi vyrobit podslozky)."""
+    name = _BAD_CHARS.sub("_", str(name or "")).strip(" .")[:80].rstrip(" .")
+    return "_" + name if _RESERVED.match(name) else name
+
+
+def export_folder(out_dir, ts, by_month):
+    if not by_month:
+        return out_dir
+    return os.path.join(out_dir, time.strftime(os.path.join("%Y", "%m"), time.gmtime(ts)) if ts is not None
+                        else "Bez data")
+
+
+def export_target(folder, name, cid, size, used):
+    """Vrati (cesta, uz_tam_je). Existujici soubor jine velikosti je jina fotka a nikdy se neprepise."""
+    base, ext = os.path.splitext(name)
+    more = ("{}_{}_{}{}".format(base, cid, n, ext) for n in itertools.count(2))
+    for cand in itertools.chain((name, "{}_{}{}".format(base, cid, ext)), more):
+        path = os.path.join(folder, cand)
+        if path.lower() in used:
+            continue
+        try:
+            have = os.path.getsize(path)
+        except OSError:
+            return path, False
+        if size and have == size:
+            return path, True
+
+
+def existing_parent(path):
+    """Nejblizsi slozka na ceste, ktera uz existuje; None = neexistuje ani disk."""
+    while not os.path.isdir(path):
+        up = os.path.dirname(path)
+        if up == path:
+            return None
+        path = up
+    return path
+
+
+def export_plan(ids, out_dir, by_month):
+    """Kolik toho zbyva stahnout a kolik je mista. Nic nezapisuje."""
+    root = existing_parent(out_dir) if out_dir else None
+    used, have, size = set(), 0, 0
+    for cid in ids:
+        c = CAT.tables["content"].get(cid) or {}
+        here = False
+        if root:
+            path, here = export_target(export_folder(out_dir, shot_time(c), by_month),
+                                       safe_name(c.get("filename"), cid), cid, c.get("filesize"), used)
+            used.add(path.lower())
+        if here:
+            have += 1
+        else:
+            size += c.get("filesize") or 0
+    return {"total": len(ids), "have": have, "bytes": size, "free": shutil.disk_usage(root).free if root else None}
+
+
+def export_one(cid, job, by_month, used):
     """Stahne original do slozky. Vrati 'ok' nebo 'skip' (uz tam je)."""
     c = CAT.tables["content"].get(cid)
     if not c:
         raise RuntimeError("položka už v katalogu není")
     ts = shot_time(c)
-    if by_month:
-        out_dir = os.path.join(out_dir, time.strftime(os.path.join("%Y", "%m"), time.gmtime(ts)) if ts is not None
-                               else "Bez data")
-    os.makedirs(out_dir, exist_ok=True)
-    name = safe_name(c.get("filename"), cid)
-    path = os.path.join(out_dir, name)
-    size = c.get("filesize")
-
-    def taken(p):
-        return p.lower() in used or (os.path.exists(p) and os.path.getsize(p) != size)
-    if taken(path):     # jina fotka se stejnym nazvem
-        base, ext = os.path.splitext(name)
-        path = os.path.join(out_dir, "{}_{}{}".format(base, cid, ext))
+    folder, name, size = export_folder(job["dir"], ts, by_month), safe_name(c.get("filename"), cid), c.get("filesize")
+    path, here = export_target(folder, name, cid, size, used)
+    if not here:
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            raise ExportStop("Do složky nejde zapisovat") from e
+        part = os.path.join(folder, "{}.part".format(cid))
+        try:
+            with dev_open(image_path(cid, "orig"), timeout=120) as r:
+                if not re.match(r"image/|video/|application/octet", r.headers.get("Content-Type", "")):
+                    raise RuntimeError("zařízení nevrátilo soubor")
+                expected = int(r.headers.get("Content-Length") or 0)
+                if expected and expected != size:       # velikost v katalogu nesedi, plati skutecna
+                    path, here = export_target(folder, name, cid, expected, used)
+                if not here:
+                    got = export_save(r, part, job)
+                    if expected and got != expected:
+                        raise ConnectionError("stahování se přerušilo")
+                    if not expected and got != size:
+                        path, here = export_target(folder, name, cid, got, used)
+                    if not here:
+                        try:
+                            os.replace(part, path)
+                        except OSError as e:
+                            raise RuntimeError("soubor nejde uložit pod tímto názvem") from e
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
     used.add(path.lower())
-    if os.path.exists(path) and os.path.getsize(path) == size:
+    if here:
         return "skip"
-    part = path + ".part"
-    try:
-        with dev_open(image_path(cid, "orig"), timeout=120) as r, open(part, "wb") as f:
-            if not re.match(r"image/|video/|application/octet", r.headers.get("Content-Type", "")):
-                raise RuntimeError("zařízení nevrátilo soubor")
-            expected = int(r.headers.get("Content-Length") or 0)
-            while True:
-                chunk = r.read(262144)
-                if not chunk:
-                    break
-                f.write(chunk)
-            if expected and f.tell() != expected:
-                raise RuntimeError("stahování se přerušilo")
-        os.replace(part, path)
-    finally:
-        if os.path.exists(part):
-            os.remove(part)
     if ts is not None:
         try:
             stamp = time.mktime(time.gmtime(ts)[:8] + (-1,))
@@ -1340,18 +1446,133 @@ def export_one(cid, out_dir, by_month, used):
     return "ok"
 
 
-def export_worker(job, ids, by_month):
-    used = set()
-    for cid in ids:
-        if job["cancel"]:
-            break
+def export_save(r, part, job):
+    """Ulozi odpoved do souboru a vrati jeho velikost; pri nezdaru vrati pocitadlo bajtu zpet."""
+    before = job["bytes"]
+    try:
+        f = open(part, "wb")
+    except OSError as e:
+        raise ExportStop("Do složky nejde zapisovat") from e
+    try:
+        with f:
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    return f.tell()
+                if job["cancel"]:
+                    raise ExportStop()
+                try:
+                    f.write(chunk)
+                    f.flush()
+                except OSError as e:    # plny nebo odpojeny disk
+                    raise ExportStop("Do složky nejde zapisovat") from e
+                job["bytes"] += len(chunk)
+    except BaseException:
+        job["bytes"] = before
+        raise
+
+
+def export_retry(cid, job, by_month, used):
+    for n in range(1, EXPORT_TRIES + 1):
         try:
-            job[export_one(cid, job["dir"], by_month, used)] += 1
-        except Exception as e:
-            job["fail"] += 1
-            job["errors"].append("{}: {}".format(cid, e))
-        job["done"] += 1
-    job["finished"] = True
+            return export_one(cid, job, by_month, used)
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            gone = isinstance(e, urllib.error.HTTPError) and e.code < 500
+            if gone or n == EXPORT_TRIES or job["cancel"]:
+                raise
+            time.sleep(2 * n)
+
+
+def export_worker(job, ids, by_month):
+    used, dead = set(), 0       # dead = kolik polozek za sebou se nepodarilo kvuli spojeni
+    try:
+        for cid in ids:
+            if job["cancel"]:
+                break
+            if dead >= 5:
+                job["stopped"] = "Zařízení neodpovídá"
+                break
+            try:
+                job[export_retry(cid, job, by_month, used)] += 1
+                dead = 0
+            except ExportStop as e:
+                if not job["cancel"]:
+                    job["stopped"] = str(e)
+                break
+            except Exception as e:
+                name = (CAT.tables["content"].get(cid) or {}).get("filename")
+                job["fail"] += 1
+                job["errors"].append([name or str(cid), str(e)])
+                dead = dead + 1 if isinstance(e, OSError) and getattr(e, "code", 500) >= 500 else 0
+            job["done"] += 1
+    finally:
+        job["finished"] = True
+
+
+def export_params(payload):
+    """(ids, cilova slozka nebo '', by_month) z pozadavku stranky."""
+    ids, out_dir = _ids(payload), str(payload.get("dir") or "").strip()
+    if CAT is None:
+        raise OpError("Katalog ještě není stažený")
+    if out_dir:
+        if not os.path.isabs(out_dir):
+            raise OpError("Zadej celou cestu ke složce, třeba D:\\Zaloha")
+        out_dir = os.path.normpath(os.path.join(out_dir, safe_folder(payload.get("folder"))))
+    return ids, out_dir, bool(payload.get("by_month"))
+
+
+def export_start(payload):
+    ids, out_dir, by_month = export_params(payload)
+    if not out_dir:
+        raise OpError("Zadej celou cestu ke složce, třeba D:\\Zaloha")
+    plan = export_plan(ids, out_dir, by_month)
+    if plan["free"] is None:
+        raise OpError("Tenhle disk tu není")
+    if plan["bytes"] > plan["free"]:
+        raise OpError("Na disku není dost místa")
+    with LOCK:
+        if any(not j["finished"] for j in EXPORT_JOBS.values()):
+            raise OpError("Ještě běží předchozí export")
+        jid = "job{}".format(int(time.time() * 1000))
+        job = EXPORT_JOBS[jid] = new_export_job(out_dir, len(ids), plan["bytes"])
+    threading.Thread(target=export_worker, args=(job, ids, by_month), daemon=True).start()
+    return {"job": jid}
+
+
+def new_export_job(out_dir, total=0, size=0):
+    return {"total": total, "done": 0, "ok": 0, "skip": 0, "fail": 0, "bytes": 0, "size": size, "errors": [],
+            "started": time.time(), "finished": False, "cancel": False, "stopped": "", "dir": out_dir}
+
+
+def open_folder(path):
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
+
+
+def list_folders(path):
+    """Podslozky pro vyber slozky na strance; prazdna cesta = seznam disku."""
+    if not path and os.name == "nt":
+        drives = [d + ":\\" for d in string.ascii_uppercase if os.path.isdir(d + ":\\")]
+        return {"path": "", "parent": None, "dirs": [{"name": d, "path": d} for d in drives]}
+    path = existing_parent(os.path.normpath(path)) if os.path.isabs(path or "") else None
+    if path is None:
+        return list_folders("") if os.name == "nt" else list_folders("/")
+    dirs = []
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                try:
+                    if e.is_dir() and not e.name.startswith((".", "$")):
+                        dirs.append({"name": e.name, "path": e.path})
+                except OSError:
+                    pass
+    except OSError as e:
+        raise OpError("Tuhle složku nejde otevřít") from e
+    dirs.sort(key=lambda d: d["name"].lower())
+    up = os.path.dirname(path)
+    return {"path": path, "parent": up if up != path else ("" if os.name == "nt" else None), "dirs": dirs}
 
 
 # ======================= HTTP server (UI + proxy) =======================
@@ -1422,6 +1643,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "Nepovolený přístup"})
         try:
             self._get(u.path, q)
+        except OpError as e:
+            self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
 
@@ -1493,8 +1716,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"faces": guessed_faces(int(q["person"])) if CAT else []})
         if p == "/api/export_status":
             job = EXPORT_JOBS.get(q.get("id"))
-            return self._send(200 if job else 404, dict(job, errors=job["errors"][-20:]) if job
+            return self._send(200 if job else 404, dict(job, errors=job["errors"][-20:], now=time.time()) if job
                               else {"error": "Export nenalezen"})
+        if p == "/api/export_running":
+            return self._send(200, {"job": next((k for k, j in list(EXPORT_JOBS.items()) if not j["finished"]), None)})
+        if p == "/api/folders":
+            return self._send(200, list_folders(q.get("path", "")))
         return self._send(404, {"error": "Nenalezeno"})
 
     def do_POST(self):
@@ -1524,18 +1751,15 @@ class Handler(BaseHTTPRequestHandler):
             add_looks(payload.get("rows") or {})
             return self._send(200, {"ok": True})
         if p == "/api/export":
-            ids, out_dir = _ids(payload), str(payload.get("dir") or "").strip()
-            if not os.path.isabs(out_dir):
-                raise OpError("Zadej celou cestu ke složce, třeba D:\\Zaloha")
-            if CAT is None:
-                raise OpError("Katalog ještě není stažený")
-            os.makedirs(out_dir, exist_ok=True)
-            jid = "job{}".format(int(time.time() * 1000))
-            job = EXPORT_JOBS[jid] = {"total": len(ids), "done": 0, "ok": 0, "skip": 0, "fail": 0, "errors": [],
-                                      "finished": False, "cancel": False, "dir": out_dir}
-            threading.Thread(target=export_worker, args=(job, ids, bool(payload.get("by_month"))),
-                             daemon=True).start()
-            return self._send(200, {"job": jid})
+            return self._send(200, export_start(payload))
+        if p == "/api/export_plan":
+            return self._send(200, export_plan(*export_params(payload)))
+        if p == "/api/export_open":
+            job = EXPORT_JOBS.get(payload.get("id"))
+            if not job or not os.path.isdir(job["dir"]):
+                raise OpError("Tuhle složku nejde otevřít")
+            open_folder(job["dir"])
+            return self._send(200, {"ok": True})
         if p == "/api/export_cancel":
             if payload.get("id") in EXPORT_JOBS:
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
@@ -1865,7 +2089,10 @@ const EN={
 'Řazení alb':'Album sorting','Nezobrazovat skrytá':'Hide hidden','Nové album':'New album',
 'Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.':'There is no album on the device. Select photos in the library and use “To album”, or create an empty one with New album.',
 'Přejmenovat':'Rename','Přejmenovat album':'Rename album','Album je přejmenované':'Album renamed','Smazat':'Delete',
-'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.':'The album is removed from the device and cannot be restored. Its photos stay in the library.',
+'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.':'The album is removed from the device. Its photos stay in the library and you can restore the album under Albums → Deleted.',
+'Smazaná alba':'Deleted albums','Smazaná ({0})':'Deleted ({0})','Obnovit album':'Restore album','Album {0} je obnovené':'Album {0} restored',
+'Žádné smazané album s fotkami tu není.':'There are no deleted albums with photos.',
+'Alba, která už na zařízení nejsou. Obnovení založí nové album se stejným názvem a fotkami, které jsou pořád v knihovně.':'Albums that are no longer on the device. Restoring creates a new album with the same name and the photos that are still in the library.',
 'Smazat album':'Delete album','Album je smazané':'Album deleted',
 'Zrušit slučování':'Cancel merging','Sloučit osoby':'Merge people','Všechny jejich fotky budou patřit jednomu člověku. Zařízení neumí sloučení vrátit.':'All their photos will belong to one person. The device cannot undo a merge.',
 'Zůstane jméno':'Keep the name','Sloučit':'Merge','Osoby jsou sloučené':'People merged','Aspoň jeden z vybraných musí mít jméno. Nejdřív někoho pojmenuj.':'At least one of the selected must have a name. Name someone first.',
@@ -1880,7 +2107,15 @@ const EN={
 'Video nejde přehrát. Zkus stáhnout originál.':'The video cannot be played. Try downloading the original.','Velký náhled se nepodařilo načíst.':'The large preview could not be loaded.',
 'Soubor':'File','Rozměry a velikost':'Dimensions and size','Datum':'Date','Neznámé':'Unknown',' (podle názvu souboru)':' (from file name)',
 'Ukázat na mapě':'Show on map','Expozice':'Exposure','Na fotce je':'In the photo',
-'Stáhne originály na tento počítač. Soubory, které už ve složce jsou, přeskočí.':'Downloads the originals to this computer. Files already in the folder are skipped.',
+'Stáhne originály v plné kvalitě na tento počítač. Soubory, které už ve složce jsou, přeskočí.':'Downloads the originals in full quality to this computer. Files already in the folder are skipped.',
+'Vybrat složku':'Choose a folder','Vybrat':'Choose','O úroveň výš':'Up one level','Žádné podsložky.':'No subfolders.','Tuhle složku nejde otevřít':'This folder cannot be opened',
+'Podsložka':'Subfolder','Žádná':'None','Všechno už ve složce je.':'Everything is already in the folder.','Ke stažení {0}, {1}.':'To download: {0}, {1}.',
+'Ve složce už je {0}.':'Already in the folder: {0}.','Volné místo {0}.':'Free space: {0}.','Otevřít složku':'Open folder','Export {0} %':'Export {0} %',
+'{0} z {1}':'{0} of {1}','zbývá asi {0} min':'about {0} min left','Hotovo.':'Done.','Když export spustíš znovu, stáhne se jen to, co chybí.':'Run the export again to download only what is missing.',
+'Do složky nejde zapisovat':'The folder cannot be written to','Až to bude v pořádku, spusť export znovu, stáhne se jen zbytek.':'Once that is fixed, run the export again, only the rest will be downloaded.','Zařízení neodpovídá':'The device is not responding','soubor nejde uložit pod tímto názvem':'the file cannot be saved under this name',
+'Na disku není dost místa':'There is not enough space on the disk','Tenhle disk tu není':'This disk is not available','Ještě běží předchozí export':'The previous export is still running',
+'Zadej celou cestu ke složce, třeba D:\\Zaloha':'Enter the full folder path, for example D:\\Backup','Katalog ještě není stažený':'The catalog has not been downloaded yet',
+'stahování se přerušilo':'the download was interrupted','zařízení nevrátilo soubor':'the device did not return a file','položka už v katalogu není':'the item is no longer in the catalog',
 'Cílová složka':'Target folder','Roztřídit do složek rok a měsíc':'Sort into year and month folders','Exportovat':'Export',
 'Zastavit':'Stop','Zavřít okno':'Close window',
 'Načítám údaje ze zařízení':'Loading device info','Zařízení teď neodpovídá. Po zapnutí mu trvá několik minut, než naběhne.':'The device is not responding now. After power-on it takes a few minutes to start.',
@@ -1979,7 +2214,8 @@ let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new 
 const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date'},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
-const isPhotos=()=>['library','album','person','favorites','trash','trip','memories','map','cleanup'].includes(ROUTE.v);
+const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
+const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','map','cleanup'].includes(ROUTE.v);
 const who=id=>CAT.people.find(p=>p.id===id)||CAT.groups.find(p=>p.id===id);
 
 /* ---- navigace ---- */
@@ -1994,28 +2230,29 @@ function route(){
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
 addEventListener('hashchange',route);
-$('#back').onclick=()=>{location.hash={person:'people',trip:'trips'}[ROUTE.v]||'albums';};
+$('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 function render(){
-  const v=ROUTE.v,nav={album:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
+  const v=ROUTE.v,nav={album:'albums',deletedalbum:'albums',deletedalbums:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+nav));
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
   $('#cleanBar').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
-  $('#back').hidden=!['album','person','trip'].includes(v);
+  $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
-  if(isPhotos()||['albums','people','trips'].includes(v)){
+  if(isPhotos()||['albums','deletedalbums','people','trips'].includes(v)){
     if(!CAT){firstRun();return;}
     if(v==='album'){const a=album(ROUTE.id);if(!a){location.hash='albums';return;}$('#title').textContent=a.name;albumActions(a);}
+    if(v==='deletedalbum'){const a=deletedAlbum(ROUTE.id);if(!a){location.hash='deletedalbums';return;}$('#title').textContent=a.name;$('#actions').append(button('Obnovit album',()=>restoreAlbum(a),'acc'));}
     if(v==='person'){const p=who(ROUTE.id);if(!p){location.hash='people';return;}$('#title').textContent=p.name||'Nepojmenovaný člověk';personActions(p);}
     if(v==='trip'&&!TRIPS){loadTrips();return;}
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
     if(v==='cleanup')cleanActions();
-    if(v==='albums')albumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
+    if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else buildList();
   }else({device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
@@ -2030,6 +2267,7 @@ function buildList(){
   const v=ROUTE.v;let a;
   if(v==='trash')a=TRASH.slice();
   else if(v==='album')a=album(ROUTE.id).ids.map(i=>BYID.get(i));
+  else if(v==='deletedalbum')a=deletedAlbum(ROUTE.id).ids.map(i=>BYID.get(i));
   else if(v==='person')a=who(ROUTE.id).ids.map(i=>BYID.get(i));
   else if(v==='trip')a=TRIPS.find(t=>t.id===ROUTE.id).ids.map(i=>BYID.get(i)).filter(Boolean);
   else if(v==='memories')a=memories();
@@ -2342,10 +2580,10 @@ function tripsPage(){
     h+=`<button class="tile" onclick="location.hash='trip/${tp.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(tp.cover)}"></div><b>${esc(tp.place||t('Neznámé místo'))}${tp.country&&tp.country!=='Česko'?', '+esc(tp.country):''}</b><span>${range(tp.a,tp.b)} · ${items(tp.ids.length)}</span></button>`;}
   $('#page').innerHTML=TRIPS.length?`<p class="muted" style="margin:0">Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.</p>${h}</div>`:'<div class="empty">Z polohy fotek se žádný výlet poznat nedá.</div>';
 }
-function tripActions(t){
+function tripActions(tp){
   const act=$('#actions');
-  act.append(button('Na mapě',()=>goFilter({from:iso(t.a),to:iso(t.b)},'map')),button('Export',()=>exportDlg(t.ids)));
-  act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(t),'Vytvořit',name=>op({op:'album_create',name,ids:t.ids.filter(i=>BYID.has(i))},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
+  act.append(button('Na mapě',()=>goFilter({from:iso(tp.a),to:iso(tp.b)},'map')),button('Export',()=>exportDlg(tp.ids,iso(tp.a)+' '+(tp.place||t('Výlet')))));
+  act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(tp),'Vytvořit',name=>op({op:'album_create',name,ids:tp.ids.filter(i=>BYID.has(i))},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
 }
 const iso=s=>new Date(s*1000).toISOString().slice(0,10);
 let MEM=null; // den, ke kteremu se vzpomina
@@ -2426,7 +2664,7 @@ let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const cleanGroups=()=>CLEAN&&['copies','series'].includes(cleanTab())?CLEAN[cleanTab()]:null;
 const mb=n=>n>=1073741824?(n/1073741824).toLocaleString(LOC,{maximumFractionDigits:1})+' GB':(n/1048576).toLocaleString(LOC,{maximumFractionDigits:n<10485760?1:0})+' MB';
-const bytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
+const cleanBytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
 async function cleanLoad(){
   if(CLOAD)return;CLOAD=true;
   try{CLEAN=await api('/api/cleanup');if(!CLEAN.copies)CLEAN=null;}catch(e){fail(e);}
@@ -2447,9 +2685,9 @@ function cleanWhole(a){
 const cleanExtra=g=>{const live=g.ids.filter(i=>BYID.has(i));return g.extra.filter(i=>BYID.has(i)&&i!==live[0]&&!BYID.get(i).fav&&!INALB.has(i));};
 function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
-  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první')}[cleanTab()]+' · '+mb(bytes(ids));
+  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
-  return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+' · '+mb(bytes(ids));
+  return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+' · '+mb(cleanBytes(ids));
 }
 /* tlacitko u skupiny: vybere vse krome navrzene, oblibenych a fotek v albech */
 function cleanPick(d,r){
@@ -2555,16 +2793,24 @@ function albumsPage(){
   s.value=PREF.albSort;s.onchange=()=>{PREF.albSort=s.value;savePref();render();};act.append(s);
   const hid=CAT.albums.filter(a=>a.hidden).length;
   if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':tf('Skrytá ({0})',hid),()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
+  const del=CAT.deleted_albums.length;
+  if(del)act.append(button(tf('Smazaná ({0})',num(del)),()=>{location.hash='deletedalbums';}));
   act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
   const al=sortedAlbums();$('#sub').textContent=unit(al.length,'albums');
   $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`).join('')+'</div>'
     :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
+function deletedAlbumsPage(){
+  const al=CAT.deleted_albums.slice().sort((a,b)=>newest(b)-newest(a));$('#sub').textContent=unit(al.length,'albums');
+  $('#page').innerHTML=al.length?`<p>${t('Alba, která už na zařízení nejsou. Obnovení založí nové album se stejným názvem a fotkami, které jsou pořád v knihovně.')}</p><div class="tiles">`+al.map(a=>`<button class="tile" onclick="location.hash='deletedalbum/${a.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(a.cover)}"></div><b>${esc(a.name)}</b><span>${items(a.ids.length)}</span></button>`).join('')+'</div>'
+    :`<div class="empty">${t('Žádné smazané album s fotkami tu není.')}</div>`;
+}
+function restoreAlbum(a){op({op:'album_create',name:a.name,ids:a.ids},tf('Album {0} je obnovené',a.name)).then(r=>{location.hash=r.album?'album/'+r.album:'albums';},quiet);}
 function albumActions(a){
   const act=$('#actions');
-  if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids)));
+  if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids,a.name)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
-  act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení a nejde vrátit. Fotky z něj zůstanou v knihovně.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
+  act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
 
 /* ---- lide ---- */
@@ -2695,30 +2941,90 @@ addEventListener('keydown',e=>{
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
 });
 
+/* ---- vyber slozky na tomto pocitaci: done(cesta), pri zruseni done(null) ---- */
+function pickFolder(start,done){
+  openDlg('<h2>Vybrat složku</h2><div class="row" style="flex-wrap:nowrap"><button id="dUp" title="O úroveň výš" aria-label="O úroveň výš">↑</button><input id="dPath" readonly aria-label="Cílová složka"></div><div class="pick" id="dList" style="height:44vh"></div><div class="btns"><button id="dNo">Zrušit</button><button class="acc" id="dYes">Vybrat</button></div>');
+  let cur=null;
+  const go=async p=>{
+    try{
+      cur=await api('/api/folders?path='+encodeURIComponent(p));if(!$('#dList'))return;
+      $('#dPath').value=cur.path;$('#dUp').disabled=cur.parent===null;$('#dYes').disabled=!cur.path;
+      const l=$('#dList');l.innerHTML='';l.scrollTop=0;
+      cur.dirs.forEach(d=>l.append(button('📁 '+d.name,()=>go(d.path))));   // ikona v textu: prekladac nesmi sahnout na nazev slozky
+      if(!cur.dirs.length)l.innerHTML='<p style="padding:6px">Žádné podsložky.</p>';
+    }catch(e){fail(e);}
+  };
+  $('#dUp').onclick=()=>cur&&go(cur.parent);$('#dNo').onclick=()=>done(null);$('#dYes').onclick=()=>done(cur.path);
+  go(start||'');
+}
+
 /* ---- export ---- */
-let expTimer;
-function exportDlg(ids){
-  openDlg(`<h2>${tf('Export {0}',items(ids.length))}</h2><p>Stáhne originály na tento počítač. Soubory, které už ve složce jsou, přeskočí.</p>
-    <input id="eDir" placeholder="D:\\Zaloha\\Monument" aria-label="Cílová složka" value="${esc(PREF.dir||'')}"><div style="margin-top:12px"><label class="check"><input type="checkbox" id="eMon" checked> Roztřídit do složek rok a měsíc</label></div>
+let expTimer,EXPJ=null;
+const bytes=n=>{const u=['B','kB','MB','GB','TB'];let k=0;while(n>=1024&&k<4){n/=1024;k++;}return n.toLocaleString(LOC,{maximumFractionDigits:k>2?1:0})+' '+u[k];};
+/* folder = nazev alba nebo vyletu; pak se nabidne vlastni podslozka misto trideni po mesicich */
+function exportDlg(ids,folder,months=!folder){
+  if(EXPJ)return exportRun(EXPJ);
+  openDlg(`<h2>${tf('Export {0}',items(ids.length))}</h2><p>Stáhne originály v plné kvalitě na tento počítač. Soubory, které už ve složce jsou, přeskočí.</p>
+    <label for="eDir">Cílová složka</label><div class="row" style="flex-wrap:nowrap;margin:4px 0 12px"><input id="eDir" placeholder="D:\\Zaloha\\Monument" value="${esc(PREF.dir||'')}"><button id="ePick">Vybrat</button></div>
+    <label for="eSub">Podsložka</label><input id="eSub" style="margin:4px 0 12px" placeholder="Žádná" maxlength="80" value="${esc(folder||'')}">
+    <label class="check"><input type="checkbox" id="eMon"${months?' checked':''}> Roztřídit do složek rok a měsíc</label>
+    <p id="ePlan" role="status" style="margin:14px 0 0;min-height:1.45em"></p>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="eGo">Exportovat</button></div>`);
+  const body=()=>({ids,dir:$('#eDir').value.trim(),folder:$('#eSub').value.trim(),by_month:$('#eMon').checked});
+  let timer,turn=0;
+  const plan=async()=>{
+    const my=++turn;let text;
+    try{
+      const p=await api('/api/export_plan',body()),left=p.total-p.have;
+      text=!left?t('Všechno už ve složce je.'):tf('Ke stažení {0}, {1}.',items(left),bytes(p.bytes))+(p.have?' '+tf('Ve složce už je {0}.',num(p.have)):'')+(p.free!=null?' '+tf('Volné místo {0}.',bytes(p.free)):'');
+    }catch(e){text=t(e.message);}
+    if(my===turn&&$('#ePlan'))$('#ePlan').textContent=text;
+  };
+  const soon=()=>{clearTimeout(timer);timer=setTimeout(()=>$('#ePlan')&&plan(),350);};
+  $('#eDir').oninput=$('#eSub').oninput=$('#eMon').onchange=soon;plan();
+  $('#ePick').onclick=()=>{const b=body();pickFolder(b.dir,p=>{if(p){PREF.dir=p;savePref();}else PREF.dir=b.dir;exportDlg(ids,b.folder,b.by_month);});};
   $('#eGo').onclick=async()=>{
-    try{PREF.dir=$('#eDir').value.trim();savePref();const r=await api('/api/export',{ids,dir:PREF.dir,by_month:$('#eMon').checked});exportRun(r.job);}catch(e){fail(e);}
+    $('#eGo').disabled=true;
+    try{const b=body();PREF.dir=b.dir;savePref();exportRun((await api('/api/export',b)).job);}
+    catch(e){fail(e);if($('#eGo'))$('#eGo').disabled=false;}
   };
 }
 function exportRun(job){
-  openDlg('<h2>Export</h2><div class="bar"><i id="eBar"></i></div><div class="muted" id="eStat"></div><pre id="eErr" hidden style="max-height:140px"></pre><div class="btns"><button id="eStop">Zastavit</button><button data-close>Zavřít okno</button></div>');
+  EXPJ=job;
+  openDlg('<h2>Export</h2><div class="bar"><i id="eBar"></i></div><div class="muted" id="eStat"></div><div class="muted" id="eSize"></div><p id="eEnd" style="margin:10px 0 0" hidden></p><pre id="eErr" hidden style="max-height:140px"></pre><div class="btns"><button id="eStop">Zastavit</button><button id="eOpen" hidden>Otevřít složku</button><button data-close>Zavřít okno</button></div>');
   $('#eStop').onclick=()=>api('/api/export_cancel',{id:job}).catch(fail);
-  clearInterval(expTimer);
-  expTimer=setInterval(async()=>{
-    try{
-      const j=await api('/api/export_status?id='+job),end=j.finished;
-      if(end){clearInterval(expTimer);toast(tf('Export {0}: {1} staženo, {2} už tam bylo, {3} chyb.',t(j.cancel?'zastaven':'hotov'),num(j.ok),num(j.skip),num(j.fail)),{err:j.fail>0});}
-      if(!$('#eBar'))return;
-      $('#eBar').style.width=100*j.done/j.total+'%';$('#eStat').textContent=tf('{0} z {1} · staženo {2}, přeskočeno {3}, chyb {4}',num(j.done),num(j.total),num(j.ok),num(j.skip),num(j.fail));
-      if(j.errors.length){$('#eErr').hidden=false;$('#eErr').textContent=j.errors.join('\n');}
-      if(end)$('#eStop').hidden=true;
-    }catch(e){clearInterval(expTimer);fail(e);}
-  },700);
+  $('#eOpen').onclick=()=>api('/api/export_open',{id:job}).catch(fail);
+  exportWatch(job);
+}
+/* bezi i se zavrenym oknem: prubeh je v postrannim panelu a klik okno zase otevre */
+function exportWatch(job){
+  EXPJ=job;clearInterval(expTimer);
+  let link=$('#expNav');
+  if(!link){link=button('',()=>EXPJ&&exportRun(EXPJ),'ghost');link.id='expNav';link.style.cssText='margin:0 6px 6px;text-align:left;font-variant-numeric:tabular-nums';$('.side .foot').before(link);}
+  let lost=0;
+  const tick=async()=>{
+    let j;
+    try{j=await api('/api/export_status?id='+job);lost=0;}
+    catch(e){if(++lost>4){clearInterval(expTimer);EXPJ=null;$('#expNav')?.remove();fail(e);}return;}
+    if(EXPJ!==job)return;
+    const end=j.finished,part=end&&!j.cancel&&!j.stopped?1:Math.min(1,j.size?j.bytes/j.size:j.done/j.total);
+    link.textContent=tf('Export {0} %',Math.floor(100*part));
+    if(end){
+      clearInterval(expTimer);EXPJ=null;link.remove();
+      toast(tf('Export {0}: {1} staženo, {2} už tam bylo, {3} chyb.',t(j.cancel||j.stopped?'zastaven':'hotov'),num(j.ok),num(j.skip),num(j.fail)),{err:j.fail>0||!!j.stopped});
+    }
+    if(!$('#eBar'))return;
+    $('#eBar').style.width=100*part+'%';
+    $('#eStat').textContent=tf('{0} z {1} · staženo {2}, přeskočeno {3}, chyb {4}',num(j.done),num(j.total),num(j.ok),num(j.skip),num(j.fail));
+    const sec=j.now-j.started,left=j.bytes&&sec>5?Math.ceil((j.size-j.bytes)/(j.bytes/sec)/60):0;
+    $('#eSize').textContent=!j.size?'':tf('{0} z {1}',bytes(j.bytes),bytes(j.size))+(!end&&left>0?' · '+tf('zbývá asi {0} min',num(left)):'');
+    if(j.errors.length){$('#eErr').hidden=false;$('#eErr').textContent=j.errors.map(([n,e])=>n+': '+t(e)).join('\n');}
+    if(end){
+      $('#eStop').hidden=true;$('#eOpen').hidden=false;$('#eEnd').hidden=false;
+      $('#eEnd').textContent=j.stopped?t(j.stopped)+'. '+t('Až to bude v pořádku, spusť export znovu, stáhne se jen zbytek.'):j.cancel||j.fail?t('Když export spustíš znovu, stáhne se jen to, co chybí.'):t('Hotovo.');
+    }
+  };
+  expTimer=setInterval(tick,700);tick();
 }
 
 /* ---- zarizeni, explorer, nastaveni ---- */
@@ -2779,7 +3085,7 @@ async function refresh(){
   $('#nFav').textContent=num(c.items.filter(i=>i.fav).length);$('#nTrash').textContent=num(c.trash);
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
-  if(first||isPhotos()||['albums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
+  if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
     if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);$('#vFav').textContent=t(LIST[n].fav?'★ Oblíbené':'☆ Oblíbené');if(PREF.info)info(VID);}
@@ -2841,6 +3147,7 @@ if(LANG==='en'){
   for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).value=PREF[id];
   try{CFG=await api('/api/config');}catch(e){fail(e);}
   route();ping();poll();
+  api('/api/export_running').then(r=>r.job&&exportWatch(r.job),()=>{});
 })();
 </script>
 </body>

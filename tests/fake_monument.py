@@ -275,6 +275,8 @@ def demo(count):
     f.face(999, [5, 6])
     for name, a in (("Beskydy", 100), ("Vánoce", 400), ("Kola", 900)):
         f.write("POST", "album", {"name": name, "cids": list(range(a, a + 45))})
+    f.write("POST", "album", {"name": "Hory", "cids": list(range(600, 630))})
+    f.write("DELETE", "album/{}".format(next(t["rows"][0]["id"] for t in reversed(f.log) if t["table"] == "Album")), None)
     return f
 
 

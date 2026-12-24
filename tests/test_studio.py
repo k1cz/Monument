@@ -84,6 +84,43 @@ class StudioTest(unittest.TestCase):
         self.assertIsNone(self.album(aid))
         self.assertEqual(len(self.ids()), 4)
 
+    def deleted(self):
+        return [(a["name"], a["ids"]) for a in ms.view_library()["deleted_albums"]]
+
+    def test_deleted_album_can_be_restored(self):
+        for i in (1, 2, 3):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        ms.sync()
+        aid = ms.run_op({"op": "album_create", "name": "Test", "ids": [1, 2, 3]})["album"]
+        ms.run_op({"op": "album_remove", "album": aid, "ids": [1]})
+        self.assertEqual(self.deleted(), [])
+        ms.run_op({"op": "album_delete", "album": aid})
+        self.assertEqual((self.album(aid), self.deleted()), (None, [("Test", [3, 2])]))
+        ms.save_catalog()
+        ms.load_catalog()
+        self.assertEqual(self.deleted(), [("Test", [3, 2])])
+        ms.sync(full=True)                                      # stejny vysledek i z celeho logu
+        self.assertEqual(self.deleted(), [("Test", [3, 2])])
+        ms.run_op({"op": "trash", "ids": [2]})
+        self.assertEqual(self.deleted(), [("Test", [3])])
+        new = ms.run_op({"op": "album_create", "name": "Test", "ids": [3]})["album"]
+        self.assertEqual((self.album(new)["ids"], self.deleted()), ([3], []))
+
+    def test_deleted_albums_after_reset_or_without_name(self):
+        for i in (1, 2):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i))
+        self.dev.write("POST", "album", {"name": "A", "cids": [1]})
+        self.dev.write("DELETE", "album/{}".format(self.dev.log[-2]["rows"][0]["id"]), None)
+        ms.sync()
+        self.assertEqual(self.deleted(), [("A", [1])])
+        for table in ("Content", "Album", "AlbumContent"):
+            self.dev.add(table, [{}], 21)
+        for i in (1, 2):                                        # po resetu se cisla opakuji
+            self.dev.photo(i, "2021-05-0{} 10:00:00".format(i))
+        self.dev.link(77, [2])                                  # vazba na album, ktere v logu neni
+        ms.sync()
+        self.assertEqual(self.deleted(), [("Album 77", [2])])
+
     def test_favorites_and_trash(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
         ms.sync()

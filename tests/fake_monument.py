@@ -3,6 +3,8 @@
 Tvary odpovedi jsou opsane ze skutecneho zarizeni (firmware 3.3.5).
 Samostatne spusteni pro rucni zkouseni UI:  python tests/fake_monument.py [pocet_fotek]
 """
+import base64
+import hashlib
 import json
 import os
 import re
@@ -32,7 +34,9 @@ class FakeMonument:
         self.lock = threading.RLock()
         self.next_id = 1000000
         self.links = {}     # (album, content) -> id vazby
-        self.faves = {}
+        self.faves, self.files = {}, {}
+        self.parts, self.stored = {}, {}        # rozdelane a hotove nahrane soubory
+        self.unsupported, self.chunk_fail = (), 0
         self.persons, self.faces, self.facecontent = {}, {}, {}
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
@@ -167,6 +171,44 @@ class FakeMonument:
             return 404
         return 200
 
+    # ---- nahravani ----
+    def store(self, name, raw, by_name, taken=0, tzo=0):
+        """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
+        if name.rsplit(".", 1)[-1].lower() in self.unsupported:
+            return 400, {"status": 6}
+        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if by_name else raw).hexdigest()
+        if value in self.stored:
+            return 409, {"status": 3, "contentId": self.stored[value]}
+        cid = self.stored[value] = self.new_id()
+        self.photo(cid, filename=name, filesize=len(raw), checksum=value, type=2 if by_name else 1,
+                   taken_at=taken, tzo=tzo, taken=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(taken + 60 * tzo)))
+        self.files[cid] = raw
+        return 200, {"status": 1, "contentId": cid}
+
+    def receive(self, path, headers, raw):
+        form = {}
+        mark = b"--" + headers["Content-Type"].split("boundary=")[1].encode()
+        for part in raw.split(mark)[1:-1]:
+            head, body = part[2:-2].split(b"\r\n\r\n", 1)
+            form[re.search(rb'name="([^"]*)"', head)[1].decode()] = body
+            m = re.search(rb'filename="([^"]*)"', head)
+            if m:
+                name = m[1].decode()
+        mark = base64.b64decode(headers["Content-Fingerprint-Encoded"]).decode()
+        size = int(mark.rsplit(".", 1)[1])
+        if path == "content":
+            assert int(form["filesize"]) == len(form["file"]) == size
+            return self.store(name, form["file"], False, int(form["taken_at"]), int(form["tzo"]))
+        have = self.parts.setdefault(mark, b"")
+        assert int(headers["Content-Offset"]) == len(have)
+        if self.chunk_fail:
+            self.chunk_fail -= 1
+            return 502, {}
+        have = self.parts[mark] = have + form["file"]
+        if len(have) < size:
+            return 200, {"status": 2, "nextOffset": len(have)}
+        return self.store(name, self.parts.pop(mark), True)
+
     def serve(self, port=0):
         fake = self
 
@@ -195,6 +237,9 @@ class FakeMonument:
                 if path.startswith("transactions?since="):
                     n = max(1, int(path.split("=")[1]))
                     return self.reply(200, fake.log[n - 1:n + 999], "text/html")
+                if path == "content/upload-status":
+                    mark = base64.b64decode(self.headers["Content-Fingerprint-Encoded"]).decode()
+                    return self.reply(200, {"contentOffset": len(fake.parts.get(mark, b""))})
                 if path == "device/version":
                     return self.reply(200, {"build": 6154, "version": "3.3.5"})
                 if path == "settings":
@@ -202,13 +247,21 @@ class FakeMonument:
                                             "networkInformation": {"ethernetConnected": True,
                                                                    "ethernetIp": "127.0.0.1"}})
                 m = re.fullmatch(r"content/(\d+)\?size=(tn|fs|orig)(&format=jpeg)?", path)
+                if m and int(m[1]) in fake.files and m[2] == "orig":
+                    return self.reply(200, fake.files[int(m[1])], "video/mp4")
                 if m or path.startswith("person/"):
                     return self.reply(200, png(int(re.search(r"\d+", path)[0])), "image/png")
                 self.reply(404, b"", "text/html")
 
             def mutate(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                body, path = json.loads(raw) if raw else None, self.path.split("/v2/", 1)[1]
+                path = self.path.split("/v2/", 1)[1]
+                if path in ("content", "content/chunk") and self.command == "POST":
+                    with fake.lock:
+                        fake.calls.append(("UPLOAD", path, None))
+                        code, out = fake.receive(path, self.headers, raw)
+                    return self.reply(code, out)
+                body = json.loads(raw) if raw else None
                 fake.calls.append((self.command, path, body))
                 with fake.lock:
                     code = fake.write(self.command, path, body)
@@ -285,6 +338,7 @@ if __name__ == "__main__":
     port = demo(int(sys.argv[1]) if len(sys.argv) > 1 else 3000).serve().server_address[1]
     tmp = tempfile.mkdtemp()
     ms.CACHE_DIR, ms.THUMB_DIR, ms.TILE_DIR = tmp, os.path.join(tmp, "thumbs"), os.path.join(tmp, "tiles")
+    ms.BACKUP_FILE = os.path.join(tmp, "backup.json")
     ms.CATALOG_FILE, ms.CONFIG_FILE = os.path.join(tmp, "catalog.json"), os.path.join(tmp, "config.json")
     ms.CONFIG.update(host="demo", clid="1", auth="x")
     ms.dev_url = lambda p: "http://127.0.0.1:{}/v2/{}".format(port, p.lstrip("/").split("v2/", 1)[-1])

@@ -909,6 +909,10 @@ class ScanTest(unittest.TestCase):
         ms.urllib.request.urlopen = boom
         self.assertIsNone(ms.probe_monument("1.2.3.4", 8201, 0.1))
 
+    def test_page_and_status_name_the_same_build(self):
+        self.assertRegex(ms.BUILD, "^[0-9a-f]{12}$")
+        self.assertIn("const BUILD='{}'".format(ms.BUILD), ms.INDEX_HTML)
+
 
 if __name__ == "__main__":
     unittest.main()

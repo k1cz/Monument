@@ -35,7 +35,8 @@ class DatesTest(unittest.TestCase):
         test_studio.StudioTest.setUp(self)
         self.addCleanup(test_studio.StudioTest.tearDown, self)
         for p in (mock.patch.object(pd, "FILE", os.path.join(self.tmp.name, "dates.json")), mock.patch.object(pd, "STATE", None),
-                  mock.patch.object(pd, "VIEW", {"key": None, "data": None}), mock.patch.dict(ms.LOOKS, clear=True)):
+                  mock.patch.object(pd, "VIEW", {"key": None, "data": None}),
+                  mock.patch.object(pd, "CLEAR", {"key": None, "data": None}), mock.patch.dict(ms.LOOKS, clear=True)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -146,6 +147,22 @@ class DatesTest(unittest.TestCase):
                 pd.fix(ms, {"id": 1, "s": s})
         self.assertEqual(self.writes(), [])
 
+    def test_refused_place_does_not_cost_the_date(self):
+        """Skutecne zarizeni (firmware 3.3.5) odmita location_id chybou 400 Validation error."""
+        self.dev.photo(1)
+        self.dev.photo(2, "2018-07-14 15:00:00", location_id=7, geo_lat=49.5, geo_lon=18.25)
+        ms.sync()
+
+        def refuse(path, method="GET", body=None, *a, _r=ms.dev_json, **kw):
+            return (400, {"message": "Validation error"}) if method == "PUT" and "location_id" in body else \
+                _r(path, method, body, *a, **kw)
+        with mock.patch.object(ms, "dev_json", side_effect=refuse):
+            r = pd.fix(ms, {"id": 1, "refs": [2], "s": at("2018-07-14 15:00:00"), "place": 2})
+        self.assertEqual((r["done"], r["failed"], r["unplaced"], r["stale"]), ([1], 0, 1, False))
+        self.assertEqual(self.shot(1), at("2018-07-14 15:00:00"))
+        entry = pd.state()["fixed"][1]          # poloha zustane aspon pro EXIF pri exportu
+        self.assertEqual((entry["loc"], tuple(entry["pos"])), (None, (49.5, 18.25)))
+
     def test_lost_answer_is_recognized(self):
         self.dev.photo(1)
         ms.sync()
@@ -192,6 +209,69 @@ class DatesTest(unittest.TestCase):
             self.assertEqual(pc_backup._exif_date(f.read()), "2010:03:04 05:06:07")
         with open(os.path.join(out, "p2.jpg"), "rb") as f:
             self.assertEqual(f.read(), PLAIN)
+
+    def test_backwards_names_with_a_counter(self):
+        """010520071917: den, mesic, rok a pocitadlo (Nokia); hodinu urci sousedi z tehoz dne."""
+        self.dev.photo(1, filename="010520071917.jpg")
+        self.dev.photo(2, "2007-05-01 18:34:00", filename="010520071916.jpg")
+        self.dev.photo(3, "2007-05-01 18:38:00", filename="010520071920.jpg")
+        self.dev.photo(4, filename="230620070815.jpg")
+        self.dev.photo(5, filename="99992007.jpg")
+        ms.sync()
+        c = {x["id"]: x for x in pd.overview(ms)["clear"]}
+        self.assertEqual((c[1]["s"], c[1]["src"], c[1]["ref"], c[1]["rough"]), (at("2007-05-01 18:35:00"), "name", 2, False))
+        self.assertEqual((c[4]["s"], c[4]["rough"]), (at("2007-06-23 12:00:00"), True))     # pocitadlo neni cas
+        self.assertNotIn(5, c)
+        self.assertEqual(pd.near(ms, 1)["guess"]["s"], c[1]["s"])
+
+    def test_backwards_names_with_a_time(self):
+        self.dev.photo(1, filename="010520071917.jpg")
+        self.dev.photo(2, "2007-05-20 08:15:30", filename="200520070815.jpg")
+        self.dev.photo(3, "2007-05-02 09:20:00", filename="020520070920.jpg")
+        self.dev.photo(4, "2007-05-03 09:20:00", filename="030520070920.jpg")
+        ms.sync()
+        c, = pd.overview(ms)["clear"]
+        self.assertEqual((c["s"], c["rough"]), (at("2007-05-01 19:17:00"), False))
+
+    def test_unsure_day_and_month_is_asked(self):
+        self.dev.photo(1, filename="01052007.jpg")
+        self.dev.photo(2, "2007-01-05 10:00:00")
+        ms.sync()
+        self.assertEqual(pd.overview(ms)["clear"], [])
+        g = pd.near(ms, 1)["guess"]
+        self.assertEqual((g["s"], g["alt"], g["sure"]), (at("2007-05-01 12:00:00"), [at("2007-01-05 12:00:00")], False))
+        ms.LOOKS.update({1: look(0), 2: look(1)})                           # podobna fotka rozhodne
+        ms.LOOKS_REV += 1
+        self.assertEqual([x["s"] for x in pd.overview(ms)["clear"]], [at("2007-01-05 10:00:00")])
+
+    def test_similar_photo_against_the_name(self):
+        self.dev.photo(1, filename="23052007.jpg")
+        self.dev.photo(2, "2011-01-05 10:00:00")
+        ms.sync()
+        ms.LOOKS.update({1: look(0), 2: look(1)})
+        self.assertEqual(pd.overview(ms)["clear"], [])
+        self.assertEqual(pd.near(ms, 1)["guess"]["sure"], False)
+
+    def test_clear_cases_are_fixed_together(self):
+        self.dev.photo(1, filename="IMG_0101.jpg")
+        self.dev.photo(2, "2012-03-04 10:00:00", filename="IMG_0100.jpg")
+        self.dev.photo(3, "2012-03-04 10:10:00", filename="IMG_0102.jpg")
+        self.dev.photo(4, filename="a.jpg")
+        self.dev.photo(5, "2015-06-07 08:00:00", filename="b.jpg", location_id=7)
+        self.dev.add("Translation", [{"id": 1, "type": 1, "record_id": 1, "language": "en", "string": "Rovinj"}])
+        self.dev.add("Location", [{"id": 7, "city_id": 1}])
+        ms.sync()
+        ms.LOOKS.update({4: look(0), 5: look(1)})
+        c = pd.overview(ms)["clear"]
+        self.assertEqual([(x["id"], x["s"], x["src"], x["from"]) for x in c],
+                         [(1, at("2012-03-04 10:05:00"), "seq", None), (4, at("2015-06-07 08:00:00"), "copy", 5)])
+        with self.assertRaisesRegex(pd.DateError, "změnily"):
+            pd.fix_many(ms, {"items": [{"id": 1, "s": 5000000}]})
+        self.assertEqual(self.writes(), [])
+        r = pd.fix_many(ms, {"items": [{"id": x["id"], "s": x["s"]} for x in c]})
+        self.assertEqual((sorted(r["done"]), r["failed"], r["unplaced"]), ([1, 4], 0, 0))
+        self.assertEqual(ms.CAT.tables["content"][4]["location_id"], 7)
+        self.assertEqual((pd.overview(ms)["clear"], len(pd.overview(ms)["fixed"])), ([], 2))
 
     def test_http(self):
         self.dev.photo(1)

@@ -454,6 +454,34 @@ class StudioTest(unittest.TestCase):
         self.assertEqual([(t["place"], t["country"], len(t["ids"]), (t["b"] - t["a"]) // 86400) for t in trips],
                          [("Rovinj", "Chorvatsko", 15, 3)])
 
+    def test_trips_of_one_user(self):
+        self.places()
+        n = 0
+        for d in range(1, 29):
+            for user in (ME, OTHER):        # druhy uzivatel zustal cely mesic doma
+                away = user == ME and d in (10, 11, 12)
+                for k in range(5):
+                    n += 1
+                    pos = dict(geo_lat=45.08, geo_lon=13.64, location_id=1) if away else \
+                        dict(geo_lat=49.59, geo_lon=17.25)
+                    self.dev.photo(n, "2020-05-{:02d} 1{}:00:00".format(d, k), user_id=user, **pos)
+        ms.sync()
+        self.assertEqual([len(t["ids"]) for t in ms.view_trips(ME)["items"]], [15])
+        self.assertEqual(ms.view_trips(OTHER)["items"], [])
+        srv = ms.Server(("127.0.0.1", 0), ms.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port, ms.UI_PORT = srv.server_address[1], srv.server_address[1]
+        try:
+            for user, trips in ((ME, 1), (OTHER, 0), (999, 0), ("x", 0)):
+                c = http.client.HTTPConnection("127.0.0.1", port)
+                c.request("GET", "/api/trips?user={}".format(user))
+                self.assertEqual(len(json.loads(c.getresponse().read())["items"]), trips, user)
+                c.close()
+        finally:
+            ms.UI_PORT = 8787
+            srv.shutdown()
+            srv.server_close()
+
     def test_tiles_are_cached_and_checked(self):
         ms.TILE_DIR = os.path.join(self.tmp.name, "tiles")
         seen = []
@@ -515,6 +543,16 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(os.listdir(ms.SAFE_DIR), [])
         ms.save_rotation(1, 0, b"", (64, 48))
         self.assertEqual((self.dev.edits, ms.get_thumb(1)), ({}, b"\xff\xd8tn1"))
+
+    def test_rotation_waits_until_device_redraws(self):
+        self.rotatable()
+        self.dev.edit_lag = 4
+        self.assertFalse(ms.save_rotation(1, 90, b"\xff\xd8turned", (64, 48))["stale"])
+        self.assertEqual(ms.dev_request(ms.image_path(1, "fs"))[2], b"\xff\xd8turned")
+        rv = ms.view_library()["items"][0]["r"]
+        self.assertEqual(rv, ms.CAT.last_tid)       # verze z logu, dalsi synchronizace ji uz nezmeni
+        ms.save_rotation(1, 180, b"\xff\xd8again", (64, 48))
+        self.assertEqual(ms.rotation_source(1)[0], 180)
 
     def test_rotation_keeps_backup_when_device_loses_original(self):
         self.rotatable()

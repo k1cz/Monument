@@ -12,7 +12,7 @@ Authorization je klic k zarizeni - nesdilej ho.
 """
 
 import base64, calendar, collections, concurrent.futures, gzip, hashlib, io, itertools, json, math, os, re, shutil, socket, ssl
-import string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser
+import string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -484,11 +484,12 @@ def shot_time(c):
 
 
 def cached_view(fn):
-    def wrapper():
+    def wrapper(*args):
         with LOCK:
-            if fn.__name__ not in VIEWS:
-                VIEWS[fn.__name__] = fn(CAT)
-            return VIEWS[fn.__name__]
+            key = (fn.__name__,) + args
+            if key not in VIEWS:
+                VIEWS[key] = fn(CAT, *args)
+            return VIEWS[key]
     return wrapper
 
 
@@ -698,12 +699,14 @@ TRIP_MIN = 12       # min fotek, aby to stalo za zminku
 
 
 @cached_view
-def view_trips(cat):
-    """Najde vylety: souvisle dny, kdy se fotilo daleko od obvykleho mista toho roku."""
+def view_trips(cat, user=None):
+    """Najde vylety: souvisle dny, kdy se fotilo daleko od obvykleho mista toho roku.
+
+    S uzivatelem jen z jeho fotek: kdyz je jeden doma a druhy na ceste, spolecne se vylet nepozna."""
     lib = view_library()
     days = {}
     for it in lib["items"]:
-        if it["s"] is not None:
+        if it["s"] is not None and (user is None or it["u"] == user):
             days.setdefault(it["s"] // 86400, []).append(it)
     cells = {}
     for d, its in days.items():
@@ -1418,7 +1421,10 @@ def edit_rotation(header):
     if not header:
         return 0
     try:
-        ops = json.loads(base64.b64decode(header).decode("utf-8")).get("operations") or []
+        raw = base64.b64decode(header)
+        if raw.startswith(b"\x1f\x8b"):     # zarizeni popis uprav komprimuje
+            raw = gzip.decompress(raw)
+        ops = json.loads(raw.decode("utf-8")).get("operations") or []
         deg = 0
         for o in ops:
             opt = o.get("options") or {}
@@ -1426,7 +1432,7 @@ def edit_rotation(header):
                 return None
             deg += int(opt.get("rotation") or 0)
         return deg % 360 if ops and deg % 90 == 0 else None
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, EOFError, OSError, zlib.error):
         return None
 
 
@@ -1497,6 +1503,9 @@ def save_rotation(cid, deg, jpeg, size):
     def untouched():
         return (get_original(cid)[1] == before or
                 hashlib.sha256(get_original(cid, True)[1]).digest() == source)
+    with LOCK:
+        old_rv = CAT.tables["content"].get(cid, {}).get("rv")
+    old_view = dev_request(image_path(cid, "fs"), timeout=60)[2]
     st, _, raw = send_rotation(cid, deg, jpeg, size)
     try:
         safe = untouched()
@@ -1507,26 +1516,40 @@ def save_rotation(cid, deg, jpeg, size):
         raise OpError("Zařízení po otočení nevrátilo původní originál, změnu jsem zrušil. "
                       "Záloha originálu je v {}".format(backup))
     os.remove(backup)
-    if not 200 <= st < 300:
+    if not 200 <= st < 300 and edit_rotation(get_original(cid, True)[0].get("x-monument-edits")) != deg:
         try:
             msg = dev_message(json.loads(raw.decode("utf-8", "replace")))
         except ValueError:
             msg = None
         raise OpError("Zařízení otočení odmítlo: {} (HTTP {})".format(msg or "bez vysvětlení", st))
-    try:
-        sync()
-    except Exception as e:
-        print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+    # Zarizeni odpovi hned, ale obrazky prekresli az za par sekund a teprve pak zapise zmenu do logu.
+    # Bez cekani by si prohlizec ulozil jeste neotoceny obrazek pod novou verzi.
+    drawn, rv = False, old_rv
+    for _ in range(40):
+        try:
+            if not drawn:
+                now = dev_request(image_path(cid, "fs"), timeout=60)
+                drawn = now[0] == 200 and now[2] != old_view
+            if drawn:
+                sync()
+                with LOCK:
+                    rv = CAT.tables["content"].get(cid, {}).get("rv")
+                if rv != old_rv:
+                    break
+        except Exception as e:
+            print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+        time.sleep(0.5)
     forget_thumb(cid)
     global REV
     with LOCK:
-        rv = int(time.time() * 1000)
-        if cid in CAT.tables["content"]:
-            CAT.tables["content"][cid]["rv"] = rv
-        REV += 1
-        VIEWS.clear()
+        if rv == old_rv:
+            rv = int(time.time() * 1000)
+            if cid in CAT.tables["content"]:
+                CAT.tables["content"][cid]["rv"] = rv
+            REV += 1
+            VIEWS.clear()
     save_catalog_soon()
-    return {"ok": True, "r": rv}
+    return {"ok": True, "r": rv, "stale": not drawn}
 
 
 # ======================= obrazky =======================
@@ -1967,7 +1990,11 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(MODEL_DIR, name), "rb") as f:
                 return self._send(200, f.read(), MODEL_FILES[name], {"Cache-Control": "private, max-age=86400"})
         if p == "/api/trips":
-            return self._send(200, view_trips() if CAT else {"items": []})
+            user = q.get("user") or ""
+            known = CAT is not None and user.isdecimal() and int(user) in CAT.tables["user"]
+            if CAT is None or (user and not known):
+                return self._send(200, {"items": []})
+            return self._send(200, view_trips(int(user)) if user else view_trips())
         if p == "/api/world":
             return self._send(200, WORLD, "text/plain", {"Cache-Control": "private, max-age=86400"})
         if p == "/api/tile":
@@ -2128,6 +2155,7 @@ label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);curs
 .brand{padding:17px 16px 11px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:9px}
 .brand i{width:11px;height:11px;border-radius:3px;background:var(--acc)}
 .nav{padding:6px;overflow:auto;flex:1}
+#user{margin:0 12px 8px}#user.on{border-color:var(--acc);color:var(--acc)}
 .nav a{display:flex;align-items:center;gap:10px;color:var(--dim);padding:9px 11px;border-radius:8px;font-weight:500;text-decoration:none}
 .nav a svg{width:18px;height:18px;flex:none}
 .nav a:hover,.nav a.on{background:var(--panel2);color:var(--txt)}
@@ -2312,6 +2340,7 @@ input::placeholder{color:#7f8798}
 @media(max-width:760px){
   #filt{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(310px,100%)}
   .side{width:56px}.brand span,.nav a span,.nav .badge,.foot span:not(.dot){display:none}
+  #user{margin:0 4px 6px;padding:5px 2px;font-size:11px;background-image:none}
   .brand{justify-content:center;padding-inline:0}#vInfo{position:absolute;right:0;top:54px;bottom:0}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -2321,6 +2350,7 @@ input::placeholder{color:#7f8798}
 <div class="app">
   <aside class="side">
     <div class="brand"><i></i><span>Monument Studio</span></div>
+    <select id="user" aria-label="Čí fotky zobrazit" title="Čí fotky zobrazit" hidden></select>
     <nav class="nav" id="nav">
       <a href="#library" title="Knihovna"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 16l5-5 5 5 3-3 5 5"/></svg><span>Knihovna</span><em class="badge" id="nLib"></em></a>
       <a href="#map" title="Mapa"><svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500A7 7 0 005 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg><span>Mapa</span><em class="badge" id="nMap"></em></a>
@@ -2403,6 +2433,10 @@ const EN={
 'Knihovna':'Library','Mapa':'Map','Výlety':'Trips','Vzpomínky':'Memories','Alba':'Albums','Lidé':'People',
 'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
 '← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
+'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Uživatel {0}':'User {0}','(ty)':'(you)',
+'Od tohohle uživatele tu nic není.':'Nothing here from this user.',
+'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Studio only shows your own trash. Another user\'s trash is visible only from their account.',
+'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be cleaned up. Switch to yourself at the top of the menu.',
 'Hledat: místo, 10/2021, osoba, název':'Search: place, 10/2021, person, name','Hledat':'Search',
 'Řazení':'Sorting','Typ':'Type','Seskupení':'Grouping','Velikost náhledů':'Thumbnail size',
 'Nejnovější první':'Newest first','Nejstarší první':'Oldest first','Fotky i videa':'Photos and videos',
@@ -2580,11 +2614,14 @@ function askName(title,value,ok,run,label='Název alba'){
 
 /* ---- stav ---- */
 let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,SHOWHIDDEN=false,CFG={};
-const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date'},JSON.parse(localStorage.getItem('studio')||'{}'));
+const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
 const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
 const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','map','cleanup'].includes(ROUTE.v);
+/* Prepinac uzivatele: CAT zustava cely (akce s albem ci osobou se tykaji vsech fotek), zuzuje se jen to, co je videt. */
+const shown=i=>!PREF.user||i.u===+PREF.user;
+const scoped=ids=>PREF.user?ids.filter(i=>{const x=BYID.get(i);return x&&shown(x);}):ids;
 const who=id=>CAT.people.find(p=>p.id===id)||CAT.groups.find(p=>p.id===id);
 
 /* ---- navigace ---- */
@@ -2649,6 +2686,7 @@ function buildList(){
   else if(v==='cleanup')a=cleanList();
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
+  if(v!=='deletedalbum')a=a.filter(shown); // smazane album se obnovuje cele, tak je i cele videt
   if(HITS&&v!=='trash')a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
   if(v!=='trash'){BASE=a;a=a.filter(i=>passes(i));filterUi();}
@@ -2688,7 +2726,7 @@ function layout(){
     i=j;
   }
   cv.style.height=y+90+'px';
-  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:'Koš je prázdný.',cleanup:cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||'Filtru nic neodpovídá.');cv.append(d);}
+  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));cv.append(d);}
   yearsBar();draw();
 }
 function rowAt(y){let lo=0,hi=ROWS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ROWS[m].y<=y)lo=m;else hi=m-1;}return lo;}
@@ -2823,7 +2861,7 @@ function panel(){
   for(const k in IS){const on=F.is.includes(k),b=button(IS[k][0],()=>setF({is:on?F.is.filter(x=>x!==k):F.is.concat(k)}));b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);o.append(b);}
   P.append(o);
   const us=CAT.users.filter(u=>u.has);
-  if(us.length>1){head('Vlastník');const s=document.createElement('select');s.setAttribute('aria-label','Vlastník');s.innerHTML='<option value="">Všichni</option>'+us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');s.value=F.user;s.onchange=()=>setF({user:s.value});P.append(s);}
+  if(us.length>1&&!PREF.user){head('Vlastník');const s=document.createElement('select');s.setAttribute('aria-label','Vlastník');s.innerHTML='<option value="">Všichni</option>'+us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');s.value=F.user;s.onchange=()=>setF({user:s.value});P.append(s);}
   P.scrollTop=top;if(foc)P.querySelector(`input[data-k="${foc}"]`)?.focus();
 }
 /* mista a stitky maji jen docasna cisla, ulozeny filtr si proto pamatuje nazvy */
@@ -2942,7 +2980,8 @@ $('#mTiles').onclick=()=>{
 /* ---- vylety a vzpominky ---- */
 async function loadTrips(){
   $('#photos').hidden=$('#tools').hidden=$('#years').hidden=true;$('#page').hidden=false;$('#page').innerHTML='<div class="empty">Hledám výlety</div>';
-  try{const t=(await api('/api/trips')).items;TRIPS=t;if(['trips','trip'].includes(ROUTE.v))render();}catch(e){$('#page').innerHTML='<div class="empty">Výlety se nepodařilo načíst.</div>';fail(e);}
+  const user=PREF.user;
+  try{const t=(await api('/api/trips?user='+user)).items;if(user!==PREF.user)return;TRIPS=t;if(['trips','trip'].includes(ROUTE.v))render();}catch(e){$('#page').innerHTML='<div class="empty">Výlety se nepodařilo načíst.</div>';fail(e);}
 }
 function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat(LOC,{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
   if(a===b)return f(a,D);return f(a,A.getUTCFullYear()===B.getUTCFullYear()?{day:'numeric',month:'numeric'}:D)+' – '+f(b,D);}
@@ -3216,20 +3255,21 @@ async function faceScan(){
 const newest=a=>a.ids.length?BYID.get(a.ids[0]).s||0:0;
 function sortedAlbums(all){
   const f={date:(a,b)=>newest(b)-newest(a)||b.created-a.created,name:(a,b)=>a.name.localeCompare(b.name,'cs',{numeric:true}),created:(a,b)=>b.created-a.created,count:(a,b)=>b.ids.length-a.ids.length}[PREF.albSort];
-  return CAT.albums.filter(a=>all||SHOWHIDDEN||!a.hidden).sort(f);
+  return CAT.albums.filter(a=>all||(SHOWHIDDEN||!a.hidden)&&albumShown(a)).sort(f);
 }
+const albumShown=a=>!PREF.user||a.u===+PREF.user||scoped(a.ids).length>0;
 function albumsPage(){
   const act=$('#actions'),s=document.createElement('select');s.setAttribute('aria-label','Řazení alb');
   s.innerHTML='<option value="date">Podle nejnovější fotky</option><option value="name">Podle názvu</option><option value="created">Podle vytvoření</option><option value="count">Podle počtu fotek</option>';
   s.value=PREF.albSort;s.onchange=()=>{PREF.albSort=s.value;savePref();render();};act.append(s);
-  const hid=CAT.albums.filter(a=>a.hidden).length;
+  const hid=CAT.albums.filter(a=>a.hidden&&albumShown(a)).length;
   if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':tf('Skrytá ({0})',hid),()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
   const del=CAT.deleted_albums.length;
   if(del)act.append(button(tf('Smazaná ({0})',num(del)),()=>{location.hash='deletedalbums';}));
   act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
   const al=sortedAlbums();$('#sub').textContent=unit(al.length,'albums');
-  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`).join('')+'</div>'
-    :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
+  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>{const ids=scoped(a.ids),cover=scoped([a.cover])[0]||ids[0];return `<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${cover?`<img alt="" loading="lazy" src="${img(cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`;}).join('')+'</div>'
+    :PREF.user&&CAT.albums.length?'<div class="empty">Od tohohle uživatele tu nic není.</div>':'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
 function deletedAlbumsPage(){
   const al=CAT.deleted_albums.slice().sort((a,b)=>newest(b)-newest(a));$('#sub').textContent=unit(al.length,'albums');
@@ -3239,7 +3279,7 @@ function deletedAlbumsPage(){
 function restoreAlbum(a){op({op:'album_create',name:a.name,ids:a.ids},tf('Album {0} je obnovené',a.name)).then(r=>{location.hash=r.album?'album/'+r.album:'albums';},quiet);}
 function albumActions(a){
   const act=$('#actions');
-  if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids,a.name)));
+  const ids=scoped(a.ids);if(ids.length)act.append(button('Export',()=>exportDlg(ids,a.name)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
   act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
@@ -3256,13 +3296,14 @@ function placeCrops(root){root.querySelectorAll('.crop').forEach(c=>{const m=c.f
   m.complete&&m.naturalWidth?go():m.onload=go;});}
 let GROUPS=60;
 function peoplePage(){
-  const pp=CAT.people,act=$('#actions');$('#sub').textContent=unit(pp.length,'people');
-  if(pp.length+CAT.groups.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
+  const vis=a=>PREF.user?a.map(p=>({...p,ids:scoped(p.ids)})).filter(p=>p.ids.length).sort((a,b)=>b.ids.length-a.ids.length):a;
+  const pp=vis(CAT.people),gr=vis(CAT.groups),act=$('#actions');$('#sub').textContent=unit(pp.length,'people');
+  if(pp.length+gr.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
   if(PICKP)act.append(button(tf('Sloučit vybrané ({0})',PICKP.length),mergeDlg,'acc'));
   if(PICKP)act.lastChild.disabled=PICKP.length<2;
   const ptile=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
-  const gr=CAT.groups,big=gr.slice(0,GROUPS);
-  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
+  const big=gr.slice(0,GROUPS);
+  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:PREF.user?'<div class="empty">Od tohohle uživatele tu nic není.</div>':'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const id=+b.dataset.p;
     if(PICKP){PICKP=PICKP.includes(id)?PICKP.filter(x=>x!==id):PICKP.concat(id);const y=$('#page').scrollTop;render();$('#page').scrollTop=y;}
     else if(who(id).name)location.hash='person/'+id;else nameGroup(id);});
@@ -3304,7 +3345,7 @@ function personActions(p){
   if(p.ask)act.append(button(tf('Zkontrolovat návrhy ({0})',num(p.ask)),()=>nameGroup(p.id,p.name),'acc'));
   if(!p.name)act.append(button('Pojmenovat',()=>nameGroup(p.id),'acc'));
   if(p.name){
-    const n=new Map();p.ids.forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
+    const n=new Map();scoped(p.ids).forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
     if(n.size){const s=document.createElement('select');s.setAttribute('aria-label','Společné fotky');s.innerHTML='<option value="">Spolu s</option>'+[...n].sort((a,b)=>b[1]-a[1]).map(([o,c])=>`<option value="${o}">${esc(who(o).name)} (${num(c)})</option>`).join('');s.onchange=()=>goFilter({people:[p.id,+s.value]},'library');act.append(s);}
     act.append(button('Na mapě',()=>goFilter({people:[p.id]},'map')));
     act.append(button('Přejmenovat',()=>askName('Přejmenovat osobu',p.name,'Uložit',name=>{if(name===p.name)return;
@@ -3315,12 +3356,12 @@ function personActions(p){
 }
 
 /* ---- prohlizec ---- */
-let VP=-1,VID=null;
+let VP=-1,VID=null,VSHOWN; // VSHOWN = verze obrazku, ktera je prave videt
 function openViewer(n){VP=n;$('#viewer').hidden=false;$('#vClose').focus();show();}
 function closeViewer(){$('#viewer').hidden=true;$('#vMedia').innerHTML='';if(ROUTE.v!=='map')scrollIfAway(VP);VP=-1;}
 function scrollIfAway(n){const r=ROWS.find(r=>!r.head&&r.b>n),s=$('#photos');if(r&&(r.y<s.scrollTop||r.y+r.h>s.scrollTop+s.clientHeight))scrollToItem(n);}
 function show(){
-  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;
+  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;VSHOWN=VER.get(VID);
   const M=$('#vMedia');M.innerHTML='';
   if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.src=img(it.id,'fs');v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);}
   else{
@@ -3415,8 +3456,8 @@ async function saveRotations(){
     if(!s.ok)throw new Error(d.error);
     const pre=new Image();pre.src=`/api/img?id=${id}&size=fs&v=${d.r}`;await pre.decode().catch(quiet); // at neprobliknou obe verze
     const left=ROT.get(id)-deg;left?ROT.set(id,left):ROT.delete(id);
-    await refresh();if(VID===id&&!$('#viewer').hidden&&!SHOW)show();
-    toast('Otočení je uložené.');
+    await refresh();
+    toast(t('Otočení je uložené.')+(d.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''));
   }catch(e){ROT.delete(id);turn();fail(e instanceof TypeError||e.name==='InvalidStateError'?new Error('Otočení se nepodařilo uložit.'):e);}
   finally{BUSY=false;if(ROT.size)rotT=setTimeout(saveRotations,300);}
 }
@@ -3623,21 +3664,40 @@ function settingsPage(){
   }catch(x){fail(x);}};
 }
 
+/* ---- prepinac uzivatele ---- */
+const foreignView=()=>PREF.user&&CAT.me!=null&&+PREF.user!==CAT.me;
+function userSwitch(){
+  const us=CAT.users.filter(u=>u.has).sort((a,b)=>b.me-a.me),s=$('#user');
+  if(us.length<2||!us.some(u=>u.id===+PREF.user))PREF.user='';
+  s.hidden=us.length<2;s.classList.toggle('on',!!PREF.user);
+  s.innerHTML=`<option value="">${t('Všichni uživatelé')}</option>`+us.map(u=>`<option value="${u.id}">${esc(u.name||tf('Uživatel {0}',u.id))}${u.me?' '+t('(ty)'):''}</option>`).join('');
+  s.value=PREF.user;
+  const its=CAT.items.filter(shown),n=(id,x)=>{$(id).textContent=num(x);};
+  n('#nLib',its.length);n('#nMap',its.filter(i=>i.la!=null).length);n('#nFav',its.filter(i=>i.fav).length);
+  n('#nAlb',CAT.albums.filter(albumShown).length);n('#nPpl',CAT.people.filter(p=>scoped(p.ids).length).length);n('#nTrash',foreignView()?0:CAT.trash);
+}
+$('#user').onchange=e=>{
+  PREF.user=e.target.value;savePref();
+  if(F.user)F.user='';
+  TRIPS=null;PICKP=null;clearSel();userSwitch();
+  if(isPhotos()||['albums','people','trips'].includes(ROUTE.v)){render();$('#photos').scrollTop=0;$('#page').scrollTop=0;}
+};
+
 /* ---- synchronizace ---- */
 async function refresh(){
   const [c,t]=await Promise.all([api('/api/catalog'),api('/api/trash')]);
   if(!c.ready)return;
   const first=!CAT;CAT=c;REV=c.rev;TRASH=t.items;BYID=new Map(c.items.map(i=>[i.id,i]));VER=new Map(c.items.concat(t.items).filter(i=>i.r).map(i=>[i.id,i.r]));
-  $('#nLib').textContent=num(c.items.length);$('#nAlb').textContent=num(c.albums.length);$('#nPpl').textContent=num(c.people.length);$('#nMap').textContent=num(c.items.filter(i=>i.la!=null).length);
+  userSwitch();
   TRIPS=null;OF=new Map();c.people.forEach(p=>p.ids.forEach(i=>OF.has(i)?OF.get(i).push(p.id):OF.set(i,[p.id])));
   INALB=new Set(c.albums.flatMap(a=>a.ids));
-  $('#nFav').textContent=num(c.items.filter(i=>i.fav).length);$('#nTrash').textContent=num(c.trash);
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
-    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
+    if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
+    else if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
     else{VP=Math.min(VP,LIST.length-1);if(!SHOW)show();}
   }
 }

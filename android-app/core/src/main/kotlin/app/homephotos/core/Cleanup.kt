@@ -1,0 +1,226 @@
+package app.homephotos.core
+
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * What a photo looks like in a few numbers: which places are brighter than their neighbors (128 bits), the average color, the shape,
+ * contrast and sharpness. The same measure as in Monument Studio, computed from the thumbnail.
+ */
+class Look(val across: Long, val down: Long, val color: Int, val ratio: Double, val contrast: Double, val sharp: Double) {
+    /** Number of different bits; [NEVER] when the shape or the color does not match. */
+    fun differs(o: Look, tint: Int): Int {
+        if (abs(ratio - o.ratio) > 0.03 * ratio) return NEVER
+        for (shift in intArrayOf(0, 8, 16)) if (abs((color shr shift and 255) - (o.color shr shift and 255)) > tint) return NEVER
+        return (across xor o.across).countOneBits() + (down xor o.down).countOneBits()
+    }
+
+    companion object {
+        const val NEVER = 128
+        private const val N = 9
+        private const val TILES = 8
+
+        /** [pixels] are ARGB, row by row. */
+        fun of(pixels: IntArray, width: Int, height: Int): Look {
+            val gray = FloatArray(pixels.size)
+            val cell = DoubleArray(N * N)
+            val count = IntArray(N * N)
+            var red = 0L
+            var green = 0L
+            var blue = 0L
+            for (y in 0 until height) for (x in 0 until width) {
+                val p = pixels[y * width + x]
+                val r = p shr 16 and 255
+                val g = p shr 8 and 255
+                val b = p and 255
+                val light = .299f * r + .587f * g + .114f * b
+                gray[y * width + x] = light
+                val c = y * N / height * N + x * N / width
+                cell[c] += light.toDouble()
+                count[c]++
+                red += r
+                green += g
+                blue += b
+            }
+            for (c in cell.indices) cell[c] /= max(1, count[c]).toDouble()
+            fun bits(step: Int): Long {
+                var out = 0L
+                for (y in 0 until 8) for (x in 0 until 8) out = out shl 1 or if (cell[y * N + x + step] > cell[y * N + x]) 1 else 0
+                return out
+            }
+            val mean = cell.average()
+            val n = pixels.size.toDouble()
+            val color = ((red / n).roundToInt() shl 16) or ((green / n).roundToInt() shl 8) or (blue / n).roundToInt()
+            return Look(bits(1), bits(N), color, width.toDouble() / height, sqrt(cell.sumOf { (it - mean).pow(2) } / cell.size), sharpness(gray, width, height))
+        }
+
+        /** Part by part: a portrait with a blurred background is all right. */
+        private fun sharpness(gray: FloatArray, width: Int, height: Int): Double {
+            val out = ArrayList<Double>()
+            for (ty in 0 until TILES) for (tx in 0 until TILES) {
+                var edges = 0.0
+                var sum = 0.0
+                var squares = 0.0
+                var m = 0
+                for (y in max(1, ty * height / TILES) until min(height - 1, (ty + 1) * height / TILES))
+                    for (x in max(1, tx * width / TILES) until min(width - 1, (tx + 1) * width / TILES)) {
+                        val p = y * width + x
+                        val g = gray[p]
+                        val l = 4 * g - gray[p - 1] - gray[p + 1] - gray[p - width] - gray[p + width]
+                        edges += l * l
+                        sum += g
+                        squares += g * g
+                        m++
+                    }
+                if (m > 0) out += edges / m / (squares / m - (sum / m).pow(2) + 30)
+            }
+            out.sortDescending()
+            return out.getOrElse((out.size * .1).toInt()) { 0.0 }
+        }
+    }
+}
+
+/** Photos that belong together. The first one is the suggestion what to keep; [extra] are the worse ones that nobody put in an album or favorites. */
+class Alike(val items: List<Item>, val same: Boolean, val extra: Set<Long>)
+
+/**
+ * What could be thrown away. [compared] of [comparable] photos have been looked at so far; the rest is known from the catalog.
+ */
+class Suggestions(val copies: List<Alike>, val series: List<Alike>, val blurry: List<Item>, val screenshots: List<Item>, val videos: List<Item>,
+                  val sizes: Map<Long, Long>, val compared: Int, val comparable: Int)
+
+/**
+ * Finds own photos that are the same, alike, blurred or just screenshots. Only photos taken a few seconds from each other are compared, because
+ * looking at all of them would keep the device busy for hours; copies from different times are found by Monument Studio.
+ */
+class Cleanup(private val device: Device, private val catalog: Catalog, private val db: Db, private val pause: (Long) -> Unit = Thread::sleep) {
+    init {
+        db.exec("CREATE TABLE IF NOT EXISTS b_look(id INTEGER PRIMARY KEY, sum TEXT NOT NULL, rv INTEGER NOT NULL, across INTEGER, down INTEGER, color INTEGER, " +
+            "ratio REAL, contrast REAL, sharp REAL)")
+    }
+
+    private class Photo(val id: Long, val at: Long?, val video: Boolean, val pixels: Long, val size: Long, val sum: String, val version: Long,
+                        val screenshot: Boolean, val look: Look?, val seen: Boolean)
+
+    /** Years with something to look at, from the newest. */
+    fun years(): List<Int> = own(null).mapNotNull { it.at }.map { time(it).year }.distinct().sortedDescending()
+
+    private fun time(wall: Long) = java.time.LocalDateTime.ofEpochSecond(wall, 0, ZoneOffset.UTC)
+
+    private fun own(year: Int?): List<Photo> {
+        val from = year?.let { LocalDate.of(it, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MIN_VALUE
+        val to = year?.let { LocalDate.of(it + 1, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MAX_VALUE
+        return db.query("SELECT c.id, c.shot, c.type, c.width, c.height, c.filesize, c.checksum, c.rv, c.filename, c.camera_id, l.id, l.across, l.down, l.color, " +
+            "l.ratio, l.contrast, l.sharp FROM c_content c LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
+            "WHERE c.type>0 AND c.deleted_at IS NULL AND c.user_id=? ORDER BY c.shot, c.id", catalog.me ?: -1) {
+            val width = it.long(3) ?: 0
+            val height = it.long(4) ?: 0
+            val look = it.double(16)?.let { sharp ->
+                Look(it.long(11) ?: 0, it.long(12) ?: 0, (it.long(13) ?: 0).toInt(), it.double(14) ?: 1.0, it.double(15) ?: 0.0, sharp)
+            }
+            Photo(it.long(0)!!, it.long(1), it.long(2) == 2L, width * height, it.long(5) ?: 0, it.text(6).orEmpty(), it.long(7) ?: 0,
+                screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null)
+        }.filter { year == null || it.at != null && it.at in from until to }
+    }
+
+    private fun near(photos: List<Photo>): List<Photo> {
+        val list = photos.filter { !it.video && it.at != null }
+        return list.filterIndexed { i, p -> i > 0 && p.at!! - list[i - 1].at!! <= GAP || i < list.lastIndex && list[i + 1].at!! - p.at!! <= GAP }
+    }
+
+    /**
+     * Looks at the photos that were not compared yet, from the newest, one at a time and resting as long as each of them took.
+     * [cached] gives a thumbnail that is already in the phone, [open] its pixels. What is done stays done. A failure ends it.
+     */
+    fun compare(year: Int?, cached: (Long, Long) -> ByteArray?, stop: () -> Boolean, progress: (Int, Int) -> Unit, open: (ByteArray) -> Pixels?) {
+        val near = near(own(year))
+        val todo = near.filter { !it.seen }.asReversed()
+        for ((n, p) in todo.withIndex()) {
+            if (stop()) return
+            progress(near.size - todo.size + n, near.size)
+            val began = System.nanoTime()
+            val here = cached(p.id, p.version)
+            val jpeg = here ?: try {
+                device.bytes("content/${p.id}?size=tn&format=jpeg").bytes
+            } catch (e: DeviceException) {
+                if (e.status !in 400..499) throw e
+                null        // this one has no thumbnail
+            }
+            val look = jpeg?.let(open)?.let { Look.of(it.argb, it.width, it.height) }
+            db.exec("INSERT OR REPLACE INTO b_look VALUES(?,?,?,?,?,?,?,?,?)", p.id, p.sum, p.version, look?.across, look?.down, look?.color?.toLong(),
+                look?.ratio, look?.contrast, look?.sharp)
+            if (here == null) pause(((System.nanoTime() - began) / 1_000_000).coerceIn(100, 5000))
+        }
+        progress(near.size, near.size)
+    }
+
+    class Pixels(val argb: IntArray, val width: Int, val height: Int)
+
+    fun suggestions(year: Int?): Suggestions {
+        val all = own(year)
+        val items = catalog.items(Shelf.Library).associateBy { it.id }
+        val inAlbum = db.query("SELECT DISTINCT ac.content_id FROM c_albumcontent ac JOIN c_album a ON a.id=ac.album_id") { it.long(0) }.toHashSet()
+        fun kept(p: Photo) = p.id in inAlbum || items[p.id]?.favorite == true
+        fun alike(group: List<Photo>): Alike {
+            val big = group.maxOf { it.pixels }
+            // in an album or a favorite, not a reduced copy, then larger and sharper
+            val sorted = group.sortedWith(compareBy<Photo>({ !kept(it) }, { it.pixels < big / 2 }, { -it.pixels }, { -(it.look?.sharp ?: 0.0) }, { -it.size }, { it.id }))
+            return Alike(sorted.mapNotNull { items[it.id] }, group.map { it.sum.ifEmpty { "${it.id}" } }.distinct().size == 1,
+                sorted.drop(1).filter { !kept(it) }.map { it.id }.toSet())
+        }
+
+        val photos = all.filter { !it.video && it.look != null && it.at != null }
+        val groupOf = HashMap<Long, MutableList<Photo>>()
+        for (g in groups(photos, COPY_BITS, 16)) g.forEach { groupOf[it.id] = g }
+        // the same files belong together even when nobody has looked at them yet
+        for (same in all.filter { it.sum.isNotEmpty() }.groupBy { it.sum }.values) {
+            if (same.size < 2) continue
+            val whole = same.flatMap { groupOf[it.id] ?: listOf(it) }.distinct().toMutableList()
+            whole.forEach { groupOf[it.id] = whole }
+        }
+        val copies = groupOf.values.distinctBy { System.identityHashCode(it) }.filter { it.size > 1 }
+        val inside = HashMap<Long, Int>()
+        copies.forEachIndexed { n, g -> g.forEach { inside[it.id] = n } }
+        // a series that is whole among the copies would only repeat them
+        val series = groups(photos, SERIES_BITS, 40).filter { g -> g.size > 1 && g.map { inside[it.id]?.toLong() ?: -it.id - 1 }.distinct().size > 1 }
+        fun List<List<Photo>>.shown() = map { g -> g to alike(g) }.filter { it.second.items.size > 1 }
+            .sortedByDescending { (g, a) -> g.sumOf { it.size } - (g.find { it.id == a.items[0].id }?.size ?: 0) }.map { it.second }
+        val near = near(all)
+        return Suggestions(copies.shown(), series.shown(),
+            photos.filter { it.look!!.sharp < BLUR && !it.screenshot }.sortedBy { it.look!!.sharp }.mapNotNull { items[it.id] },
+            all.filter { it.screenshot && !it.video }.asReversed().mapNotNull { items[it.id] },
+            all.filter { it.video }.sortedByDescending { it.size }.take(300).mapNotNull { items[it.id] },
+            all.associate { it.id to it.size }, near.count { it.seen }, near.size)
+    }
+
+    /** Photos of one moment that look like the first of them, not one like another, otherwise a series would go on and on. */
+    private fun groups(photos: List<Photo>, bits: Int, tint: Int): List<MutableList<Photo>> {
+        var open = emptyList<MutableList<Photo>>()
+        val out = ArrayList<MutableList<Photo>>()
+        for (p in photos) {
+            open = open.filter { p.at!! - it.last().at!! <= GAP }
+            val best = open.minByOrNull { it[0].look!!.differs(p.look!!, tint) }
+            if (best != null && best[0].look!!.differs(p.look!!, tint) <= bits) best += p
+            else mutableListOf(p).let { out += it; open = open + listOf(it) }
+        }
+        return out
+    }
+
+    companion object {
+        private const val GAP = 10
+        private const val COPY_BITS = 8
+        private const val SERIES_BITS = 26
+        private const val BLUR = 0.2
+        private val SHOT = Regex("screen[ _-]?(shot|record|cap)|sn[ií]mek[ _-]obrazovky|z[aá]znam[ _-]obrazovky", RegexOption.IGNORE_CASE)
+
+        internal fun screenshot(name: String, camera: Long, width: Long, height: Long) =
+            SHOT.containsMatchIn(java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFC)) ||
+                name.endsWith(".png", ignoreCase = true) && camera == 0L && width > 0 && height > 1.7 * width
+    }
+}

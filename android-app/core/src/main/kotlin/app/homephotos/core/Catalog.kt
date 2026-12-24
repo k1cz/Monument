@@ -17,7 +17,10 @@ data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: 
 
 data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
 data class User(val name: String, val count: Long, val mine: Boolean)
-data class Person(val id: Long, val name: String, val count: Long)
+/** [version] changes with the photo that stands for the person, [guessed] is the number of faces waiting for a yes or no. */
+data class Person(val id: Long, val name: String, val count: Long, val version: Long = 0, val guessed: Int = 0)
+/** Similar faces the device put together, with one photo as a sample. The box is in parts of its width and height. */
+class Face(val id: Long, val sample: Item, val x: Float, val y: Float, val width: Float, val height: Float, val count: Int)
 data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
                    val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>, val aperture: Double?, val exposure: Double?,
                    val focal: Double?, val iso: Long?)
@@ -56,6 +59,9 @@ class Catalog(private val db: Db, private val clid: String) {
             // A copy made by an older version lacks what it did not know about. The log has to be read once more for that.
             if (meta("tid") > 0) setMeta("refill", 1)
             setMeta("layout", LAYOUT)
+        }
+        if (db.query("SELECT name FROM pragma_table_info('c_person')") { it.text(0) }.none { it == "rv" }) {
+            db.exec("ALTER TABLE c_person ADD COLUMN rv INTEGER NOT NULL DEFAULT 0")
         }
         db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
         db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
@@ -170,7 +176,7 @@ class Catalog(private val db: Db, private val clid: String) {
             val id = (row as? JsonObject)?.long("id") ?: continue
             when (kind) {
                 DELETE -> db.exec("DELETE FROM c_$table WHERE id=?", id)
-                PICTURE -> if (table == "content") db.exec("UPDATE c_content SET rv=? WHERE id=?", tx.long("tid"), id)
+                PICTURE -> if (table == "content" || table == "person") db.exec("UPDATE c_$table SET rv=? WHERE id=?", tx.long("tid"), id)
                 UPSERT -> {
                     // A change carries only the columns that changed.
                     db.exec("INSERT OR IGNORE INTO c_$table(id) VALUES(?)", id)
@@ -237,11 +243,29 @@ class Catalog(private val db: Db, private val clid: String) {
 
     /** Named people with at least one confirmed photo. */
     fun people(): List<Person> = db.query(
-        "SELECT p.id, p.name, COUNT(DISTINCT c.id) n FROM c_person p JOIN c_face f ON f.person_id=p.id AND f.status=1 " +
+        "SELECT p.id, p.name, COUNT(DISTINCT c.id) n, p.rv, (SELECT COUNT(*) FROM c_face g WHERE g.person_id=p.id AND g.status=0 AND EXISTS " +
+            "($LIVE_FACE)) FROM c_person p JOIN c_face f ON f.person_id=p.id AND f.status=1 " +
             "JOIN c_facecontent fc ON fc.face_id=f.id JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL " +
             "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
-        Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0)
+        Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, it.long(3) ?: 0, (it.long(4) ?: 0).toInt())
     }
+
+    /** Faces the device only thinks belong to the person, from the most frequent. */
+    fun guesses(person: Long): List<Face> {
+        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double)
+        val rows = db.query("SELECT f.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height FROM c_face f JOIN c_facecontent fc ON fc.face_id=f.id " +
+            "JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE f.person_id=? AND f.status=0", person) {
+            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0)
+        }
+        return rows.groupBy { it.face }.mapNotNull { (id, all) ->
+            val best = all.maxBy { it.width * it.height }
+            fun part(v: Double) = (v / 10_000).toFloat()
+            item(best.photo)?.let { Face(id, it, part(best.x), part(best.y), part(best.width), part(best.height), all.distinctBy { r -> r.photo }.size) }
+        }.sortedWith(compareBy({ -it.count }, { it.id }))
+    }
+
+    /** The device draws another picture of the person under the same address. */
+    internal fun redrawn(person: Long) = db.exec("UPDATE c_person SET rv=rv+1 WHERE id=?", person)
 
     /** People with the same name written in any case, without [id]. */
     fun namesakes(id: Long, name: String): List<Person> = people().filter { it.id != id && it.name.equals(name, ignoreCase = true) }
@@ -301,6 +325,7 @@ class Catalog(private val db: Db, private val clid: String) {
         const val PICTURE = 11L
         const val DELETE = 20L
         const val DELETE_ALL = 21L
+        const val LIVE_FACE = "SELECT 1 FROM c_facecontent h JOIN c_content d ON d.id=h.content_id AND d.type>0 AND d.deleted_at IS NULL WHERE h.face_id=g.id"
         const val OF_PERSON = "SELECT fc.content_id FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id " +
             "WHERE f.status=1 AND f.person_id=?"
         val DATED = setOf("taken_at", "taken", "tzo", "filename")

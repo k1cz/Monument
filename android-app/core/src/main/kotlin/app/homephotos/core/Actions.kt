@@ -19,7 +19,11 @@ class Actions(private val device: Device, private val catalog: Catalog) {
     }
 
     fun favorite(ids: Collection<Long>, on: Boolean) = change(if (on) "POST" else "DELETE", "faves", list(ids))
-    fun trash(ids: Collection<Long>) = change("DELETE", "content", list(ids))
+    /** Many photos go in parts with a rest in between. */
+    fun trash(ids: Collection<Long>) = ids.chunked(200).forEachIndexed { n, part ->
+        if (n > 0) Thread.sleep(1000)
+        change("DELETE", "content", list(part))
+    }
     fun recover(ids: Collection<Long>) = change("POST", "content/recover", list(ids))
 
     fun createAlbum(name: String, ids: Collection<Long>) =
@@ -32,6 +36,15 @@ class Actions(private val device: Device, private val catalog: Catalog) {
     fun removeFromAlbum(id: Long, ids: Collection<Long>) = change("DELETE", "album/$id/content", list(ids))
 
     fun renamePerson(id: Long, name: String) = change("PUT", "person/$id", JsonObject(mapOf("name" to JsonPrimitive(name))))
+
+    /** Says which of the guessed faces belong to the person and which do not. */
+    fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) =
+        change("PUT", "person/$id", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no))))
+
+    fun personPhoto(id: Long, photo: Long) {
+        change("PUT", "person/$id", JsonObject(mapOf("profilePhotoContentId" to JsonPrimitive(photo))))
+        catalog.redrawn(id)
+    }
 
     /** The person is not in these photos. */
     fun removePerson(id: Long, ids: Collection<Long>) = change("DELETE", "person/$id/content", list(ids))

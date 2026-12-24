@@ -16,6 +16,7 @@ import app.homephotos.core.End
 import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
+import app.homephotos.core.Cleanup
 import app.homephotos.core.Redate
 import app.homephotos.core.Turner
 import app.homephotos.core.search
@@ -59,6 +60,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String) {
     val backup = Backup(db, catalog, device)
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
+    val cleanup = Cleanup(device, catalog, db)
     val redate = Redate(device, catalog, db)
 }
 
@@ -70,7 +72,7 @@ data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target
 /** [progress] stays after the run, so that its result can still be looked at. */
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
 
-class Home(private val context: Application, private val vault: Vault) {
+class Home(val context: Application, private val vault: Vault) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val db by lazy { AndroidDb(context) }
     val phone = Phone(context)

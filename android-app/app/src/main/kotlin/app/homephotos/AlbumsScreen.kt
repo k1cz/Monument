@@ -63,6 +63,9 @@ fun AlbumsScreen(model: Model) = Column {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Shortcut(model, Page.Map(), R.string.map, R.drawable.ic_map, Modifier.weight(1f))
+                    Shortcut(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Shortcut(model, Page.Folders, R.string.phone_folders, R.drawable.ic_phone, Modifier.weight(1f))
                 }
             }
@@ -84,8 +87,14 @@ private fun Shortcut(model: Model, page: Page, title: Int, icon: Int, modifier: 
     }
 }
 
+/** The device draws a new picture of a person under the same address, so the version keeps them apart. */
+private fun face(context: coil3.PlatformContext, device: app.homephotos.core.Device, p: app.homephotos.core.Person) = "face${p.id}.${p.version}".let {
+    coil3.request.ImageRequest.Builder(context).data(device.face(p.id).toString()).memoryCacheKey(it).diskCacheKey(it).build()
+}
+
 @Composable
 fun PeopleScreen(model: Model) = Column {
+    val context = LocalContext.current
     val people by read(model) { it.catalog.people() }
     Header(stringResource(R.string.tab_people))
     SyncStrip(model)
@@ -93,16 +102,16 @@ fun PeopleScreen(model: Model) = Column {
     LazyVerticalGrid(GridCells.Adaptive(104.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items(people.orEmpty(), key = { it.id }) { p ->
-            Tile(p.name, p.count, CircleShape, { model.pages += Page.Photos(Shelf.OfPerson(p.id), p.name) }) { it.device.face(p.id).toString() }
+            Tile(p.name, p.count, CircleShape, { model.pages += Page.Photos(Shelf.OfPerson(p.id), p.name) }, p.version) { face(context, it.device, p) }
         }
     }
 }
 
 @Composable
-private fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, picture: (Link) -> Any?) = Column(Modifier.clickable(onClick = onClick)) {
+private fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clickable(onClick = onClick)) {
     val link = LocalContext.current.home.link.value ?: return@Column
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        AsyncImage(remember(link, name, count) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
     Text(name, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     Text(pluralStringResource(R.plurals.items, count.toInt(), count.toInt()), Modifier.padding(4.dp, 0.dp),

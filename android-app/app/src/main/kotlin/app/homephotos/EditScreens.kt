@@ -80,6 +80,13 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
                     done()
                 })
             }
+            person?.takeIf { photos.size == 1 && items.size == 1 }?.let { p ->
+                DropdownMenuItem({ Text(stringResource(R.string.person_photo)) }, {
+                    open = false
+                    model.change(R.string.person_photo_done) { personPhoto(p.id, photos[0].id) }
+                    done()
+                })
+            }
             person?.let { DropdownMenuItem({ Text(stringResource(R.string.not_person, it.name)) }, { open = false; wrong = true }) }
         }
     }
@@ -179,6 +186,7 @@ fun PersonMenu(model: Model, id: Long, title: String) {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { open = false; rename = true })
+            if (me.guessed > 0) DropdownMenuItem({ Text(stringResource(R.string.guessed_faces, me.guessed)) }, { open = false; model.pages += Page.Faces(id, me.name) })
             if (people!!.size > 1) DropdownMenuItem({ Text(stringResource(R.string.merge_with)) }, { open = false; pick = true })
         }
     }

@@ -51,6 +51,8 @@ sealed interface Page {
     /** [focus] is where to look first, otherwise all the photos fit in. */
     data class Map(val filter: Filter = Filter(), val focus: Spot? = null) : Page
     data object AboutDevice : Page
+    data object Cleaning : Page
+    data class Faces(val person: Long, val name: String) : Page
     data object Folders : Page
     data class PhoneFolder(val path: String) : Page
 }
@@ -84,6 +86,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     val editor = Editor(home, viewModelScope) { _messages.tryEmit(it) }
+
+    val comparing = Comparing(home, viewModelScope) { _messages.tryEmit(it) }
 
     /** What is being searched for; it stays when a found photo is opened. */
     val filter = MutableStateFlow(Filter())

@@ -1541,15 +1541,37 @@ def run_op(p):
 SOURCES = {}    # id -> otisk originalu v JPEG, ze ktereho se otaci
 
 
+def _edit_ops(header):
+    raw = base64.b64decode(header)
+    if raw.startswith(b"\x1f\x8b"):     # zarizeni popis uprav komprimuje
+        raw = gzip.decompress(raw)
+    return json.loads(raw.decode("utf-8")).get("operations") or []
+
+
+def edit_parts(header):
+    """(otoceni ve stupnich nebo None, kdyz se nepozna; je v uprave jeste neco jineho?)"""
+    try:
+        ops = _edit_ops(header or "")
+        deg, more = 0, not ops
+        for o in ops:
+            opt = o.get("options") or {}
+            if o.get("type") == "orientation":
+                deg += int(opt.get("rotation") or 0)
+                more = more or bool(opt.get("flipHorizontally") or opt.get("flipVertically"))
+            elif not (o.get("type") == "transform" and not opt.get("rotation") and opt.get("start") == {"x": 0, "y": 0}
+                      and opt.get("end") == {"x": 1, "y": 1}):      # orez pres celou fotku nic nemeni
+                more = True
+        return (deg % 360 if ops and deg % 90 == 0 else None), more
+    except (ValueError, AttributeError, TypeError, EOFError, OSError, zlib.error):
+        return None, True
+
+
 def edit_rotation(header):
     """Otoceni ve stupnich z hlavicky X-Monument-Edits; None, kdyz uprava obsahuje i neco jineho."""
     if not header:
         return 0
     try:
-        raw = base64.b64decode(header)
-        if raw.startswith(b"\x1f\x8b"):     # zarizeni popis uprav komprimuje
-            raw = gzip.decompress(raw)
-        ops = json.loads(raw.decode("utf-8")).get("operations") or []
+        ops = _edit_ops(header)
         deg = 0
         for o in ops:
             opt = o.get("options") or {}
@@ -2315,6 +2337,15 @@ class CompressDevice:
                 b.seen[key] = [row["id"], row["filesize"]]
             b.save()
 
+    def people(self, cids):
+        """Potvrzeni a pojmenovani lide na polozkach: {id polozky: mnozina osob}."""
+        found = {i: set() for i in cids}
+        with LOCK:
+            for r, pid, ok in face_links(CAT):
+                if ok and r.get("content_id") in found and CAT.tables["person"].get(pid, {}).get("name"):
+                    found[r["content_id"]].add(pid)
+        return found
+
     def links(self, cid):
         """Co je na polozku navazane: (alba, alba s ni jako obalem, je oblibena, pojmenovani lide)."""
         with LOCK:
@@ -2322,9 +2353,7 @@ class CompressDevice:
             albums = {r.get("album_id") for r in T["albumcontent"].values() if r.get("content_id") == cid} & set(T["album"])
             covers = {a["id"] for a in T["album"].values() if a.get("cover_photo_id") == cid}
             fav = any(f.get("content_id") == cid and f.get("user_id") == me for f in T["fave"].values())
-            people = {pid for r, pid, ok in face_links(CAT)
-                      if ok and r.get("content_id") == cid and T["person"].get(pid, {}).get("name")}
-        return albums, covers, fav, people
+        return albums, covers, fav, self.people([cid])[cid]
 
     def transfer(self, old, new):
         """Prenese datum, alba a oblibene na novou polozku. Vrati seznam toho, co se neprenslo."""
@@ -2353,7 +2382,7 @@ class CompressDevice:
             lost = [k for k, bad in (("date", dated and shot_time(b) != when), ("place", gps(a) and not gps(b)),
                                      ("albums", albums - has[0]), ("cover", covers - has[1]), ("fav", fav and not has[2]),
                                      ("people", people - has[3])) if bad]
-            if not lost:
+            if not set(lost) - {"people"}:      # lidi zarizeni rozpoznava minuty, na ty se tu neceka
                 break
         return lost
 

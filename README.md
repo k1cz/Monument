@@ -59,10 +59,13 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Fixes into files** – writes the corrected date, the location taken over with it and the rotation into the photo file
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to
-  the trash only after you compare both and confirm; anything that did not carry over (such as people) is listed first.
+  the trash only after you compare both and confirm; anything that did not carry over is listed first.
   The device deletes an upload whose picture it already holds, even one in the trash, so a photo that is not rotated loses
-  its last row (or column) of pixels in the header. That step is not yet tried on a real device; the queue stops as soon as
-  the device deletes a version
+  its last row (or column) of pixels in the header. The queue stops as soon as the device deletes a version.
+  A crop or a filter made on the phone cannot be written into the file; such photos have their own group and can be saved
+  whole, without that edit.
+  The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one
+  button confirms all photos, including those where people are still missing
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
   way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it

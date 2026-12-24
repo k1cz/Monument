@@ -9,22 +9,31 @@ Oprava data a otoceni meni na zarizeni jen katalog, ulozeny original zustava. Pr
      umelych obrazcich). Neotocene fotce se proto v hlavicce ubere posledni radek bodu.
   2. nahraje se pod novym nazvem, stahne zpatky a porovna, prenesou se alba a oblibene
   3. ceka se na cloveka; teprve po jeho potvrzeni jde puvodni fotka do kose
-Co se neprenese (treba lide), to se ukaze a puvodni fotka zustane, dokud to clovek zvlast nepotvrdi.
+Co se neprenese, to se ukaze a puvodni fotka zustane, dokud to clovek zvlast nepotvrdi. Lidi zarizeni na nove fotce
+rozpozna samo (24. 12. 2026 behem par minut, i kdyz uz byla puvodni v kosi), proto se na ne jen obcas podiva.
 """
 import hashlib, os, shutil, time
 
 import exif_write, photo_dates
-from copy_to_me import DONE, QUEUED, SHOWN, WAITING, CopyError, Copier, Unavailable, _live
+from copy_to_me import DONE, ERROR, QUEUED, REST, SHOWN, WAITING, CopyError, Copier, Unavailable, _live
 from file_fix_page import JS
 from pc_backup import upload
 
 REVIEW = "review"           # nova fotka je v Monumentu a overena, ceka se na potvrzeni
+EDITED = "edited"           # fotka je upravena v mobilu, ceka se, jestli se ma ulozit bez te upravy
+OLD_REFUSAL = "Fotka je upravená v mobilu (ořez, filtr), taková úprava se do souboru zapsat nedá"     # tak to hlasila starsi verze
 STOP_AFTER = 2              # po tolika chybach za sebou se zbytek fronty zrusi; po smazani zarizenim hned
+LOOK = 60                   # jak casto (s) se zjistuje, jestli uz zarizeni na novych fotkach rozpoznalo lidi
+LOOK_LIMIT = 3600           # jak dlouho (s) po nahrani se to zjistuje
 SUFFIX = "_exif"            # jiny nazev je nutny: soubor se stejnym zarizeni po nahrani jednou zahodilo. _opraveno dava photo_repair
 
 
 class FixError(CopyError):
     pass
+
+
+class PhoneEdit(FixError):
+    """Orez nebo filtr z mobilu, do souboru se zapsat neda. O dalsim rozhodne clovek."""
 
 
 def candidates(app):
@@ -52,7 +61,11 @@ class Fixer(Copier):
     def __init__(self, app, folder):
         super().__init__(app, folder)
         self.bad, self.halted = 0, 0        # chyby za sebou; kolik fotek se kvuli nim z fronty vyradilo
+        self.looked = 0                     # kdy se naposledy zjistovali lide
         self.dev = app.CompressDevice()
+        for j in self.jobs.values():
+            if j["state"] == ERROR and j.get("error") == OLD_REFUSAL:
+                j.update(state=EDITED, error=None)
 
     # ---- pokyny uzivatele ----
     def add(self, ids):
@@ -61,7 +74,7 @@ class Fixer(Copier):
             n = 0
             for i in ids:
                 old = self.jobs.get(i)
-                if i not in can or old and old["state"] in (QUEUED, WAITING, REVIEW):
+                if i not in can or old and old["state"] in (QUEUED, WAITING, REVIEW, EDITED):
                     continue
                 self.asked.add(i)
                 self.jobs[i] = {"id": i, "name": can[i]["n"] or "", "size": 0, "state": QUEUED, "at": time.time()}
@@ -76,7 +89,31 @@ class Fixer(Copier):
         self.bad = self.halted = 0
         super().retry()
 
+    def plain(self, turns):
+        """Ulozi fotky bez uprav z mobilu, jen se spravnym datem a otocenim. turns = {id: otoceni, ktere poznala stranka, nebo None}"""
+        with self.lock:
+            jobs = [self.jobs.get(i) for i in turns]
+            if not jobs or any(not j or j["state"] != EDITED or j.get("nothing") for j in jobs):
+                raise FixError("Fotka už je v jiném stavu, obnov stránku")
+            if any(t not in (None, 0, 90, 180, 270) for t in turns.values()):
+                raise FixError("Neplatné otočení")
+            for j in jobs:
+                self.asked.add(j["id"])
+                j.update(state=QUEUED, plain=True, seen=turns[j["id"]], tries=0, next=0)
+            self.bad = self.halted = 0
+            self.save()
+        self.wake.set()
+
+    def skip(self):
+        """Fotky upravene v mobilu necha, jak jsou."""
+        with self.lock:
+            self.jobs = {k: j for k, j in self.jobs.items() if j["state"] != EDITED}
+            self.save()
+
     def fail(self, job, e):
+        if isinstance(e, PhoneEdit):
+            self.clean(job["id"])
+            return self.update(job, state=EDITED, error=None, tries=0)
         super().fail(job, e)
         with self.lock:
             if not job.get("since"):    # k nahrani nedoslo, vada je v te jedne fotce
@@ -96,11 +133,11 @@ class Fixer(Copier):
         return jobs
 
     def confirm(self, ids, accepted=False):
-        """Clovek videl obe verze a chce puvodni do kose. accepted = i kdyz se neco neprenslo."""
+        """Clovek videl obe verze a chce puvodni do kose. accepted = i bez toho, co se podle seznamu neprenslo."""
         with self.lock:
             for j in self.reviewed(ids):
                 self.asked.add(j["id"])
-                j.update(state=QUEUED, confirmed=True, accepted=accepted, tries=0, next=0)
+                j.update(state=QUEUED, confirmed=True, accepted=list(j["lost"]) if accepted else [], tries=0, next=0)
             self.save()
         self.wake.set()
 
@@ -120,11 +157,45 @@ class Fixer(Copier):
         with self.lock:
             out = super().status()
             jobs = sorted((j for j in self.jobs.values() if j["state"] == REVIEW), key=lambda j: j["at"])
-            busy = {j["id"] for j in self.jobs.values() if j["state"] in (QUEUED, WAITING, REVIEW)}
-            out["n"][REVIEW], out["halted"] = len(jobs), self.halted
-            out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost")} for j in jobs[:SHOWN]]
+            busy = {j["id"] for j in self.jobs.values() if j["state"] in (QUEUED, WAITING, REVIEW, EDITED)}
+            out["n"][REVIEW], out["halted"], out["looking"] = len(jobs), self.halted, bool(self.awaited(jobs))
+            out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost", "plain")} for j in jobs[:SHOWN]]
+            edited = sorted((j for j in self.jobs.values() if j["state"] == EDITED), key=lambda j: j["at"])
+            out["n"][EDITED] = len(edited)
+            out["edited"] = [{k: j.get(k) for k in ("id", "name", "turn", "nothing")} for j in edited[:SHOWN]]
         out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy]
         return out
+
+    # ---- lide ----
+    @staticmethod
+    def awaited(jobs):
+        """Fotky, na kterych zarizeni lidi nejspis jeste rozpozna."""
+        return [j for j in jobs if "people" in j["lost"] and time.time() - (j.get("since") or 0) < LOOK_LIMIT]
+
+    def work(self):
+        self.look()
+        return super().work()
+
+    def look(self):
+        """Jednou za LOOK zjisti, na kterych fotkach k potvrzeni uz lide nechybi."""
+        now = time.time()
+        with self.lock:
+            jobs = [j for j in self.jobs.values() if j["state"] == REVIEW and "people" in j["lost"]]
+            if not jobs or 0 <= now - self.looked < LOOK:
+                return
+            self.looked = now
+            wanted = self.awaited(jobs)
+        if wanted and now >= self.resting and self.app.may_start(True):
+            try:
+                self.sync()
+            except Unavailable:
+                self.resting = time.time() + REST
+        there = self.dev.people([i for j in jobs for i in (j["id"], j["new_id"])])
+        with self.lock:
+            for j in jobs:
+                if j["state"] == REVIEW and "people" in j["lost"] and not there[j["id"]] - there[j["new_id"]]:
+                    j["lost"] = [k for k in j["lost"] if k != "people"]
+            self.save()
 
     # ---- jedna fotka ----
     def original(self, job):
@@ -147,12 +218,13 @@ class Fixer(Copier):
 
     def finish(self, job):
         """Nova fotka je overena. Bez potvrzeni, nebo kdyz se neco neprenslo, se dal nic nedela."""
-        go = job.get("confirmed") and (not job["lost"] or job.get("accepted"))
+        yes = job.get("accepted") or []     # True = potvrzeno ve starsi verzi, pro cokoli
+        go = job.get("confirmed") and (yes is True or not set(job["lost"]) - set(yes))
         self.bad = 0
         self.clean(job["id"])
         if not go:
-            return self.update(job, state=REVIEW, confirmed=False, accepted=False, error=None, tries=0)
-        self.update(job, confirmed=False, accepted=False)      # po chybe se clovek rozhodne znovu
+            return self.update(job, state=REVIEW, confirmed=False, accepted=[], error=None, tries=0)
+        self.update(job, confirmed=False, accepted=[])      # po chybe se clovek rozhodne znovu
         self.swap(job)
         self.update(job, state=DONE, error=None, finished=time.time())
 
@@ -181,7 +253,10 @@ class Fixer(Copier):
             raise FixError("Stažený originál neodpovídá údajům v Monumentu")
         fix = photo_dates.record(row)
         when, pos = (app.shot_time(row), fix.get("pos")) if fix else (None, None)
-        turn = self.turn(cid, row)
+        turn = self.turn(job, row)
+        if when is None and not turn and job.get("plain"):
+            self.update(job, plain=False, nothing=True)
+            raise PhoneEdit()
         if when is None and not turn:
             raise FixError("Na téhle fotce už není co opravit")
         with open(path, "rb") as f:
@@ -198,21 +273,26 @@ class Fixer(Copier):
         with open(path, "wb") as f:
             f.write(new)
         self.update(job, size=len(new), sha1=hashlib.sha1(new).hexdigest(), was=state_of(row), when=when, turn=turn, place=bool(pos),
-                    confirmed=False, accepted=False)
+                    confirmed=False, accepted=[])
         new_id, fresh = upload(path, len(new), max(0, int(row.get("taken_at") or 0)), app.backup_send,
                                self.phase("upload", len(new)))
         if type(new_id) is not int or new_id == cid:
             raise FixError("Monument novou verzi nepřijal jako samostatný soubor")
         self.update(job, new_id=new_id, existing=not fresh, since=time.time(), verified=False)
 
-    def turn(self, cid, row):
-        """O kolik stupnu je fotka v Monumentu otocena; jinou upravu do souboru zapsat neumime."""
+    def turn(self, job, row):
+        """O kolik stupnu je fotka v Monumentu otocena; jinou upravu do souboru zapsat neumime, jen vynechat."""
         if not row.get("edited"):
             return 0
-        header = self.app.get_original(cid)[0].get("x-monument-edits")
-        deg = self.app.edit_rotation(header)
-        if not header or deg is None:
-            raise FixError("Fotka je upravená v mobilu (ořez, filtr), taková úprava se do souboru zapsat nedá")
+        deg, more = self.app.edit_parts(self.app.get_original(job["id"])[0].get("x-monument-edits"))
+        self.update(job, turn=deg)
+        if not job.get("plain"):
+            if more or deg is None:
+                raise PhoneEdit()
+            return deg
+        deg = job.get("seen") if deg is None else deg
+        if deg is None:
+            raise FixError("Nepoznal jsem, jak je fotka v Monumentu otočená")
         return deg
 
 
@@ -249,7 +329,12 @@ def post(app, path, p):
         m.confirm(list(dict.fromkeys(app._ids(p))), p.get("accepted") is True)
     elif act == "undo":
         m.undo(list(dict.fromkeys(app._ids(p))))
-    elif act in ("retry", "cancel", "clear"):
+    elif act == "plain":
+        rows = p.get("turns")
+        if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and type(r[0]) is int for r in rows):
+            raise FixError("Nejsou vybrané žádné položky")
+        m.plain(dict(rows))
+    elif act in ("retry", "cancel", "clear", "skip"):
         getattr(m, act)()
     else:
         raise FixError("Neznámá akce")

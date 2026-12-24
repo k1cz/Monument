@@ -97,6 +97,40 @@ def dev_url(path):
     return "https://{}:{}/{}".format(CONFIG["host"], CONFIG["port"], path)
 
 
+class DeviceHealth:
+    """Jak dlouho uz zarizeni bez vypadku odpovida; bere se z kazdeho dotazu, zadny navic se neposila.
+
+    Po vypadku se zarizeni teprve rozbiha, proto si dlouha prace na pozadi pocka, az bude chvili v poradku.
+    """
+    BLIP = 90           # kratsi mlceni je zadrhel, ne vypadek
+
+    def __init__(self):
+        self.lock, self.up, self.failing, self.outage = threading.Lock(), None, None, False
+
+    def note(self, ok):
+        with self.lock:
+            now = time.monotonic()
+            if not ok:
+                self.failing = self.failing or now
+                return
+            if self.failing and now - self.failing > self.BLIP:
+                self.up, self.outage = now, True
+            self.up, self.failing = self.up or now, None
+
+    def steady(self):
+        """Sekundy od prvni odpovedi (po startu nebo po vypadku); 0, kdyz ted neodpovida."""
+        with self.lock:
+            return 0 if self.failing or self.up is None else time.monotonic() - self.up
+
+    def had_outage(self):
+        """Neodpovida, nebo mela vypadek od spusteni Studia?"""
+        with self.lock:
+            return self.outage or bool(self.failing)
+
+
+HEALTH = DeviceHealth()
+
+
 def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     """Otevre spojeni a vrati response; HTTP chyby vyhazuje jako HTTPError."""
     h = dev_headers()
@@ -110,7 +144,16 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     elif method == "POST":
         data = b""
     req = urllib.request.Request(dev_url(path), data=data, headers=h, method=method)
-    return urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
+    except urllib.error.HTTPError as e:
+        HEALTH.note(e.code not in (502, 503, 504))
+        raise
+    except Exception:
+        HEALTH.note(False)
+        raise
+    HEALTH.note(True)
+    return r
 
 
 def dev_request(path, method="GET", body=None, timeout=30, extra_headers=None):
@@ -389,14 +432,17 @@ def dev_retry(path, attempts=5):
     raise RuntimeError("{} (HTTP {})".format(dev_message(data) or "Zařízení vrátilo chybu", st))
 
 
-def sync(full=False):
-    """Dotahne nove transakce. Vrati True, kdyz se katalog zmenil."""
+def sync(full=False, patient=True):
+    """Dotahne nove transakce. Vrati True, kdyz se katalog zmenil.
+
+    patient=False: pravidelna synchronizace na pozadi, ktera nedostupne zarizeni nezahrnuje opakovanim.
+    """
     global NEEDS_FULL, PENDING
     with SYNC_LOCK:
         SYNC.update(running=True, error=None)
         changed = False
         try:
-            target = int(dev_retry("v2/events").get("lastTransactionId") or 0)
+            target = int(dev_retry("v2/events", 5 if patient else 1).get("lastTransactionId") or 0)
             with LOCK:
                 # nizsi cislo nez u nas = zarizeni bylo resetovane
                 full = full or NEEDS_FULL or CAT is None or CAT.last_tid > target
@@ -409,7 +455,7 @@ def sync(full=False):
             SYNC.update(full=full, tid=cat.last_tid, target=target)
             while cat.last_tid < target:
                 since = cat.last_tid + 1
-                txs = dev_retry("v2/transactions?since={}".format(since))
+                txs = dev_retry("v2/transactions?since={}".format(since), 5 if patient else 2)
                 if not isinstance(txs, list):
                     raise RuntimeError("Zařízení vrátilo neočekávaný seznam změn")
                 if not txs:
@@ -3195,7 +3241,7 @@ const EN={
 'Našel jsem zařízení v {0}. Klikni na adresu:':'Found a device on {0}. Click the address:','Našel jsem zařízení: {0} v {1}. Klikni na adresu:':'Found {0} devices on {1}. Click the address:',
 ' · firmware {0}':' · firmware {0}','Nastaveno {0}. Doplň clid a Authorization a ulož.':'Set {0}. Fill in clid and Authorization and save.','Hledání selhalo: {0}':'Search failed: {0}',
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
-'Synchronizace se nepovedla, za minutu to zkusím znovu. {0}':'Sync failed, I will try again in a minute. {0}',
+'Synchronizace se nepovedla, později to zkusím znovu. {0}':'Sync failed, I will try again later. {0}',
 'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
 'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
 'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
@@ -4732,7 +4778,7 @@ async function poll(){
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
     $('#syncBtn').disabled=s.running;$('#syncBtn').textContent=s.running?'Synchronizuji':'Synchronizovat';
     n.hidden=!(s.error||(s.running&&s.full));n.classList.toggle('err',!!s.error);
-    n.textContent=s.error?tf('Synchronizace se nepovedla, za minutu to zkusím znovu. {0}',s.error):tf('Stahuji celý katalog: {0} %.',pct)+(CAT?t(' Do té doby vidíš starší stav a alba nejde měnit.'):'');
+    n.textContent=s.error?tf('Synchronizace se nepovedla, později to zkusím znovu. {0}',s.error):tf('Stahuji celý katalog: {0} %.',pct)+(CAT?t(' Do té doby vidíš starší stav a alba nejde měnit.'):'');
     if(s.running)wait=1200;
     if(s.rev!==REV&&s.rev>0&&!BUSY)await refresh();
   }catch(e){const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
@@ -4740,9 +4786,10 @@ async function poll(){
 }
 $('#syncBtn').onclick=()=>api('/api/sync',{}).then(poll,fail);
 async function ping(){
-  try{const p=await api('/api/ping'),ok=p.status===200;$('#dot').classList.toggle('on',ok);$('#conn').textContent=tf(ok?'Připojeno · {0}':'Nedostupné · {0}',CFG.host);}
+  let ok=false;
+  try{const p=await api('/api/ping');ok=p.status===200;$('#dot').classList.toggle('on',ok);$('#conn').textContent=tf(ok?'Připojeno · {0}':'Nedostupné · {0}',CFG.host);}
   catch(e){$('#dot').classList.remove('on');$('#conn').textContent='Studio neběží';}
-  setTimeout(ping,15000);
+  setTimeout(ping,ok?15000:60000);
 }
 /* ---- prepinac jazyka + prekladac DOM (v anglickem rezimu) ---- */
 $('#langBtn').textContent=LANG==='cs'?'EN':'CZ';
@@ -4795,15 +4842,21 @@ if(LANG==='en'){
 INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE)
 
 
+SYNC_EVERY, SYNC_SLOWEST = 60, 600     # vterin mezi synchronizacemi: bezne a pri vypadku nejvys
+
+
 def auto_sync():
-    """Prubezne dotahuje zmeny (nove fotky z telefonu apod.)."""
+    """Prubezne dotahuje zmeny (nove fotky z telefonu apod.). Kdyz zarizeni neodpovida, zkousi to cim dal rideji."""
+    wait = SYNC_EVERY
     while True:
         if CONFIG["clid"] and CONFIG["auth"] and not SYNC_LOCK.locked():
             try:
-                sync()
+                sync(patient=False)
+                wait = SYNC_EVERY
             except Exception as e:
                 print("Sync:", e)
-        time.sleep(60)
+                wait = min(wait * 2, SYNC_SLOWEST)
+        time.sleep(wait)
 
 
 class Server(ThreadingHTTPServer):
@@ -4829,7 +4882,7 @@ def main():
     print("=" * 60)
     load_catalog()
     load_looks()
-    ai_search.start(url, CACHE_DIR, ai_items)
+    ai_search.start(url, CACHE_DIR, ai_items, HEALTH)
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()

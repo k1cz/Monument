@@ -122,12 +122,12 @@ class AiTest(unittest.TestCase):
     def pace(self, up):
         """Pace s kratkym cekanim; vrati (pace, seznam dotazu na zarizeni)."""
         asked = []
-        for name, value in (("device_up", lambda: asked.append(1) or up), ("STOP", threading.Event()), ("say", lambda **kw: None)):
+        for name, value in (("device_settled", lambda: asked.append(1) or up), ("STOP", threading.Event()), ("say", lambda **kw: None)):
             p = mock.patch.object(aw, name, value)
             p.start()
             self.addCleanup(p.stop)
         pace = aw.Pace()
-        pace.WAITS = (0.01, 0.01, 0.01)
+        pace.WAIT = 0.01
         return pace, asked
 
     @staticmethod
@@ -145,11 +145,11 @@ class AiTest(unittest.TestCase):
         answers = [lambda: self.http(503), lambda: 7]
         self.assertEqual((pace.read(lambda: answers.pop(0)()), len(asked)), (7, 1))
 
-    def test_outage_stops_everything_after_three_questions(self):
+    def test_outage_stops_everything_after_one_question(self):
         pace, asked = self.pace(False)
         with self.assertRaises(aw.Offline):
             pace.read(lambda: self.http(503))
-        self.assertEqual(len(asked), 3)
+        self.assertEqual(len(asked), 1)
         with self.assertRaises(InterruptedError):       # nikdo dalsi uz se zarizeni ani nezepta
             pace.read(self.fail)
 
@@ -172,6 +172,32 @@ class AiTest(unittest.TestCase):
         [t.join() for t in ths]
         for (_, end), (start, _) in zip(spans, spans[1:]):
             self.assertGreaterEqual(start - end, 0.025)
+
+    def test_index_waits_for_a_recovered_device(self):
+        clock, state = [1000.0], []
+        with mock.patch.object(ms.time, "monotonic", lambda: clock[0]), mock.patch.object(ai, "HEALTH", ms.DeviceHealth()), \
+                mock.patch.object(ai, "index_start", lambda: state.append(1)):
+            h = ai.HEALTH
+            self.assertFalse(ai.settled())          # po startu se jeste nevi
+            h.note(True)
+            ai.control("start")                     # bez vypadku smi clovek zacit hned
+            self.assertEqual(state, [1])
+            clock[0] += 601
+            self.assertTrue(ai.settled())
+            h.note(False)
+            clock[0] += 20
+            h.note(True)                            # zadrhel nic nezdrzi
+            self.assertTrue(ai.settled())
+            h.note(False)
+            clock[0] += 300
+            self.assertFalse(ai.settled())
+            h.note(True)
+            clock[0] += 599
+            ai.control("start")
+            self.assertEqual((ai.settled(), state), (False, [1]))
+            clock[0] += 2
+            ai.control("start")
+            self.assertEqual((ai.settled(), state), (True, [1, 1]))
 
     def test_not_installed(self):
         with mock.patch.object(ai_env, "READY_FILE", os.path.join(self.tmp.name, "none")):

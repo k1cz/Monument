@@ -81,12 +81,12 @@ class Pace:
     """Setrne cteni ze zarizeni. Monument je maly pocitac a pod soustavnym ctenim se umi odpojit od site.
 
     Kolik se cte najednou a kdy zarizeni potrebuje pauzu, hlida Studio spolecne pro vsechny ulohy; kdyz zarizeni
-    mlci, odpovi 503. Tady se k tomu pridava: velke soubory (fs) jen po jednom a po kazdem odpocinek, a po vypadku
-    klid a jen obcasny dotaz, jestli uz zarizeni odpovida.
+    mlci, odpovi 503. Tady se k tomu pridava: velke soubory (fs) jen po jednom a po kazdem odpocinek, a pri mlceni
+    minuta klidu, jeden dotaz a kdyz to nebyl jen zadrhel, konec.
     """
     REST = 1.0                      # odpocinek po velkem souboru jako nasobek delky cteni
-    WAITS = (60, 180, 600)          # vterin klidu pred dalsim pokusem, potom konec
-    ROUNDS = 5                      # kolik vypadku bez jedineho uspechu mezi nimi
+    WAIT = 60                       # vterin klidu pred jedinym dalsim dotazem
+    ROUNDS = 5                      # kolik zadrhelu bez jedineho uspechu mezi nimi
 
     def __init__(self):
         self.big, self.lock, self.back, self.rounds = threading.Lock(), threading.Lock(), 0.0, 0
@@ -121,14 +121,13 @@ class Pace:
                 raise InterruptedError
             self.rounds += 1
             say(waiting=True)
-            for wait in self.WAITS if self.rounds <= self.ROUNDS else ():
-                if STOP.wait(wait):
-                    raise InterruptedError
-                if device_up():
-                    self.back = time.monotonic()
-                    say(waiting=False)
-                    return
-            STOP.set()
+            if STOP.wait(self.WAIT):
+                raise InterruptedError
+            if self.rounds <= self.ROUNDS and device_settled():     # jen zadrhel
+                self.back = time.monotonic()
+                say(waiting=False)
+                return
+            STOP.set()      # vypadek: skoncit, znovu nas spusti Studio, az bude zarizeni 10 minut v poradku
             raise Offline("Zařízení neodpovídá")
 
 
@@ -152,10 +151,14 @@ def fetch(path, dest=None):
     return PACE.read(work, big="size=fs" in path, rest=5 if dest else 0)
 
 
-def device_up():
+def device_settled():
+    """Jeden lehky dotaz na zarizeni; stav posledni doby si pamatuje Studio."""
     try:
         with urllib.request.urlopen(STUDIO + "/api/ping", timeout=30) as r:
-            return json.loads(r.read())["status"] == 200
+            if json.loads(r.read())["status"] != 200:
+                return False
+        with urllib.request.urlopen(STUDIO + "/api/ai_settled", timeout=30) as r:
+            return json.loads(r.read())["settled"]
     except Exception:
         return False
 

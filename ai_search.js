@@ -15,7 +15,7 @@ Object.assign(EN,{
 'Hledání popisem se nepodařilo spustit':'Search by description could not be started','Hledání popisem neodpovědělo':'Search by description did not answer',
 'Zpracování nečekaně skončilo':'Processing ended unexpectedly','Grafická karta nemá dost volné paměti':'The graphics card does not have enough free memory','Zařízení neodpovídá':'The device is not responding','Na disku není dost místa':'Not enough disk space',
 'Instalace jedním kliknutím je jen pro Windows, postup je v README':'One-click installation is for Windows only, see the README',
-'Katalog ještě není stažený':'The catalog is not downloaded yet','Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.':'The device is not responding. Leaving it alone and trying again later.','Nepodařilo se přečíst: {0}.':'Could not be read: {0}.','Text':'Text','Řeč':'Speech','Přehrát od {0}':'Play from {0}',
+'Katalog ještě není stažený':'The catalog is not downloaded yet','Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.':'The device is not responding. Leaving it alone and trying again later.','Nepodařilo se přečíst: {0}.':'Could not be read: {0}.','Začnu, až bude Monument 10 minut bez potíží odpovídat.':'I will start once the Monument has been answering without trouble for 10 minutes.','Text':'Text','Řeč':'Speech','Přehrát od {0}':'Play from {0}',
 });
 const LOOK_FLOOR=2.5,LOOK_MAX=300; // o kolik odchylek nad prumerem knihovny a kolik fotek nejvys
 let AI={installed:false,done:{}},aiSeq=0;
@@ -89,10 +89,10 @@ async function aiCard(){
   if(!AI.installed)html+=`<p class="muted" style="margin:0 0 12px">${t(aiCard.inst?'Instalace běží v novém okně. Až skončí, objeví se tady tlačítko Začít.':'Je potřeba karta NVIDIA a asi 15 GB místa na disku. Stáhne se několik GB programů a modelů.')}</p><button class="acc" data-do="install">${t('Nainstalovat')}</button>`;
   else{
     const bar=(name,k)=>{const [a,b]=D[k]||[0,0];return `<div>${t(name)}</div><div><progress max="${b||1}" value="${b?a:1}" style="width:160px;vertical-align:middle;accent-color:var(--acc)"></progress> ${num(a)} / ${num(b)}</div>`;};
-    const say=AI.waiting?t('Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.'):AI.running?(AI.left?tf('Zpracovávám, zbývá asi {0}.',h(AI.left)):t('Zpracovávám…')):AI.error&&AI.enabled?tf('Za chvíli to zkusím znovu. {0}',t(AI.error)):!left?t('Hotovo, nové fotky se přidají samy.'):Object.values(D).some(d=>d[0])?t('Pozastaveno. Hledat jde v tom, co už je hotové.'):'';
+    const say=AI.enabled&&left&&AI.waiting?t('Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.'):AI.enabled&&left&&!AI.running&&AI.settling?t('Začnu, až bude Monument 10 minut bez potíží odpovídat.'):AI.running?(AI.left?tf('Zpracovávám, zbývá asi {0}.',h(AI.left)):t('Zpracovávám…')):AI.error&&AI.enabled?tf('Za chvíli to zkusím znovu. {0}',t(AI.error)):!left?t('Hotovo, nové fotky se přidají samy.'):Object.values(D).some(d=>d[0])?t('Pozastaveno. Hledat jde v tom, co už je hotové.'):'';
     html+=`<div class="kv">${bar('Co je na fotce','look')}${bar('Text na fotce','text')}${bar('Řeč ve videích','speech')}</div><p class="muted" style="margin:12px 0">${esc(say)}</p>`;
     if(AI.failed)html+=`<p class="muted" style="margin:0 0 12px">${tf('Nepodařilo se přečíst: {0}.',items(AI.failed))}</p>`;
-    if(AI.running)html+=`<button data-do="pause">${t('Pozastavit')}</button>`;
+    if(AI.running||(AI.enabled&&left&&(AI.waiting||AI.settling)))html+=`<button data-do="pause">${t('Pozastavit')}</button>`;
     else if(left)html+=`<button class="acc" data-do="start">${t(Object.values(D).some(d=>d[0])?'Pokračovat':'Začít')}</button>`;
   }
   c.innerHTML=html;

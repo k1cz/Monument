@@ -1,4 +1,5 @@
 config.json
+backup.json
 cache/
 __pycache__/
 *.pyc

@@ -11,6 +11,7 @@ Se spoustejicim procesem mluvi radky JSON; kdyz se mu zavre stdin, skonci.
 """
 import collections
 import concurrent.futures
+import contextlib
 import io
 import json
 import locale
@@ -76,48 +77,52 @@ class Offline(Exception):
 class Pace:
     """Setrne cteni ze zarizeni. Monument je maly pocitac a pod soustavnym ctenim se umi odpojit od site.
 
-    Bezi nejvys READERS cteni najednou a po kazdem se odpociva aspon tak dlouho, jak trvalo; kdyz zarizeni
-    zpomali, prestavky se samy prodlouzi. Po nekolika chybach v rade se cte az po klidu a jedinem dotazu,
-    jestli uz odpovida.
+    Kolik se cte najednou a kdy zarizeni potrebuje pauzu, hlida Studio spolecne pro vsechny ulohy; kdyz zarizeni
+    mlci, odpovi 503. Tady se k tomu pridava: velke soubory (fs) jen po jednom a po kazdem odpocinek, a po vypadku
+    klid a jen obcasny dotaz, jestli uz zarizeni odpovida.
     """
-    READERS = 2
-    REST = 1.0                      # odpocinek jako nasobek delky cteni
-    BAD_ROW = 4                     # tolik chyb za sebou uz neni vada jedne fotky
+    REST = 1.0                      # odpocinek po velkem souboru jako nasobek delky cteni
     WAITS = (60, 180, 600)          # vterin klidu pred dalsim pokusem, potom konec
+    ROUNDS = 5                      # kolik vypadku bez jedineho uspechu mezi nimi
 
     def __init__(self):
-        self.slots, self.lock, self.bad = threading.Semaphore(self.READERS), threading.Lock(), 0
+        self.big, self.lock, self.back, self.rounds = threading.Lock(), threading.Lock(), 0.0, 0
 
-    def read(self, work):
-        while True:
-            with self.slots:
+    def read(self, work, big=False, rest=0):
+        with self.big if big else contextlib.nullcontext():
+            while True:
+                with self.lock:             # nekdo prave ceka na zarizeni: cekaji vsichni
+                    pass
                 if STOP.is_set():
                     raise InterruptedError
                 start = time.monotonic()
                 try:
                     out = work()
-                    self.bad = 0
+                    self.rounds = 0
+                    if big:
+                        STOP.wait(min(max((time.monotonic() - start) * self.REST, rest), 60))
                     return out
-                except urllib.error.HTTPError:
-                    self.bad += 1
-                    if self.bad < self.BAD_ROW:
-                        raise
-                except OSError:             # neodpovida ani Studio
-                    self.bad = self.BAD_ROW
-                finally:
-                    STOP.wait(min((time.monotonic() - start) * self.REST, 30))
-            self.calm_down()
+                except urllib.error.HTTPError as e:
+                    if e.code != 503:
+                        raise               # jen tahle polozka
+                except OSError:
+                    pass
+                self.calm_down()
 
     def calm_down(self):
-        with self.lock:                     # ceka jedno vlakno, ostatni stoji za nim
-            if self.bad < self.BAD_ROW:
+        failed = time.monotonic()
+        with self.lock:
+            if self.back > failed:          # mezitim to vyresilo jine vlakno
                 return
-            for wait in self.WAITS:
-                say(waiting=True)
+            if STOP.is_set():
+                raise InterruptedError
+            self.rounds += 1
+            say(waiting=True)
+            for wait in self.WAITS if self.rounds <= self.ROUNDS else ():
                 if STOP.wait(wait):
                     raise InterruptedError
                 if device_up():
-                    self.bad = 0
+                    self.back = time.monotonic()
                     say(waiting=False)
                     return
             STOP.set()
@@ -128,7 +133,7 @@ PACE = Pace()
 
 
 def fetch(path, dest=None):
-    """Precte neco ze Studia svym tempem. Chyba jedne polozky je HTTPError, vypadek zarizeni Offline."""
+    """Precte neco ze Studia. Chyba jedne polozky je HTTPError, vypadek zarizeni Offline."""
     def work():
         with urllib.request.urlopen(STUDIO + path, timeout=120) as r:
             if dest is None:
@@ -141,7 +146,7 @@ def fetch(path, dest=None):
             if size and os.path.getsize(dest) != size:
                 raise OSError("incomplete download")
             return dest
-    return PACE.read(work)
+    return PACE.read(work, big="size=fs" in path, rest=5 if dest else 0)
 
 
 def device_up():
@@ -348,7 +353,7 @@ class Indexer:
         import numpy as np
         from rapidocr import RapidOCR
         ocr = RapidOCR(params={"Global.log_level": "error", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})
-        for r, pic in self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=fs".format(r[0]))), 1):
+        for r, pic in self.ahead(todo, lambda r: pil(fetch("/api/img?id={}&size=fs&bulk=1".format(r[0]))), 1):
             try:
                 if pic is None:
                     raise ValueError("no image")
@@ -398,7 +403,7 @@ class Indexer:
     def video(self, r, net, whisper, tmp):
         path = os.path.join(tmp, "{}.mp4".format(r[0]))
         try:
-            fetch("/api/img?id={}&size=fs".format(r[0]), path)
+            fetch("/api/img?id={}&size=fs&bulk=1".format(r[0]), path)
         except urllib.error.HTTPError:
             self.save("frames", r, ok=False)
             self.save("speech", r, ok=False)

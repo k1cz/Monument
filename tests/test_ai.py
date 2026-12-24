@@ -100,8 +100,8 @@ class AiTest(unittest.TestCase):
 
     def pace(self, up):
         """Pace s kratkym cekanim; vrati (pace, seznam dotazu na zarizeni)."""
-        asked, stop = [], threading.Event()
-        for name, value in (("device_up", lambda: asked.append(1) or up), ("STOP", stop), ("say", lambda **kw: None)):
+        asked = []
+        for name, value in (("device_up", lambda: asked.append(1) or up), ("STOP", threading.Event()), ("say", lambda **kw: None)):
             p = mock.patch.object(aw, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -110,46 +110,47 @@ class AiTest(unittest.TestCase):
         return pace, asked
 
     @staticmethod
-    def broken():
-        raise urllib.error.HTTPError("u", 502, "x", {}, None)
+    def http(code):
+        raise urllib.error.HTTPError("u", code, "x", {}, None)
 
     def test_one_bad_photo_is_not_an_outage(self):
         pace, asked = self.pace(True)
-        for _ in range(3):
-            with self.assertRaises(urllib.error.HTTPError):
-                pace.read(self.broken)
-            self.assertEqual(pace.read(lambda: 5), 5)
-        self.assertEqual(asked, [])
+        with self.assertRaises(urllib.error.HTTPError):
+            pace.read(lambda: self.http(404))
+        self.assertEqual((pace.read(lambda: 5), asked), (5, []))
+
+    def test_short_outage_is_waited_out(self):
+        pace, asked = self.pace(True)
+        answers = [lambda: self.http(503), lambda: 7]
+        self.assertEqual((pace.read(lambda: answers.pop(0)()), len(asked)), (7, 1))
 
     def test_outage_stops_everything_after_three_questions(self):
         pace, asked = self.pace(False)
-        for _ in range(3):
-            with self.assertRaises(urllib.error.HTTPError):
-                pace.read(self.broken)
         with self.assertRaises(aw.Offline):
-            pace.read(self.broken)
+            pace.read(lambda: self.http(503))
         self.assertEqual(len(asked), 3)
-        self.assertTrue(aw.STOP.is_set())
         with self.assertRaises(InterruptedError):       # nikdo dalsi uz se zarizeni ani nezepta
             pace.read(self.fail)
 
-    def test_never_more_than_two_reads_and_rests_between(self):
+    def test_device_that_answers_but_sends_nothing(self):
+        pace, asked = self.pace(True)
+        with self.assertRaises(aw.Offline):
+            pace.read(lambda: self.http(503))
+        self.assertEqual(len(asked), pace.ROUNDS)
+
+    def test_big_files_one_at_a_time_with_rest(self):
         pace, _ = self.pace(True)
-        now, most, guard = [0], [0], threading.Lock()
+        spans = []
 
         def work():
-            with guard:
-                now[0] += 1
-                most[0] = max(most[0], now[0])
-            time.sleep(0.05)
-            with guard:
-                now[0] -= 1
-        start = time.monotonic()
-        ths = [threading.Thread(target=pace.read, args=(work,)) for _ in range(6)]
+            a = time.monotonic()
+            time.sleep(0.03)
+            spans.append((a, time.monotonic()))
+        ths = [threading.Thread(target=pace.read, args=(work, True)) for _ in range(3)]
         [t.start() for t in ths]
         [t.join() for t in ths]
-        self.assertLessEqual(most[0], 2)
-        self.assertGreater(time.monotonic() - start, 0.28)      # 3 kola po 0,05 s cteni a 0,05 s klidu
+        for (_, end), (start, _) in zip(spans, spans[1:]):
+            self.assertGreaterEqual(start - end, 0.025)
 
     def test_not_installed(self):
         with mock.patch.object(ai_env, "READY_FILE", os.path.join(self.tmp.name, "none")):

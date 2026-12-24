@@ -30,6 +30,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   Every option shows how many photos it gives; combinations can be saved
 - **Map** – photos grouped by place; works **offline** on built‑in country outlines, a detailed
   OpenStreetMap background is opt‑in. Filters and search apply to the map too
+- **User switch** – when the device has more than one user, a menu above the navigation shows everyone's photos or just
+  one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
+  in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
@@ -39,7 +42,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app
   suggests which photo of a group to keep (favorites and album photos always stay), you pick what goes to the
   trash. Comparing runs in your browser on the device's thumbnails (roughly half an hour for 50,000 photos, can be
-  paused); nothing is sent to the internet
+  paused); nothing is sent to the internet. **Judge faces** then looks at groups with people in full-screen size and
+  prefers the shot where everyone is sharp and has open eyes, and labels what is wrong with the others. It uses
+  Google's MediaPipe model, downloaded once (10 MB) and run locally in the browser; photos never leave the computer
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
   way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it
@@ -48,6 +53,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
   folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
   overwrites a different file, and re‑running it only downloads what is missing
+- **PC backup** – pick folders on this computer; Studio shows which photos and videos are missing on the
+  Monument and uploads them, once or automatically every 15 minutes while it runs. Files are matched by content,
+  so a photo that is already there under another name is not uploaded again, and one you deleted on the Monument
+  does not come back by itself. Files on the computer are only read, never changed
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 
@@ -126,7 +135,13 @@ tiles from `tile.openstreetmap.org` and keeps them in `cache/tiles/` for 30 days
 and which map areas you look at; no photos, names or coordinates of photos are sent. The "Mapy.cz" link in photo
 details opens that photo's position on mapy.cz, only when you click it.
 
-Files: `monument_studio.py` (server and UI), `world_map.py` (country outlines, Natural Earth, public domain),
+**PC backup:** the device's `checksum` is the SHA-1 of the whole file for photos, but for most videos only the SHA-1 of
+the lowercased `name.size`. A renamed video is therefore recognized by downloading the device's video of the same size and
+comparing it. Uploads follow the Android app (`POST v2/content`, or 10 MB parts to `v2/content/chunk`), and a file counts as
+backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
+it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
+
+Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
@@ -141,7 +156,8 @@ python tests/fake_monument.py 20000    # try the UI with a made-up library
 - Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
 - The device cannot undo merging or deleting people. The requests for people follow the Android app; they are
   tested against the fake device only.
-- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app and is tested against the fake device only.
+- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app. The device redraws its previews a few
+  seconds after it answers, so saving waits for the new preview.
   Before saving, the original is copied to `cache/originals/`; the copy is removed only after the device has returned the
   original unchanged. Export and "download original" give the original, unrotated file. Videos, other users' photos and
   photos edited on the phone (crop, filters) cannot be rotated here.

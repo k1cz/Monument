@@ -546,6 +546,12 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(self.people()[0]["Cyril"], ([5, 6, 7], 0))
         self.assertEqual((ms.rejected_faces(), ms.view_library()["rejected"]), ([], 0))
 
+    def test_only_guess_can_be_rejected(self):
+        self.crowd()
+        ms.run_op({"op": "person_review", "person": 1, "accept": [], "reject": [12]})
+        self.assertEqual(self.people()[0]["Alena"], ([1, 2], 0))
+        self.assertEqual([f["f"] for f in ms.rejected_faces()], [12])
+
     def test_reject_survives_known_name(self):
         self.crowd()
         ms.run_op({"op": "person_name", "person": 3, "name": "Alena", "accept": [31], "reject": [32]})

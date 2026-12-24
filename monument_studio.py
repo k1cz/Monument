@@ -4446,11 +4446,12 @@ function saveName(person,name,accept,reject){const old=knownName();dlg.close();o
 function nameDlg(pid,faces,review){
   const off=new Set(),many=faces.length>1,shown=faces.slice(0,60);
   openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':nameInput()}
-    ${many?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}</button>`).join('')}</div>
+    ${many||review?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}</button>`).join('')}</div>
     ${faces.length>60?`<p style="margin:10px 0 0">${tf('Zobrazeno 60 nejčastějších z {0}, potvrdí se jen ty.',num(faces.length))}</p>`:''}<p id="nHint" style="margin:10px 0 0"></p>
     <div class="btns">${pid&&!review?'<button type="button" class="ghost" id="nDrop">Neznám, smazat skupinu</button><button type="button" id="nAll">Zobrazit fotky</button>':''}<button type="button" data-close>Zrušit</button><button class="acc">${review?'Potvrdit':'Uložit'}</button></div></form>`);
   placeCrops(dlg);
-  dlg.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(!many)return;const f=+b.dataset.f;off.has(f)?off.delete(f):off.add(f);b.classList.toggle('on',!off.has(f));b.setAttribute('aria-pressed',!off.has(f));});
+  dlg.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(!many&&!review)return;const f=+b.dataset.f;off.has(f)?off.delete(f):off.add(f);b.classList.toggle('on',!off.has(f));b.setAttribute('aria-pressed',!off.has(f));
+    if(review)dlg.querySelector('.btns .acc').textContent=off.size===shown.length?tf('Není to {0}',review):t('Potvrdit');});
   if(!review){$('#nName').focus();$('#nName').oninput=nameHint;}
   if($('#nAll'))$('#nAll').onclick=()=>{dlg.close();if(!$('#viewer').hidden)closeViewer();location.hash='person/'+pid;};
   if($('#nDrop'))$('#nDrop').onclick=()=>dropPerson(who(pid));

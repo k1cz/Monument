@@ -1,0 +1,198 @@
+package app.homephotos
+
+import android.text.format.Formatter
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import app.homephotos.core.Device
+import app.homephotos.core.Item
+import app.homephotos.core.Shelf
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+@Composable
+fun ViewerScreen(model: Model, page: Page.Viewer) {
+    var items by remember { mutableStateOf(page.items) }
+    val device = LocalContext.current.home.link.value?.device ?: return
+    if (items.isEmpty()) return
+    val pager = rememberPagerState(page.start) { items.size }
+    var bars by remember { mutableStateOf(true) }
+    var zoomed by remember { mutableStateOf(false) }
+    val item = items[pager.currentPage.coerceAtMost(items.lastIndex)]
+    fun gone() {
+        items = items.filter { it.id != item.id }
+        if (items.isEmpty()) model.back()
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
+            val here = items[n]
+            if (here.video) {
+                if (n == pager.settledPage) Video(device, here) else Picture(device, here, thumbnailOnly = true, {}, {})
+            } else Picture(device, here, thumbnailOnly = false, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+        }
+        if (bars) Bars(model, page.shelf, item, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Bars(model: Model, shelf: Shelf, item: Item, gone: () -> Unit, starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    val context = LocalContext.current
+    var albums by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+        Action(R.drawable.ic_back, R.string.back) { model.back() }
+        Text(item.shot?.let { dateTime(it) } ?: stringResource(R.string.no_date), Modifier.weight(1f), Color.White)
+        Action(R.drawable.ic_info, R.string.details) { info = true }
+    }
+    Box(Modifier.weight(1f))
+    // A video has its controls at the bottom, so the buttons stay clear of them on an opaque strip.
+    Row(Modifier.fillMaxWidth().background(if (item.video) Color.Black else Color(0x99000000)).navigationBarsPadding(), Arrangement.SpaceEvenly) {
+        if (shelf == Shelf.Trash) {
+            Action(R.drawable.ic_restore, R.string.recover) { model.change(R.string.recovered) { recover(listOf(item.id)) }; gone() }
+        } else {
+            Action(if (item.favorite) R.drawable.ic_star_full else R.drawable.ic_star, if (item.favorite) R.string.unfavorite else R.string.favorite,
+                tint = if (item.favorite) MaterialTheme.colorScheme.primary else Color.Unspecified) {
+                model.change { favorite(listOf(item.id), !item.favorite) }; starred()
+            }
+            Action(R.drawable.ic_add, R.string.add_to_album) { albums = true }
+            Action(R.drawable.ic_share, R.string.share) { model.share(item) { context.startActivity(it) } }
+            Action(R.drawable.ic_trash, R.string.to_trash, enabled = item.mine) { ask = true }
+        }
+    }
+    if (albums) AlbumPicker(model, listOf(item.id), { albums = false }, { albums = false })
+    if (ask) TrashDialog(1, 0, { ask = false }) { ask = false; model.change(R.string.trashed) { trash(listOf(item.id)) }; gone() }
+    if (info) ModalBottomSheet({ info = false }) { Details(model, item) }
+}
+
+@Composable
+private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, ZoneOffset.UTC)
+    .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale()))
+
+@Composable
+private fun Details(model: Model, item: Item) {
+    val d = read(model, item.id) { it.catalog.details(item.id) }.value ?: return
+    Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
+        Text(d.name, style = MaterialTheme.typography.titleMedium)
+        d.shot?.let { Line(R.string.taken, dateTime(it)) }
+        if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
+        d.camera?.let { Line(R.string.camera, it) }
+        d.owner?.let { Line(R.string.owner, it) }
+        if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.joinToString())
+        if (d.albums.isNotEmpty()) Line(R.string.tab_albums, d.albums.joinToString())
+    }
+}
+
+@Composable
+private fun Line(label: Int, value: String) = Column {
+    Text(stringResource(label), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+    Text(value)
+}
+
+@Composable
+private fun Picture(device: Device, item: Item, thumbnailOnly: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var shift by remember { mutableStateOf(Offset.Zero) }
+    fun apply(size: IntSize, center: Offset, zoom: Float, pan: Offset) {
+        val new = (scale * zoom).coerceIn(1f, 8f)
+        val middle = Offset(size.width / 2f, size.height / 2f)
+        val moved = (shift - (center - middle)) * (new / scale) + (center - middle) + pan
+        val edge = Offset(size.width * (new - 1) / 2, size.height * (new - 1) / 2)
+        shift = Offset(moved.x.coerceIn(-edge.x, edge.x), moved.y.coerceIn(-edge.y, edge.y))
+        scale = new
+        onZoom(new > 1f)
+    }
+    val request = remember(item.id, item.version, thumbnailOnly) {
+        if (thumbnailOnly) thumbnail(context, device, item.id, item.version)
+        else ImageRequest.Builder(context).data(device.preview(item.id, false).toString()).memoryCacheKey("fs${item.id}.${item.version}")
+            .diskCacheKey("fs${item.id}.${item.version}").placeholderMemoryCacheKey("tn${item.id}.${item.version}").build()
+    }
+    AsyncImage(request, item.name, Modifier.fillMaxSize()
+        .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { apply(size, it, if (scale > 1f) 0.01f else 3f, Offset.Zero) }) }
+        .pointerInput(Unit) {
+            // One finger belongs to the pager until the picture is enlarged.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val e = awaitPointerEvent()
+                    if (e.changes.count { it.pressed } > 1 || scale > 1f) {
+                        val center = e.calculateCentroid(useCurrent = false)
+                        if (center != Offset.Unspecified) apply(size, center, e.calculateZoom(), e.calculatePan())
+                        e.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                } while (e.changes.any { it.pressed })
+            }
+        }
+        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y },
+        contentScale = ContentScale.Fit)
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun Video(device: Device, item: Item) {
+    val context = LocalContext.current
+    val player = remember(item.id) {
+        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))).build().apply {
+            setMediaItem(MediaItem.fromUri(device.preview(item.id, true).toString()))
+            playWhenReady = true
+            prepare()
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    androidx.lifecycle.compose.LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+    AndroidView({ PlayerView(it).apply { setShowNextButton(false); setShowPreviousButton(false) } },
+        Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp), update = { it.player = player })
+}

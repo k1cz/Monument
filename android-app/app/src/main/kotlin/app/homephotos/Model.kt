@@ -1,0 +1,191 @@
+package app.homephotos
+
+import android.app.Application
+import android.content.Intent
+import androidx.compose.runtime.mutableStateListOf
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.homephotos.core.Actions
+import app.homephotos.core.Credentials
+import app.homephotos.core.DeviceException
+import app.homephotos.core.Item
+import app.homephotos.core.Shelf
+import app.homephotos.core.Stopped
+import app.homephotos.core.identify
+import app.homephotos.core.search
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
+
+enum class Tab(val title: Int, val icon: Int) {
+    PHOTOS(R.string.tab_photos, R.drawable.ic_photos),
+    ALBUMS(R.string.tab_albums, R.drawable.ic_albums),
+    PEOPLE(R.string.tab_people, R.drawable.ic_people),
+    BACKUP(R.string.tab_backup, R.drawable.ic_backup),
+}
+
+/** One step deeper than a tab; the last one is on the screen. */
+sealed interface Page {
+    data class Photos(val shelf: Shelf, val title: String) : Page
+    data class Viewer(val items: List<Item>, val start: Int, val shelf: Shelf) : Page
+    data object Pairing : Page
+}
+
+sealed interface PairState {
+    data object Idle : PairState
+    data object Working : PairState
+    data class Failed(val message: Int) : PairState
+}
+
+/** Reads the code that Monument Studio shows under Settings. */
+fun fromCode(text: String): Credentials? = try {
+    if (!text.startsWith("homephotos:")) null
+    else JSONObject(text.substringAfter(':')).run {
+        Credentials(getString("host"), getInt("port"), getString("clid"), getString("auth"), getString("serial"))
+    }
+} catch (_: JSONException) {
+    null
+}
+
+class Model(app: Application) : AndroidViewModel(app) {
+    val home = app.home
+    val tab = MutableStateFlow(Tab.PHOTOS)
+    val pages = mutableStateListOf<Page>()
+
+    private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val messages = _messages.asSharedFlow()
+
+    val pairState = MutableStateFlow<PairState>(PairState.Idle)
+    val found = MutableStateFlow<List<String>?>(null)
+
+    /** Runs while the app is on the screen. */
+    suspend fun keepFresh() {
+        while (true) {
+            withContext(Dispatchers.IO) { home.refresh() }
+            delay(60_000)
+        }
+    }
+
+    fun refresh() = viewModelScope.launch(Dispatchers.IO) { home.refresh() }
+
+    fun back() {
+        pages.removeLastOrNull()
+    }
+
+    /** Runs a change on the device and says so when it failed. */
+    fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        val link = home.link.value ?: return@launch
+        try {
+            link.actions.what()
+            done?.let { _messages.emit(it) }
+        } catch (_: DeviceException) {
+            _messages.emit(R.string.change_failed)
+        }
+        home.changed()
+    }
+
+    // ---- pairing ----
+    fun find(port: Int) = viewModelScope.launch(Dispatchers.IO) {
+        pairState.value = PairState.Working
+        found.value = search(home.networks(), port).keys.toList()
+        pairState.value = PairState.Idle
+    }
+
+    fun pairFromCode(text: String) {
+        val who = fromCode(text)
+        if (who != null) pair(who) else pairState.value = PairState.Failed(R.string.pair_bad_code)
+    }
+
+    fun pair(who: Credentials) = viewModelScope.launch(Dispatchers.IO) {
+        pairState.value = PairState.Working
+        pairState.value = try {
+            val p = Pairing(who, identify(who.host, who.port).fingerprint)
+            app.homephotos.core.Device(p.who, p.fingerprint).run {
+                try {
+                    get("events", attempts = 1)     // checks the credentials before they are stored
+                } finally {
+                    close()
+                }
+            }
+            home.pair(p)
+            BackupWorker.schedule(getApplication())
+            pages.clear()
+            home.refresh()
+            PairState.Idle
+        } catch (e: DeviceException) {
+            PairState.Failed(if (e.status in 400..499) R.string.trouble_rejected else R.string.pair_no_answer)
+        } catch (_: IllegalArgumentException) {
+            PairState.Failed(R.string.pair_bad_input)   // characters that cannot be sent
+        }
+    }
+
+    fun forget() = viewModelScope.launch(Dispatchers.IO) {
+        home.forget()
+        BackupWorker.schedule(getApplication())
+        coil3.SingletonImageLoader.get(getApplication()).memoryCache?.clear()
+        pages.clear()
+        tab.value = Tab.PHOTOS
+    }
+
+    // ---- backup ----
+    fun check() = viewModelScope.launch(Dispatchers.IO) { home.backUp(send = false) }
+
+    fun startBackup(sendOld: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        if (!sendOld) home.link.value?.backup?.skipMissing()
+        home.decided = true
+        home.auto = true
+        BackupWorker.schedule(getApplication())
+        BackupWorker.now(getApplication())
+        home.changed()
+    }
+
+    fun setAuto(on: Boolean) {
+        home.auto = on
+        BackupWorker.schedule(getApplication())
+        home.changed()
+    }
+
+    fun setMobileData(on: Boolean) {
+        home.mobileData = on
+        BackupWorker.schedule(getApplication())
+        home.changed()
+    }
+
+    fun sendAgain(keys: List<String>) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.backup?.sendAgain(keys)
+        home.changed()
+        BackupWorker.now(getApplication())
+    }
+
+    // ---- sharing ----
+    fun share(item: Item, open: (Intent) -> Unit) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        if (item.video) _messages.emit(R.string.downloading)
+        try {
+            val file = withContext(Dispatchers.IO) {
+                val device = home.link.value?.device ?: throw IOException()
+                val dir = app.cacheDir.resolve("share").apply { deleteRecursively(); mkdirs() }
+                val name = item.name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "${item.id}" }
+                val context = currentCoroutineContext()
+                dir.resolve(name).also { f -> f.outputStream().use { device.download(item.id, it, stop = { !context.isActive }) } }
+            }
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.share", file)
+            open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(app.contentResolver.getType(uri) ?: "*/*")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+        } catch (_: IOException) {
+            _messages.emit(R.string.download_failed)
+        } catch (_: Stopped) {
+            // the app was closed meanwhile
+        }
+    }
+}

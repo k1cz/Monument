@@ -1,0 +1,249 @@
+package app.homephotos.core
+
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class BackupTest {
+    private val fake = FakeDevice()
+    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"))
+    private val db = JdbcDb()
+    private val catalog = Catalog(db, "1")
+    private var clock = 1_800_000_000L
+    private val backup = Backup(db, catalog, device, Uploader(device, part = 1000), now = { clock }, pause = {})
+
+    @AfterTest
+    fun close() = fake.close()
+
+    private fun photo(n: Int, name: String = "IMG_$n.jpg", size: Int = 500) = MemoryFile("k$n", name, bytes(n, size))
+    private fun video(n: Int, name: String = "VID_$n.mp4", size: Int = 3500) = MemoryFile("k$n", name, bytes(n, size), "video/mp4")
+    private fun state(f: LocalFile) = State.entries.single { s -> backup.rows(s).any { it.key == f.key } }
+    private fun only() = catalog.items(Shelf.Library).single()
+
+    @Test
+    fun `sends photos and videos once and byte for byte`() {
+        val files = listOf(photo(1), photo(2, size = 2500), video(3))
+        assertEquals(End.FINISHED, backup.run(files))
+        assertEquals(mapOf(State.SAFE to 3), backup.counts())
+        val sent = fake.uploads
+        for (item in catalog.items(Shelf.Library)) {
+            assertEquals(files.single { it.name == item.name }.bytes.hex(), fake.call("file", item.id).content)
+            assertNotNull(item.shot, "${item.name} has a date")
+        }
+        backup.run(files)
+        assertEquals(sent, fake.uploads)
+    }
+
+    @Test
+    fun `original is downloaded in parts with pauses`() {
+        val v = video(1)
+        backup.run(listOf(v))
+        val out = java.io.ByteArrayOutputStream()
+        val pauses = mutableListOf<Long>()
+        device.download(only().id, out, part = 1000, pause = { pauses += it })
+        assertEquals(v.bytes.hex(), out.toByteArray().hex())
+        assertEquals(3, pauses.size)
+    }
+
+    @Test
+    fun `date is the same whichever way the file was sent`() {
+        backup.run(listOf(photo(1), photo(2, size = 2500)))
+        assertEquals(1, catalog.items(Shelf.Library).map { it.shot }.distinct().size)
+    }
+
+    @Test
+    fun `does not send what the official app sent before`() {
+        val p = photo(1)
+        val v = video(2)
+        val renamed = MemoryFile("k9", "holiday.mp4", bytes(5, 3500), "video/mp4")
+        backup.run(listOf(p, v, MemoryFile("old", "VID_5.mp4", renamed.bytes, "video/mp4")))
+        val sent = fake.uploads
+        // a new phone: nothing remembered, photo renamed, one video renamed
+        val db2 = JdbcDb()
+        val fresh = Backup(db2, Catalog(db2, "1"), device, Uploader(device, 1000), pause = {})
+        fresh.run(listOf(MemoryFile("a", "other.jpg", p.bytes), v, renamed))
+        assertEquals(mapOf(State.SAFE to 3), fresh.counts())
+        assertEquals(sent, fake.uploads)
+    }
+
+    @Test
+    fun `different video of the same size and another name is sent`() {
+        backup.run(listOf(video(1)))
+        backup.run(listOf(video(1), video(2)))
+        assertEquals(2, catalog.items(Shelf.Library).size)
+    }
+
+    @Test
+    fun `accepted is not safe until the device lists it`() {
+        fake.set("hold" to true)
+        val p = photo(1)
+        backup.run(listOf(p))
+        assertEquals(State.WAITING, state(p))
+        backup.run(listOf(p))
+        assertEquals(1, fake.uploads)
+        fake.call("release")
+        backup.run(listOf(p))
+        assertEquals(State.SAFE, state(p))
+    }
+
+    @Test
+    fun `sends again what the device threw away and gives up loudly`() {
+        fake.set("hold" to true)
+        val p = photo(1)
+        backup.run(listOf(p))
+        repeat(2) {
+            fake.call("release", true)
+            clock += 700
+            backup.run(listOf(p))
+            assertEquals(State.WAITING, state(p))
+        }
+        assertEquals(3, fake.uploads)
+        fake.call("release", true)
+        clock += 700
+        backup.run(listOf(p))
+        assertEquals(State.FAILED, state(p))
+        assertEquals(Why.THROWN_AWAY, backup.rows(State.FAILED).single().why)
+        fake.set("hold" to false)
+        backup.sendAgain(listOf(p.key))
+        backup.run(listOf(p))
+        assertEquals(State.SAFE, state(p))
+    }
+
+    @Test
+    fun `failed file is tried again later`() {
+        fake.set("chunk_fail" to 1)
+        val v = video(1)
+        backup.run(listOf(v))
+        assertEquals(State.FAILED, state(v))
+        clock += 1000
+        backup.run(listOf(v))
+        assertEquals(State.SAFE, state(v))
+        assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
+    }
+
+    @Test
+    fun `stops bothering a device that does not answer`() {
+        fake.set("chunk_fail" to 100)
+        assertEquals(End.UNREACHABLE, backup.run((1..10).map { video(it) }))
+        assertEquals(2, fake.uploads)
+    }
+
+    @Test
+    fun `interrupted upload goes on where it stopped`() {
+        val v = video(1)
+        var asked = 0
+        assertEquals(End.STOPPED, backup.run(listOf(v), stop = { ++asked > 6 }))
+        val before = fake.uploads
+        assertTrue(before in 1..3, "$before parts")
+        backup.run(listOf(v))
+        assertEquals(State.SAFE, state(v))
+        assertEquals(4, fake.uploads)
+        assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
+    }
+
+    @Test
+    fun `video stored wrongly is not reported as safe`() {
+        fake.set("hold" to true)
+        val v = video(1)
+        backup.run(listOf(v))
+        fake.call("release")
+        catalog.sync(device)
+        fake.call("damage", only().id)
+        backup.run(listOf(v))
+        assertEquals(State.FAILED, state(v))
+    }
+
+    @Test
+    fun `photo deleted on the device does not come back by itself`() {
+        val p = photo(1)
+        backup.run(listOf(p))
+        val actions = Actions(device, catalog)
+        actions.trash(listOf(only().id))
+        backup.run(listOf(p))
+        assertEquals(State.TRASHED, state(p))
+        assertEquals(1, fake.uploads)
+        backup.sendAgain(listOf(p.key))
+        backup.run(listOf(p))
+        assertEquals(State.SAFE, state(p))
+        assertEquals(1, catalog.items(Shelf.Library).size)
+    }
+
+    @Test
+    fun `photo removed for good stays removed until asked for`() {
+        val p = photo(1)
+        backup.run(listOf(p))
+        fake.call("add", "Content", listOf(mapOf("id" to only().id)), 20)
+        backup.run(listOf(p))
+        assertEquals(State.REMOVED, state(p))
+        assertEquals(1, fake.uploads)
+    }
+
+    @Test
+    fun `everything is sent again after a factory reset`() {
+        val files = listOf(photo(1), photo(2), photo(3))
+        backup.run(files)
+        fake.call("reset")
+        backup.run(files)
+        assertEquals(mapOf(State.SAFE to 3), backup.counts())
+        assertEquals(6, fake.uploads)
+    }
+
+    @Test
+    fun `a copy at the other user is not a backup`() {
+        val p = photo(1)
+        fake.call("photo", 7, "2024-01-01 10:00:00", kw = mapOf("user_id" to 200, "filesize" to p.size, "checksum" to p.sha1()))
+        backup.run(listOf(p))
+        assertEquals(1, fake.uploads)
+        assertEquals(State.SAFE, state(p))
+    }
+
+    @Test
+    fun `same photo in two folders is sent once`() {
+        val a = photo(1)
+        val b = MemoryFile("copy", "copy.jpg", a.bytes)
+        backup.run(listOf(a, b))
+        assertEquals(1, fake.uploads)
+        assertEquals(mapOf(State.SAFE to 2), backup.counts())
+    }
+
+    @Test
+    fun `file changed during the upload is not trusted`() {
+        val p = photo(1).apply { edited = true }
+        backup.run(listOf(p))
+        assertEquals(Why.CHANGED, backup.rows(State.FAILED).single().why)
+    }
+
+    @Test
+    fun `refused type is told apart`() {
+        fake.set("unsupported" to listOf("avif"))
+        val p = photo(1, "a.avif")
+        backup.run(listOf(p))
+        backup.run(listOf(p))
+        assertEquals(State.REFUSED, state(p))
+        assertEquals(1, fake.uploads)
+    }
+
+    @Test
+    fun `old photos can be left out`() {
+        val old = photo(1)
+        backup.run(listOf(old), send = false)
+        assertEquals(mapOf(State.MISSING to 1), backup.counts())
+        backup.skipMissing()
+        backup.run(listOf(old, photo(2)))
+        assertEquals(State.SKIPPED, state(old))
+        assertEquals("IMG_2.jpg", only().name)
+        backup.sendAgain(listOf(old.key))
+        backup.run(listOf(old, photo(2)))
+        assertEquals(mapOf(State.SAFE to 2), backup.counts())
+    }
+
+    @Test
+    fun `unknown credentials send nothing`() {
+        val stranger = Catalog(JdbcDb(), "99")
+        assertFailsWith<DeviceException> { Backup(JdbcDb(), stranger, device, pause = {}).run(listOf(photo(1))) }
+        assertEquals(0, fake.uploads)
+    }
+}

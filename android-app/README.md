@@ -1,0 +1,49 @@
+# Home Photos (working name)
+
+An independent Android app for a photo device in the home network. It browses the library and backs up new photos and videos
+from the phone by itself. No cloud, no account, no analytics; it talks only to the device it was paired with.
+
+It is written from scratch against the device's local HTTP API and contains no code, pictures or built-in values of the
+manufacturer's app. It is not made, endorsed or supported by Monument Labs.
+
+## What it does
+- **Photos** by day with a fast scroll handle, **albums**, **people**, **favorites**, **trash**; full screen with zoom, video
+- Selecting several photos: favorite, album, trash, restore. Sharing the original
+- **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
+- Czech and English
+
+People can be viewed, not renamed. Search, map, trips, clean-up and everything that needs the PC stay in Monument Studio.
+
+## Connecting the phone
+In Monument Studio open **Settings → Connect a phone → Show code** and scan it in the app; or type the credentials by hand.
+The code holds the key to all your photos: it is drawn only after that click, is not stored or logged, and disappears after
+two minutes. Do not photograph or share it.
+
+## How the backup keeps photos safe
+- The phone is only read. The app does not even ask for the permission to change or delete photos.
+- "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. The device identifies
+  videos by name and size alone, so after an upload the start and the end of the video are compared as well.
+- A file the device accepted and lost is sent again. After three losses, or when anything else keeps failing, a
+  notification says so and the file is tried again less and less often.
+- Nothing is sent before the first comparison, which shows how much is missing and asks what to do.
+- What the official app or Monument Studio uploaded is recognized by content (videos by name and size) and not sent again.
+- Photos deleted on the device do not come back by themselves.
+- Without access to the photo location Android hands out altered copies, so the app refuses to back up until it is allowed.
+
+## Security
+- The credentials are encrypted with a key in the phone's secure hardware, left out of phone backups and never logged.
+- The device has a self-signed certificate. The app remembers its key when pairing and sends the credentials to nobody else,
+  even if another device answers on the same address in a foreign network. **The first pairing trusts whatever answers**, so do
+  it at home.
+
+## Build
+JDK 21 and the Android SDK (platform 37.1); put `sdk.dir=...` into `local.properties`.
+
+```bash
+./gradlew :core:test :app:testDebugUnitTest      # needs python3 and openssl: runs against tests/fake_monument.py
+./gradlew :app:assembleRelease -Pkey=/path/to/key.properties
+```
+
+`key.properties` has `storeFile`, `storePassword` and `keyAlias`. The key and the APK do not belong in the repository.
+`core/` is plain Kotlin without Android (API, catalog, backup), `app/` is the Android part. The screen test leaves pictures in
+`app/build/shots`.

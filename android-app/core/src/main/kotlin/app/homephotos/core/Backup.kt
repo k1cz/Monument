@@ -1,0 +1,332 @@
+package app.homephotos.core
+
+import java.io.IOException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+enum class State {
+    /** The device lists the file. The only state that means "backed up". */
+    SAFE,
+    /** Not on the device yet. */
+    MISSING,
+    /** The device accepted the file but does not list it yet; it may still throw it away. */
+    WAITING,
+    /** In the device's trash. Not sent again: the user deleted it there. */
+    TRASHED,
+    /** Used to be on the device and was deleted for good. Not sent again on its own. */
+    REMOVED,
+    /** The device does not take this type of file. */
+    REFUSED,
+    /** Was in the phone before the backup was turned on and the user chose to leave it out. */
+    SKIPPED,
+    /** Several attempts failed; see the reason. Tried again later. */
+    FAILED,
+}
+
+/** Why a file failed; the app turns it into words. */
+enum class Why { UNREADABLE, CHANGED, NO_ANSWER, REJECTED, DIFFERENT_THERE, NOT_LISTED, THROWN_AWAY }
+
+data class BackupRow(val key: String, val name: String, val size: Long, val state: State, val why: Why?, val detail: String?)
+
+data class Progress(val done: Int, val total: Int, val name: String?)
+
+enum class End { FINISHED, STOPPED, UNREACHABLE }
+
+/**
+ * Keeps the device up to date with the phone. Nothing in the phone is ever changed or deleted, and nothing is reported as
+ * backed up until the device itself lists the file.
+ */
+class Backup(
+    private val db: Db,
+    private val catalog: Catalog,
+    private val device: Device,
+    private val uploader: Uploader = Uploader(device),
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val pause: (Long) -> Unit = Thread::sleep,
+) {
+    init {
+        db.exec("CREATE TABLE IF NOT EXISTS b_file(file TEXT PRIMARY KEY, name TEXT, size INTEGER, modified INTEGER, sum TEXT, " +
+            "state TEXT NOT NULL, error TEXT, fails INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0, " +
+            "force INTEGER NOT NULL DEFAULT 0)")
+        db.exec("CREATE INDEX IF NOT EXISTS b_state ON b_file(state)")
+        // Accepted by the device, not confirmed yet. Survives a restart of the phone.
+        db.exec("CREATE TABLE IF NOT EXISTS b_sent(sum TEXT PRIMARY KEY, id INTEGER, file TEXT, name TEXT, size INTEGER, " +
+            "taken_at INTEGER, fresh INTEGER, sent_at INTEGER)")
+        // Everything that was once seen on the device, to tell a deleted photo from a new one.
+        db.exec("CREATE TABLE IF NOT EXISTS b_seen(sum TEXT PRIMARY KEY)")
+        db.exec("CREATE TABLE IF NOT EXISTS b_undated(id INTEGER PRIMARY KEY, taken_at INTEGER, tries INTEGER NOT NULL DEFAULT 0)")
+        db.exec("CREATE TABLE IF NOT EXISTS b_drop(sum TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+        db.exec("CREATE TABLE IF NOT EXISTS b_meta(name TEXT PRIMARY KEY, value INTEGER)")
+    }
+
+    fun counts(): Map<State, Int> =
+        db.query("SELECT state, COUNT(*) FROM b_file GROUP BY state") { State.valueOf(it.text(0)!!) to it.long(1)!!.toInt() }.toMap()
+
+    fun rows(state: State, limit: Int = 500): List<BackupRow> =
+        db.query("SELECT file, name, size, state, error FROM b_file WHERE state=? ORDER BY modified DESC LIMIT ?", state.name, limit) {
+            val error = it.text(4)?.split(':', limit = 2)
+            BackupRow(it.text(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, State.valueOf(it.text(3)!!),
+                error?.let { e -> Why.valueOf(e[0]) }, error?.getOrNull(1))
+        }
+
+    /** The user wants the file on the device even though it was deleted there or failed. */
+    fun sendAgain(keys: Collection<String>) = db.tx {
+        for (k in keys) {
+            db.exec("DELETE FROM b_drop WHERE sum=(SELECT sum FROM b_file WHERE file=?)", k)
+            db.exec("UPDATE b_file SET state='MISSING', error=NULL, fails=0, retry_at=0, force=1 WHERE file=?", k)
+        }
+    }
+
+    /** Leaves everything that is missing now out; only what comes later is sent. */
+    fun skipMissing() = db.exec("UPDATE b_file SET state='SKIPPED', error=NULL WHERE state IN ('MISSING','FAILED')")
+
+    /** With [send] false it only finds out what is missing. */
+    @Synchronized
+    fun run(files: List<LocalFile>, send: Boolean = true, stop: () -> Boolean = { false }, progress: (Progress) -> Unit = {}): End {
+        try {
+            catalog.sync(device)
+            forgetAfterReset()
+            confirm(files.associateBy { it.key }, stop)
+            compare(files, stop)
+            if (!send) return End.FINISHED
+            val sent = sendMissing(files, stop, progress)
+            // The device usually lists a file within seconds. What takes longer is confirmed by the next run.
+            for (wait in longArrayOf(1, 2, 4, 8, 15, 30)) {
+                if (!sent || stop() || db.long("SELECT COUNT(*) FROM b_sent") == 0L) break
+                pause(wait * 1000)
+                catalog.sync(device)
+                confirm(files.associateBy { it.key }, stop)
+            }
+            if (fixDates()) catalog.sync(device)
+            return End.FINISHED
+        } catch (_: Stopped) {
+            return End.STOPPED
+        } catch (e: DifferentDevice) {
+            throw e
+        } catch (e: DeviceException) {
+            if (e.status in 400..499) throw e       // wrong credentials will not get better by waiting
+            return End.UNREACHABLE
+        }
+    }
+
+    /** A wiped device has none of the photos it used to have, so "deleted there" no longer says what the user wants. */
+    private fun forgetAfterReset() {
+        val known = db.long("SELECT value FROM b_meta WHERE name='resets'")
+        if (known == catalog.resets) return
+        db.tx {
+            if (known != null) listOf("b_seen", "b_sent", "b_undated", "b_drop").forEach { db.exec("DELETE FROM $it") }
+            db.exec("INSERT OR REPLACE INTO b_meta VALUES('resets', ?)", catalog.resets)
+        }
+    }
+
+    private class Known(val modified: Long, val size: Long, val sum: String?, val state: State, val force: Boolean, val name: String?)
+
+    /** Decides about every file in the phone. Content is read only where the device has a file of the same size. */
+    private fun compare(files: List<LocalFile>, stop: () -> Boolean) {
+        if (catalog.me == null) throw DeviceException("The device does not know these credentials", 401)
+        val known = HashMap<String, Known>()
+        db.query("SELECT file, modified, size, sum, state, force, name FROM b_file") {
+            known[it.text(0)!!] = Known(it.long(1) ?: 0, it.long(2) ?: 0, it.text(3), State.valueOf(it.text(4)!!), it.long(5) == 1L, it.text(6))
+        }
+        val gone = known.keys - files.mapTo(HashSet()) { it.key }
+        db.tx { gone.filter { known.getValue(it).state != State.SKIPPED }.forEach { db.exec("DELETE FROM b_file WHERE file=?", it) } }
+        for (f in files) {
+            if (stop()) throw Stopped()
+            val old = known[f.key]?.takeIf { it.modified == f.modified && it.size == f.size && it.name == f.name }
+            if (old == null) {
+                db.exec("INSERT OR REPLACE INTO b_file(file, name, size, modified, state) VALUES(?,?,?,?,'MISSING')",
+                    f.key, f.name, f.size, f.modified)
+            }
+            if (old?.state == State.REFUSED) continue
+            if (old?.state == State.WAITING && db.long("SELECT 1 FROM b_sent WHERE sum=?", old.sum) != null) continue
+            try {
+                val state = judge(f, old, stop)
+                if (state != old?.state && !(state == State.MISSING && (old?.state == State.FAILED || old?.state == State.SKIPPED))) set(f.key, state)
+            } catch (e: IOException) {
+                if (e is DeviceException) throw e
+                fail(f.key, reason(e), e.message)    // e.g. deleted a moment ago
+            }
+        }
+    }
+
+    private fun judge(f: LocalFile, old: Known?, stop: () -> Boolean): State {
+        val force = old?.force == true
+        val named = nameKey(f.name, f.size)
+        // The usual case for videos the official app or this one uploaded: same name, same size.
+        val byName = if (f.isVideo) catalog.bySum(named) else null
+        if (byName != null) {
+            // After a failure the name alone is not believed: the device may hold a damaged copy.
+            if (old?.state == State.FAILED && uploader.same(f, byName.id) != Uploader.Same.YES) return State.FAILED
+            return found(byName, named, force)
+        }
+        val sameSize = catalog.bySize(f.size)
+        val sum = old?.sum ?: if (sameSize.isNotEmpty() || seenBefore()) {
+            f.sha1(stop).also { db.exec("UPDATE b_file SET sum=? WHERE file=?", it, f.key) }
+        } else null
+        if (sum != null) {
+            catalog.bySum(sum)?.let { return found(it, sum, force) }
+            if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return State.WAITING
+        }
+        // A video renamed in the phone, or a photo the device knows by name only.
+        for (there in sameSize.filter { it.video == f.isVideo && it.checksum != sum && (f.isVideo || it.checksum == named) }) {
+            if (uploader.same(f, there.id) == Uploader.Same.YES) return found(there, sum ?: named, force)
+        }
+        if (!force && listOfNotNull(sum, named.takeIf { f.isVideo }).any { db.long("SELECT 1 FROM b_seen WHERE sum=?", it) != null }) {
+            return State.REMOVED
+        }
+        return State.MISSING
+    }
+
+    /** Hashing every photo is needed only once something is remembered that could have been deleted since. */
+    private fun seenBefore() = db.long("SELECT 1 FROM b_seen LIMIT 1") != null
+
+    private fun found(row: Catalog.Stored, sum: String, force: Boolean): State {
+        db.exec("INSERT OR IGNORE INTO b_seen VALUES(?)", sum)
+        if (!row.trashed) return State.SAFE
+        if (!force) return State.TRASHED
+        // Sending it again would only get "duplicate" back; the following upload attempt then confirms the result.
+        device.json("POST", "content/recover", JsonArray(listOf(JsonPrimitive(row.id))))
+        return State.MISSING
+    }
+
+    private fun set(key: String, state: State) = db.exec("UPDATE b_file SET state=?, error=NULL WHERE file=?", state.name, key)
+
+    private fun reason(e: IOException) = if (e is FileChanged) Why.CHANGED else Why.UNREADABLE
+
+    private fun fail(key: String, why: Why, detail: String? = null) {
+        val fails = (db.long("SELECT fails FROM b_file WHERE file=?", key) ?: 0) + 1
+        // 15 minutes, 30, 60 ... at most a day: a file that keeps failing is never given up silently
+        val wait = minOf(900L shl minOf(fails.toInt() - 1, 7), 86400L)
+        db.exec("UPDATE b_file SET state='FAILED', error=?, fails=?, retry_at=? WHERE file=?",
+            why.name + (detail?.let { ":$it" } ?: ""), fails, now() + wait, key)
+    }
+
+    private fun sendMissing(files: List<LocalFile>, stop: () -> Boolean, progress: (Progress) -> Unit): Boolean {
+        val due = db.query("SELECT file FROM b_file WHERE state='MISSING' OR (state='FAILED' AND retry_at<=?)", now()) { it.text(0)!! }.toHashSet()
+        val todo = files.filter { it.key in due }.sortedByDescending { it.modified }    // the newest photos matter most
+        var inARow = 0
+        todo.forEachIndexed { n, f ->
+            if (stop()) throw Stopped()
+            progress(Progress(n, todo.size, f.name))
+            try {
+                sendOne(f, stop)
+                inARow = 0
+            } catch (_: Refused) {
+                set(f.key, State.REFUSED)
+            } catch (e: DifferentDevice) {
+                throw e
+            } catch (e: DeviceException) {
+                if (e.status == 401 || e.status == 403) throw e
+                // No answer says nothing about the file. The device is left alone and the run is tried later.
+                if (e.status == 0 || e.status >= 500) {
+                    if (++inARow >= 2) throw e
+                    pause(5000)
+                }
+                fail(f.key, if (e.status == 0) Why.NO_ANSWER else Why.REJECTED, e.message)
+            } catch (e: IOException) {
+                fail(f.key, reason(e), e.message)
+            }
+        }
+        progress(Progress(todo.size, todo.size, null))
+        return todo.isNotEmpty()
+    }
+
+    private fun sendOne(f: LocalFile, stop: () -> Boolean) {
+        val sum = f.sha1(stop)
+        db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
+        if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
+        val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
+        val r = uploader.upload(f, taken, stop) {}
+        if (!f.unchanged()) throw FileChanged()
+        db.tx {
+            db.exec("INSERT OR REPLACE INTO b_sent VALUES(?,?,?,?,?,?,?,?)",
+                sum, r.id, f.key, f.name, f.size, taken, if (r.fresh) 1 else 0, now())
+            set(f.key, State.WAITING)
+        }
+    }
+
+    private class Pending(val sum: String, val id: Long?, val key: String, val name: String, val size: Long, val taken: Long,
+                          val fresh: Boolean, val at: Long)
+
+    /** Looks for accepted files in the catalog and finds out about those the device threw away. */
+    private fun confirm(files: Map<String, LocalFile>, stop: () -> Boolean) {
+        val pending = db.query("SELECT sum, id, file, name, size, taken_at, fresh, sent_at FROM b_sent") {
+            Pending(it.text(0)!!, it.long(1), it.text(2)!!, it.text(3)!!, it.long(4)!!, it.long(5)!!, it.long(6) == 1L, it.long(7)!!)
+        }
+        for (p in pending) {
+            if (stop()) throw Stopped()
+            val exact = catalog.bySum(p.sum)
+            val row = exact ?: p.id?.let(catalog::byId)
+            when {
+                row != null && exact == null -> {       // listed, but identified by name only: look at the content
+                    val f = files[p.key]
+                    if (f == null || f.size != p.size || !f.unchanged()) forget(p)  // changed in the phone, judged anew
+                    else when (uploader.same(f, row.id)) {
+                        Uploader.Same.YES -> settled(p, row)
+                        Uploader.Same.NO -> lost(p, Why.DIFFERENT_THERE)
+                        Uploader.Same.UNKNOWN -> Unit
+                    }
+                }
+                row != null -> settled(p, row)
+                p.id == null -> if (now() - p.at > PATIENCE) lost(p, Why.NOT_LISTED)
+                now() - p.at > PATIENCE && gone(p.id) -> dropped(p)
+            }
+        }
+    }
+
+    private fun forget(p: Pending) = db.exec("DELETE FROM b_sent WHERE sum=?", p.sum)
+
+    private fun settled(p: Pending, row: Catalog.Stored) = db.tx {
+        forget(p)
+        db.exec("INSERT OR IGNORE INTO b_seen VALUES(?)", p.sum)
+        db.exec("DELETE FROM b_drop WHERE sum=?", p.sum)
+        db.exec("UPDATE b_file SET state=?, error=NULL, fails=0, force=0 WHERE sum=?",
+            (if (row.trashed) State.TRASHED else State.SAFE).name, p.sum)
+        if (p.fresh && !row.dated && !row.trashed) db.exec("INSERT OR IGNORE INTO b_undated(id, taken_at) VALUES(?,?)", row.id, p.taken)
+    }
+
+    private fun lost(p: Pending, why: Why) = db.tx {
+        forget(p)
+        db.query("SELECT file FROM b_file WHERE sum=?", p.sum) { it.text(0)!! }.forEach { fail(it, why) }
+    }
+
+    private fun dropped(p: Pending) {
+        db.exec("INSERT OR REPLACE INTO b_drop VALUES(?, COALESCE((SELECT n FROM b_drop WHERE sum=?),0)+1)", p.sum, p.sum)
+        if (db.long("SELECT n FROM b_drop WHERE sum=?", p.sum)!! >= DROPS) return lost(p, Why.THROWN_AWAY)
+        db.tx {
+            forget(p)
+            db.exec("UPDATE b_file SET state='MISSING' WHERE sum=?", p.sum)
+        }
+    }
+
+    /** A file in processing answers 400 "Please wait", one that was thrown away 404. */
+    private fun gone(id: Long) = device.send("GET", "content/$id?size=tn&format=jpeg").status == 404
+
+    /** After an upload in parts the device ignores the date it was given, so files without their own get it now. */
+    private fun fixDates(): Boolean {
+        var any = false
+        for ((id, taken) in db.query("SELECT id, taken_at FROM b_undated WHERE tries<5") { it.long(0)!! to it.long(1)!! }) {
+            val row = catalog.byId(id)
+            if (row == null || row.dated || row.trashed) {
+                db.exec("DELETE FROM b_undated WHERE id=?", id)
+                continue
+            }
+            db.exec("UPDATE b_undated SET tries=tries+1 WHERE id=?", id)
+            // without a time zone the device reads taken_at as local time
+            val body = JsonObject(mapOf("cids" to JsonArray(listOf(JsonPrimitive(id))), "taken_at" to JsonPrimitive(Dates.toWall(taken))))
+            try {
+                device.json("PUT", "content", body)
+            } catch (e: DeviceException) {
+                if (e.status != 400) throw e        // the photo is safe, only its date is not
+            }
+            any = true
+        }
+        return any
+    }
+
+    private companion object {
+        const val PATIENCE = 600L
+        const val DROPS = 3
+    }
+}

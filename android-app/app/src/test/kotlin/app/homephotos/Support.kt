@@ -1,0 +1,99 @@
+package app.homephotos
+
+import android.Manifest
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import app.homephotos.core.Credentials
+import app.homephotos.core.identify
+import java.io.Closeable
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ContentProviderController
+
+/** There is no secure hardware in a test, so the vault gets a key made up here. */
+class TestApp : HomeApp() {
+    override fun onCreate() {
+        super.onCreate()
+        WorkManagerTestInitHelper.initializeTestWorkManager(this)
+    }
+
+    override fun vault() = Vault(this) { SecretKeySpec(ByteArray(32) { it.toByte() }, "AES") }
+}
+
+val app: HomeApp get() = ApplicationProvider.getApplicationContext()
+
+/** The fake device of Monument Studio behind TLS. */
+class FakeServer(photos: Int = 0) : Closeable {
+    private val process = ProcessBuilder(listOfNotNull("python3", "${System.getProperty("repo")}/android-app/core/src/test/resources/fake_device.py",
+        System.getProperty("repo"), "tls", if (photos > 0) "$photos" else null)).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    private val output = process.inputStream.bufferedReader()
+    val port = output.readLine().toInt()
+    val credentials = Credentials("127.0.0.1", port, "1", "very-secret-key", "serial")
+
+    fun pair() = app.home.pair(Pairing(credentials, identify("127.0.0.1", port).fingerprint))
+
+    fun call(command: String): String {
+        process.outputStream.apply { write("$command\n".toByteArray()); flush() }
+        return output.readLine()
+    }
+
+    override fun close() {
+        process.destroy()
+    }
+}
+
+/** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
+class FakeMedia : ContentProvider() {
+    class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false)
+
+    val entries = mutableListOf<Entry>()
+
+    override fun onCreate() = true
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?) = MatrixCursor(columns!!).apply {
+        val video = "video" in uri.path!!
+        val one = uri.lastPathSegment!!.toLongOrNull()
+        entries.filter { it.video == video && (one == null || it.id == one) }.forEach { e ->
+            addRow(columns.map {
+                when (it) {
+                    MediaColumns._ID -> e.id
+                    MediaColumns.DISPLAY_NAME -> e.name
+                    MediaColumns.SIZE -> e.bytes.size
+                    MediaColumns.DATE_MODIFIED -> 1_700_000_000
+                    MediaColumns.DATE_TAKEN -> 1_700_000_000_000
+                    MediaColumns.MIME_TYPE -> if (e.video) "video/mp4" else "image/jpeg"
+                    MediaColumns.RELATIVE_PATH -> e.folder
+                    else -> error(it)
+                }
+            })
+        }
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        check(mode == "r") { "The app must only read" }
+        val e = entries.single { it.id == uri.lastPathSegment!!.toLong() }
+        val f = File.createTempFile("media", null)
+        f.writeBytes(if (MediaStore.getRequireOriginal(uri)) e.bytes else ByteArray(e.bytes.size))
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?) = error("The app must only read")
+    override fun delete(uri: Uri, where: String?, args: Array<String>?) = error("The app must only read")
+    override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = error("The app must only read")
+
+    companion object {
+        fun install(vararg entries: Entry) = ContentProviderController.of(FakeMedia()).create(MediaStore.AUTHORITY).get().apply { this.entries += entries }
+    }
+}
+
+fun allowPhotos() = shadowOf(app as Application).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES,
+    Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION, Manifest.permission.POST_NOTIFICATIONS)

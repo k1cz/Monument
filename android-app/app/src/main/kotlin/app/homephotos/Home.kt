@@ -1,0 +1,209 @@
+package app.homephotos
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.core.content.edit
+import app.homephotos.core.Actions
+import app.homephotos.core.Backup
+import app.homephotos.core.Catalog
+import app.homephotos.core.Device
+import app.homephotos.core.DeviceException
+import app.homephotos.core.DifferentDevice
+import app.homephotos.core.End
+import app.homephotos.core.LocalFile
+import app.homephotos.core.Progress
+import app.homephotos.core.search
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import java.net.Inet4Address
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.Call
+
+open class HomeApp : Application(), SingletonImageLoader.Factory {
+    protected open fun vault() = Vault(this)
+    val home by lazy { Home(this, vault()) }
+
+    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = {
+                Call.Factory { r -> (home.link.value ?: throw IllegalStateException("Not paired")).device.pictures.newCall(r) }
+            }))
+        }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("pictures")).maxSizeBytes(1L shl 30).build() }
+        .crossfade(true).build()
+}
+
+val Context.home get() = (applicationContext as HomeApp).home
+
+/** Everything that exists only while the app is paired with a device. */
+class Link(val device: Device, db: AndroidDb, clid: String) {
+    val catalog = Catalog(db, clid)
+    val backup = Backup(db, catalog, device)
+    val actions = Actions(device, catalog)
+}
+
+enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS }
+
+data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null)
+data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
+
+class Home(private val context: Application, private val vault: Vault) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val db by lazy { AndroidDb(context) }
+    val phone = Phone(context)
+
+    val link = MutableStateFlow(vault.load()?.let(::connect))
+    private fun connect(p: Pairing) = Link(Device(p.who, p.fingerprint), db, p.who.clid)
+
+    private val _changes = MutableStateFlow(0)
+    /** Grows whenever the catalog or the backup changed and the screens should read again. */
+    val changes = _changes.asStateFlow()
+    fun changed() = _changes.update { it + 1 }
+
+    private val _sync = MutableStateFlow(SyncStatus())
+    val sync = _sync.asStateFlow()
+    private val _backup = MutableStateFlow(BackupStatus(checked = prefs.getLong("checked", 0)))
+    val backup = _backup.asStateFlow()
+
+    // ---- settings ----
+    var auto by Setting("auto", false)
+    var mobileData by Setting("mobile_data", false)
+    /** The user has decided what to do with the photos that were in the phone before. */
+    var decided by Setting("decided", false)
+    var folders: Set<String>
+        get() = prefs.getStringSet("folders", null) ?: setOf(Phone.CAMERA)
+        set(v) = prefs.edit { putStringSet("folders", v) }
+
+    private inner class Setting(private val name: String, private val default: Boolean) {
+        operator fun getValue(self: Any?, p: Any?) = prefs.getBoolean(name, default)
+        operator fun setValue(self: Any?, p: Any?, v: Boolean) = prefs.edit { putBoolean(name, v) }
+    }
+
+    val pairing get() = vault.load()
+
+    fun pair(p: Pairing) {
+        val old = vault.load()
+        // Another device or user: the old catalog says nothing about it.
+        if (old != null && (old.fingerprint != p.fingerprint || old.who.clid != p.who.clid)) forget()
+        vault.save(p)
+        link.value?.device?.close()
+        link.value = connect(p)
+        _sync.value = SyncStatus()
+        changed()
+    }
+
+    /** Blocks until a running backup lets go of the database. */
+    fun forget() {
+        leaving = true
+        while (!busy.compareAndSet(false, true)) Thread.sleep(50)
+        try {
+            link.value?.device?.close()
+            link.value = null
+            wipe()
+        } finally {
+            leaving = false
+            busy.set(false)
+        }
+    }
+
+    private fun wipe() {
+        vault.clear()
+        prefs.edit(commit = true) { clear() }
+        db.query("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'c\\_%' ESCAPE '\\' OR name LIKE 'b\\_%' ESCAPE '\\' OR name='meta')") {
+            it.text(0)!!
+        }.forEach { db.exec("DROP TABLE $it") }
+        context.cacheDir.resolve("pictures").deleteRecursively()
+        _backup.value = BackupStatus()
+    }
+
+    // ---- work with the device; everything here blocks and belongs to a background thread ----
+    fun refresh() {
+        val l = link.value ?: return
+        _sync.update { it.copy(running = true, trouble = null) }
+        try {
+            var shown = 0L
+            val new = l.catalog.sync(l.device) { at, target ->
+                _sync.update { it.copy(at = at, target = target) }
+                if (at - shown > 20_000) {      // the first download takes minutes, show what is already here
+                    shown = at
+                    changed()
+                }
+            }
+            if (new) changed()
+            _sync.value = SyncStatus()
+        } catch (e: DeviceException) {
+            _sync.value = SyncStatus(trouble = trouble(e))
+        }
+    }
+
+    private fun trouble(e: DeviceException) = when {
+        e is DifferentDevice -> Trouble.DIFFERENT_DEVICE
+        e.status in 400..499 -> Trouble.REJECTED
+        else -> Trouble.UNREACHABLE
+    }
+
+    private val busy = AtomicBoolean()
+    @Volatile private var leaving = false
+
+    /** Returns null when a backup is already running. */
+    fun backUp(send: Boolean = true, stop: () -> Boolean = { false }): End? {
+        val l = link.value ?: return null
+        if (!busy.compareAndSet(false, true)) return null
+        try {
+            if (phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) {
+                _backup.update { it.copy(trouble = Trouble.NO_ACCESS) }
+                return End.STOPPED
+            }
+            _backup.update { it.copy(running = true, trouble = null, progress = null) }
+            val files: List<LocalFile> = phone.files(folders)
+            val end = l.backup.run(files, send, { leaving || stop() }) { p ->
+                _backup.update { it.copy(progress = p) }
+                if (p.done % 20 == 0) changed()
+            }
+            if (end == End.FINISHED) {
+                val now = System.currentTimeMillis() / 1000
+                prefs.edit { putLong("checked", now) }
+                _backup.update { it.copy(checked = now) }
+            }
+            if (end == End.UNREACHABLE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
+            return end
+        } catch (e: DeviceException) {
+            _backup.update { it.copy(trouble = trouble(e)) }
+            return End.UNREACHABLE
+        } finally {
+            _backup.update { it.copy(running = false, progress = null) }
+            busy.set(false)
+            changed()
+        }
+    }
+
+    /** The router may have given the device another address. It is recognized by its key, not by what it says. */
+    fun findAgain(): Boolean {
+        val p = vault.load() ?: return false
+        val host = search(networks(), p.who.port, p.fingerprint).keys.firstOrNull() ?: return false
+        if (host != p.who.host) pair(p.copy(who = p.who.copy(host = host)))
+        return true
+    }
+
+    /** First three numbers of the Wi-Fi or cable networks the phone is in. */
+    fun networks(): List<String> {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.filter { n ->
+            cm.getNetworkCapabilities(n)?.run {
+                hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            } == true
+        }.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.map { it.address }
+            .filter { it is Inet4Address && it.isSiteLocalAddress }.map { it.hostAddress!!.substringBeforeLast('.') }.distinct()
+    }
+}

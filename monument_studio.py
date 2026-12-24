@@ -30,6 +30,7 @@ from tag_names import TAG_CS
 from world_map import WORLD
 import photo_dates
 import photo_repair
+import qr_code
 
 # ======================= CONFIG (vychozi hodnoty) =======================
 CONFIG = {
@@ -136,6 +137,15 @@ def dev_json(path, method="GET", body=None, timeout=30):
         return st, json.loads(txt)
     except Exception:
         return st, {"_raw": txt[:2000]}
+
+
+def phone_code():
+    """QR kod s udaji pro Android appku (android-app/). Je v nem klic k zarizeni: nikam se neuklada ani nevypisuje."""
+    if not (CONFIG["clid"] and CONFIG["auth"]):
+        raise ValueError("Nejdřív ulož připojení k zařízení")
+    text = "homephotos:" + json.dumps({k: str(CONFIG[k]) for k in ("host", "port", "clid", "auth", "serial")},
+                                      separators=(",", ":"))
+    return ["".join(map(str, row)) for row in qr_code.matrix(text.encode("utf-8"))]
 
 
 # ======================= hledani zarizeni v mistni siti =======================
@@ -2616,6 +2626,8 @@ class Handler(BaseHTTPRequestHandler):
                     CONFIG[k] = payload[k].strip() if isinstance(payload[k], str) else payload[k]
             write_atomic(CONFIG_FILE, json.dumps(CONFIG))
             return self._send(200, {"ok": True})
+        if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
+            return self._send(200, {"rows": phone_code()})
         if p == "/api/sync":
             sync_background(bool(payload.get("full")))
             return self._send(200, {"ok": True})
@@ -3122,6 +3134,10 @@ const EN={
 'Libovolný GET na zařízení':'Any GET to the device','Odeslat':'Send','Cesta':'Path','Odpověď se zobrazí tady.':'The response shows here.','Čekám na odpověď':'Waiting for a response','(prázdné)':'(empty)',
 'Připojení k zařízení':'Connect to the device','IP adresa':'IP address','Port':'Port','Sériové číslo':'Serial number',
 'Najít v síti':'Find on network','Uložit a vyzkoušet':'Save and test',
+'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na':'In the app, tap','Naskenovat kód':'Scan code','a namiř na obrazovku.':'and point it at the screen.',
+'Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.':'The Android app scans a code from this screen, so you do not have to type anything.',
+'V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.':'The code holds the key to all your photos. Do not photograph or share it. It disappears in 2 minutes.',
+'Nejdřív ulož připojení k zařízení':'Save the connection to the device first',
 'Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.':'Authorization is the key to the device. It stays only in config.json on this computer.',
 'Uloženo, vyplň jen při změně':'Saved, fill only to change','Uloženo, zařízení odpovídá.':'Saved, the device responds.','Uloženo, ale zařízení na této adrese neodpovídá.':'Saved, but the device does not respond at this address.',
 'Úklid':'Clean-up','Téměř stejné':'Near-identical','Série':'Bursts','Rozmazané':'Blurry','Snímky obrazovky':'Screenshots','Největší videa':'Largest videos',
@@ -4624,10 +4640,22 @@ function explorerPage(){
   $('#xF').onsubmit=async e=>{e.preventDefault();$('#xO').textContent='Čekám na odpověď';try{const r=await api('/api/raw?path='+encodeURIComponent($('#xP').value.trim()));$('#xO').textContent=`HTTP ${r.status} · ${r.content_type}\n\n`+(r.json!=null?JSON.stringify(r.json,null,2):r.text||t('(prázdné)'));}catch(x){$('#xO').textContent=x.message;}};
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{$('#xP').value=b.dataset.p;$('#xF').requestSubmit();});
 }
+async function phoneCode(){
+  let rows;try{rows=(await api('/api/phone_code',{})).rows;}catch(e){return fail(e);}
+  const n=rows.length+8;
+  let path='';rows.forEach((r,y)=>[...r].forEach((v,x)=>{if(v==='1')path+=`M${x+4} ${y+4}h1v1h-1z`;}));
+  openDlg(`<h2>Připojit telefon</h2><p>V appce klepni na <b>Naskenovat kód</b> a namiř na obrazovku.</p><svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR kód" shape-rendering="crispEdges" style="display:block;width:min(100%,340px);margin:0 auto;border-radius:8px"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${path}"/></svg><p style="margin:14px 0 0;color:var(--bad)">V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.</p><div class="btns"><button data-close>Zavřít</button></div>`);
+  const timer=setTimeout(()=>dlg.close(),120000);
+  dlg.addEventListener('close',()=>{clearTimeout(timer);dlg.innerHTML='';},{once:true});
+}
 function settingsPage(){
   const f=(id,l,v,ph,t)=>`<label for="${id}">${l}</label><input id="${id}" type="${t||'text'}" value="${esc(v)}" placeholder="${ph||''}" autocomplete="off">`;
   const keep=CFG.configured?'Uloženo, vyplň jen při změně':'';
   $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:12px"><button type="button" id="cScan">Najít v síti</button><span id="cScanMsg" class="muted"></span></div><div id="cScanRes" class="row" style="margin-top:8px"></div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
+  if(CFG.configured){
+    $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Připojit telefon</h2><p class="muted">Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.</p><button id="cPhone">Zobrazit kód</button></div>');
+    $('#cPhone').onclick=phoneCode;
+  }
   $('#cScan').onclick=async()=>{
     const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
     m.textContent=tf('Hledám na portu {0}…',(+$('#cPort').value||8201));

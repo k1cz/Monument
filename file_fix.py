@@ -17,6 +17,7 @@ from file_fix_page import JS
 from pc_backup import upload
 
 REVIEW = "review"           # nova fotka je v Monumentu a overena, ceka se na potvrzeni
+STOP_AFTER = 2              # po tolika chybach za sebou se zbytek fronty zrusi
 SUFFIX = "_exif"            # jiny nazev je nutny: soubor se stejnym zarizeni po nahrani jednou zahodilo. _opraveno dava photo_repair
 
 
@@ -43,8 +44,13 @@ def state_of(row):
 
 
 class Fixer(Copier):
+    # Pri prvnim pouziti (24. 12. 2026) zarizeni smazalo vsech 23 fotek s opravenym datem (prosla jen otocena), pokazde i pri opakovani. Znovu se
+    # proto neposila nic a po dvou chybach se skonci.
+    drops, dropped = 1, "Monument novou verzi hned po nahrání smazal. Původní fotka zůstala."
+
     def __init__(self, app, folder):
         super().__init__(app, folder)
+        self.bad, self.halted = 0, 0        # chyby za sebou; kolik fotek se kvuli nim z fronty vyradilo
         self.dev = app.CompressDevice()
 
     # ---- pokyny uzivatele ----
@@ -59,10 +65,26 @@ class Fixer(Copier):
                 self.asked.add(i)
                 self.jobs[i] = {"id": i, "name": can[i]["n"] or "", "size": 0, "state": QUEUED, "at": time.time()}
                 n += 1
+            self.bad = self.halted = 0
             if not n:
                 raise FixError("Ve výběru není žádná fotka s opravou k zapsání")
             self.save()
         self.wake.set()
+
+    def retry(self):
+        self.bad = self.halted = 0
+        super().retry()
+
+    def fail(self, job, e):
+        super().fail(job, e)
+        with self.lock:
+            self.bad += 1
+            if self.bad >= STOP_AFTER:
+                rest = [k for k, j in self.jobs.items() if j["state"] == QUEUED and not j.get("new_id")]
+                for k in rest:
+                    del self.jobs[k]
+                self.halted += len(rest)
+                self.save()
 
     def reviewed(self, ids):
         jobs = [self.jobs.get(i) for i in ids]
@@ -96,7 +118,7 @@ class Fixer(Copier):
             out = super().status()
             jobs = sorted((j for j in self.jobs.values() if j["state"] == REVIEW), key=lambda j: j["at"])
             busy = {j["id"] for j in self.jobs.values() if j["state"] in (QUEUED, WAITING, REVIEW)}
-            out["n"][REVIEW] = len(jobs)
+            out["n"][REVIEW], out["halted"] = len(jobs), self.halted
             out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost")} for j in jobs[:SHOWN]]
         out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy]
         return out
@@ -123,6 +145,7 @@ class Fixer(Copier):
     def finish(self, job):
         """Nova fotka je overena. Bez potvrzeni, nebo kdyz se neco neprenslo, se dal nic nedela."""
         go = job.get("confirmed") and (not job["lost"] or job.get("accepted"))
+        self.bad = 0
         self.clean(job["id"])
         if not go:
             return self.update(job, state=REVIEW, confirmed=False, accepted=False, error=None, tries=0)

@@ -4,7 +4,9 @@ JS = r"""'use strict';
 Object.assign(EN,{
 'Datum opravené v Oprava data a otočení fotky zná jen Monument. Tady se zapíšou přímo do souboru, takže budou platit i jinde. Obraz se nemění.':'The dates fixed in Fix dates and the rotation are known only to the Monument. Here they are written into the file itself, so they hold elsewhere too. The picture does not change.',
 'Opravený soubor se nahraje jako nová fotka. Původní jde do koše, až když obě porovnáš a potvrdíš to.':'The fixed file is uploaded as a new photo. The original goes to the trash only after you compare both and confirm.',
-'Zatím to nikdo nezkoušel na skutečném Monumentu. Začni jednou fotkou.':'This has not been tried on a real Monument yet. Start with one photo.',
+'Pozor: při první zkoušce Monument přijal jen otočenou fotku. Fotky s opraveným datem po nahrání smazal, příčinu zjišťujeme. Původní zůstaly.':'Note: in the first trial the Monument accepted only a rotated photo. It deleted photos with a fixed date after upload, we are looking into why. The originals stayed.',
+'Po dvou chybách za sebou jsem zápis zastavil. Nezapsaných fotek: {0}.':'Writing stopped after two failures in a row. Photos not written: {0}.',
+'Monument novou verzi hned po nahrání smazal. Původní fotka zůstala.':'The Monument deleted the new version right after the upload. The original stayed.',
 'Čekají na zápis do souboru':'Waiting to be written into the file','Žádná vlastní fotka JPEG nemá opravu, která by v souboru chyběla.':'None of your own JPEG photos has a fix that is missing from its file.',
 'Zapsat do souborů ({0})':'Write into files ({0})','datum':'date','otočení':'rotation','úprava v Monumentu':'edit on the Monument','Zobrazeno {0} z {1}.':'Showing {0} of {1}.',
 'Porovnej a potvrď':'Compare and confirm','Vlevo původní, vpravo nová s opravou v souboru. Klikni na fotku pro větší náhled.':'The original is on the left, the new one with the fix in the file on the right. Click a photo for a larger preview.',
@@ -64,7 +66,8 @@ function ffConfirm(jobs){
 function ffDraw(){
   const box=$('#ffTop');if(!ffHere()||!box)return;
   const n=FF.n,w=FF.now,safe=FF.review.filter(j=>!j.lost.length),part=FF.todo.slice(0,200),y=$('#page').scrollTop;let h='';
-  h+=`<div class="card"><p style="margin-top:0">${t('Datum opravené v Oprava data a otočení fotky zná jen Monument. Tady se zapíšou přímo do souboru, takže budou platit i jinde. Obraz se nemění.')}</p><p>${t('Opravený soubor se nahraje jako nová fotka. Původní jde do koše, až když obě porovnáš a potvrdíš to.')}</p>${n.done?'':`<p class="muted" style="margin-bottom:0">${t('Zatím to nikdo nezkoušel na skutečném Monumentu. Začni jednou fotkou.')}</p>`}</div>`;
+  h+=`<div class="card"><p style="margin-top:0">${t('Datum opravené v Oprava data a otočení fotky zná jen Monument. Tady se zapíšou přímo do souboru, takže budou platit i jinde. Obraz se nemění.')}</p><p>${t('Opravený soubor se nahraje jako nová fotka. Původní jde do koše, až když obě porovnáš a potvrdíš to.')}</p><p style="margin-bottom:0;color:#ffe2a0">${t('Pozor: při první zkoušce Monument přijal jen otočenou fotku. Fotky s opraveným datem po nahrání smazal, příčinu zjišťujeme. Původní zůstaly.')}</p></div>`;
+  if(FF.halted)h+=`<div class="card">${tf('Po dvou chybách za sebou jsem zápis zastavil. Nezapsaných fotek: {0}.',num(FF.halted))}</div>`;
   if(FF.resting)h+=`<div class="card">${t('Monument neodpovídal, zápis chvíli počká a pak zkusí pokračovat.')}</div>`;
   else if(FF.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
   if(w||n.queued||n.waiting)h+=`<div class="card"><h2>${t(w?FFPHASE[w.phase]:FF.settling||FF.resting?'Ve frontě':'Právě se pracuje')}</h2>${w?`<b style="overflow-wrap:anywhere">${esc(w.name)}</b><div class="bar"><i style="width:${100*w.part}%"></i></div>`:''}<div class="row"><span class="muted" style="flex:1">${[n.queued&&tf('Ve frontě: {0}',num(n.queued)),n.waiting&&tf('Monument zpracovává: {0}',num(n.waiting))].filter(Boolean).join(' · ')}</span>${n.queued?`<button data-ff="cancel">${t('Zrušit čekající')}</button>`:''}</div></div>`;

@@ -79,6 +79,8 @@ def plan(app, ids):
 
 # ======================= fronta =======================
 class Copier:
+    drops, dropped = DROPS, "Monument kopii opakovaně zahodil"
+
     def __init__(self, app, folder):
         self.app, self.folder = app, folder
         self.file = os.path.join(folder, "jobs.json")
@@ -327,8 +329,8 @@ class Copier:
         if self.app.backup_send(path, {}, None)[0] == 404:
             drops = job.get("drops", 0) + 1
             self.update(job, new_id=None, drops=drops, state=QUEUED)
-            if drops >= DROPS:
-                raise CopyError("Monument kopii opakovaně zahodil")
+            if drops >= self.drops:
+                raise CopyError(self.dropped)
         elif time.time() - (job.get("since") or 0) > PROCESSING_LIMIT:
             raise CopyError("Monument kopii ani po hodině nezařadil do knihovny")
         else:

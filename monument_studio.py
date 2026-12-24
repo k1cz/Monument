@@ -4797,16 +4797,13 @@ INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE)
 
 def auto_sync():
     """Prubezne dotahuje zmeny (nove fotky z telefonu apod.)."""
-    wait = 60
     while True:
         if CONFIG["clid"] and CONFIG["auth"] and not SYNC_LOCK.locked():
             try:
                 sync()
-                wait = 60
             except Exception as e:
                 print("Sync:", e)
-                wait = min(wait * 2, 900)       # zarizeni, ktere startuje nebo nestiha, potrebuje klid
-        time.sleep(wait)
+        time.sleep(60)
 
 
 class Server(ThreadingHTTPServer):

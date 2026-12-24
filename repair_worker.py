@@ -220,14 +220,38 @@ def save(job):
     say(phase="done", w=after.width, h=after.height)
 
 
-def main():
-    def parent_gone():      # aplikace drzi stdin otevreny; kdyz skonci, nesmi vypocet zustat viset na karte
-        while os.read(0, 1024):
+def wait_for_exit(pid):
+    """Vrati se, az proces s timto cislem skonci."""
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        handle = k.OpenProcess(0x00100000, False, pid)      # SYNCHRONIZE
+        if handle:
+            k.WaitForSingleObject(handle, 0xFFFFFFFF)
+        return
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
             pass
-        os._exit(1)
-    threading.Thread(target=parent_gone, daemon=True).start()
+        time.sleep(1)
+
+
+def main():
     with open(sys.argv[2], encoding="utf-8") as f:
         job = json.load(f)
+
+    # Kdyz aplikace skonci, nesmi vypocet zustat viset na karte. Cekat se musi na proces: vlakno, ktere by
+    # cetlo stdin, na Windows navzdy zablokuje import numpy.
+    def parent_gone():
+        wait_for_exit(job["parent"])
+        os._exit(1)
+    if job.get("parent"):
+        threading.Thread(target=parent_gone, daemon=True).start()
     {"run": run, "save": save}[sys.argv[1]](job)
 
 

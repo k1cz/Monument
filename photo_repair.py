@@ -70,9 +70,9 @@ def spawn(kind, job, spec):
         raise RepairError("Lokální AI není nainstalovaná")
     path = os.path.join(job["dir"], kind + ".json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(spec, f)
+        json.dump(dict(spec, parent=os.getpid()), f)
     with open(os.path.join(job["dir"], "worker.log"), "ab") as log:
-        proc = subprocess.Popen([env.ai_python(), WORKER, kind, path], cwd=HERE, stdin=subprocess.PIPE,
+        proc = subprocess.Popen([env.ai_python(), WORKER, kind, path], cwd=HERE, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=log, env=dict(os.environ, PYTHONIOENCODING="utf-8"),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     job["proc"] = proc
@@ -88,7 +88,6 @@ def spawn(kind, job, spec):
             error, done = msg.get("error") or error, done or msg.get("phase") == "done"
             yield msg
     finally:
-        proc.stdin.close()
         proc.stdout.close()
         proc.wait()
         job["proc"] = None

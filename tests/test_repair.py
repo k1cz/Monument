@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import time
 import types
@@ -164,6 +165,30 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((im.size, x[0x010F], x[0x0112]), ((40, 80), "Kodak", 1))     # otoceni uz je v obrazku
         self.assertEqual((sub[0x9003], sub[0x829A], sub.get(0x9291)), ("1984:07:14 15:20:00", 0.5, None))
         self.assertEqual((gps[1], gps[3], gps[2], gps[4]), ("N", "W", (49, 30, 0), (18, 15, 0)))
+
+    def start_worker(self, code, parent):
+        with open(self.path("job.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(self.job, parent=parent), f)
+        return subprocess.Popen([sys.executable, "-c", code, "save", self.path("job.json")], cwd=os.path.dirname(HERE),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+
+    def test_real_process_imports_numpy_while_watching_the_app(self):
+        code = "import repair_worker as w; w.save = lambda job: (__import__('numpy'), w.say(phase='done')); w.main()"
+        p = self.start_worker(code, os.getpid())
+        self.addCleanup(p.kill)
+        self.assertIn(b"done", p.communicate(timeout=60)[0])
+        self.assertEqual(p.returncode, 0)
+
+    def test_worker_ends_with_the_app(self):
+        app = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        code = "import repair_worker as w, time; w.save = lambda job: (w.say(phase='on'), time.sleep(60)); w.main()"
+        p = self.start_worker(code, app.pid)
+        self.addCleanup(p.kill)
+        self.assertIn(b"on", p.stdout.readline())
+        self.assertIsNone(p.poll())
+        app.communicate(b"\n")
+        self.assertEqual(p.wait(20), 1)
+        p.stdout.close()
 
     def test_strength_mixes_original_and_result(self):
         Image.new("L", (32, 32), 100).save(self.path("source.jpg"))

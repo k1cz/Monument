@@ -771,7 +771,7 @@ LOOK_BITS = 128
 COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych fotek a u serie
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
-BLUR_LIMIT = 0.06                   # ostrost, pod kterou se fotka nabidne jako rozmazana
+BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
 CLEANUP = {"key": None, "data": None}
 CLEANUP_LOCK = threading.Lock()
 LOOKS_REV = 0
@@ -2528,7 +2528,8 @@ async function cleanScan(){
     const worker=async()=>{const cv=document.createElement('canvas');
       while(next<todo.length&&!job.stop){
         const id=todo[next++];
-        try{rows[id]=await lookAt(id,cv);n++;job.done++;down=0;}
+        try{const look=await lookAt(id,cv);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
+          job.done++;down=0;}
         catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}

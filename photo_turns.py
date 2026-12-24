@@ -1,0 +1,461 @@
+# -*- coding: utf-8 -*-
+"""
+Otocene fotky: Studio samo najde ty, co lezi na boku nebo vzhuru nohama, clovek je potvrdi a fronta je pomalu otoci.
+
+Hleda orientation_worker.py v prostredi ai-env/, vysledky jsou v indexu hledani podle obsahu (tabulka turn). Otoceni se
+uklada stejne jako z prohlizece fotek: na zarizeni jde otocena kopie, original zustava. Co je hotove, co ceka a co ma
+zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
+"""
+import hashlib, http.client, json, os, subprocess, threading, time, urllib.error, urllib.request
+
+import ai_env, ai_search, original_read
+from photo_turns_page import JS
+
+FILE = os.path.join(ai_env.APP_DIR, "turns.json")       # git ho ignoruje
+MODEL = ("https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection/resolve/"
+         "9bc7687b9fd5152e220084ca23e13e7fa1daec38/orientation_model_v2_0.9882.onnx",
+         "cffe911c1dff47fbfbbd90110aaab9c07134645c460d35b3ae8832079bea91ba")
+CLEAR, UNSURE = 0.95, 0.6       # od jake jistoty se navrh predvybere a od jake se vubec ukaze
+QUEUED, ERROR, DONE = "queued", "error", "done"
+PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); jinak stejne dlouho, jak trvala prace
+REST = 300                      # po vypadku se zarizeni nechava tak dlouho (s) byt
+TRIES = 3
+REDRAW = (2, 3, 5, 10, 15)      # kdy se po ulozeni ptat, jestli uz zarizeni prekreslilo nahled
+
+
+class TurnError(ValueError):
+    pass
+
+
+class Unavailable(Exception):
+    """Zarizeni neodpovida, polozka se zkusi pozdeji."""
+
+
+def model_path():
+    return os.path.join(ai_env.MODEL_DIR, "orientation", "orientation_model_v2.onnx")
+
+
+class Turner:
+    def __init__(self, app):
+        self.app, self.lock, self.wake = app, threading.RLock(), threading.Event()
+        self.resting, self.now, self.asked = 0, None, set()
+        self.scan = {"proc": None, "phase": None, "done": 0, "total": 0, "waiting": False, "error": None}
+        data = {}
+        try:
+            with open(FILE, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            pass
+        except ValueError as e:         # poskozeny soubor neprepsat
+            raise TurnError("Soubor turns.json je poškozený, otáčení je vypnuté") from e
+        self.ok = {int(k): v for k, v in (data.get("ok") or {}).items()}           # id -> otisk, ma zustat, jak je
+        self.jobs = {int(k): v for k, v in (data.get("jobs") or {}).items()}
+
+    def save(self):
+        with self.lock:
+            self.app.write_atomic(FILE, json.dumps({"ok": self.ok, "jobs": self.jobs}, separators=(",", ":")))
+
+    def update(self, job, **kw):
+        with self.lock:
+            job.update(kw)
+            self.save()
+
+    # ---- hledani ----
+    def items(self):
+        """[(id, verze obrazku)] vlastnich fotek; stejne verze pouziva index hledani podle obsahu."""
+        app = self.app
+        with app.LOCK:
+            own = {c["id"] for c in app.own_items(app.CAT) if c["type"] == 1}
+            return [(i, ver) for i, _, ver in app.ai_items()[0] if i in own]
+
+    def verdicts(self):
+        """({id: (o kolik otocit, jistota)}, kolik fotek je posouzenych, kolik jich na posouzeni ceka, kolik jich je)"""
+        items = dict(self.items())
+        if not os.path.isfile(ai_search.db_file()):
+            return {}, 0, 0, len(items)
+        db = ai_search.open_index(ai_search.db_file())
+        try:
+            seen = {c: (deg, sure) for c, ver, deg, sure in db.execute("SELECT cid, ver, deg, sure FROM turn")
+                    if items.get(c) == ver}
+            todo = sum(1 for c, ver in db.execute("SELECT cid, ver FROM done WHERE kind='look' AND ok=1")
+                       if items.get(c) == ver and c not in seen)
+        finally:
+            db.close()
+        return {c: v for c, v in seen.items() if v[0]}, len(seen), todo, len(items)
+
+    def scan_start(self):
+        with self.lock:
+            if self.scan["phase"] or not ai_env.ai_ready("onnxruntime"):
+                return
+            if not self.app.may_start(True):
+                raise TurnError("Monument měl výpadek. Hledat půjde, až bude 10 minut bez potíží odpovídat.")
+            self.scan.update(phase="model", done=0, total=0, waiting=False, error=None, stop=False)
+        threading.Thread(target=self._scan, daemon=True).start()
+
+    def _scan(self):
+        s = self.scan
+        try:
+            fetch_model()
+            if s["stop"]:
+                return
+            env = dict(os.environ, STUDIO_URL=ai_search.STUDIO_URL, AI_DB=ai_search.db_file(), TURN_MODEL=model_path(),
+                       PYTHONIOENCODING="utf-8", PYTHONUTF8="1", NO_PROXY="127.0.0.1")
+            with open(os.path.join(ai_search.AI_CACHE, "turn.log"), "wb") as log:
+                proc = worker(["scan"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env)
+            s.update(proc=proc, phase="scan")
+            if s["stop"]:
+                self.scan_stop()
+            end = None
+            for m in ai_search._messages(proc):
+                if "end" in m:
+                    end = m
+                else:
+                    s.update(m)
+            proc.wait()
+            if end is None or end["end"] in ("error", "offline"):
+                s["error"] = (end or {}).get("error") or "Hledání nečekaně skončilo"
+        except Exception as e:
+            s["error"] = str(e)
+        finally:
+            s.update(proc=None, phase=None, waiting=False)
+
+    def scan_stop(self):
+        self.scan["stop"] = True
+        if self.scan["proc"]:
+            ai_search._tell(self.scan["proc"], "stop")
+
+    # ---- prehled ----
+    def status(self):
+        with self.lock:
+            by = {s: [j for j in self.jobs.values() if j["state"] == s] for s in (QUEUED, ERROR, DONE)}
+            now = self.now
+            return {"installed": ai_env.ai_ready("onnxruntime"), "model": os.path.isfile(model_path()),
+                    "scan": {k: self.scan[k] for k in ("phase", "done", "total", "waiting", "error")},
+                    "n": {s: len(v) for s, v in by.items()}, "now": now, "resting": self.resting > time.time(),
+                    "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED]),
+                    "errors": [{"id": j["id"], "error": j["error"]} for j in by[ERROR][:50]]}
+
+    def overview(self):
+        app = self.app
+        if app.CAT is None or app.NEEDS_FULL:
+            raise TurnError("Počkej, až se dokončí stažení katalogu")
+        found, seen, todo, total = self.verdicts()
+        with app.LOCK, self.lock:
+            rows = app.CAT.tables["content"]
+            same = {i for i, s in self.ok.items() if rows.get(i, {}).get("checksum") == s}
+            same |= {i for i, j in self.jobs.items() if rows.get(i, {}).get("checksum") == j["sum"]}
+            offer = sorted(((sure, i, deg) for i, (deg, sure) in found.items() if sure >= UNSURE and i not in same), reverse=True)
+            done = sorted((j for j in self.jobs.values() if j["state"] == DONE and j["id"] in rows),
+                          key=lambda j: -j["at"])
+            return dict(self.status(), seen=seen, todo=todo, photos=total,
+                        clear=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR],
+                        unsure=[{"id": i, "deg": d} for s, i, d in offer if s < CLEAR],
+                        fixed=[{"id": j["id"]} for j in done])
+
+    # ---- co clovek rozhodl ----
+    def confirm(self, turns, keep):
+        """turns = [{id, deg}] otocit, keep = [id] nechat, jak jsou, a uz nenabizet."""
+        if not isinstance(turns, list) or not isinstance(keep, list) or not 0 < len(turns) + len(keep) <= 500:
+            raise TurnError("Nejsou vybrané žádné položky")
+        with self.app.LOCK, self.lock:
+            own = {c["id"]: c for c in self.app.own_items(self.app.CAT) if c["type"] == 1}
+            for x in turns:
+                if not isinstance(x, dict) or x.get("id") not in own or x.get("deg") not in (90, 180, 270):
+                    raise TurnError("Návrhy se mezitím změnily, zkontroluj je znovu")
+                if self.jobs.get(x["id"], {}).get("state") == QUEUED:
+                    raise TurnError("Tahle fotka už na otočení čeká")
+            for x in turns:
+                self.ok.pop(x["id"], None)
+                self.jobs[x["id"]] = {"id": x["id"], "add": x["deg"], "sum": own[x["id"]].get("checksum"),
+                                      "state": QUEUED, "at": time.time()}
+                self.asked.add(x["id"])
+            for i in keep:
+                if i in own:
+                    self.ok[i] = own[i].get("checksum")
+            self.save()
+        self.wake.set()
+
+    def undo(self, ids):
+        """Cekajici fotku vyradi, hotovou vrati do puvodniho natoceni, "nechat byt" zrusi."""
+        with self.lock:
+            for i in ids:
+                job = self.jobs.get(i)
+                if job is None or i in self.ok:
+                    self.ok.pop(i, None)
+                elif job["state"] == DONE:
+                    self.jobs[i] = {"id": i, "to": job["from"], "from": job["from"], "sum": job["sum"], "state": QUEUED,
+                                    "at": time.time()}
+                    self.asked.add(i)
+                elif job["state"] == ERROR or (self.now != i and "to" not in job):     # rozdelana se musi dokoncit
+                    del self.jobs[i]
+            self.save()
+        self.wake.set()
+
+    def retry(self):
+        with self.lock:
+            for j in self.jobs.values():
+                if j["state"] == ERROR:
+                    j.update(state=QUEUED, tries=0)
+                    self.asked.add(j["id"])
+            self.resting = 0
+            self.save()
+        self.wake.set()
+
+    def cancel(self):
+        with self.lock:
+            for i in [i for i, j in self.jobs.items() if j["state"] == QUEUED and "to" not in j and i != self.now]:
+                del self.jobs[i]
+            self.save()
+
+    # ---- fronta ----
+    def allowed_now(self, job):
+        return self.app.may_start(job["id"] in self.asked)
+
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            wait = 10
+            try:
+                begin = time.monotonic()
+                if self.app.CAT is not None and not self.app.NEEDS_FULL and self.work():
+                    wait = max(PAUSE, time.monotonic() - begin)
+                    time.sleep(wait)        # odpocinek zarizeni, nova prace ho nezkrati
+                    continue
+            except Exception as e:
+                print("Turning photos:", e)
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def work(self):
+        """Otoci jednu fotku. Vrati False, kdyz ted neni co delat."""
+        if time.time() < self.resting:
+            return False
+        with self.lock:
+            job = next((j for j in sorted(self.jobs.values(), key=lambda j: j["at"])
+                        if j["state"] == QUEUED and self.allowed_now(j)), None)
+            if not job:
+                return False
+            self.now = job["id"]
+        try:
+            try:
+                self.step(job)
+            except urllib.error.HTTPError as e:
+                e.close()
+                if e.code < 500:
+                    raise TurnError("Zařízení fotku nevydalo (HTTP {})".format(e.code)) from e
+                raise Unavailable("Zařízení neodpovídá") from e
+        except (Unavailable, OSError, http.client.HTTPException) as e:
+            tries = job.get("tries", 0) + 1
+            if tries >= TRIES:
+                self.update(job, state=ERROR, error=str(e))
+            else:
+                self.update(job, tries=tries)
+                self.resting = time.time() + REST
+        except Exception as e:
+            self.update(job, state=ERROR, error=str(e) or type(e).__name__)
+        finally:
+            with self.lock:
+                self.now = None
+        return True
+
+    def first_part(self, cid, edited):
+        """(zacatek originalu, jeho delka, popis uprav). Porovnanim se pozna, ze original zustal, jaky byl.
+
+        Popis uprav nemusi prijit s casti souboru; kdyz fotka uprava ma mit (edited), rekne si o nej zvlast a soubor necte.
+        """
+        with self.app.open_original(cid, 0, original_read.PART - 1) as r:
+            head, total, header = r.read(), r.total, r.headers.get("X-Monument-Edits")
+        if edited and not header:
+            with self.app.dev_open(self.app.image_path(cid, "orig")) as r:
+                header = r.headers.get("X-Monument-Edits")
+        return head, total, header
+
+    def step(self, job):
+        app, cid = self.app, job["id"]
+        with app.LOCK:
+            c = dict(app.CAT.tables["content"].get(cid) or {})
+        if not c.get("type") or c.get("deleted_at") or c.get("checksum") != job["sum"]:
+            raise TurnError("Fotka už v knihovně není")
+        head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
+        now = app.edit_rotation(header)
+        if now is None or (c.get("edited") and not header):
+            raise TurnError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")
+        if "to" not in job:             # cil se uklada pred zapisem, po preruseni se tak neotoci podruhe
+            self.update(job, **{"from": now, "to": (now + job["add"]) % 360})
+        os.makedirs(app.SAFE_DIR, exist_ok=True)
+        backup = os.path.join(app.SAFE_DIR, "{}_{}".format(cid, app.safe_name(c.get("filename"), cid)))
+        if now != job["to"]:
+            self.write(job, c, backup, head, total)
+        self.verify(job, backup, head, total)
+        self.redrawn(cid, c.get("rv"))
+        with self.lock:
+            job.update(state=DONE, error=None, at=time.time())
+            if job["to"] == job["from"]:        # vraceno: uz ji znovu nenabizet
+                self.ok[cid] = job["sum"]
+                self.jobs.pop(cid, None)
+            self.save()
+
+    def write(self, job, c, backup, head, total):
+        app, cid, size, jpeg = self.app, job["id"], (0, 0), b""
+        if job["to"]:
+            with app.open_original(cid) as r:
+                raw = r.read()
+            if os.path.exists(backup):          # zustala po preruseni; novejsim ctenim se neprepisuje
+                with open(backup, "rb") as f:
+                    if f.read() != raw:
+                        raise TurnError("Originál v Monumentu se liší od zálohy {}".format(backup))
+            if len(raw) != total or not raw.startswith(head):
+                raise TurnError("Originál se mezitím změnil")
+            with open(backup, "wb") as f:
+                f.write(raw)
+            source = raw
+            if not raw.startswith(b"\xff\xd8"):     # HEIC, PNG: na JPEG je prevede zarizeni
+                st, _, source = app.dev_request(app.image_path(cid, "orig") + "&format=jpeg", timeout=120)
+                if st != 200:
+                    raise Unavailable("Originál fotky se nepodařilo stáhnout ze zařízení")
+            jpeg, size = turned(source, job["to"], backup)
+        st, _, raw = app.send_rotation(cid, job["to"], jpeg, size)
+        if st == 0 or st >= 500:
+            raise Unavailable("Zařízení neodpovídá")
+        if not 200 <= st < 300:
+            try:
+                text = app.dev_message(json.loads(raw.decode("utf-8", "replace")))
+            except ValueError:
+                text = None
+            raise TurnError("Zařízení otočení odmítlo: {} (HTTP {})".format(text or "bez vysvětlení", st))
+
+    def verify(self, job, backup, head, total):
+        """Original musi po zapisu zustat stejny a uprava musi byt ta nase; teprve pak se zaloha smaze."""
+        app, cid = self.app, job["id"]
+        if os.path.exists(backup):
+            total = os.path.getsize(backup)
+            with open(backup, "rb") as f:
+                head = f.read(original_read.PART)
+        after, length, header = self.first_part(cid, job["to"])
+        if (after, length) != (head, total):
+            app.send_rotation(cid, 0, b"", (0, 0))
+            raise TurnError("Zařízení po otočení nevrátilo původní originál, změnu jsem zrušil."
+                            + (" Záloha originálu je v {}".format(backup) if os.path.exists(backup) else ""))
+        for delay in (3, 6, None):          # popis upravy se muze objevit az za chvili
+            if app.edit_rotation(header) == job["to"]:
+                break
+            if delay is None:
+                raise TurnError("Zařízení otočení neuložilo")
+            time.sleep(delay)
+            header = self.first_part(cid, job["to"])[2]
+        if os.path.exists(backup):
+            os.remove(backup)
+
+    def redrawn(self, cid, old):
+        """Pocka, az zarizeni ohlasi novy nahled. Kdyz to trva, doplni ho pozdeji bezna synchronizace."""
+        for delay in REDRAW:
+            time.sleep(delay)
+            try:
+                self.app.sync(patient=False)
+            except Exception as e:
+                print("Sync:", e)
+                return
+            with self.app.LOCK:
+                if self.app.CAT.tables["content"].get(cid, {}).get("rv") != old:
+                    return
+
+
+def worker(args, **kw):
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
+    return subprocess.Popen([ai_env.ai_python(), "-u", os.path.join(ai_env.APP_DIR, "orientation_worker.py")] + args,
+                            cwd=ai_env.APP_DIR, creationflags=flags, **kw)
+
+
+def turned(jpeg, deg, base):
+    """Otoci JPEG po smeru hodin; vrati (novy JPEG, rozmery puvodniho)."""
+    if not jpeg.startswith(b"\xff\xd8"):
+        raise TurnError("Tenhle formát fotky neumím otočit")
+    source, target = base + ".in.tmp", base + ".out.tmp"
+    try:
+        with open(source, "wb") as f:
+            f.write(jpeg)
+        proc = worker(["turn", source, target, str(deg)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE)
+        try:
+            out, err = proc.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise TurnError("Fotku se nepodařilo otočit") from None
+        if proc.returncode:
+            print("Turning photos:", err.decode("utf-8", "replace")[-500:])
+            raise TurnError("Fotku se nepodařilo otočit")
+        size = json.loads(out)
+        with open(target, "rb") as f:
+            return f.read(), (size["w"], size["h"])
+    finally:
+        for p in (source, target):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def fetch_model():
+    """Jednou stahne model (80 MB). Fotky nikam neposila."""
+    path = model_path()
+    if os.path.isfile(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with urllib.request.urlopen(MODEL[0], timeout=60) as r:
+            raw = r.read()
+    except (OSError, http.client.HTTPException) as e:
+        raise TurnError("Model se nepodařilo stáhnout. Zkontroluj připojení k internetu.") from e
+    if hashlib.sha256(raw).hexdigest() != MODEL[1]:
+        raise TurnError("Stažený model je poškozený, zkus to znovu.")
+    with open(path + ".tmp", "wb") as f:
+        f.write(raw)
+    os.replace(path + ".tmp", path)
+
+
+TURNER = None
+
+
+def turner(app):
+    global TURNER
+    with app.LOCK:
+        if TURNER is None:
+            TURNER = Turner(app)
+        return TURNER
+
+
+def start(app):
+    try:
+        turner(app).start()
+    except TurnError as e:
+        print("Turning photos:", e)
+
+
+# ======================= HTTP =======================
+def get(app, path, q):
+    """(typ, telo) pro GET, nebo None, kdyz adresa patri jinam."""
+    if path == "/turns.js":
+        return "text/javascript; charset=utf-8", JS
+    if path == "/api/turns":
+        return "application/json", turner(app).status() if "light" in q else turner(app).overview()
+    if path == "/api/turn_items":
+        return "application/json", {"items": turner(app).items()}
+    return None
+
+
+def post(app, path, p):
+    if path != "/api/turns":
+        return None
+    act, m = p.get("do"), turner(app)
+    if app.CAT is None or app.NEEDS_FULL:
+        raise TurnError("Počkej, až se dokončí stažení katalogu")
+    if act == "confirm":
+        m.confirm(p.get("turn"), p.get("keep"))
+    elif act == "undo":
+        m.undo(app._ids(p))
+    elif act in ("retry", "cancel", "scan_start", "scan_stop"):
+        getattr(m, act)()
+    else:
+        raise TurnError("Neznámá akce")
+    return m.status()

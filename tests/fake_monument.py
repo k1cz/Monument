@@ -152,6 +152,13 @@ class FakeMonument:
             self.add("Content", [{"id": cid}], 11)
         return edited or image(cid, size), []
 
+    def drawn(self):
+        """Hotove nahledy ohlasi zarizeni samo, i kdyz si o ne nikdo nerekl."""
+        with self.lock:
+            for cid in [c for c, (_, left) in self.redraw.items() if not left]:
+                del self.redraw[cid]
+                self.add("Content", [{"id": cid}], 11)
+
     def write_edit(self, method, cid, body):
         old = self.edits.get(cid, (None, None))[0]
         if method == "DELETE":
@@ -302,6 +309,7 @@ class FakeMonument:
                     fake.fail_next -= 1
                     return self.reply(502, b"", "text/html")
                 if path == "events":
+                    fake.drawn()
                     return self.reply(200, {"apiSpec": 12, "events": [], "lastTransactionId": len(fake.log)})
                 if path.startswith("transactions?since="):
                     n = max(1, int(path.split("=")[1]))

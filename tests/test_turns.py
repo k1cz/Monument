@@ -1,0 +1,184 @@
+"""Otocene fotky: co se nabidne, jak se fronta chova k zarizeni a ze se nic neotoci dvakrat."""
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import ai_search                        # noqa: E402
+import fake_monument                    # noqa: E402
+import monument_studio as ms            # noqa: E402
+import orientation_worker as ow         # noqa: E402
+import photo_turns as pt                # noqa: E402
+import test_studio                      # noqa: E402
+
+ORIG = b"\xff\xd8orig1"
+
+
+class TurnsTest(unittest.TestCase):
+    def setUp(self):
+        test_studio.StudioTest.setUp(self)
+        self.addCleanup(test_studio.StudioTest.tearDown, self)
+        self.sent = []
+
+        def turned(jpeg, deg, base):
+            self.sent.append((jpeg, deg))
+            return b"\xff\xd8turned%d" % deg, (64, 48)
+        for p in (mock.patch.object(fake_monument, "image", lambda cid, size="tn": b"\xff\xd8%s%d" % (size.encode(), cid)),
+                  mock.patch.object(pt, "FILE", os.path.join(self.tmp.name, "turns.json")),
+                  mock.patch.object(pt, "TURNER", None), mock.patch.object(pt, "turned", turned),
+                  mock.patch.object(pt, "REDRAW", (0, 0)), mock.patch.object(pt.time, "sleep", lambda s: None),
+                  mock.patch.object(ms, "SAFE_DIR", os.path.join(self.tmp.name, "originals")),
+                  mock.patch.object(ms, "may_start", lambda asked: asked),
+                  mock.patch.object(ai_search, "AI_CACHE", os.path.join(self.tmp.name, "ai"))):
+            p.start()
+            self.addCleanup(p.stop)
+        for i in (1, 2, 3):
+            self.dev.photo(i, "2020-05-01 10:00:00")
+        self.dev.photo(4, "2020-05-01 10:00:00", user_id=test_studio.OTHER)
+        ms.sync()
+        self.m = pt.turner(ms)
+
+    def judged(self, **verdicts):
+        vers = dict((i, v) for i, _, v in ms.ai_items()[0])
+        db = ai_search.open_index(ai_search.db_file())
+        with db:
+            for k, (deg, sure) in verdicts.items():
+                i = int(k[1:])
+                db.execute("INSERT OR REPLACE INTO turn VALUES(?,?,?,?)", (i, vers[i], deg, sure))
+        db.close()
+
+    def offers(self, tab="clear"):
+        return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
+
+    def test_offers_only_own_undecided_photos_by_certainty(self):
+        self.judged(p1=(90, .99), p2=(180, .9), p3=(270, .3), p4=(90, .99))
+        self.assertEqual((self.offers(), self.offers("unsure")), ([(1, 90)], [(2, 180)]))
+        self.m.confirm([], [1, 2])
+        self.assertEqual((self.offers(), self.offers("unsure")), ([], []))
+        self.assertEqual(self.dev.calls, [])
+        pt.TURNER = None        # rozhodnuti prezije restart
+        self.m = pt.turner(ms)
+        self.assertEqual(self.offers(), [])
+        self.m.undo([1])
+        self.assertEqual(self.offers(), [(1, 90)])
+
+    def test_changed_picture_is_not_offered_by_old_verdict(self):
+        self.judged(p1=(90, .99))
+        with ms.LOCK:
+            ms.CAT.tables["content"][1]["rv"] = 999
+            ms.VIEWS.clear()
+        self.assertEqual(self.offers(), [])
+
+    def test_turn_and_undo(self):
+        self.judged(p1=(90, .99))
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        self.assertEqual(self.offers(), [])
+        self.assertTrue(self.m.work())
+        self.assertEqual(self.sent, [(ORIG, 90)])
+        self.assertEqual(ms.rotation_source(1), (90, ORIG))
+        self.assertEqual(os.listdir(ms.SAFE_DIR), [])
+        self.assertEqual(self.m.overview()["fixed"], [{"id": 1}])
+        self.assertFalse(self.m.work())
+        self.m.undo([1])
+        self.assertTrue(self.m.work())
+        self.assertEqual((self.dev.edits, self.m.jobs), ({}, {}))
+        self.judged(p1=(90, .99))
+        self.assertEqual(self.offers(), [])     # vracena se uz sama nenabizi
+
+    def test_adds_to_earlier_rotation(self):
+        ms.save_rotation(1, 90, b"\xff\xd8first", (64, 48))
+        self.m.confirm([{"id": 1, "deg": 180}], [])
+        self.m.work()
+        self.assertEqual((ms.rotation_source(1)[0], self.sent), (270, [(ORIG, 270)]))
+
+    def test_lost_answer_does_not_turn_twice(self):
+        real = ms.send_rotation
+
+        def lost(*a):
+            real(*a)
+            return 0, {}, b""
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        with mock.patch.object(ms, "send_rotation", lost):
+            self.m.work()
+        self.assertEqual(self.m.jobs[1]["state"], pt.QUEUED)
+        self.assertFalse(self.m.work())         # zarizeni ma pauzu
+        pt.TURNER = None
+        self.m = pt.turner(ms)
+        self.assertFalse(self.m.work())         # po restartu se ceka, az bude zarizeni v poradku
+        with mock.patch.object(ms, "may_start", lambda asked: True):
+            self.assertTrue(self.m.work())
+        self.assertEqual((self.m.jobs[1]["state"], len(self.sent), ms.rotation_source(1)[0]), (pt.DONE, 1, 90))
+        self.assertEqual(os.listdir(ms.SAFE_DIR), [])
+
+    def test_original_lost_by_device_is_reported_and_backed_up(self):
+        self.dev.loses_original = True
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        self.m.work()
+        self.assertIn("Záloha", self.m.jobs[1]["error"])
+        self.assertEqual(self.dev.edits, {})
+        with open(os.path.join(ms.SAFE_DIR, "1_p1.jpg"), "rb") as f:
+            self.assertEqual(f.read(), ORIG)
+
+    def test_phone_edit_is_left_alone(self):
+        self.dev.add("Content", [{"id": 1, "edited": True}])
+        ms.sync()
+        self.dev.edits[1] = b"\xff\xd8x", json.dumps({"operations": [{"type": "filter", "options": {}}]}).encode()
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        self.m.work()
+        self.assertIn("mobilu", self.m.jobs[1]["error"])
+        self.assertEqual([c for c in self.dev.calls if c[0] != "GET"], [])
+        self.m.undo([1])
+        self.assertEqual(self.m.jobs, {})
+
+    def test_refuses_nonsense_and_foreign_photos(self):
+        for turn, keep in (([{"id": 4, "deg": 90}], []), ([{"id": 1, "deg": 45}], []), ([], []), (None, [])):
+            self.assertRaises(pt.TurnError, self.m.confirm, turn, keep)
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        self.assertRaises(pt.TurnError, self.m.confirm, [{"id": 1, "deg": 90}], [])
+        self.m.cancel()
+        self.assertEqual(self.m.jobs, {})
+
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError:
+    np = None
+
+
+@unittest.skipUnless(np, "numpy a Pillow jsou jen v ai-env")
+class WorkerTest(unittest.TestCase):
+    def test_directions_agree(self):
+        """Co model oznaci za c x 90 stupnu, musi turn() opravdu narovnat."""
+        up = np.zeros((40, 60, 3), "uint8")
+        up[:10] = 255                                   # svetly pruh nahore
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a.jpg"), os.path.join(d, "b.jpg")
+            for k in range(4):
+                Image.fromarray(np.rot90(up, k).copy()).save(a, quality=95)    # k x 90 doleva
+                logits = np.full((4, 4), -5.0)
+                for j in range(4):
+                    logits[j, (k + j) % 4] = 5          # dokonaly model
+                deg, sure = ow.combine(logits, np.eye(4)[k] * .9 + .025)
+                self.assertEqual((deg, sure > .99), (k * 90, True))
+                if deg:
+                    with mock.patch.object(ow, "say"):
+                        ow.turn(a, b, deg)
+                    with Image.open(b) as im:
+                        out = np.asarray(im)
+                    self.assertEqual(out.shape, up.shape)
+                    self.assertGreater(out[:8].mean(), 200)
+                    self.assertLess(out[14:].mean(), 50)
+
+    def test_first_sieve_reads_shipped_weights(self):
+        first = ow.first_look(np.random.default_rng(1).normal(size=(5, 1152)).astype("float32"))
+        self.assertEqual(first.shape, (5, 4))
+        self.assertTrue(np.allclose(first.sum(1), 1, atol=1e-4))
+
+
+if __name__ == "__main__":
+    unittest.main()

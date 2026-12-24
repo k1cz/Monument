@@ -1,6 +1,7 @@
 config.json
 backup.json
 dates.json
+turns.json
 cache/
 __pycache__/
 *.pyc

@@ -289,7 +289,7 @@ class Indexer:
         with self.dblock, self.db:
             for c in gone:
                 self.db.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM txt WHERE cid=?)", (c,))
-                for t in ("txt", "vec", "done"):
+                for t in ("txt", "vec", "done", "turn"):
                     self.db.execute("DELETE FROM {} WHERE cid=?".format(t), (c,))
             self.db.execute("UPDATE meta SET v=v+1 WHERE k='gen'")
 

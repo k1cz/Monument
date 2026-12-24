@@ -1735,7 +1735,8 @@ def fetch_thumb(cid, kind, scan, gone):
 def open_original(cid, start=0, end=None, stop=lambda: False):
     """Original po malych kouscich; velky soubor v jednom kuse zarizeni zahlti."""
     return original_read.OriginalReader(lambda headers, timeout: dev_open(
-        image_path(cid, "orig"), extra_headers=headers, timeout=timeout), start, end, stop)
+        image_path(cid, "orig"), extra_headers=headers, timeout=timeout), start, end, stop,
+        lambda: HEALTH.note(False))
 
 
 def get_thumb(cid, kind="tn", store=True, gone=None):
@@ -2260,6 +2261,11 @@ class CompressDevice:
 
     def ready(self):
         return CAT is not None and not NEEDS_FULL
+
+    def may_start(self, asked):
+        """Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je zarizeni chvili v poradku.
+        Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek."""
+        return ai_search.settled() or (asked and not HEALTH.had_outage())
 
     def row(self, cid):
         with LOCK:
@@ -4622,6 +4628,7 @@ function compressDraw(){
   for(const n of CMP.now){const j=CMP.jobs.find(j=>j.id===n.id);if(!j)continue;
     h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
   if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
+  else if(CMP.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
   h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join(''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
     safe.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button></div>`:'');
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));

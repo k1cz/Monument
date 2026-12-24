@@ -49,9 +49,11 @@ class ReaderTest(unittest.TestCase):
         self.fail = [TimeoutError()]
         self.assertEqual(r.read(), DATA)
         r = o.OriginalReader(self.open)
-        self.fail = [TimeoutError() for _ in range(9)]
+        self.fail, bad = [TimeoutError() for _ in range(9)], []
+        r.failed = lambda: bad.append(1)
         with self.assertRaises(TimeoutError):
             r.read()
+        self.assertEqual(len(bad), 3)
         self.assertEqual(len(self.fail), 6)
         with self.assertRaises(TimeoutError):       # na zacatku se neceka
             o.OriginalReader(self.open)

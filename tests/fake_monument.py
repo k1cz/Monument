@@ -5,6 +5,7 @@ Samostatne spusteni pro rucni zkouseni UI:  python tests/fake_monument.py [pocet
 """
 import base64
 import email
+import gzip
 import hashlib
 import json
 import os
@@ -45,6 +46,7 @@ class FakeMonument:
         self.hold, self.held, self.gone = False, {}, set()        # prijate soubory, ktere se jeste zpracovavaji
         self.edits = {}     # content -> (upraveny obrazek, popis uprav)
         self.loses_original = False
+        self.edit_lag, self.redraw = 0, {}  # kolik dotazu na nahled jeste vrati stary obrazek
         self.persons, self.faces, self.facecontent = {}, {}, {}
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
@@ -139,10 +141,18 @@ class FakeMonument:
         """Vrati (obrazek, hlavicky): orig je vzdy puvodni soubor, nahledy ukazuji upravu."""
         edited, edits = self.edits.get(cid, (None, None))
         if size == "orig" and not (edited and self.loses_original):
-            return image(cid, size), [("X-Monument-Edits", base64.b64encode(edits).decode())] if edits else []
+            return image(cid, size), [("X-Monument-Edits", base64.b64encode(gzip.compress(edits)).decode())] if edits else []
+        if cid in self.redraw:
+            old, left = self.redraw[cid]
+            if left:
+                self.redraw[cid] = old, left - 1
+                return old or image(cid, size), []
+            del self.redraw[cid]
+            self.add("Content", [{"id": cid}], 11)
         return edited or image(cid, size), []
 
     def write_edit(self, method, cid, body):
+        old = self.edits.get(cid, (None, None))[0]
         if method == "DELETE":
             self.edits.pop(cid, None)
         else:
@@ -151,8 +161,8 @@ class FakeMonument:
             if int(parts["filesize"]) != len(parts["file"]) or parts["editor_version"] != b"1":
                 return 400
             self.edits[cid] = parts["file"], parts["edits"]
-        self.add("Content", [{"id": cid, "edited": int(cid in self.edits)}])
-        self.add("Content", [{"id": cid}], 11)
+        self.add("Content", [{"id": cid, "edited": cid in self.edits}])
+        self.redraw[cid] = old, self.edit_lag   # skutecne zarizeni kresli nahledy az po odpovedi
         return 200
 
     def write(self, method, path, body):

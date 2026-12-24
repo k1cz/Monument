@@ -65,6 +65,33 @@ class AiTest(unittest.TestCase):
         ix.save("text", self.items[0], texts=[(-1, "novy napis")])
         self.assertEqual((self.found("stary"), self.found("novy")), ([], [1]))
 
+    def test_question_what_is_left_waits_for_the_shared_connection(self):
+        # dva dotazy najednou pres jedno spojeni daly obcas neuplny seznam nebo sqlite3.InterfaceError
+        ix, got = self.indexer(), []
+        th = threading.Thread(target=lambda: got.append(ix.todo("text", lambda r: not r[1])))
+        with ix.dblock:
+            th.start()
+            th.join(0.2)
+            self.assertEqual(got, [])
+        th.join(5)
+        self.assertEqual(len(got[0]), 2)
+
+    def test_failed_text_stage_ends_the_run(self):
+        ix = self.indexer()
+        with mock.patch.object(aw, "STOP", threading.Event()), mock.patch.object(ix, "forget_deleted"), mock.patch.object(ix, "looks"), \
+                mock.patch.object(ix, "reads", side_effect=RuntimeError("text")), \
+                mock.patch.object(ix, "videos", lambda: self.assertTrue(aw.STOP.wait(5))):
+            with self.assertRaisesRegex(RuntimeError, "text"):
+                ix.run()
+
+    def test_pause_after_pictures_does_not_start_the_next_stage(self):
+        ix = self.indexer()
+        with mock.patch.object(aw, "STOP", threading.Event()), mock.patch.object(ix, "forget_deleted"), \
+                mock.patch.object(ix, "looks", lambda: aw.STOP.set()), mock.patch.object(ix, "reads") as reads, \
+                mock.patch.object(ix, "videos") as videos:
+            ix.run()
+        self.assertFalse(reads.called or videos.called)
+
     def test_unreadable_photo_is_given_up_after_three_tries(self):
         ix = self.indexer()
         for left in ([1, 2], [1, 2], [2]):

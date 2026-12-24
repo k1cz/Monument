@@ -84,6 +84,7 @@ class Copier:
         self.file = os.path.join(folder, "jobs.json")
         self.lock, self.wake = threading.RLock(), threading.Event()
         self.jobs, self.now, self.resting = {}, None, 0
+        self.asked = set()      # id, ktera uzivatel zadal od spusteni Studia; ostatni jen pokracuji sama
         try:
             with open(self.file, encoding="utf-8") as f:
                 self.jobs = {j["id"]: j for j in json.load(f)}
@@ -118,6 +119,7 @@ class Copier:
         with self.lock:
             n = 0
             for r in todo:
+                self.asked.add(r["id"])
                 old = self.jobs.get(r["id"])
                 if old and old["state"] in (QUEUED, WAITING):
                     continue
@@ -134,6 +136,7 @@ class Copier:
         with self.lock:
             for j in self.jobs.values():
                 if j["state"] == ERROR:
+                    self.asked.add(j["id"])
                     j.update(state=QUEUED, error=None, tries=0, drops=0, since=None)
             self.save()
         self.resting = 0
@@ -153,12 +156,17 @@ class Copier:
                 del self.jobs[k]
             self.save()
 
+    def allowed_now(self, job):
+        return self.app.may_start(job["id"] in self.asked)
+
     def status(self):
         with self.lock:
             by = {s: [j for j in self.jobs.values() if j["state"] == s] for s in (QUEUED, WAITING, ERROR, DONE)}
+            now = self.now and self.now["id"]
             return {"n": {s: len(v) for s, v in by.items()}, "noplace": sum(bool(j.get("noplace")) for j in by[DONE]), "errors": [{k: j.get(k) for k in ("id", "name", "error")} for j in by[ERROR][:SHOWN]],
                     "now": self.now and dict(self.now, name=self.jobs[self.now["id"]]["name"]),
-                    "resting": self.resting > time.time()}
+                    "resting": self.resting > time.time(),
+                    "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED] + by[WAITING])}
 
     # ---- prace na pozadi ----
     def start(self):
@@ -178,8 +186,8 @@ class Copier:
     def _next(self):
         now, by = time.time(), sorted(self.jobs.values(), key=lambda j: j["at"])
         waiting = [j for j in by if j["state"] == WAITING]
-        due = [j for j in waiting if j.get("next", 0) <= now]
-        fresh = [j for j in by if j["state"] == QUEUED] if len(waiting) < MAX_WAITING else []
+        due = [j for j in waiting if j.get("next", 0) <= now and self.allowed_now(j)]
+        fresh = [j for j in by if j["state"] == QUEUED and self.allowed_now(j)] if len(waiting) < MAX_WAITING else []
         return (due or fresh or [None])[0]
 
     def work(self):

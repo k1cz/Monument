@@ -149,6 +149,35 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((self.states(), self.b.pending, self.b.undated), ({"velka.jpg": "ok"}, {}, {}))
         self.assertTrue([c for c in ms.CAT.tables["content"].values() if c.get("type")][0]["taken"])
 
+    def test_backup_waits_for_a_recovered_device(self):
+        clock, health = test_studio.health_clock(self)
+        self.write("a.jpg", exif_jpeg("2024:05:01 10:00:00"))
+        started, real = [], self.b.start
+        self.b.start = lambda *a, **kw: started.append((a, kw)) or setattr(self.b, "wanted", None)
+        settled, self.b.settle = [], lambda: settled.append(1)
+        self.b.set_auto(True)
+        ms.backup_tick()
+        self.assertEqual((started, settled, ms.backup_status()["settling"]), ([], [], True))
+        ms.backup_action({"action": "send"})            # bez vypadku smi clovek zacit hned
+        self.assertEqual(len(started), 1)
+        ms.backup_tick()
+        self.assertEqual((len(started), len(settled)), (1, 1))      # rucni zaloha se dokonci, automaticka jeste ceka
+        health.note(False)
+        clock[0] += 300
+        health.note(True)
+        st = ms.backup_action({"action": "send", "again": True})
+        self.assertEqual((len(started), st["wanted"], st["settling"]), (1, True, True))
+        self.assertFalse(ms.backup_action({"action": "cancel"})["wanted"])
+        ms.backup_action({"action": "send", "again": True})
+        ms.backup_tick()
+        self.assertEqual((len(started), len(settled)), (1, 1))
+        clock[0] += 601
+        ms.backup_tick()
+        self.assertEqual((started[1:], ms.backup_status()["settling"]), ([((True, True), {})], False))
+        ms.backup_tick()
+        self.assertEqual(started[2:], [((True,), {"auto": True})])
+        self.b.start = real
+
     def test_auto_stops_resending_file_the_device_keeps_dropping(self):
         path = self.write("a.jpg", b"a" * 50)
         self.run_job(send=False)

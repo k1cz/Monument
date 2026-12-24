@@ -183,7 +183,9 @@ it; Studio keeps following such files and uploads dropped ones again. The folder
 **Reading originals:** the device stopped answering when a large video was downloaded in one piece, so every original
 (compression, export, backup check, highlights, viewer) is read in 4 MB parts, one at a time, with a pause of at least one
 second between them. That is about 3 MB/s, so a 4 GB video takes roughly 20 minutes. An interrupted download for compression continues where
-it stopped. After an outage or a restart of the app, the compression queue waits until the device has been fine for 10 minutes.
+it stopped. After an outage or a restart of the app, the
+compression queue, the "copy to me" queue and the PC backup wait until the device has been fine for 10 minutes; a job you start yourself
+begins at once unless there has been an outage since the app started.
 
 **Video compression:** the converted file must match the original in length, resolution, sound, HDR and location, and decode
 from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,

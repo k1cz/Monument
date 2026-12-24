@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -18,6 +19,16 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import monument_studio as ms            # noqa: E402
 import fake_monument                    # noqa: E402
 from fake_monument import FakeMonument, ME, OTHER, png  # noqa: E402
+
+
+def health_clock(test):
+    """Rizene hodiny a stav zarizeni hned po spusteni Studia: ([sekundy], DeviceHealth)."""
+    clock, health = [1000.0], ms.DeviceHealth()
+    for obj, name, value in ((ms.time, "monotonic", lambda: clock[0]), (ms, "HEALTH", health), (ms.ai_search, "HEALTH", health)):
+        p = mock.patch.object(obj, name, value)
+        p.start()
+        test.addCleanup(p.stop)
+    return clock, health
 
 
 class StudioTest(unittest.TestCase):

@@ -2,7 +2,7 @@
 """Kopie fotek druheho uzivatele k sobe. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api...)."""
 JS = r"""'use strict';
 Object.assign(EN,{
-'Kopie ke mně':'Copies to me','Zkopírovat ke mně':'Copy to me','Zkopírovat':'Copy','Zkopíruje se {0} ({1}).':'{0} will be copied ({1}).',
+'Zkopírovat ke mně':'Copy to me','Zkopírovat':'Copy','Zkopíruje se {0} ({1}).':'{0} will be copied ({1}).',
 'Originály zůstanou druhému uživateli. Smazat si je může jen on sám.':'The originals stay with the other user. Only they can delete them.',
 'Datum a souřadnice se přenesou. Zařazení do alb, oblíbené a jména lidí ne.':'Date and coordinates carry over. Albums, favorites and names of people do not.',
 'Už ve své knihovně máš: {0}.':'Already in your library: {0}.','Upravené nebo otočené: {0}. Zkopíruje se původní soubor bez úpravy.':'Edited or rotated: {0}. The original file is copied without the edit.',
@@ -46,7 +46,8 @@ function cpDraw(){
   if(!cpHere()||!$('#cpTop'))return;
   const n=CP.n,w=CP.now;let h='';
   if(CP.resting)h+=`<div class="card">${t('Monument neodpovídal, kopírování chvíli počká a pak zkusí pokračovat.')}</div>`;
-  if(w||n.queued||n.waiting)h+=`<div class="card"><h2>${t(w?CPHASES[w.phase]:'Právě se pracuje')}</h2>${w?`<b style="overflow-wrap:anywhere">${esc(w.name)}</b><div class="bar"><i style="width:${100*w.part}%"></i></div>`:''}<div class="row"><span class="muted" style="flex:1">${[n.queued&&tf('Ve frontě: {0}',num(n.queued)),n.waiting&&tf('Monument zpracovává: {0}',num(n.waiting))].filter(Boolean).join(' · ')}</span>${n.queued?`<button data-cp="cancel">${t('Zrušit čekající')}</button>`:''}</div></div>`;
+  else if(CP.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
+  if(w||n.queued||n.waiting)h+=`<div class="card"><h2>${t(w?CPHASES[w.phase]:CP.settling||CP.resting?'Ve frontě':'Právě se pracuje')}</h2>${w?`<b style="overflow-wrap:anywhere">${esc(w.name)}</b><div class="bar"><i style="width:${100*w.part}%"></i></div>`:''}<div class="row"><span class="muted" style="flex:1">${[n.queued&&tf('Ve frontě: {0}',num(n.queued)),n.waiting&&tf('Monument zpracovává: {0}',num(n.waiting))].filter(Boolean).join(' · ')}</span>${n.queued?`<button data-cp="cancel">${t('Zrušit čekající')}</button>`:''}</div></div>`;
   if(n.error)h+=`<div class="card"><h2>${t('Nepovedlo se')} (${num(n.error)})</h2>${CP.errors.map(j=>`<div class="row cjob"><img alt="" loading="lazy" src="${img(j.id)}"><div><b>${esc(j.name)}</b><div class="muted">${esc(t(j.error||''))}</div></div></div>`).join('')}<div class="row" style="margin-top:12px"><button data-cp="retry" class="acc">${t('Zkusit znovu')}</button></div></div>`;
   if(n.done)h+=`<div class="card"><h2>${tf('Zkopírováno: {0}',num(n.done))}</h2>${CP.noplace?`<p class="muted" style="margin-top:0">${tf('Bez místa: {0}. Monument ho u těchto kopií nedovolil zapsat.',num(CP.noplace))}</p>`:''}<button data-cp="clear">${t('Vyprázdnit seznam')}</button></div>`;
   $('#cpTop').innerHTML=h||`<div class="empty">${t('Vyber fotky druhého uživatele a dej Zkopírovat ke mně. Tady uvidíš, jak kopírování pokračuje.')}</div>`;

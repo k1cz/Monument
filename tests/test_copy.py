@@ -167,6 +167,28 @@ class CopyTest(unittest.TestCase):
         self.dev.fail_next, cm.COPIER = 0, None
         self.assertEqual(self.run_all().jobs[1]["state"], cm.DONE)
 
+    def test_queue_waits_for_a_recovered_device(self):
+        clock, health = test_studio.health_clock(self)
+        self.file(2)
+        ms.sync()
+        m = cm.copier(ms)
+        m.add([1])
+        self.assertFalse(m.status()["settling"])        # co clovek prave zadal, zacne hned
+        cm.COPIER = None                                # nove spusteni Studia
+        m = cm.copier(ms)
+        self.assertFalse(m.work())
+        self.assertTrue(m.status()["settling"])
+        m.add([2])                                      # nova fotka nespusti i tu starou
+        self.assertTrue(m.work())
+        self.assertEqual((m.jobs[1]["state"], m.jobs[2]["state"] == cm.QUEUED), (cm.QUEUED, False))
+        health.note(False)
+        clock[0] += 300
+        health.note(True)
+        self.assertFalse(m.work())                      # po vypadku pocka i to, co clovek zadal
+        clock[0] += 601
+        self.assertFalse(m.status()["settling"])
+        self.assertTrue(m.work())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -255,6 +255,8 @@ class Backup:
         self.lock = threading.RLock()
         self.busy = threading.Lock()
         self.cancel = False
+        self.asked = False      # zadal uzivatel od spusteni Studia zalohu nebo kontrolu sam?
+        self.wanted = None      # (send_missing, again), co uzivatel zadal a ceka, az se zarizeni vzpamatuje
         self.folders, self.auto = [], False
         self.sums = {}          # cesta -> [velikost, mtime_ns, otisk]; at se vse necte pokazde znovu
         self.remote = {}        # id videa v Monumentu -> SHA-1 jeho obsahu, kdyz ho bylo potreba zjistit
@@ -316,6 +318,7 @@ class Backup:
         self._idle()
         with self.lock:
             self.folders = [f for f in self.folders if f != path]
+            self.wanted = self.wanted if self.folders else None
             self.files = {p: v for p, v in self.files.items() if any(_inside(p, f) for f in self.folders)}
             self.errors = {p: v for p, v in self.errors.items() if p in self.files}
             self.save()
@@ -357,13 +360,29 @@ class Backup:
         """Spusti kontrolu (a pripadne nahrani) na pozadi. again = nahrat i to, co bylo v Monumentu smazano."""
         if not self.busy.acquire(False):
             raise BackupError("Kontrola nebo zálohování už běží")
-        self.cancel, self.tried = False, time.time()
+        self.cancel, self.tried, self.wanted = False, time.time(), None
         self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
         threading.Thread(target=self._work, args=(send_missing, again, auto), daemon=True).start()
 
+    def ask(self, send_missing, again, now):
+        """Pokyn uzivatele: zacne hned, nebo (now=False) pocka, az to spusti Studio."""
+        self.asked = True
+        if now:
+            return self.start(send_missing, again)
+        self._idle()
+        self.wanted = (send_missing, again)
+
+    def stop(self):
+        self.cancel, self.wanted = True, None
+
+    def unsettled(self):
+        """Zbyva neco, co zarizeni po nahrani jeste zpracovavalo?"""
+        with self.lock:
+            return bool(self.pending) or any(n < DATE_TRIES for _, n in self.undated.values())
+
     def settle(self):
         """Bez prochazeni slozek dokonci to, co zarizeni po nahrani jeste zpracovavalo."""
-        if not (self.pending or any(n < DATE_TRIES for _, n in self.undated.values())) or not self.busy.acquire(False):
+        if not self.unsettled() or not self.busy.acquire(False):
             return
         try:
             self._confirm(_Device(self.rows(True)))

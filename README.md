@@ -39,13 +39,15 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, set the
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
-- **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app
-  suggests which photo of a group to keep (favorites and album photos always stay), you pick what goes to the
-  trash. Filter by year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you
-  see; you adjust the marks, nothing is deleted until you confirm. Comparing runs in your browser on the device's
-  thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet. **Judge faces** then looks at groups with people in full-screen size and
-  prefers the shot where everyone is sharp and has open eyes, and labels what is wrong with the others. It uses
-  Google's MediaPipe model, downloaded once (10 MB) and run locally in the browser; photos never leave the computer
+- **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
+  which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by
+  year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you see; you adjust the
+  marks, nothing is deleted until you confirm. From different dates it takes only clear smaller copies of the same
+  picture; if only the smaller one has a date, the larger can take it over first. Comparing runs in your browser on
+  the device's thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet.
+  **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
+  and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
+  MB) and run locally in the browser; photos never leave the computer
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
   camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
   neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file

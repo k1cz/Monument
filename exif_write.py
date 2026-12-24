@@ -99,6 +99,24 @@ def picture(raw):
     return raw[segs[-1][2] if segs else 2:]
 
 
+def trim(raw):
+    """JPEG bez posledniho radku bodu (nebo sloupce): zmensi se jen rozmer v hlavicce, zadny bod se neprepocitava.
+
+    Pocet bloku musi u vsech slozek zustat stejny, jinak by dekoder data precetl spatne.
+    """
+    for kind, a, b in _segments(raw):
+        if 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):
+            sampling = [raw[k] for k in range(a + 11, b, 3)]
+            for at, sizes in ((a + 5, [v & 15 for v in sampling]), (a + 7, [v >> 4 for v in sampling])):
+                size = struct.unpack_from(">H", raw, at)[0]
+
+                def blocks(n):
+                    return [-(-(-(-n * v // max(sizes))) // 8) for v in sizes]
+                if size > 1 and 0 not in sizes and blocks(size) == blocks(size - 1):
+                    return raw[:at] + struct.pack(">H", size - 1) + raw[at + 2:]
+    raise ValueError("rozmer JPEG nejde zmensit")
+
+
 def stamp(raw, when, pos=None, turn=0):
     """Vrati JPEG s novym datem (mistni cas v sekundach, jako by slo o UTC; None = datum nechat) a s polohou, pokud
     zadnou nema. turn = o kolik stupnu po smeru hodin se ma fotka proti dosavadnimu zobrazeni otocit."""

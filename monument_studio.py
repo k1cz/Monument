@@ -1768,13 +1768,15 @@ def backup_action(p):
 
 
 def auto_backup():
-    """Kdyz je zapnuta automaticka zaloha, kazdych 15 minut dohraje nove soubory."""
+    """Dokoncuje rozdelane nahravani; se zapnutou automatickou zalohou kazdych 15 minut dohraje nove soubory."""
     while True:
         time.sleep(60)
         try:
             b = get_backup()
+            if CAT and not NEEDS_FULL:
+                b.settle()
             if b.auto and b.folders and CAT and not NEEDS_FULL and not b.busy.locked() and time.time() - b.tried > 900:
-                b.start(True)
+                b.start(True, auto=True)
         except Exception as e:
             print("Backup:", e)
 
@@ -2463,7 +2465,8 @@ const EN={
 'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
 'V Monumentu je {0} z {1}':'{0} of {1} are on the Monument','chybí {0} ({1})':'{0} missing ({1})',
 'Složka teď není dostupná.':'The folder is not available now.','Žádné fotky ani videa.':'No photos or videos.','Ještě nezkontrolováno.':'Not checked yet.',
-'Zkontrolováno {0}':'Checked {0}','nahráno {0}':'uploaded {0}','bez data zůstalo {0}':'{0} left without a date','Všechno je v Monumentu.':'Everything is on the Monument.','Kontrola zálohy':'Backup check',
+'Zkontrolováno {0}':'Checked {0}','Monument zpracovává':'Being processed','Zařízení soubor opakovaně zahodilo':'The device keeps dropping this file','Zařízení ho považuje za kopii jiného souboru':'The device considers it a copy of another file',
+'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.':'Uploaded files the Monument has not added to the library yet. This can take a few minutes. If it drops one, it will be uploaded again.','nahráno {0}':'uploaded {0}','bez data zůstalo {0}':'{0} left without a date','Všechno je v Monumentu.':'Everything is on the Monument.','Kontrola zálohy':'Backup check',
 'Chybí v Monumentu':'Missing on the Monument','Nepovedlo se nahrát':'Upload failed','Smazané v Monumentu':'Deleted on the Monument','V koši Monumentu':'In the Monument trash','Jen v cloudu':'Cloud only','Monument je neumí':'Not supported',
 'Tyhle soubory jsou jen v počítači.':'These files are only on this computer.','Zkusí se znovu při dalším zálohování.':'They will be tried again at the next backup.',
 'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.':'They were on the Monument and someone deleted them there, so they are not uploaded again by themselves.',
@@ -2474,7 +2477,7 @@ const EN={
 'Ověřuji přejmenovaná videa v Monumentu':'Checking renamed videos on the Monument','Nahrávám':'Uploading','Ověřuji, že všechno dorazilo':'Verifying that everything arrived',
 'Přesto nahrát znovu':'Upload again anyway','Nahrát znovu?':'Upload again?','Nahrát':'Upload','Nahraje se všechno, co v Monumentu chybí, i soubory, které tam někdo smazal.':'Uploads everything missing on the Monument, including files someone deleted there.',
 'Taková složka na tomto počítači není':'There is no such folder on this computer','Tahle složka už se zálohuje':'This folder is already backed up','Kontrola nebo zálohování už běží':'A check or backup is already running',
-'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes','Zařízení nahrání nepotvrdilo':'The device did not confirm the upload',
+'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes',
 'Zařízení soubor nepřijalo celý':'The device did not accept the whole file','Zařízení chce pokračovat od nesmyslného místa':'The device asked to continue from an invalid position','Nahrávání se neposouvá':'The upload is not progressing','Soubor se během nahrávání změnil':'The file changed during the upload',
 };
 const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
@@ -3463,8 +3466,8 @@ function exportWatch(job){
 
 /* ---- zaloha slozek z pocitace ---- */
 let BAK=null,BAKTAB='missing',bakT;
-const BSTATE={missing:'Chybí v Monumentu',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
-const BHELP={missing:'Tyhle soubory jsou jen v počítači.',error:'Zkusí se znovu při dalším zálohování.',
+const BSTATE={missing:'Chybí v Monumentu',waiting:'Monument zpracovává',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
+const BHELP={waiting:'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.',missing:'Tyhle soubory jsou jen v počítači.',error:'Zkusí se znovu při dalším zálohování.',
   removed:'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.',trash:'V Monumentu leží v koši. Obnovit je jde tam.',
   cloud:'OneDrive nebo jiná služba je má jen na internetu. Do zálohy se dostanou, až budou stažené v počítači.',refused:'Zařízení tenhle typ souboru nepřijalo.'};
 const BPHASE={sync:'Zjišťuji, co je v Monumentu',scan:'Procházím složky',read:'Porovnávám obsah souborů',compare:'Ověřuji přejmenovaná videa v Monumentu',send:'Nahrávám',verify:'Ověřuji, že všechno dorazilo'};
@@ -3479,14 +3482,15 @@ async function backupPage(){
 }
 function backupPoll(){
   clearTimeout(bakT);
-  if(ROUTE.v!=='backup'||!BAK?.running)return;
+  if(ROUTE.v!=='backup'||!(BAK?.running||bsum('waiting')))return;
   bakT=setTimeout(async()=>{
+    const was=JSON.stringify(BAK),run=BAK.running;
     try{BAK=await api('/api/backup');}catch(e){return fail(e);}
     if(ROUTE.v!=='backup')return;
-    backupDraw();
-    if(!BAK.running&&BAK.job.sent)refresh().catch(()=>{});
+    if(was!==JSON.stringify(BAK))backupDraw();
+    if(!BAK.running&&run&&BAK.job.sent)refresh().catch(()=>{});
     backupPoll();
-  },1000);
+  },BAK.running?1000:10000);
 }
 function backupDraw(){
   if(ROUTE.v!=='backup'||!$('#bTop'))return;
@@ -3506,7 +3510,7 @@ function backupDraw(){
     const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
     h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div></div>`;
   }else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
-  else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${j.undated?' · '+tf('bez data zůstalo {0}',unit(j.undated,'files')):''}${miss||b.errors||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
+  else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
   $('#bTop').innerHTML=h;
   $('#bAdd').disabled=b.running;$('#bAdd').onclick=backupAdd;
   $('#bTop').querySelectorAll('[data-rm]').forEach(x=>x.onclick=()=>bak({action:'remove',path:b.folders[+x.dataset.rm].path}));

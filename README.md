@@ -114,7 +114,8 @@ details opens that photo's position on mapy.cz, only when you click it.
 **PC backup:** the device's `checksum` is the SHA-1 of the whole file for photos, but for most videos only the SHA-1 of
 the lowercased `name.size`. A renamed video is therefore recognized by downloading the device's video of the same size and
 comparing it. Uploads follow the Android app (`POST v2/content`, or 10 MB parts to `v2/content/chunk`), and a file counts as
-backed up only once it shows up in the catalog. The folder list and file hashes are in the local, git‑ignored `backup.json`.
+backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
+it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags).

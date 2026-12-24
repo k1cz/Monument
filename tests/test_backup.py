@@ -124,9 +124,50 @@ class BackupTest(unittest.TestCase):
 
     def test_chunked_photo_gets_its_date(self):
         path = self.write("velka.jpg", b"b" * 2500, age=86400 * 200)
-        self.assertEqual(self.run_job()["undated"], 0)
+        self.run_job()
+        self.assertEqual(self.b.undated, {})
         wall = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(os.stat(path).st_mtime)))
         self.assertEqual(next(iter(ms.CAT.tables["content"].values()))["taken"], wall)
+
+    def test_waits_for_device_and_resends_dropped_file(self):
+        self.addCleanup(setattr, pb, "PROBE_AFTER", pb.PROBE_AFTER)
+        self.write("velka.jpg", b"b" * 2500)
+        self.dev.hold = True
+        self.run_job()
+        self.assertEqual((self.states(), self.b.errors), ({"velka.jpg": "waiting"}, {}))
+        self.b = ms.BACKUP = None
+        self.b = ms.get_backup()                    # rozdelana prace prezije restart
+        pb.PROBE_AFTER = -1
+        self.assertEqual(self.run_job()["sent"], 0)
+        self.assertEqual(self.states(), {"velka.jpg": "waiting"})
+        self.dev.release(drop=True)
+        self.b.settle()
+        self.assertEqual(self.states(), {"velka.jpg": "missing"})
+        self.assertEqual(self.run_job()["sent"], 1)
+        self.dev.release()
+        self.b.settle()                             # objevi se az po skonceni behu, i tak dostane datum
+        self.assertEqual((self.states(), self.b.pending, self.b.undated), ({"velka.jpg": "ok"}, {}, {}))
+        self.assertTrue([c for c in ms.CAT.tables["content"].values() if c.get("type")][0]["taken"])
+
+    def test_auto_stops_resending_file_the_device_keeps_dropping(self):
+        path = self.write("a.jpg", b"a" * 50)
+        self.run_job(send=False)
+        value = hashlib.sha1(b"a" * 50).hexdigest()
+        self.b.sums[path] = [50, os.stat(path).st_mtime_ns, value]
+        self.b.dropped[value] = pb.DROPS
+        self.b.send_all((pb.MISSING,), auto=True)
+        self.assertEqual((self.uploads(), list(self.b.errors)), ([], [path]))
+        self.b.send_all((pb.MISSING,))              # rucne to zkusit jde
+        self.assertEqual(self.states(), {"a.jpg": "ok"})
+
+    def test_existing_undated_photo_keeps_its_date(self):
+        # soubor uz v zarizeni byl, jen o nem katalog v pocitaci nevedel; cizi datum se nemeni
+        self.write("a.jpg", b"a" * 50)
+        self.b.check()
+        self.dev.store("a.jpg", b"a" * 50, False)
+        self.b.send_all((pb.MISSING,))
+        self.assertEqual(self.states(), {"a.jpg": "ok"})
+        self.assertFalse([c for c in self.dev.calls if c[0] == "PUT"])
 
     def test_unsupported_is_tried_once(self):
         self.dev.unsupported = ("webp",)

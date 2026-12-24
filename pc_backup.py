@@ -28,7 +28,11 @@ SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", "node_module
 CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000
 
 # stavy souboru
-OK, TRASH, REMOVED, MISSING, REFUSED, CLOUD = "ok", "trash", "removed", "missing", "refused", "cloud"
+OK, TRASH, REMOVED, MISSING, REFUSED, CLOUD, WAITING = ("ok", "trash", "removed", "missing", "refused", "cloud",
+                                                        "waiting")
+PROBE_AFTER = 600       # po teto dobe (s) se zarizeni zepta, jestli nezverejneny soubor nezahodilo
+DROPS = 3               # tolikrat zahozeny soubor uz automaticka zaloha znovu neposila
+DATE_TRIES = 5
 
 
 class BackupError(Exception):
@@ -199,7 +203,7 @@ def _reply(status, data):
 
 
 def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False):
-    """Nahraje soubor a vrati id obsahu. send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json)."""
+    """Nahraje soubor a vrati (id obsahu, je_novy). send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json)."""
     name = os.path.basename(path)
     ext = name.rsplit(".", 1)[-1].lower()
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}
@@ -211,7 +215,7 @@ def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: Fals
             done, cid, _ = _reply(st, data)
             if not done:
                 raise BackupError("Zařízení soubor nepřijalo celý")
-            return cid
+            return cid, st == 200
         # kolik uz zarizeni ma z minuleho pokusu
         st, hdrs, data = send("v2/content/upload-status", dict(mark, taken_at=str(when)), None)
         if st == 200:
@@ -219,7 +223,7 @@ def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: Fals
         else:
             done, cid, pos = _reply(st, data)
             if done:
-                return cid
+                return cid, False
         while True:
             if stop():
                 raise InterruptedError
@@ -231,7 +235,7 @@ def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: Fals
             st, _, data = send("v2/content/chunk", dict(mark, **{"Content-Type": ctype, "Content-Offset": str(pos)}), body)
             done, cid, nxt = _reply(st, data)
             if done:
-                return cid
+                return cid, st == 200
             if type(nxt) is not int or nxt <= pos:
                 raise BackupError("Nahrávání se neposouvá")
             pos = nxt
@@ -255,12 +259,16 @@ class Backup:
         self.sums = {}          # cesta -> [velikost, mtime_ns, otisk]; at se vse necte pokazde znovu
         self.remote = {}        # id videa v Monumentu -> SHA-1 jeho obsahu, kdyz ho bylo potreba zjistit
         self.seen = {}          # otisk -> [id, velikost] souboru, ktere uz v Monumentu jednou byly
+        # Prijeti souboru jeste neni zaloha: zarizeni ho zpracovava i nekolik minut a obcas ho zahodi.
+        self.pending = {}       # otisk -> [id, velikost, nazev, kdy vznikl, je_novy, kdy se nahral]
+        self.dropped = {}       # otisk -> kolikrat ho zarizeni po prijeti zahodilo
+        self.undated = {}       # id nahrane fotky bez data -> [kdy vznikla, pocet pokusu o doplneni]
         self.refused = {}       # otisk -> 1, typ souboru zarizeni neumi
         self.files = {}         # vysledek posledni kontroly: cesta -> (stav, velikost)
         self.errors = {}        # cesta -> text chyby z posledniho behu
         self.checked = self.saved = self.tried = 0
         self.summary = (0, [])
-        self.job = {"phase": None, "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "undated": 0, "error": None}
+        self.job = {"phase": None, "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
         self.load()
 
     # ---- ulozeny stav ----
@@ -272,12 +280,14 @@ class Backup:
             return
         self.folders, self.auto = list(d.get("folders") or []), bool(d.get("auto"))
         self.sums, self.seen, self.refused = d.get("sums") or {}, d.get("seen") or {}, d.get("refused") or {}
-        self.remote = d.get("remote") or {}
+        self.remote, self.pending = d.get("remote") or {}, d.get("pending") or {}
+        self.dropped, self.undated = d.get("dropped") or {}, d.get("undated") or {}
 
     def save(self):
         with self.lock:
             text = json.dumps({"folders": self.folders, "auto": self.auto, "sums": self.sums, "seen": self.seen,
-                               "refused": self.refused, "remote": self.remote}, ensure_ascii=False, separators=(",", ":"))
+                               "refused": self.refused, "remote": self.remote, "pending": self.pending,
+                               "dropped": self.dropped, "undated": self.undated}, ensure_ascii=False, separators=(",", ":"))
             tmp = self.file + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(text)
@@ -321,7 +331,8 @@ class Backup:
             if time.time() - self.summary[0] > 2 or not self.busy.locked():
                 self.summary = (time.time(), self._summary())
             return {"folders": self.summary[1], "auto": self.auto, "checked": self.checked, "running": self.busy.locked(),
-                    "job": dict(self.job), "errors": len(self.errors)}
+                    "job": dict(self.job), "errors": len(self.errors),
+                    "undated": sum(n >= DATE_TRIES for _, n in self.undated.values())}
 
     def _summary(self):
         with self.lock:
@@ -342,19 +353,29 @@ class Backup:
                                                  for p in hit[:limit]]}
 
     # ---- prace na pozadi ----
-    def start(self, send_missing, again=False):
+    def start(self, send_missing, again=False, auto=False):
         """Spusti kontrolu (a pripadne nahrani) na pozadi. again = nahrat i to, co bylo v Monumentu smazano."""
         if not self.busy.acquire(False):
             raise BackupError("Kontrola nebo zálohování už běží")
         self.cancel, self.tried = False, time.time()
-        self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "undated": 0, "error": None}
-        threading.Thread(target=self._work, args=(send_missing, again), daemon=True).start()
+        self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
+        threading.Thread(target=self._work, args=(send_missing, again, auto), daemon=True).start()
 
-    def _work(self, send_missing, again):
+    def settle(self):
+        """Bez prochazeni slozek dokonci to, co zarizeni po nahrani jeste zpracovavalo."""
+        if not (self.pending or any(n < DATE_TRIES for _, n in self.undated.values())) or not self.busy.acquire(False):
+            return
+        try:
+            self._confirm(_Device(self.rows(True)))
+            self.save()
+        finally:
+            self.busy.release()
+
+    def _work(self, send_missing, again, auto):
         try:
             self.check()
             if send_missing:
-                self.send_all((MISSING, REMOVED) if again else (MISSING,))
+                self.send_all((MISSING, REMOVED) if again else (MISSING,), auto)
         except InterruptedError:
             pass
         except Exception as e:
@@ -373,6 +394,7 @@ class Backup:
     def check(self):
         """Porovna slozky s katalogem. Obsah cte jen u souboru, jejichz velikost v Monumentu existuje."""
         on = _Device(self.rows(True))
+        on = self._confirm(on)
         self.job["phase"] = "scan"
         found, gone = {}, [f for f in self.folders if not os.path.isdir(f)]
         for folder in self.folders:
@@ -438,6 +460,8 @@ class Backup:
         if row:
             self.seen[keys[0]] = [row["id"], size]
             return TRASH if row.get("deleted_at") else OK
+        if value in self.pending:
+            return WAITING
         if any(k in self.refused for k in keys):
             return REFUSED
         return REMOVED if any(k in self.seen for k in keys) else MISSING
@@ -446,12 +470,17 @@ class Backup:
         if time.time() - self.saved > 30:
             self.save()
 
-    def send_all(self, states):
+    def send_all(self, states, auto=False):
         with self.lock:
             todo = sorted(p for p, v in self.files.items() if v[0] in states)
             self.errors = {}
+            if auto:
+                for p in todo:
+                    if self.dropped.get(self.sums.get(p, [0, 0, None])[2], 0) >= DROPS:
+                        self.errors[p] = "Zařízení soubor opakovaně zahodilo"
+                todo = [p for p in todo if p not in self.errors]
             self.job.update(phase="send", done=0, total=len(todo), bytes=0, all_bytes=sum(self.files[p][1] for p in todo))
-        sent, bad_row = {}, 0       # otisk -> kdy fotka vznikla
+        sent, bad_row = set(), 0
         for path in todo:
             if self.cancel:
                 break
@@ -488,7 +517,7 @@ class Backup:
             when = taken_at(path, self.from_name)
             for attempt in range(3):
                 try:
-                    upload(path, size, when, self.send, progress, self._stop)
+                    cid, fresh = upload(path, size, when, self.send, progress, self._stop)
                     break
                 except Refused:
                     with self.lock:
@@ -501,58 +530,80 @@ class Backup:
                     time.sleep(2 * (attempt + 1))
             if os.stat(path).st_mtime_ns != mtime:
                 raise BackupError("Soubor se během nahrávání změnil")
-            sent[value] = when
+            sent.add(value)
+            with self.lock:
+                self.pending[value] = [cid, size, os.path.basename(path), when, fresh or attempt > 0, int(time.time())]
             self.job["sent"] += 1
         with self.lock:
-            self.files[path] = (OK, size)
+            self.files[path] = (WAITING, size)
 
     def _verify(self, sent):
-        """Za zalohovane se pocita jen to, co zarizeni opravdu ma."""
-        with self.lock:
-            mine = [(p, size, self.sums[p][2]) for p, (state, size) in self.files.items()
-                    if state == OK and p in self.sums and self.sums[p][2] in sent]
-        for delay in (0, 1, 2, 4, 8):
+        """Za zalohovane se pocita jen to, co zarizeni opravdu ma. Co nestihne hned, dokonci settle()."""
+        for delay in (0, 1, 2, 4, 8, 15, 30):
             time.sleep(delay)
-            on = _Device(self.rows(True))
-            lost = [p for p, size, value in mine if value not in on.by_sum and name_key(p, size) not in on.by_sum]
-            if not lost:
+            self._confirm(_Device(self.rows(True)))
+            if self.cancel or not any(v in self.pending for v in sent):
                 break
-        self._fix_dates([on.by_sum.get(v) or on.by_sum.get(name_key(p, size)) for p, size, v in mine], mine, sent)
+
+    def _confirm(self, on):
+        """Porovna nahrane soubory s katalogem, doplni chybejici data a vrati aktualni katalog."""
+        conflict = set()
+        for value, (cid, size, name, when, fresh, at) in list(self.pending.items()):
+            row = on.by_sum.get(value) or on.by_sum.get(name_key(name, size))
+            if row:
+                self.dropped.pop(value, None)
+                if fresh and row["id"] == cid and not row.get("taken_at"):
+                    self.undated[str(cid)] = [when, 0]
+            elif cid is None or cid in on.by_id:
+                conflict.add(value)
+            elif time.time() - at > PROBE_AFTER and self._is_gone(cid):
+                self.dropped[value] = self.dropped.get(value, 0) + 1
+            else:
+                continue
+            del self.pending[value]
+        on = self._fix_dates(on)
         with self.lock:
-            for path, size, value in mine:
-                if path in lost:
-                    self.files[path] = (MISSING, size)
-                    self.errors[path] = "Zařízení nahrání nepotvrdilo"
-                else:
+            for path, (state, size) in list(self.files.items()):
+                value = self.sums.get(path, [0, 0, None])[2]
+                if state == WAITING and value not in self.pending:
                     self.files[path] = (self._state(on, path, size, value), size)
+                    if value in conflict:
+                        self.errors[path] = "Zařízení ho považuje za kopii jiného souboru"
+        return on
 
+    def _is_gone(self, cid):
+        """Zpracovavany soubor vraci 400 'Please wait', zahozeny 404."""
+        return self.send("v2/content/{}?size=tn&format=jpeg".format(cid), {}, None)[0] == 404
 
-    def _fix_dates(self, rows, mine, sent):
+    def _fix_dates(self, on):
         """Po nahrani po castech zarizeni datum nepouzije; u souboru bez vlastniho data ho proto doplni."""
-        todo = {}
-        for row, (_, _, value) in zip(rows, mine):
-            if row and not row.get("taken_at") and not row.get("deleted_at"):
-                todo[row["id"]] = sent[value]
-        for cid, when in todo.items():
+        def left():
+            for cid in list(self.undated):
+                row = on.by_id.get(int(cid))
+                if not row or row.get("taken_at") or row.get("deleted_at"):
+                    del self.undated[cid]
+            return [c for c, (_, n) in self.undated.items() if n < DATE_TRIES]
+        todo = left()
+        for cid in todo:
+            self.undated[cid][1] += 1
             # bez casoveho pasma zarizeni bere taken_at jako mistni cas
-            wall = calendar.timegm(time.localtime(when))
-            try:
-                st, _, _ = self.send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
-                                     json.dumps({"cids": [cid], "taken_at": wall}).encode("ascii"), "PUT")
-            except BackupError:
-                st = 0
-            if not 200 <= st < 300:
-                self.job["undated"] += 1
+            wall = calendar.timegm(time.localtime(self.undated[cid][0]))
+            self.send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
+                      json.dumps({"cids": [int(cid)], "taken_at": wall}).encode("ascii"), "PUT")
         if todo:
-            self.rows(True)
+            on = _Device(self.rows(True))
+            left()
+        return on
 
 
 class _Device:
     """Co je v Monumentu: radky podle otisku (prednost ma fotka mimo kos) a podle velikosti."""
 
     def __init__(self, rows):
-        self.by_sum, self.by_size = {}, {}
+        self.by_sum, self.by_size, self.by_id = {}, {}, {}
         for r in rows:
+            if r.get("type"):
+                self.by_id[r["id"]] = r
             if r.get("type") and r.get("checksum"):
                 self.by_size.setdefault(r.get("filesize"), []).append(r)
                 self.learn(r["checksum"].lower(), r)

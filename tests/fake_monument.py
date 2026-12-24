@@ -42,6 +42,7 @@ class FakeMonument:
         self.faves, self.files = {}, {}
         self.parts, self.stored = {}, {}        # rozdelane a hotove nahrane soubory
         self.unsupported, self.chunk_fail = (), 0
+        self.hold, self.held, self.gone = False, {}, set()        # prijate soubory, ktere se jeste zpracovavaji
         self.edits = {}     # content -> (upraveny obrazek, popis uprav)
         self.loses_original = False
         self.persons, self.faces, self.facecontent = {}, {}, {}
@@ -214,10 +215,23 @@ class FakeMonument:
         if value in self.stored:
             return 409, {"status": 3, "contentId": self.stored[value]}
         cid = self.stored[value] = self.new_id()
-        self.photo(cid, filename=name, filesize=len(raw), checksum=value, type=2 if video else 1,
+        row = dict(filename=name, filesize=len(raw), checksum=value, type=2 if video else 1,
                    taken_at=taken, tzo=tzo, taken=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(taken + 60 * tzo)) if taken else "")
-        self.files[cid] = raw
+        self.held[cid] = row, raw
+        if not self.hold:
+            self.release()
         return 200, {"status": 1, "contentId": cid}
+
+    def release(self, drop=False):
+        """Dokonci zpracovani: soubory se objevi v knihovne, nebo je zarizeni zahodi."""
+        for cid, (row, raw) in list(self.held.items()):
+            del self.held[cid]
+            if drop:
+                del self.stored[row["checksum"]]
+                self.gone.add(cid)
+            else:
+                self.photo(cid, **row)
+                self.files[cid] = raw
 
     def receive(self, path, headers, raw):
         form = {}
@@ -281,6 +295,10 @@ class FakeMonument:
                                             "networkInformation": {"ethernetConnected": True,
                                                                    "ethernetIp": "127.0.0.1"}})
                 m = re.fullmatch(r"content/(\d+)\?size=(tn|fs|orig)(&format=jpeg)?", path)
+                if m and int(m[1]) in fake.gone:
+                    return self.reply(404, b"", "text/html")
+                if m and int(m[1]) in fake.held:
+                    return self.reply(400, {"message": "Please wait"})
                 if m and int(m[1]) in fake.files and m[2] == "orig":
                     return self.reply(200, fake.files[int(m[1])], "video/mp4")
                 if m:

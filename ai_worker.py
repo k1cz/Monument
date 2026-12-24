@@ -349,10 +349,10 @@ class Indexer:
     # ---- text ve fotkach ----
     def reads(self):
         todo = self.todo("text", lambda r: not r[1])
-        todo = self.texty_first(todo)
         self.prog.start("text", len(todo))
         if not todo:
             return
+        todo = self.texty_first(todo)
         import numpy as np
         from rapidocr import RapidOCR
         ocr = RapidOCR(params={"Global.log_level": "error", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})
@@ -609,9 +609,29 @@ def look():
             say(n=req["n"], error=str(e))
 
 
+def wait_for_stdin():
+    """Vrati se, az neco prijde na stdin nebo ho druha strana zavre.
+
+    Na Windows se nesmi cekat primo ve cteni: dokud vlakno visi na roure, zasekne se v ostatnich vlaknech
+    nacitani knihoven (numpy, torch).
+    """
+    if os.name != "nt":
+        sys.stdin.readline()
+        return
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32")
+    k.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    pipe, ready = msvcrt.get_osfhandle(0), wintypes.DWORD()
+    while k.PeekNamedPipe(pipe, None, 0, None, ctypes.byref(ready), None) and not ready.value:
+        time.sleep(0.5)
+
+
 def index():
     def listen():
-        sys.stdin.readline()        # cokoli i zavreni znamena konec
+        wait_for_stdin()
         STOP.set()
     threading.Thread(target=listen, daemon=True).start()
     try:

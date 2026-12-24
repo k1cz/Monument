@@ -3,6 +3,8 @@
 Tvary odpovedi jsou opsane ze skutecneho zarizeni (firmware 3.3.5).
 Samostatne spusteni pro rucni zkouseni UI:  python tests/fake_monument.py [pocet_fotek]
 """
+import base64
+import email
 import json
 import os
 import re
@@ -26,6 +28,10 @@ def png(seed, size=64):
             chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def image(cid, size="tn"):
+    return png(cid)
+
+
 class FakeMonument:
     def __init__(self):
         self.log, self.calls, self.fail_next = [], [], 0
@@ -33,6 +39,8 @@ class FakeMonument:
         self.next_id = 1000000
         self.links = {}     # (album, content) -> id vazby
         self.faves = {}
+        self.edits = {}     # content -> (upraveny obrazek, popis uprav)
+        self.loses_original = False
         self.persons, self.faces, self.facecontent = {}, {}, {}
         self.add("User", [{"id": ME, "name": "Alfa"}, {"id": OTHER, "name": "Beta"}])
         self.add("Client", [{"id": 1, "user_id": ME, "type": 1}])
@@ -123,7 +131,29 @@ class FakeMonument:
                 self.add("AlbumContent", [{"id": self.links[album, c], "album_id": album, "content_id": c,
                                            "added_by": ME}])
 
+    def picture(self, cid, size):
+        """Vrati (obrazek, hlavicky): orig je vzdy puvodni soubor, nahledy ukazuji upravu."""
+        edited, edits = self.edits.get(cid, (None, None))
+        if size == "orig" and not (edited and self.loses_original):
+            return image(cid, size), [("X-Monument-Edits", base64.b64encode(edits).decode())] if edits else []
+        return edited or image(cid, size), []
+
+    def write_edit(self, method, cid, body):
+        if method == "DELETE":
+            self.edits.pop(cid, None)
+        else:
+            parts = {p.get_param("name", header="Content-Disposition"): p.get_payload(decode=True)
+                     for p in body.get_payload()}
+            if int(parts["filesize"]) != len(parts["file"]) or parts["editor_version"] != b"1":
+                return 400
+            self.edits[cid] = parts["file"], parts["edits"]
+        self.add("Content", [{"id": cid, "edited": int(cid in self.edits)}])
+        self.add("Content", [{"id": cid}], 11)
+        return 200
+
     def write(self, method, path, body):
+        if re.fullmatch(r"content/\d+/edit", path):
+            return self.write_edit(method, int(path.split("/")[1]), body)
         if path.startswith("person"):
             return self.write_person(method, path, body)
         m = re.fullmatch(r"album/(\d+)(/content)?", path)
@@ -202,13 +232,20 @@ class FakeMonument:
                                             "networkInformation": {"ethernetConnected": True,
                                                                    "ethernetIp": "127.0.0.1"}})
                 m = re.fullmatch(r"content/(\d+)\?size=(tn|fs|orig)(&format=jpeg)?", path)
-                if m or path.startswith("person/"):
+                if m:
+                    raw, extra = fake.picture(int(m[1]), m[2])
+                    return self.reply(200, raw, "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg", extra)
+                if path.startswith("person/"):
                     return self.reply(200, png(int(re.search(r"\d+", path)[0])), "image/png")
                 self.reply(404, b"", "text/html")
 
             def mutate(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                body, path = json.loads(raw) if raw else None, self.path.split("/v2/", 1)[1]
+                kind, path = self.headers.get("Content-Type", ""), self.path.split("/v2/", 1)[1]
+                if kind.startswith("multipart/"):
+                    body = email.message_from_bytes(b"Content-Type: " + kind.encode() + b"\r\n\r\n" + raw)
+                else:
+                    body = json.loads(raw) if raw else None
                 fake.calls.append((self.command, path, body))
                 with fake.lock:
                     code = fake.write(self.command, path, body)

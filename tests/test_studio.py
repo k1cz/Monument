@@ -11,6 +11,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import monument_studio as ms            # noqa: E402
+import fake_monument                    # noqa: E402
 from fake_monument import FakeMonument, ME, OTHER  # noqa: E402
 
 
@@ -304,6 +305,47 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(out, "2020", "05"))), ["a.jpg", "a_2.jpg"])
         self.assertEqual(os.listdir(os.path.join(out, "Bez data")), ["zly.jpg"])
         self.assertEqual(run(), (0, 3, []))
+
+    # ---- otaceni ----
+    def rotatable(self, **kw):
+        real = fake_monument.image
+        self.addCleanup(setattr, fake_monument, "image", real)
+        fake_monument.image = lambda cid, size="tn": b"\xff\xd8" + size.encode() + str(cid).encode()
+        ms.SAFE_DIR = os.path.join(self.tmp.name, "originals")
+        self.dev.photo(1, "2020-05-01 10:00:00", **kw)
+        ms.sync()
+
+    def test_rotation_is_saved_and_reverted(self):
+        self.rotatable()
+        self.assertEqual(ms.get_thumb(1), b"\xff\xd8tn1")
+        self.assertEqual(ms.rotation_source(1), (0, b"\xff\xd8orig1"))
+        out = ms.save_rotation(1, 90, b"\xff\xd8turned\r\n--x", (64, 48))
+        self.assertEqual(ms.view_library()["items"][0]["r"], out["r"])
+        self.assertEqual(ms.get_thumb(1), b"\xff\xd8turned\r\n--x")
+        self.assertEqual(ms.rotation_source(1), (90, b"\xff\xd8orig1"))       # original zustal
+        self.assertEqual(os.listdir(ms.SAFE_DIR), [])
+        ms.save_rotation(1, 0, b"", (64, 48))
+        self.assertEqual((self.dev.edits, ms.get_thumb(1)), ({}, b"\xff\xd8tn1"))
+
+    def test_rotation_keeps_backup_when_device_loses_original(self):
+        self.rotatable()
+        self.dev.loses_original = True
+        with self.assertRaisesRegex(ms.OpError, "Záloha"):
+            ms.save_rotation(1, 90, b"\xff\xd8turned", (64, 48))
+        self.assertEqual(self.dev.edits, {})
+        with open(os.path.join(ms.SAFE_DIR, "1_p1.jpg"), "rb") as f:
+            self.assertEqual(f.read(), b"\xff\xd8orig1")
+
+    def test_rotation_refuses_phone_edits_and_foreign_photos(self):
+        self.rotatable()
+        self.dev.edits[1] = b"\xff\xd8x", json.dumps({"operations": [{"type": "filter", "options": {}}]}).encode()
+        self.assertRaises(ms.OpError, ms.save_rotation, 1, 90, b"\xff\xd8turned", (1, 1))
+        self.dev.photo(2, "2020-05-01 10:00:00", user_id=OTHER)
+        self.dev.photo(3, "2020-05-01 10:00:00", type=2)
+        ms.sync()
+        for cid in (2, 3, 99):
+            self.assertRaises(ms.OpError, ms.save_rotation, cid, 90, b"\xff\xd8turned", (1, 1))
+        self.assertEqual(self.dev.calls, [])
 
     def test_foreign_pages_are_refused(self):
         srv = ms.Server(("127.0.0.1", 0), ms.Handler)

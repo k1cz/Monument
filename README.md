@@ -34,6 +34,10 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
   profile photo, remove wrong photos, see who appears together
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
+- **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
+  way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it
+- **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
+  videos play to the end. Space pauses, arrows move, Esc ends
 - **Export / backup** – originals with their real file names, optionally in year/month folders;
   re‑running it only downloads what is missing
 - **Device** – firmware, network, disks, users, restart
@@ -113,6 +117,10 @@ python tests/fake_monument.py 20000    # try the UI with a made-up library
 - Built from reverse‑engineering the Android app and checked against firmware 3.3.5.
 - The device cannot undo merging or deleting people. The requests for people follow the Android app; they are
   tested against the fake device only.
+- Rotation uses `POST`/`DELETE content/{id}/edit` as found in the Android app and is tested against the fake device only.
+  Before saving, the original is copied to `cache/originals/`; the copy is removed only after the device has returned the
+  original unchanged. Export and "download original" give the original, unrotated file. Videos, other users' photos and
+  photos edited on the phone (crop, filters) cannot be rotated here.
 - Deleting **shared** content owned by another user is rejected by the device
   server‑side; the client cannot override that.
 

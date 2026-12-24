@@ -11,14 +11,15 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import base64, calendar, collections, concurrent.futures, gzip, hashlib, itertools, json, math, os, re, shutil, socket, ssl
-import string, subprocess, sys, threading, time, unicodedata, webbrowser
+import base64, calendar, collections, concurrent.futures, contextlib, gzip, hashlib, io, itertools, json, math, os, re
+import select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ffmpeg_tool
 import highlights
 from highlights_page import PAGE as FILM_PAGE
+from pc_backup import MIME, Backup, BackupError
 from tag_names import TAG_CS
 from world_map import WORLD
 
@@ -306,11 +307,13 @@ VIEWS = {}                      # odvozena data platna pro aktualni REV
 SYNC = {"running": False, "full": False, "tid": 0, "target": 0, "error": None}
 _save_timer = None
 LOOKS = {}                      # content_id -> otisk nahledu, viz Uklid
+FACES = {}                      # content_id -> posouzene obliceje, viz Uklid
 
 
 def forget_thumb(cid, kind="tn"):
     if kind == "tn":
         LOOKS.pop(cid, None)
+        FACES.pop(cid, None)
     try:
         os.remove(thumb_path(cid, kind))
     except OSError:
@@ -485,11 +488,12 @@ def shot_time(c):
 
 
 def cached_view(fn):
-    def wrapper():
+    def wrapper(*args):
         with LOCK:
-            if fn.__name__ not in VIEWS:
-                VIEWS[fn.__name__] = fn(CAT)
-            return VIEWS[fn.__name__]
+            key = (fn.__name__,) + args
+            if key not in VIEWS:
+                VIEWS[key] = fn(CAT, *args)
+            return VIEWS[key]
     return wrapper
 
 
@@ -699,12 +703,14 @@ TRIP_MIN = 12       # min fotek, aby to stalo za zminku
 
 
 @cached_view
-def view_trips(cat):
-    """Najde vylety: souvisle dny, kdy se fotilo daleko od obvykleho mista toho roku."""
+def view_trips(cat, user=None):
+    """Najde vylety: souvisle dny, kdy se fotilo daleko od obvykleho mista toho roku.
+
+    S uzivatelem jen z jeho fotek: kdyz je jeden doma a druhy na ceste, spolecne se vylet nepozna."""
     lib = view_library()
     days = {}
     for it in lib["items"]:
-        if it["s"] is not None:
+        if it["s"] is not None and (user is None or it["u"] == user):
             days.setdefault(it["s"] // 86400, []).append(it)
     cells = {}
     for d, its in days.items():
@@ -823,7 +829,7 @@ COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych f
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
 BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
-CLEANUP = {"key": None, "data": None}
+CLEANUP = {"key": None, "data": None, "faces": {}}
 CLEANUP_LOCK = threading.Lock()
 LOOKS_REV = 0
 _looks_timer = None
@@ -834,6 +840,10 @@ def looks_file():
     return os.path.join(CACHE_DIR, "looks.json")
 
 
+def faces_file():
+    return os.path.join(CACHE_DIR, "faces.json")
+
+
 def load_looks():
     try:
         with open(looks_file(), encoding="utf-8") as f:
@@ -842,25 +852,49 @@ def load_looks():
         pass
     except Exception as e:
         print("Could not load looks.json, photos will be compared again:", e)
+    try:
+        with open(faces_file(), encoding="utf-8") as f:
+            FACES.update((int(k), v) for k, v in json.load(f).items())
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Could not load faces.json, faces will be judged again:", e)
 
 
 def save_looks():
     with LOCK:
-        text = json.dumps(LOOKS, separators=(",", ":"))
+        text, faces = (json.dumps(d, separators=(",", ":")) for d in (LOOKS, FACES))
     write_atomic(looks_file(), text)
+    write_atomic(faces_file(), faces)
 
 
 def add_looks(rows):
     """Ulozi otisky spocitane v prohlizeci."""
-    global LOOKS_REV, _looks_timer
     good = {}
     for k, v in rows.items():
         if not (isinstance(v, list) and len(v) == 5 and re.fullmatch(r"[0-9a-f]{32}", str(v[0])) and
                 re.fullmatch(r"[0-9a-f]{6}", str(v[1])) and all(type(x) in (int, float) and x >= 0 for x in v[2:])):
             raise OpError("Neplatný otisk fotky")
         good[int(k)] = v
+    _keep(LOOKS, good)
+
+
+def add_faces(rows):
+    """Ulozi obliceje posouzene v prohlizeci: [stred x, stred y, velikost, ostrost, zavrene oci] v podilech fotky.
+    Oci -1 = oblicej zna jen zarizeni, model v nem oci nenasel (z profilu, moc rozmazany)."""
+    good = {}
+    for k, v in rows.items():
+        if not (isinstance(v, list) and all(isinstance(f, list) and len(f) == 5 and
+                all(type(x) in (int, float) and math.isfinite(x) for x in f) and f[2] > 0 for f in v)):
+            raise OpError("Neplatný popis obličejů")
+        good[int(k)] = v
+    _keep(FACES, good)
+
+
+def _keep(store, good):
+    global LOOKS_REV, _looks_timer
     with LOCK:
-        LOOKS.update((k, v) for k, v in good.items() if CAT and k in CAT.tables["content"])
+        store.update((k, v) for k, v in good.items() if CAT and k in CAT.tables["content"])
         LOOKS_REV += 1
         if _looks_timer:
             _looks_timer.cancel()
@@ -938,6 +972,111 @@ def join_far_copies(looks, groups):
     return list({id(g): g for g in of.values()}.values())
 
 
+# ------- nejlepsi ze serie -------
+# Oci a ostrost obliceju posoudi v prohlizeci model MediaPipe Face Landmarker. Hodnoti se jen rozdily mezi snimky
+# jedne serie: kdo ma oci privrene vsude (smich, bryle, spici dite), nikde se neoznaci.
+EYES_SHUT, EYES_GAP = 0.4, 0.2      # od kolika jsou oci zavrene a o kolik musi byt jinde otevrenejsi
+FACE_BLUR = 0.35                    # oblicej je rozmazany, kdyz ma min nez tolik ostrosti tehoz obliceje jinde
+FACE_MINOR = 0.4                    # mensi obliceje (vuci nejvetsimu ve skupine) jsou lide v pozadi
+# Verze 0.10.14 schvalne: novejsi posilaji Googlu statistiky o pouziti.
+MODEL_DIR = os.path.join(CACHE_DIR, "mediapipe")
+MODEL_PACK = ("https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.14.tgz",
+              "3122ba7a70d414ffbb3a1bd194c370594a1bf1c90e467c375a5b8bd25be2c004")
+MODEL_TASK = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff")
+MODEL_FILES = {"vision_bundle.mjs": "text/javascript", "vision_wasm_internal.js": "text/javascript",
+               "vision_wasm_internal.wasm": "application/wasm", "face_landmarker.task": "application/octet-stream"}
+MODEL_LOCK = threading.Lock()
+
+
+def fetch_checked(url, sha256):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            raw = r.read()
+    except OSError as e:
+        raise OpError("Model pro obličeje se nepodařilo stáhnout. Zkontroluj připojení k internetu.") from e
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise OpError("Stažený model pro obličeje je poškozený, zkus to znovu.")
+    return raw
+
+
+def get_face_model():
+    """Jednou stahne model (10 MB) do cache. Fotky nikam neposila, model bezi v prohlizeci."""
+    with MODEL_LOCK:
+        if all(os.path.exists(os.path.join(MODEL_DIR, n)) for n in MODEL_FILES):
+            return
+        files = {"face_landmarker.task": fetch_checked(*MODEL_TASK)}
+        with tarfile.open(fileobj=io.BytesIO(fetch_checked(*MODEL_PACK)), mode="r:gz") as tar:
+            for m in tar:
+                name = m.name.rsplit("/", 1)[-1]
+                if m.isfile() and name in MODEL_FILES:
+                    files[name] = tar.extractfile(m).read()
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        for name, raw in files.items():
+            tmp = os.path.join(MODEL_DIR, name + ".tmp")
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, os.path.join(MODEL_DIR, name))
+
+
+def face_apart(a, b, ratio):
+    """Vzdalenost dvou obliceju v nasobcich jejich velikosti."""
+    return math.hypot((a[0] - b[0]) * math.sqrt(ratio), (a[1] - b[1]) / math.sqrt(ratio)) / max(a[2], b[2])
+
+
+def face_boxes(ids, boxes):
+    """Kde na fotkach skupiny hledat obliceje. Zarizeni nektere prehledne, zkusi se proto i mista z ostatnich snimku."""
+    def hits(a, b):     # 5. udaj = jen odhad mista, oblicej tu byt nemusi
+        return abs(a[0] + a[2] / 2 - b[0] - b[2] / 2) < max(a[2], b[2]) / 2 and \
+               abs(a[1] + a[3] / 2 - b[1] - b[3] / 2) < max(a[3], b[3]) / 2
+    if not any(boxes.get(i) for i in ids):
+        return {}
+    out = {}
+    for i in ids:
+        out[i] = list(boxes.get(i, ()))
+        for j in ids:
+            for x, y, w, h in boxes.get(j, ()) if j != i else ():
+                if len(out[i]) < 30 and not any(hits((x, y, w, h), o) for o in out[i]):
+                    out[i].append([x - w / 4, y - h / 4, w * 1.5, h * 1.5, 1])  # vetsi okoli, clovek se mohl pohnout
+    return out
+
+
+def judge_faces(ids, faces, ratio):
+    """Porovna obliceje ve skupine. Vrati {id: (vady, jakost, [zavrene oci, rozmazane, chybejici])}."""
+    top = max((f[2] for i in ids for f in faces[i]), default=0)
+    main = {i: [f for f in faces[i] if f[2] >= FACE_MINOR * top] for i in ids}
+    most = max(map(len, main.values()))
+    out = {}
+    for i in ids:
+        shut = blur = 0
+        good = []
+        for f in main[i]:
+            same = [f]
+            for j in ids:
+                near = min(main[j], key=lambda o: face_apart(f, o, ratio), default=None) if j != i else None
+                if near and max(f[2], near[2]) < 2 * min(f[2], near[2]) and \
+                        (len(main[i]) == len(main[j]) == 1 or face_apart(f, near, ratio) < 0.6):
+                    same.append(near)
+            sharp = f[3] / (max(o[3] for o in same) or 1)
+            # koho jinde nenasel, u toho neni s cim porovnavat a rozhoduji oci samy
+            eyes = [o[4] for o in same if o[4] >= 0]
+            shut += f[4] >= EYES_SHUT and (len(eyes) == 1 or f[4] - min(eyes) >= EYES_GAP)
+            blur += sharp < FACE_BLUR
+            good.append(sharp - max(f[4], 0))
+        gone = most - len(main[i])
+        # chybejici oblicej vazi min, model ho mohl jen prehlednout
+        out[i] = (shut + blur + gone / 2, sum(good) / len(good) if good else 0, [shut, blur, gone])
+    return out
+
+
+def faces_todo():
+    """Fotky ze skupin, kde jeste nejsou posouzene obliceje, a mista, kde je hledat."""
+    view_cleanup()
+    with CLEANUP_LOCK:
+        todo = CLEANUP["faces"]
+    return [[i, b] for i, b in todo.items() if i not in FACES]
+
+
 def is_screenshot(c):
     name = unicodedata.normalize("NFC", c.get("filename") or "")
     if _SHOT_NAME.search(name):
@@ -957,11 +1096,16 @@ def view_cleanup():
             own = {c["id"]: dict(c) for c in own_items(CAT)}
             looks = {i: LOOKS[i] for i in own if i in LOOKS}
             lib = view_library()
-        CLEANUP["data"], CLEANUP["key"] = build_cleanup(own, looks, lib, key), key
+            faces, boxes = dict(FACES), {}
+            for r in CAT.tables["facecontent"].values():
+                if r.get("content_id") in looks and r.get("width") and r.get("height"):
+                    boxes.setdefault(r["content_id"], []).append([v / 10000 for v in face_box(r)["box"]])
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes)
+        CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key):
+def build_cleanup(own, looks, lib, key, faces, boxes):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -969,15 +1113,31 @@ def build_cleanup(own, looks, lib, key):
     def size(i):
         return own[i].get("filesize") or 0
 
+    look_at = {}
+
+    def pixels(i):
+        return (own[i].get("width") or 0) * (own[i].get("height") or 0)
+
     def group(ids):
-        # prvni je navrh, co nechat: v albu nebo oblibena, pak vetsi, ostrejsi
-        ids = sorted(ids, key=lambda i: (i not in kept, -(own[i].get("width") or 0) * (own[i].get("height") or 0),
-                                         -looks[i][4] if i in looks else 0, -size(i), i))
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
         # jista = shodny soubor nebo fotky z jedne chvile; jen ty jde vybrat hromadne
         sure = same or (None not in when and max(when) - min(when) <= SERIES_GAP)
-        return {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        judged = {}
+        if sure and not same:
+            for i, b in face_boxes(ids, boxes).items():
+                look_at.setdefault(i, b)
+            if any(i in look_at for i in ids) and all(i in faces for i in ids):
+                judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
+        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
+        # pak vetsi a ostrejsi
+        big = max(map(pixels, ids))
+        ids = sorted(ids, key=lambda i: (i not in kept, pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+                                         -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
+        out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        if any(any(j[2]) for j in judged.values()):
+            out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
+        return out
 
     exact = {}
     for i, c in own.items():
@@ -1004,7 +1164,8 @@ def build_cleanup(own, looks, lib, key):
     used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos)
     return {"rev": key[0], "copies": copies, "series": series, "blurry": blurry, "shots": shots, "videos": videos,
             "info": {i: [size(i), own[i].get("width") or 0, own[i].get("height") or 0] for i in used},
-            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values())}
+            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()),
+            "faces": [sum(i in faces for i in look_at), len(look_at)]}, look_at
 
 
 # ------- hledani -------
@@ -1264,7 +1425,10 @@ def edit_rotation(header):
     if not header:
         return 0
     try:
-        ops = json.loads(base64.b64decode(header).decode("utf-8")).get("operations") or []
+        raw = base64.b64decode(header)
+        if raw.startswith(b"\x1f\x8b"):     # zarizeni popis uprav komprimuje
+            raw = gzip.decompress(raw)
+        ops = json.loads(raw.decode("utf-8")).get("operations") or []
         deg = 0
         for o in ops:
             opt = o.get("options") or {}
@@ -1272,7 +1436,7 @@ def edit_rotation(header):
                 return None
             deg += int(opt.get("rotation") or 0)
         return deg % 360 if ops and deg % 90 == 0 else None
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, EOFError, OSError, zlib.error):
         return None
 
 
@@ -1343,6 +1507,9 @@ def save_rotation(cid, deg, jpeg, size):
     def untouched():
         return (get_original(cid)[1] == before or
                 hashlib.sha256(get_original(cid, True)[1]).digest() == source)
+    with LOCK:
+        old_rv = CAT.tables["content"].get(cid, {}).get("rv")
+    old_view = dev_request(image_path(cid, "fs"), timeout=60)[2]
     st, _, raw = send_rotation(cid, deg, jpeg, size)
     try:
         safe = untouched()
@@ -1353,26 +1520,40 @@ def save_rotation(cid, deg, jpeg, size):
         raise OpError("Zařízení po otočení nevrátilo původní originál, změnu jsem zrušil. "
                       "Záloha originálu je v {}".format(backup))
     os.remove(backup)
-    if not 200 <= st < 300:
+    if not 200 <= st < 300 and edit_rotation(get_original(cid, True)[0].get("x-monument-edits")) != deg:
         try:
             msg = dev_message(json.loads(raw.decode("utf-8", "replace")))
         except ValueError:
             msg = None
         raise OpError("Zařízení otočení odmítlo: {} (HTTP {})".format(msg or "bez vysvětlení", st))
-    try:
-        sync()
-    except Exception as e:
-        print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+    # Zarizeni odpovi hned, ale obrazky prekresli az za par sekund a teprve pak zapise zmenu do logu.
+    # Bez cekani by si prohlizec ulozil jeste neotoceny obrazek pod novou verzi.
+    drawn, rv = False, old_rv
+    for _ in range(40):
+        try:
+            if not drawn:
+                now = dev_request(image_path(cid, "fs"), timeout=60)
+                drawn = now[0] == 200 and now[2] != old_view
+            if drawn:
+                sync()
+                with LOCK:
+                    rv = CAT.tables["content"].get(cid, {}).get("rv")
+                if rv != old_rv:
+                    break
+        except Exception as e:
+            print("Sync:", e)       # zmena je ulozena, katalog se dotahne pozdeji
+        time.sleep(0.5)
     forget_thumb(cid)
     global REV
     with LOCK:
-        rv = int(time.time() * 1000)
-        if cid in CAT.tables["content"]:
-            CAT.tables["content"][cid]["rv"] = rv
-        REV += 1
-        VIEWS.clear()
+        if rv == old_rv:
+            rv = int(time.time() * 1000)
+            if cid in CAT.tables["content"]:
+                CAT.tables["content"][cid]["rv"] = rv
+            REV += 1
+            VIEWS.clear()
     save_catalog_soon()
-    return {"ok": True, "r": rv}
+    return {"ok": True, "r": rv, "stale": not drawn}
 
 
 # ======================= obrazky =======================
@@ -1392,8 +1573,54 @@ def image_path(cid, size):
     return path
 
 
-def get_thumb(cid, kind="tn", store=True):
-    """Nahled fotky (tn) nebo vyrez obliceje osoby (person)."""
+# Zarizeni je slaby pocitac a mnoho soubeznych dotazu ho umi zahltit. Nahledu se proto stahuje jen par naraz,
+# porovnavani v uklidu smi zabrat nejvys polovinu, a kdyz zarizeni prestane odpovidat, dostane pauzu.
+THUMB_SLOTS = threading.BoundedSemaphore(4)
+SCAN_SLOTS = threading.BoundedSemaphore(2)
+REST_AFTER, REST_MAX = 3, 60        # po kolika nezdarech za sebou a na kolik sekund nejvys
+
+
+class DeviceRest:
+    """Pocita nezdary za sebou; po nekolika se zarizeni chvili nechava byt, pokazde dvakrat dele."""
+    def __init__(self):
+        self.lock, self.fails, self.until = threading.Lock(), 0, 0.0
+
+    def resting(self):
+        return time.monotonic() < self.until
+
+    def note(self, ok):
+        with self.lock:
+            if ok:
+                self.fails, self.until = 0, 0.0
+            elif not self.resting():        # nezdary dotazu poslanych jeste pred pauzou ji neprodluzuji
+                self.fails += 1
+                if self.fails >= REST_AFTER:
+                    self.until = time.monotonic() + min(5 * 2 ** (self.fails - REST_AFTER), REST_MAX)
+
+
+REST = DeviceRest()
+
+
+class DeviceDown(Exception):
+    """Zarizeni neodpovida, nahled pujde zkusit pozdeji."""
+
+
+def fetch_thumb(cid, kind, scan, gone):
+    with SCAN_SLOTS if scan else contextlib.nullcontext(), THUMB_SLOTS:
+        if gone and gone():         # prohlizec mezitim odroloval jinam
+            return 0, {}, b""
+        if REST.resting():
+            raise DeviceDown()
+        st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid),
+                                  timeout=15)       # bezne odpovi do 0,2 s, zahlcene vubec
+        REST.note(st not in (0, 502, 503, 504))
+    if st in (0, 502, 503, 504):
+        raise DeviceDown()
+    return st, hd, raw
+
+
+def get_thumb(cid, kind="tn", store=True, gone=None):
+    """Nahled fotky (tn) nebo vyrez obliceje osoby (person). Kdyz zarizeni neodpovida, vyhodi DeviceDown."""
     cache = thumb_path(cid, kind)
     try:
         with open(cache, "rb") as f:
@@ -1402,7 +1629,7 @@ def get_thumb(cid, kind="tn", store=True):
             return raw
     except OSError:
         pass
-    st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid))
+    st, hd, raw = fetch_thumb(cid, kind, not store, gone)
     if st != 200 or not raw or not hd.get("content-type", "").startswith("image/"):
         return None
     if not store:       # porovnani cele knihovny by na disk ulozilo pres gigabajt nahledu
@@ -1821,6 +2048,80 @@ def film_open(p):
     if not path:
         raise OpError("Tenhle film už na disku není")
     open_folder(os.path.dirname(path) if p.get("folder") else path)
+# ======================= zaloha slozek z pocitace =======================
+BACKUP_FILE = os.path.join(APP_DIR, "backup.json")      # slozky a otisky souboru; git ho ignoruje
+BACKUP = None
+
+
+def backup_rows(fresh):
+    if fresh:
+        sync()
+    with LOCK:
+        if CAT is None or NEEDS_FULL:
+            raise BackupError("Počkej, až se dokončí stažení katalogu")
+        return list(CAT.tables["content"].values())
+
+
+def backup_send(path, headers, body, method=None):
+    try:
+        try:
+            r = dev_open(path, method or ("GET" if body is None else "POST"), body, headers, timeout=300)
+        except urllib.error.HTTPError as e:
+            r = e
+        with r:
+            raw, hdrs = r.read(), {k.lower(): v for k, v in r.headers.items()}
+            st = r.code
+    except (OSError, http.client.HTTPException) as e:
+        raise BackupError("Zařízení neodpovídá: {}".format(e))
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        data = {}
+    if isinstance(data, dict) and dev_message(data):
+        data["message"] = dev_message(data)
+    return st, hdrs, data
+
+
+def get_backup():
+    global BACKUP
+    with LOCK:
+        if BACKUP is None:
+            BACKUP = Backup(BACKUP_FILE, backup_rows, backup_send,
+                            lambda cid: dev_open(image_path(cid, "orig"), timeout=120), date_from_name)
+        return BACKUP
+
+
+def backup_action(p):
+    b, act = get_backup(), p.get("action")
+    if act == "add":
+        b.add(p.get("path"))
+    elif act == "remove":
+        b.remove(p.get("path"))
+    elif act == "auto":
+        b.set_auto(p.get("on"))
+    elif act in ("check", "send"):
+        if not b.folders:
+            raise BackupError("Nejdřív přidej složku")
+        b.start(act == "send", bool(p.get("again")))
+    elif act == "cancel":
+        b.cancel = True
+    else:
+        raise BackupError("Neznámá akce")
+    return b.status()
+
+
+def auto_backup():
+    """Dokoncuje rozdelane nahravani; se zapnutou automatickou zalohou kazdych 15 minut dohraje nove soubory."""
+    while True:
+        time.sleep(60)
+        try:
+            b = get_backup()
+            if CAT and not NEEDS_FULL:
+                b.settle()
+            if b.auto and b.folders and CAT and not NEEDS_FULL and not b.busy.locked() and time.time() - b.tried > 900:
+                b.start(True, auto=True)
+        except Exception as e:
+            print("Backup:", e)
 
 
 # ======================= HTTP server (UI + proxy) =======================
@@ -1853,6 +2154,14 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin is None or origin in {"http://" + a for a in allowed}
 
+    def _gone(self):
+        """Zavrel uz prohlizec spojeni, takze o odpoved nikdo nestoji?"""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and \
+                not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+
     def _stream(self, cid, size, download):
         """Preposle soubor po castech; Range kvuli pretaceni videa."""
         rng = self.headers.get("Range")
@@ -1881,6 +2190,18 @@ class Handler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+            except OSError:
+                self.close_connection = True
+
+    def _file(self, path):
+        """Posle fotku nebo video z pocitace po castech."""
+        with open(path, "rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", MIME[path.rsplit(".", 1)[-1].lower()])
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            try:
+                shutil.copyfileobj(f, self.wfile, 262144)
             except OSError:
                 self.close_connection = True
 
@@ -1922,8 +2243,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, view_cleanup() if CAT else {})
         if p == "/api/looks_todo":
             return self._send(200, {"ids": looks_todo() if CAT else []})
+        if p == "/api/faces_todo":
+            return self._send(200, {"items": faces_todo() if CAT else []})
+        if p.startswith("/api/face_model/") and p.rsplit("/", 1)[1] in MODEL_FILES:
+            name = p.rsplit("/", 1)[1]
+            with open(os.path.join(MODEL_DIR, name), "rb") as f:
+                return self._send(200, f.read(), MODEL_FILES[name], {"Cache-Control": "private, max-age=86400"})
         if p == "/api/trips":
-            return self._send(200, view_trips() if CAT else {"items": []})
+            user = q.get("user") or ""
+            known = CAT is not None and user.isdecimal() and int(user) in CAT.tables["user"]
+            if CAT is None or (user and not known):
+                return self._send(200, {"items": []})
+            return self._send(200, view_trips(int(user)) if user else view_trips())
         if p == "/api/world":
             return self._send(200, WORLD, "text/plain", {"Cache-Control": "private, max-age=86400"})
         if p == "/api/tile":
@@ -1951,7 +2282,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Neznámá velikost"})
             if size != "tn":
                 return self._stream(cid, size, "dl" in q)
-            raw = get_thumb(cid, store="nc" not in q)
+            try:
+                raw = get_thumb(cid, store="nc" not in q, gone=self._gone)
+            except DeviceDown:
+                return self._send(503, b"", "text/plain")
             if raw is None:
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
@@ -1962,12 +2296,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-store", "X-Rotation": str(deg)})
         if p == "/api/person_thumb":
-            raw = get_thumb(int(q["id"]), "person")
+            try:
+                raw = get_thumb(int(q["id"]), "person", gone=self._gone)
+            except DeviceDown:
+                return self._send(503, b"", "text/plain")
             if raw is None:
                 return self._send(404, b"", "text/plain")
             return self._send(200, raw, "image/jpeg", {"Cache-Control": "no-cache"})
         if p == "/api/faces":
             return self._send(200, {"faces": guessed_faces(int(q["person"])) if CAT else []})
+        if p == "/api/backup":
+            return self._send(200, get_backup().status())
+        if p == "/api/backup_files":
+            return self._send(200, get_backup().listing(q.get("state", "missing")))
+        if p == "/api/backup_file":
+            path = q.get("path", "")
+            if path not in get_backup().files:      # jen to, co nasla kontrola slozek
+                return self._send(404, {"error": "Položka nenalezena"})
+            return self._file(path)
         if p == "/api/export_status":
             job = EXPORT_JOBS.get(q.get("id"))
             return self._send(200 if job else 404, dict(job, errors=job["errors"][-20:], now=time.time()) if job
@@ -1993,7 +2339,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
                 return self._send(200, {"music": get_films().set_music(name, body)})
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
-        except (OpError, ValueError, highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
+        except (OpError, BackupError, ValueError, highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
             self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -2010,8 +2356,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/backup":
+            return self._send(200, backup_action(payload))
         if p == "/api/looks":
             add_looks(payload.get("rows") or {})
+            return self._send(200, {"ok": True})
+        if p == "/api/faces":
+            add_faces(payload.get("rows") or {})
+            return self._send(200, {"ok": True})
+        if p == "/api/face_model":
+            get_face_model()
             return self._send(200, {"ok": True})
         if p == "/api/export":
             return self._send(200, export_start(payload))
@@ -2097,6 +2451,7 @@ label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);curs
 .brand{padding:17px 16px 11px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:9px}
 .brand i{width:11px;height:11px;border-radius:3px;background:var(--acc)}
 .nav{padding:6px;overflow:auto;flex:1}
+#user{margin:0 12px 8px}#user.on{border-color:var(--acc);color:var(--acc)}
 .nav a{display:flex;align-items:center;gap:10px;color:var(--dim);padding:9px 11px;border-radius:8px;font-weight:500;text-decoration:none}
 .nav a svg{width:18px;height:18px;flex:none}
 .nav a:hover,.nav a.on{background:var(--panel2);color:var(--txt)}
@@ -2119,6 +2474,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 #photos{padding:0 58px 0 16px}
 /* fotomrizka: v DOM jsou jen viditelne radky */
 #canvas{position:relative}
+.cell[data-off]::before{content:attr(data-off);position:absolute;inset:0;padding:10px;display:grid;place-items:center;text-align:center;font-size:12px;color:var(--dim)}
 .gh{position:absolute;left:0;right:0;height:44px;display:flex;align-items:flex-end;gap:10px;padding-bottom:8px;font-weight:600}
 .gh span{color:var(--dim);font-weight:400;font-size:13px}
 .gh button{margin-left:4px;padding:1px 8px;font-size:12px;font-weight:400;opacity:0;color:var(--dim)}
@@ -2190,6 +2546,7 @@ a{color:var(--link)}
 ::-webkit-scrollbar{width:11px;height:11px}
 ::-webkit-scrollbar-thumb{background:#353b49;border-radius:6px;border:3px solid var(--bg)}
 .cell .keep{position:absolute;left:36px;top:8px;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
+.cell .flaw{position:absolute;left:8px;top:34px;background:#000a;color:#ffc9ce;border-radius:5px;padding:1px 6px;font-size:11px}
 .cleanup .gh button{opacity:1}
 #cScanBox{margin-left:auto;display:flex;gap:9px;align-items:center;font-variant-numeric:tabular-nums}
 #cScanBox .bar{width:110px;margin:0}
@@ -2280,6 +2637,7 @@ input::placeholder{color:#7f8798}
 @media(max-width:760px){
   #filt{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(310px,100%)}
   .side{width:56px}.brand span,.nav a span,.nav .badge,.foot span:not(.dot){display:none}
+  #user{margin:0 4px 6px;padding:5px 2px;font-size:11px;background-image:none}
   .brand{justify-content:center;padding-inline:0}#vInfo{position:absolute;right:0;top:54px;bottom:0}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -2289,6 +2647,7 @@ input::placeholder{color:#7f8798}
 <div class="app">
   <aside class="side">
     <div class="brand"><i></i><span>Monument Studio</span></div>
+    <select id="user" aria-label="Čí fotky zobrazit" title="Čí fotky zobrazit" hidden></select>
     <nav class="nav" id="nav">
       <a href="#library" title="Knihovna"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 16l5-5 5 5 3-3 5 5"/></svg><span>Knihovna</span><em class="badge" id="nLib"></em></a>
       <a href="#map" title="Mapa"><svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500A7 7 0 005 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg><span>Mapa</span><em class="badge" id="nMap"></em></a>
@@ -2300,6 +2659,7 @@ input::placeholder{color:#7f8798}
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
       <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
       <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
+      <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
       <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
       <a href="#explorer" title="API Explorer"><svg class="i" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span>API Explorer</span></a>
       <a href="#settings" title="Nastavení"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Nastavení</span></a>
@@ -2372,6 +2732,11 @@ const EN={
 'Knihovna':'Library','Mapa':'Map','Výlety':'Trips','Vzpomínky':'Memories','Alba':'Albums','Lidé':'People',
 'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
 '← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
+'Pozastavuji':'Pausing','Monument neodpovídá, zkouším to znovu':'The Monument is not responding, trying again',
+'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Uživatel {0}':'User {0}','(ty)':'(you)',
+'Od tohohle uživatele tu nic není.':'Nothing here from this user.',
+'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Studio only shows your own trash. Another user\'s trash is visible only from their account.',
+'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be cleaned up. Switch to yourself at the top of the menu.',
 'Hledat: místo, 10/2021, osoba, název':'Search: place, 10/2021, person, name','Hledat':'Search',
 'Řazení':'Sorting','Typ':'Type','Seskupení':'Grouping','Velikost náhledů':'Thumbnail size',
 'Nejnovější první':'Newest first','Nejstarší první':'Oldest first','Fotky i videa':'Photos and videos',
@@ -2467,6 +2832,12 @@ const EN={
 'Porovnáno {0} z {1}':'Compared {0} of {1}','zbývá asi {0} min':'about {0} min left','Pozastavit':'Pause','Porovnat fotky':'Compare photos','Pokračovat':'Continue',
 'Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.':'The device stopped sending thumbnails. Try comparing again later.',
 'Porovnání je hotové, {0} se nepodařilo načíst.':'Comparison finished, {0} could not be loaded.','Porovnání je hotové.':'Comparison finished.',
+'Obličeje: {0} z {1}':'Faces: {0} of {1}','Posoudit obličeje':'Judge faces','zavřené oči':'eyes closed','rozmazaný obličej':'blurry face','chybí obličej':'missing face',
+'Najde snímky, kde jsou všichni ostří a mají otevřené oči. Při prvním spuštění stáhne model (10 MB), fotky zůstávají v počítači.':'Finds the shots where everyone is sharp and has open eyes. The first run downloads a model (10 MB); photos stay on this computer.',
+'Zařízení přestalo posílat fotky. Posouzení zkus spustit později.':'The device stopped sending photos. Try judging again later.',
+'Obličeje jsou posouzené, {0} se nepodařilo načíst.':'Faces are judged, {0} could not be loaded.','Obličeje jsou posouzené.':'Faces are judged.',
+'Model pro obličeje se nepodařilo stáhnout. Zkontroluj připojení k internetu.':'The face model could not be downloaded. Check the internet connection.',
+'Stažený model pro obličeje je poškozený, zkus to znovu.':'The downloaded face model is damaged, try again.',
 'Studio neběží':'Studio not running','Prázdné':'Empty',
 'Chyba {0}':'Error {0}',' · {0} nemá polohu':' · {0} without location',
 'Náhled není k dispozici: {0}':'Preview not available: {0}',
@@ -2498,12 +2869,31 @@ const EN={
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
 'Synchronizace se nepovedla, za minutu to zkusím znovu. {0}':'Sync failed, I will try again in a minute. {0}',
 'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
+'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
+'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
+'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
+'V Monumentu je {0} z {1}':'{0} of {1} are on the Monument','chybí {0} ({1})':'{0} missing ({1})',
+'Složka teď není dostupná.':'The folder is not available now.','Žádné fotky ani videa.':'No photos or videos.','Ještě nezkontrolováno.':'Not checked yet.',
+'Zkontrolováno {0}':'Checked {0}','Monument zpracovává':'Being processed','Monument teď odpovídá pomalu, čekám na něj.':'The Monument is responding slowly, waiting for it.','Zařízení soubor opakovaně zahodilo':'The device keeps dropping this file','Zařízení ho považuje za kopii jiného souboru':'The device considers it a copy of another file',
+'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.':'Uploaded files the Monument has not added to the library yet. This can take a few minutes. If it drops one, it will be uploaded again.','nahráno {0}':'uploaded {0}','bez data zůstalo {0}':'{0} left without a date','Všechno je v Monumentu.':'Everything is on the Monument.','Kontrola zálohy':'Backup check',
+'Chybí v Monumentu':'Missing on the Monument','Nepovedlo se nahrát':'Upload failed','Smazané v Monumentu':'Deleted on the Monument','V koši Monumentu':'In the Monument trash','Jen v cloudu':'Cloud only','Monument je neumí':'Not supported',
+'Tyhle soubory jsou jen v počítači.':'These files are only on this computer.','Zkusí se znovu při dalším zálohování.':'They will be tried again at the next backup.',
+'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.':'They were on the Monument and someone deleted them there, so they are not uploaded again by themselves.',
+'V Monumentu leží v koši. Obnovit je jde tam.':'They are in the Monument trash. You can restore them there.',
+'OneDrive nebo jiná služba je má jen na internetu. Do zálohy se dostanou, až budou stažené v počítači.':'OneDrive or another service keeps them only online. They will be backed up once they are downloaded to this computer.',
+'Zařízení tenhle typ souboru nepřijalo.':'The device did not accept this file type.',
+'Zjišťuji, co je v Monumentu':'Checking what is on the Monument','Procházím složky':'Going through folders','Porovnávám obsah souborů':'Comparing file contents',
+'Ověřuji přejmenovaná videa v Monumentu':'Checking renamed videos on the Monument','Nahrávám':'Uploading','Ověřuji, že všechno dorazilo':'Verifying that everything arrived',
+'Přesto nahrát znovu':'Upload again anyway','Nahrát znovu?':'Upload again?','Nahrát':'Upload','Nahraje se všechno, co v Monumentu chybí, i soubory, které tam někdo smazal.':'Uploads everything missing on the Monument, including files someone deleted there.',
+'Taková složka na tomto počítači není':'There is no such folder on this computer','Tahle složka už se zálohuje':'This folder is already backed up','Kontrola nebo zálohování už běží':'A check or backup is already running',
+'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes',
+'Zařízení soubor nepřijalo celý':'The device did not accept the whole file','Zařízení chce pokračovat od nesmyslného místa':'The device asked to continue from an invalid position','Nahrávání se neposouvá':'The upload is not progressing','Soubor se během nahrávání změnil':'The file changed during the upload',
 };
 const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
 const tf=(s,...a)=>t(s).replace(/\{(\d+)\}/g,(_,i)=>a[i]??'');
 const num=n=>n.toLocaleString(LOC);
 /* mnozna cisla: cestina ma tri tvary, anglictina dva. */
-const UNITS={items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
+const UNITS={files:[['soubor','soubory','souborů'],['file','files']],items:[['položka','položky','položek'],['item','items']],trips:[['výlet','výlety','výletů'],['trip','trips']],
   albums:[['album','alba','alb'],['album','albums']],people:[['osoba','osoby','osob'],['person','people']],
   merge:[['osobu','osoby','osob'],['person','people']],groups:[['nepojmenovanou skupinu','nepojmenované skupiny','nepojmenovaných skupin'],['unnamed group','unnamed groups']]};
 const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0]:n>=2&&n<=4?u[0][1]:u[0][2]):(n===1?u[1][0]:u[1][1]));};
@@ -2543,11 +2933,14 @@ function askName(title,value,ok,run,label='Název alba'){
 
 /* ---- stav ---- */
 let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,SHOWHIDDEN=false,CFG={};
-const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date'},JSON.parse(localStorage.getItem('studio')||'{}'));
+const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
 const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
 const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','map','cleanup'].includes(ROUTE.v);
+/* Prepinac uzivatele: CAT zustava cely (akce s albem ci osobou se tykaji vsech fotek), zuzuje se jen to, co je videt. */
+const shown=i=>!PREF.user||i.u===+PREF.user;
+const scoped=ids=>PREF.user?ids.filter(i=>{const x=BYID.get(i);return x&&shown(x);}):ids;
 const who=id=>CAT.people.find(p=>p.id===id)||CAT.groups.find(p=>p.id===id);
 
 /* ---- navigace ---- */
@@ -2573,7 +2966,7 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',trash:'Koš',backup:'Záloha z PC',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
   $('#title').textContent=T[v]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
@@ -2587,7 +2980,7 @@ function render(){
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v))filmAction();
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({backup:backupPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -2613,6 +3006,7 @@ function buildList(){
   else if(v==='cleanup')a=cleanList();
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
+  if(v!=='deletedalbum')a=a.filter(shown); // smazane album se obnovuje cele, tak je i cele videt
   if(HITS&&v!=='trash')a=a.filter(i=>HITS.has(i.id));
   if(PREF.fType&&v!=='cleanup')a=a.filter(i=>!!i.v===(PREF.fType==='v'));
   if(v!=='trash'){BASE=a;a=a.filter(i=>passes(i));filterUi();}
@@ -2652,7 +3046,7 @@ function layout(){
     i=j;
   }
   cv.style.height=y+90+'px';
-  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:'Koš je prázdný.',cleanup:cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||'Filtru nic neodpovídá.');cv.append(d);}
+  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));cv.append(d);}
   yearsBar();draw();
 }
 function rowAt(y){let lo=0,hi=ROWS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ROWS[m].y<=y)lo=m;else hi=m-1;}return lo;}
@@ -2683,8 +3077,22 @@ function cell(it,n){
   d.innerHTML=`<img alt="" data-src="${img(it.id)}">${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}<button class="chk" aria-label="Vybrat">✓</button>`;
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
-  m.onerror=()=>{if(m.getAttribute('src')){const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);}};
+  m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
   return d;
+}
+/* Obrazek se nenacetl. Kdyz zarizeni jen neodpovida, zkousi se znovu cim dal rideji; true = nahled opravdu neni. */
+async function imgBack(m){
+  const src=m.getAttribute('src');
+  for(let wait=1500;;wait=Math.min(wait*2,30000)){
+    await new Promise(ok=>setTimeout(ok,wait));
+    if(!m.isConnected)return false;
+    let r;try{r=await fetch(src);}catch(e){continue;}
+    if(r.status===503){const c=m.closest('.cell');if(c){c.dataset.off=t('Monument neodpovídá, zkouším to znovu');}continue;}
+    delete m.closest('.cell')?.dataset.off;
+    if(!r.ok)return true;
+    const url=URL.createObjectURL(await r.blob());
+    m.onload=()=>{m.classList.add('ld');URL.revokeObjectURL(url);};m.onerror=null;m.src=url;return false;
+  }
 }
 $('#canvas').onclick=e=>{
   const c=e.target.closest('.cell');if(!c)return;
@@ -2787,7 +3195,7 @@ function panel(){
   for(const k in IS){const on=F.is.includes(k),b=button(IS[k][0],()=>setF({is:on?F.is.filter(x=>x!==k):F.is.concat(k)}));b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);o.append(b);}
   P.append(o);
   const us=CAT.users.filter(u=>u.has);
-  if(us.length>1){head('Vlastník');const s=document.createElement('select');s.setAttribute('aria-label','Vlastník');s.innerHTML='<option value="">Všichni</option>'+us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');s.value=F.user;s.onchange=()=>setF({user:s.value});P.append(s);}
+  if(us.length>1&&!PREF.user){head('Vlastník');const s=document.createElement('select');s.setAttribute('aria-label','Vlastník');s.innerHTML='<option value="">Všichni</option>'+us.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');s.value=F.user;s.onchange=()=>setF({user:s.value});P.append(s);}
   P.scrollTop=top;if(foc)P.querySelector(`input[data-k="${foc}"]`)?.focus();
 }
 /* mista a stitky maji jen docasna cisla, ulozeny filtr si proto pamatuje nazvy */
@@ -2906,7 +3314,8 @@ $('#mTiles').onclick=()=>{
 /* ---- vylety a vzpominky ---- */
 async function loadTrips(){
   $('#photos').hidden=$('#tools').hidden=$('#years').hidden=true;$('#page').hidden=false;$('#page').innerHTML='<div class="empty">Hledám výlety</div>';
-  try{const t=(await api('/api/trips')).items;TRIPS=t;if(['trips','trip'].includes(ROUTE.v))render();}catch(e){$('#page').innerHTML='<div class="empty">Výlety se nepodařilo načíst.</div>';fail(e);}
+  const user=PREF.user;
+  try{const t=(await api('/api/trips?user='+user)).items;if(user!==PREF.user)return;TRIPS=t;if(['trips','trip'].includes(ROUTE.v))render();}catch(e){$('#page').innerHTML='<div class="empty">Výlety se nepodařilo načíst.</div>';fail(e);}
 }
 function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat(LOC,{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
   if(a===b)return f(a,D);return f(a,A.getUTCFullYear()===B.getUTCFullYear()?{day:'numeric',month:'numeric'}:D)+' – '+f(b,D);}
@@ -3041,6 +3450,8 @@ function cleanCell(d,it){
   d.querySelector('.tag')?.remove();
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
+  const m=g?.marks?.[it.id];
+  if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', ')}</span>`);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -3063,11 +3474,14 @@ function cleanActions(){
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;
-  const done=CSCAN?CSCAN.base+CSCAN.done:CLEAN.seen,all=CLEAN.photos,left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
+  const wait=!CSCAN&&!!cleanGroups()&&CLEAN.faces[0]<CLEAN.faces[1],faces=CSCAN?CSCAN.faces:wait&&CLEAN.seen>=CLEAN.photos;
+  const done=CSCAN?CSCAN.base+CSCAN.done:faces?CLEAN.faces[0]:CLEAN.seen,all=CSCAN?.all??(faces?CLEAN.faces[1]:CLEAN.photos),left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
   s.innerHTML='';
-  if(!CSCAN&&done>=all)return;
-  s.insertAdjacentHTML('beforeend',`<span class="muted">${tf('Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
-  s.append(CSCAN?button('Pozastavit',()=>{CSCAN.stop=true;}):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  if(!CSCAN&&done>=all&&!wait)return;
+  s.insertAdjacentHTML('beforeend',`<span class="muted">${tf(faces?'Obličeje: {0} z {1}':'Porovnáno {0} z {1}',num(done),num(all))}${left?' · '+tf('zbývá asi {0} min',num(left)):''}</span><span class="bar"><i style="width:${100*done/Math.max(1,all)}%"></i></span>`);
+  s.append(CSCAN?CSCAN.stop?t('Pozastavuji'):button('Pozastavit',()=>{CSCAN.stop=true;CSCAN.ac.abort();cleanStatus();}):faces?button('Posoudit obličeje',faceScan,'acc'):button(done?'Pokračovat':'Porovnat fotky',cleanScan,'acc'));
+  if(wait&&!faces)s.append(button('Posoudit obličeje',faceScan)); // porovnani jeste neskoncilo, hotove skupiny uz posoudit jde
+  if(wait)s.lastChild.title=t('Najde snímky, kde jsou všichni ostří a mají otevřené oči. Při prvním spuštění stáhne model (10 MB), fotky zůstávají v počítači.');
 }
 /* Otisk nahledu: jas v mrizce 9x9 (rozdily sousedu = 128 bitu), prumerna barva, pomer stran, kontrast, ostrost. */
 function lookOf(px,W,H){
@@ -3091,29 +3505,33 @@ function lookOf(px,W,H){
   const h2=v=>Math.round(v/n).toString(16).padStart(2,'0'),r4=v=>Math.round(v*1e4)/1e4;
   return [hex,h2(R)+h2(Gr)+h2(B),r4(W/H),r4(con),r4(sharp[Math.floor(sharp.length*.1)]||0)];
 }
-async function lookAt(id,cv){
-  const r=await fetch(img(id)+'&nc=1');if(!r.ok)throw new Error(r.status);
+async function lookAt(id,cv,signal){
+  const r=await fetch(img(id)+'&nc=1',{signal});if(!r.ok)throw new Error(r.status);
   const bmp=await createImageBitmap(await r.blob()),W=cv.width=bmp.width,H=cv.height=bmp.height,g=cv.getContext('2d',{willReadFrequently:true});
   g.drawImage(bmp,0,0);bmp.close();return lookOf(g.getImageData(0,0,W,H).data,W,H);
 }
+/* Prohlizec drzi k serveru jen 6 spojeni a zarizeni je pomale: nahledy, na ktere clovek ceka, maji prednost. */
+const imgsWaiting=()=>[...document.querySelectorAll('#canvas img,#vMedia img,#sStage img')].some(m=>m.getAttribute('src')&&!m.complete);
 /* Bezi, i kdyz se clovek v aplikaci prepne jinam; hotove otisky zustavaji ulozene, takze jde kdykoli pokracovat. */
 async function cleanScan(){
-  if(CSCAN)return;const job=CSCAN={stop:false,done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
+  if(CSCAN)return;const job=CSCAN={stop:false,ac:new AbortController(),done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
   let rows={},n=0,last=0,down=0;
   const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/looks',{rows:out});};
   try{
     const todo=(await api('/api/looks_todo')).ids;let next=0;job.base=CLEAN.photos-todo.length;
     const worker=async()=>{const cv=document.createElement('canvas');
       while(next<todo.length&&!job.stop){
+        if(imgsWaiting()){await new Promise(ok=>setTimeout(ok,150));continue;}
         const id=todo[next++];
-        try{const look=await lookAt(id,cv);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
+        try{const look=await lookAt(id,cv,job.ac.signal);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
           job.done++;down=0;}
-        catch(e){job.bad++;if(++down>=25){job.stop=true;job.down=true;}}
+        catch(e){if(job.stop)break;job.bad++;if(++down>=5){job.stop=true;job.down=true;}
+          await new Promise(ok=>setTimeout(ok,2000));}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
         if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden)cleanLoad();}
       }};
-    await Promise.all([1,2,3,4].map(worker));await send();
+    await Promise.all([1,2].map(worker));await send();
     if(job.down)toast('Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.',{err:true});
     else if(!job.stop)toast(job.bad?tf('Porovnání je hotové, {0} se nepodařilo načíst.',items(job.bad)):'Porovnání je hotové.');
   }catch(e){fail(e);}
@@ -3121,24 +3539,77 @@ async function cleanScan(){
   if(ROUTE.v==='cleanup'&&!SEL.size)cleanLoad();else{CLEAN=ROUTE.v==='cleanup'?CLEAN:null;cleanStatus();}
 }
 
+/* Obliceje v serii: vyrez kolem kazdeho z plne fotky, model v nem najde oci. Vraci [stred x, stred y, velikost, ostrost, zavrene oci 0-1 nebo -1 = oci nenalezeny]. */
+function facesAt(lm,bmp,boxes,cv,small){
+  const W=bmp.width,H=bmp.height,out=[],g=cv.getContext('2d',{willReadFrequently:true}),s=small.getContext('2d',{willReadFrequently:true});
+  for(const [x,y,w,h,guess] of boxes){
+    const cx=(x+w/2)*W,cy=(y+h/2)*H,side=2*Math.max(w*W,h*H);if(side<40)continue;
+    const n=cv.width=cv.height=Math.round(Math.min(512,Math.max(256,side)));
+    g.drawImage(bmp,cx-side/2,cy-side/2,side,side,0,0,n,n);
+    const r=lm.detect(cv);let best=null;
+    r.faceLandmarks.forEach((p,k)=>{
+      let x0=1,x1=0,y0=1,y1=0;for(const q of p){x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y);}
+      const off=Math.hypot((x0+x1)/2-.5,(y0+y1)/2-.5);if(off<.25&&(!best||off<best.off))best={off,k,x0,x1,y0,y1};});
+    if(!best&&guess)continue;
+    best=best||{x0:.5-w*W/side/2,x1:.5+w*W/side/2,y0:.5-h*H/side/2,y1:.5+h*H/side/2};
+    const c=best.k==null?null:Object.fromEntries(r.faceBlendshapes[best.k].categories.map(q=>[q.categoryName,q.score])),fx=cx-side/2+best.x0*side,fy=cy-side/2+best.y0*side,fw=(best.x1-best.x0)*side,fh=(best.y1-best.y0)*side;
+    const N=96;small.width=small.height=N;s.imageSmoothingQuality='high';s.drawImage(bmp,fx,fy,fw,fh,0,0,N,N);
+    const px=s.getImageData(0,0,N,N).data,G=new Float32Array(N*N);for(let i=0;i<N*N;i++)G[i]=.299*px[4*i]+.587*px[4*i+1]+.114*px[4*i+2];
+    let L=0,S=0,Q=0,m=0;for(let j=1;j<N-1;j++)for(let i=1,p=j*N+1;i<N-1;i++,p++){const l=4*G[p]-G[p-1]-G[p+1]-G[p-N]-G[p+N];L+=l*l;S+=G[p];Q+=G[p]*G[p];m++;}
+    const r4=v=>Math.round(v*1e4)/1e4;
+    const mx=(fx+fw/2)/W,my=(fy+fh/2)/H,sz=Math.sqrt(fw*fh/(W*H));
+    if(out.some(o=>Math.hypot((o[0]-mx)*Math.sqrt(W/H),(o[1]-my)/Math.sqrt(W/H))<sz/2))continue; // tentyz oblicej z jineho mista
+    out.push([r4(mx),r4(my),r4(sz),r4(L/m/(Q/m-(S/m)**2+30)),c?r4((c.eyeBlinkLeft+c.eyeBlinkRight)/2):-1]);
+  }
+  return out;
+}
+async function faceScan(){
+  if(CSCAN)return;const job=CSCAN={faces:true,stop:false,ac:new AbortController(),done:0,base:CLEAN.faces[0],all:CLEAN.faces[1],rate:0,bad:0},start=Date.now();cleanStatus();
+  let rows={},n=0,down=0,lm=null;
+  const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/faces',{rows:out});};
+  try{
+    await api('/api/face_model',{});
+    const at='/api/face_model/',mp=await import(at+'vision_bundle.mjs');
+    lm=await mp.FaceLandmarker.createFromOptions({wasmLoaderPath:at+'vision_wasm_internal.js',wasmBinaryPath:at+'vision_wasm_internal.wasm'},{baseOptions:{modelAssetPath:at+'face_landmarker.task',delegate:'CPU'},numFaces:3,outputFaceBlendshapes:true});
+    const todo=(await api('/api/faces_todo')).items,cv=document.createElement('canvas'),small=document.createElement('canvas');let next=0;job.base=job.all-todo.length;
+    const worker=async()=>{
+      while(next<todo.length&&!job.stop){
+        if(imgsWaiting()){await new Promise(ok=>setTimeout(ok,150));continue;}
+        const [id,boxes]=todo[next++];
+        try{const r=await fetch(img(id,'fs'),{cache:'no-store',signal:job.ac.signal});if(!r.ok)throw new Error(r.status);
+          const bmp=await createImageBitmap(await r.blob());try{rows[id]=facesAt(lm,bmp,boxes,cv,small);}finally{bmp.close();}
+          n++;job.done++;down=0;}
+        catch(e){if(job.stop)break;job.bad++;if(++down>=5){job.stop=true;job.down=true;}}
+        if(n>=50)await send();
+        if(job.done&&job.done%10===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
+      }};
+    await worker();await send(); // schvalne po jedne: velke fotky ve ctyrech naraz zarizeni pretezuji
+    if(job.down)toast('Zařízení přestalo posílat fotky. Posouzení zkus spustit později.',{err:true});
+    else if(!job.stop)toast(job.bad?tf('Obličeje jsou posouzené, {0} se nepodařilo načíst.',items(job.bad)):'Obličeje jsou posouzené.');
+  }catch(e){fail(e);}
+  lm?.close();CSCAN=null;
+  if(ROUTE.v==='cleanup'&&!SEL.size)cleanLoad();else{CLEAN=ROUTE.v==='cleanup'?CLEAN:null;cleanStatus();}
+}
+
 /* ---- alba ---- */
 const newest=a=>a.ids.length?BYID.get(a.ids[0]).s||0:0;
 function sortedAlbums(all){
   const f={date:(a,b)=>newest(b)-newest(a)||b.created-a.created,name:(a,b)=>a.name.localeCompare(b.name,'cs',{numeric:true}),created:(a,b)=>b.created-a.created,count:(a,b)=>b.ids.length-a.ids.length}[PREF.albSort];
-  return CAT.albums.filter(a=>all||SHOWHIDDEN||!a.hidden).sort(f);
+  return CAT.albums.filter(a=>all||(SHOWHIDDEN||!a.hidden)&&albumShown(a)).sort(f);
 }
+const albumShown=a=>!PREF.user||a.u===+PREF.user||scoped(a.ids).length>0;
 function albumsPage(){
   const act=$('#actions'),s=document.createElement('select');s.setAttribute('aria-label','Řazení alb');
   s.innerHTML='<option value="date">Podle nejnovější fotky</option><option value="name">Podle názvu</option><option value="created">Podle vytvoření</option><option value="count">Podle počtu fotek</option>';
   s.value=PREF.albSort;s.onchange=()=>{PREF.albSort=s.value;savePref();render();};act.append(s);
-  const hid=CAT.albums.filter(a=>a.hidden).length;
+  const hid=CAT.albums.filter(a=>a.hidden&&albumShown(a)).length;
   if(hid)act.append(button(SHOWHIDDEN?'Nezobrazovat skrytá':tf('Skrytá ({0})',hid),()=>{SHOWHIDDEN=!SHOWHIDDEN;render();}));
   const del=CAT.deleted_albums.length;
   if(del)act.append(button(tf('Smazaná ({0})',num(del)),()=>{location.hash='deletedalbums';}));
   act.append(button('Nové album',()=>askName('Nové album','','Vytvořit',name=>op({op:'album_create',name},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
   const al=sortedAlbums();$('#sub').textContent=unit(al.length,'albums');
-  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>`<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${a.cover?`<img alt="" loading="lazy" src="${img(a.cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(a.ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`).join('')+'</div>'
-    :'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
+  $('#page').innerHTML=al.length?'<div class="tiles">'+al.map(a=>{const ids=scoped(a.ids),cover=scoped([a.cover])[0]||ids[0];return `<button class="tile" onclick="location.hash='album/${a.id}'"><div class="ph">${cover?`<img alt="" loading="lazy" src="${img(cover)}">`:'Prázdné'}</div><b>${esc(a.name)}</b><span>${items(ids.length)}${a.folder?' · '+esc(a.folder):''}${a.hidden?' · '+t('skryté'):''}</span></button>`;}).join('')+'</div>'
+    :PREF.user&&CAT.albums.length?'<div class="empty">Od tohohle uživatele tu nic není.</div>':'<div class="empty">Na zařízení není žádné album. Vyber fotky v knihovně a dej „Do alba“, nebo založ prázdné tlačítkem Nové album.</div>';
 }
 function deletedAlbumsPage(){
   const al=CAT.deleted_albums.slice().sort((a,b)=>newest(b)-newest(a));$('#sub').textContent=unit(al.length,'albums');
@@ -3148,7 +3619,7 @@ function deletedAlbumsPage(){
 function restoreAlbum(a){op({op:'album_create',name:a.name,ids:a.ids},tf('Album {0} je obnovené',a.name)).then(r=>{location.hash=r.album?'album/'+r.album:'albums';},quiet);}
 function albumActions(a){
   const act=$('#actions');
-  if(a.ids.length)act.append(button('Export',()=>exportDlg(a.ids,a.name)));
+  const ids=scoped(a.ids);if(ids.length)act.append(button('Export',()=>exportDlg(ids,a.name)));
   act.append(button('Přejmenovat',()=>askName('Přejmenovat album',a.name,'Uložit',name=>name!==a.name&&op({op:'album_rename',album:a.id,name},'Album je přejmenované').catch(quiet))));
   act.append(button('Smazat',()=>ask(tf('Smazat album {0}?',a.name),'Album zmizí ze zařízení. Fotky z něj zůstanou v knihovně a album půjde obnovit přes Alba → Smazaná.','Smazat album',()=>op({op:'album_delete',album:a.id},'Album je smazané').then(()=>{location.hash='albums';},quiet),true)));
 }
@@ -3165,13 +3636,14 @@ function placeCrops(root){root.querySelectorAll('.crop').forEach(c=>{const m=c.f
   m.complete&&m.naturalWidth?go():m.onload=go;});}
 let GROUPS=60;
 function peoplePage(){
-  const pp=CAT.people,act=$('#actions');$('#sub').textContent=unit(pp.length,'people');
-  if(pp.length+CAT.groups.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
+  const vis=a=>PREF.user?a.map(p=>({...p,ids:scoped(p.ids)})).filter(p=>p.ids.length).sort((a,b)=>b.ids.length-a.ids.length):a;
+  const pp=vis(CAT.people),gr=vis(CAT.groups),act=$('#actions');$('#sub').textContent=unit(pp.length,'people');
+  if(pp.length+gr.length>1)act.append(button(PICKP?'Zrušit slučování':'Sloučit osoby',()=>{PICKP=PICKP?null:[];render();}));
   if(PICKP)act.append(button(tf('Sloučit vybrané ({0})',PICKP.length),mergeDlg,'acc'));
   if(PICKP)act.lastChild.disabled=PICKP.length<2;
   const ptile=(p,sub)=>`<button class="tile${PICKP?.includes(p.id)?' on':''}" data-p="${p.id}"><div class="ph">${pthumb(p.id)}</div><b>${esc(p.name||t('Kdo je to?'))}</b><span>${items(p.ids.length)}</span>${p.ask?`<br><span class="q">${tf('{0} ke kontrole',num(p.ask))}</span>`:''}</button>`;
-  const gr=CAT.groups,big=gr.slice(0,GROUPS);
-  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
+  const big=gr.slice(0,GROUPS);
+  $('#page').innerHTML=(pp.length||gr.length)?`${PICKP?'<p class="muted" style="margin:0 0 14px">Klikni na všechny dlaždice, které patří jednomu člověku.</p>':''}<div class="tiles round">${pp.map(p=>ptile(p)).join('')}</div>${gr.length?`<h2 class="sect">${t('Kdo je to?')}</h2><p class="muted">${tf('Zařízení našlo {0} podobných obličejů. Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.',unit(gr.length,'groups'))}</p><div class="tiles round">${big.map(p=>ptile(p)).join('')}</div>${gr.length>GROUPS?`<div class="empty" style="padding:20px"><button id="gMore">${tf('Zobrazit další ({0})',num(gr.length-GROUPS))}</button></div>`:''}`:''}`:PREF.user?'<div class="empty">Od tohohle uživatele tu nic není.</div>':'<div class="empty">Zařízení zatím nikoho nerozpoznalo.</div>';
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const id=+b.dataset.p;
     if(PICKP){PICKP=PICKP.includes(id)?PICKP.filter(x=>x!==id):PICKP.concat(id);const y=$('#page').scrollTop;render();$('#page').scrollTop=y;}
     else if(who(id).name)location.hash='person/'+id;else nameGroup(id);});
@@ -3213,7 +3685,7 @@ function personActions(p){
   if(p.ask)act.append(button(tf('Zkontrolovat návrhy ({0})',num(p.ask)),()=>nameGroup(p.id,p.name),'acc'));
   if(!p.name)act.append(button('Pojmenovat',()=>nameGroup(p.id),'acc'));
   if(p.name){
-    const n=new Map();p.ids.forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
+    const n=new Map();scoped(p.ids).forEach(i=>(OF.get(i)||[]).forEach(o=>{if(o!==p.id)n.set(o,(n.get(o)||0)+1);}));
     if(n.size){const s=document.createElement('select');s.setAttribute('aria-label','Společné fotky');s.innerHTML='<option value="">Spolu s</option>'+[...n].sort((a,b)=>b[1]-a[1]).map(([o,c])=>`<option value="${o}">${esc(who(o).name)} (${num(c)})</option>`).join('');s.onchange=()=>goFilter({people:[p.id,+s.value]},'library');act.append(s);}
     act.append(button('Na mapě',()=>goFilter({people:[p.id]},'map')));
     act.append(button('Přejmenovat',()=>askName('Přejmenovat osobu',p.name,'Uložit',name=>{if(name===p.name)return;
@@ -3224,12 +3696,12 @@ function personActions(p){
 }
 
 /* ---- prohlizec ---- */
-let VP=-1,VID=null;
+let VP=-1,VID=null,VSHOWN; // VSHOWN = verze obrazku, ktera je prave videt
 function openViewer(n){VP=n;$('#viewer').hidden=false;$('#vClose').focus();show();}
 function closeViewer(){$('#viewer').hidden=true;$('#vMedia').innerHTML='';if(ROUTE.v!=='map')scrollIfAway(VP);VP=-1;}
 function scrollIfAway(n){const r=ROWS.find(r=>!r.head&&r.b>n),s=$('#photos');if(r&&(r.y<s.scrollTop||r.y+r.h>s.scrollTop+s.clientHeight))scrollToItem(n);}
 function show(){
-  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;
+  const it=LIST[VP];if(!it)return closeViewer();VID=it.id;VSHOWN=VER.get(VID);
   const M=$('#vMedia');M.innerHTML='';
   if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.src=img(it.id,'fs');v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);}
   else{
@@ -3324,8 +3796,8 @@ async function saveRotations(){
     if(!s.ok)throw new Error(d.error);
     const pre=new Image();pre.src=`/api/img?id=${id}&size=fs&v=${d.r}`;await pre.decode().catch(quiet); // at neprobliknou obe verze
     const left=ROT.get(id)-deg;left?ROT.set(id,left):ROT.delete(id);
-    await refresh();if(VID===id&&!$('#viewer').hidden&&!SHOW)show();
-    toast('Otočení je uložené.');
+    await refresh();
+    toast(t('Otočení je uložené.')+(d.stale?' '+t('Zařízení změnu ještě zpracovává, objeví se za chvíli.'):''));
   }catch(e){ROT.delete(id);turn();fail(e instanceof TypeError||e.name==='InvalidStateError'?new Error('Otočení se nepodařilo uložit.'):e);}
   finally{BUSY=false;if(ROT.size)rotT=setTimeout(saveRotations,300);}
 }
@@ -3486,6 +3958,81 @@ function exportWatch(job){
 }
 
 /*@film*/
+/* ---- zaloha slozek z pocitace ---- */
+let BAK=null,BAKTAB='missing',bakT,bakAt=Date.now();
+const BSTATE={missing:'Chybí v Monumentu',waiting:'Monument zpracovává',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
+const BHELP={waiting:'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.',missing:'Tyhle soubory jsou jen v počítači.',error:'Zkusí se znovu při dalším zálohování.',
+  removed:'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.',trash:'V Monumentu leží v koši. Obnovit je jde tam.',
+  cloud:'OneDrive nebo jiná služba je má jen na internetu. Do zálohy se dostanou, až budou stažené v počítači.',refused:'Zařízení tenhle typ souboru nepřijalo.'};
+const BPHASE={sync:'Zjišťuji, co je v Monumentu',scan:'Procházím složky',read:'Porovnávám obsah souborů',compare:'Ověřuji přejmenovaná videa v Monumentu',send:'Nahrávám',verify:'Ověřuji, že všechno dorazilo'};
+const bsum=k=>k==='error'?BAK.errors:BAK.folders.reduce((s,f)=>s+(f.n[k]||0),0);
+async function bak(body){try{BAK=await api('/api/backup',body);backupDraw();backupPoll();}catch(e){fail(e);}}
+function backupAdd(){pickFolder('',path=>{dlg.close();if(path)bak({action:'add',path}).then(()=>{if(BAK&&!BAK.running&&BAK.folders.some(f=>!Object.keys(f.n).length))bak({action:'check'});});});}
+async function backupPage(){
+  $('#page').innerHTML='<div id="bTop"></div><div id="bList"></div>';
+  try{BAK=await api('/api/backup');}catch(e){return fail(e);}
+  if(ROUTE.v!=='backup')return;
+  backupDraw();backupPoll();
+}
+function backupPoll(){
+  clearTimeout(bakT);
+  if(ROUTE.v!=='backup'||!(BAK?.running||bsum('waiting')))return;
+  bakT=setTimeout(async()=>{
+    const was=JSON.stringify(BAK),run=BAK.running;
+    try{BAK=await api('/api/backup');}catch(e){return fail(e);}
+    if(ROUTE.v!=='backup')return;
+    if(was!==JSON.stringify(BAK)){bakAt=Date.now();backupDraw();}
+    if($('#bSlow'))$('#bSlow').hidden=Date.now()-bakAt<20000;
+    if(!BAK.running&&run&&BAK.job.sent)refresh().catch(()=>{});
+    backupPoll();
+  },BAK.running?1000:10000);
+}
+function backupDraw(){
+  if(ROUTE.v!=='backup'||!$('#bTop'))return;
+  const b=BAK,j=b.job,miss=bsum('missing'),size=b.folders.reduce((s,f)=>s+f.missing_bytes,0);
+  $('#nBak').textContent=miss?num(miss):'';
+  let h='<div class="card"><h2>Složky z tohoto počítače</h2>';
+  h+=b.folders.length?'':'<p class="muted" style="margin:0 0 12px">Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.</p>';
+  for(const [i,f] of b.folders.entries()){
+    const all=Object.values(f.n).reduce((a,x)=>a+x,0),ok=f.n.ok||0,m=f.n.missing||0;
+    h+=`<div style="margin-bottom:14px"><div class="row"><b style="overflow-wrap:anywhere;flex:1">${esc(f.path)}</b><button class="ghost" data-rm="${i}" ${b.running?'disabled':''}>Odebrat</button></div>
+      <div class="bar"><i style="width:${all?100*ok/all:0}%"></i></div><div class="muted">${!f.online?t('Složka teď není dostupná.')+' ':''}${all?tf('V Monumentu je {0} z {1}',num(ok),num(all))+(m?' · '+tf('chybí {0} ({1})',num(m),bytes(f.missing_bytes)):''):b.checked&&f.online&&!b.running?t('Žádné fotky ani videa.'):b.running?'':t('Ještě nezkontrolováno.')}</div></div>`;
+  }
+  h+='<div class="row"><button id="bAdd">Přidat složku</button>'+(b.folders.length?`<button id="bChk">Zkontrolovat</button><button class="acc" id="bGo">${b.checked&&miss?tf('Zálohovat {0} ({1})',unit(miss,'files'),bytes(size)):t('Zálohovat')}</button>`:'')+'</div>';
+  if(b.folders.length)h+=`<div style="margin-top:14px"><label class="check"><input type="checkbox" id="bAuto" ${b.auto?'checked':''}> Zálohovat nové soubory automaticky, dokud Studio běží</label></div>`;
+  h+='</div>';
+  if(b.running){
+    const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
+    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
+  }else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
+  else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
+  $('#bTop').innerHTML=h;
+  $('#bAdd').disabled=b.running;$('#bAdd').onclick=backupAdd;
+  $('#bTop').querySelectorAll('[data-rm]').forEach(x=>x.onclick=()=>bak({action:'remove',path:b.folders[+x.dataset.rm].path}));
+  if(b.folders.length){
+    $('#bChk').disabled=$('#bGo').disabled=b.running;
+    $('#bChk').onclick=()=>bak({action:'check'});$('#bGo').onclick=()=>bak({action:'send'});
+    $('#bAuto').onchange=e=>bak({action:'auto',on:e.target.checked});
+  }
+  if(b.running){$('#bStop').onclick=e=>{e.target.disabled=true;api('/api/backup',{action:'cancel'}).catch(fail);};$('#bList').innerHTML='';}
+  else backupFiles();
+}
+async function backupFiles(){
+  const tabs=Object.keys(BSTATE).filter(bsum),box=$('#bList');
+  if(!tabs.length){box.innerHTML='';return;}
+  if(!tabs.includes(BAKTAB))BAKTAB=tabs[0];
+  const tab=BAKTAB;let d;try{d=await api('/api/backup_files?state='+tab);}catch(e){return fail(e);}
+  if(!$('#bList')||tab!==BAKTAB||BAK.running)return;
+  const dirs=new Map();
+  d.files.forEach(f=>{const n=Math.max(f.path.lastIndexOf('/'),f.path.lastIndexOf('\\')),k=f.path.slice(0,n);if(!dirs.has(k))dirs.set(k,[]);dirs.get(k).push({...f,name:f.path.slice(n+1)});});
+  box.innerHTML=`<div class="card"><h2>Kontrola zálohy</h2><div class="opts">${tabs.map(k=>`<button data-tab="${k}" class="${k===tab?'on':''}">${t(BSTATE[k])}<span>${num(bsum(k))}</span></button>`).join('')}</div><p class="muted">${t(BHELP[tab])}</p>`
+    +(tab==='removed'?'<div class="row" style="margin-bottom:12px"><button id="bAgain">Přesto nahrát znovu</button></div>':'')
+    +[...dirs].map(([k,fs])=>`<details ${dirs.size<4?'open':''}><summary style="cursor:pointer;overflow-wrap:anywhere;padding:4px 0">${esc(k)} <span class="muted">${num(fs.length)}</span></summary>${fs.map(f=>`<div class="row" style="padding:2px 0 2px 16px;flex-wrap:nowrap"><a href="/api/backup_file?path=${encodeURIComponent(f.path)}" target="_blank" rel="noopener" style="flex:1;overflow-wrap:anywhere">${esc(f.name)}</a><span class="muted">${f.error?esc(t(f.error)):bytes(f.size)}</span></div>`).join('')}</details>`).join('')
+    +(d.total>d.files.length?`<p class="muted">${tf('a dalších {0}',num(d.total-d.files.length))}</p>`:'')+'</div>';
+  box.querySelectorAll('[data-tab]').forEach(x=>x.onclick=()=>{BAKTAB=x.dataset.tab;backupFiles();});
+  if($('#bAgain'))$('#bAgain').onclick=()=>ask('Nahrát znovu?','Nahraje se všechno, co v Monumentu chybí, i soubory, které tam někdo smazal.','Nahrát',()=>bak({action:'send',again:true}));
+}
+
 /* ---- zarizeni, explorer, nastaveni ---- */
 async function devicePage(){
   $('#page').innerHTML='<div class="empty">Načítám údaje ze zařízení</div>';
@@ -3533,21 +4080,40 @@ function settingsPage(){
   }catch(x){fail(x);}};
 }
 
+/* ---- prepinac uzivatele ---- */
+const foreignView=()=>PREF.user&&CAT.me!=null&&+PREF.user!==CAT.me;
+function userSwitch(){
+  const us=CAT.users.filter(u=>u.has).sort((a,b)=>b.me-a.me),s=$('#user');
+  if(us.length<2||!us.some(u=>u.id===+PREF.user))PREF.user='';
+  s.hidden=us.length<2;s.classList.toggle('on',!!PREF.user);
+  s.innerHTML=`<option value="">${t('Všichni uživatelé')}</option>`+us.map(u=>`<option value="${u.id}">${esc(u.name||tf('Uživatel {0}',u.id))}${u.me?' '+t('(ty)'):''}</option>`).join('');
+  s.value=PREF.user;
+  const its=CAT.items.filter(shown),n=(id,x)=>{$(id).textContent=num(x);};
+  n('#nLib',its.length);n('#nMap',its.filter(i=>i.la!=null).length);n('#nFav',its.filter(i=>i.fav).length);
+  n('#nAlb',CAT.albums.filter(albumShown).length);n('#nPpl',CAT.people.filter(p=>scoped(p.ids).length).length);n('#nTrash',foreignView()?0:CAT.trash);
+}
+$('#user').onchange=e=>{
+  PREF.user=e.target.value;savePref();
+  if(F.user)F.user='';
+  TRIPS=null;PICKP=null;clearSel();userSwitch();
+  if(isPhotos()||['albums','people','trips'].includes(ROUTE.v)){render();$('#photos').scrollTop=0;$('#page').scrollTop=0;}
+};
+
 /* ---- synchronizace ---- */
 async function refresh(){
   const [c,t]=await Promise.all([api('/api/catalog'),api('/api/trash')]);
   if(!c.ready)return;
   const first=!CAT;CAT=c;REV=c.rev;TRASH=t.items;BYID=new Map(c.items.map(i=>[i.id,i]));VER=new Map(c.items.concat(t.items).filter(i=>i.r).map(i=>[i.id,i.r]));
-  $('#nLib').textContent=num(c.items.length);$('#nAlb').textContent=num(c.albums.length);$('#nPpl').textContent=num(c.people.length);$('#nMap').textContent=num(c.items.filter(i=>i.la!=null).length);
+  userSwitch();
   TRIPS=null;OF=new Map();c.people.forEach(p=>p.ids.forEach(i=>OF.has(i)?OF.get(i).push(p.id):OF.set(i,[p.id])));
   INALB=new Set(c.albums.flatMap(a=>a.ids));
-  $('#nFav').textContent=num(c.items.filter(i=>i.fav).length);$('#nTrash').textContent=num(c.trash);
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
-    if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
+    if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
+    else if(n>=0){VP=n;$('#vPos').textContent=num(n+1)+' / '+num(LIST.length);favBtn(LIST[n]);if(PREF.info)info(VID);}
     else{VP=Math.min(VP,LIST.length-1);if(!SHOW)show();}
   }
 }
@@ -3652,6 +4218,7 @@ def main():
     load_catalog()
     load_looks()
     threading.Thread(target=auto_sync, daemon=True).start()
+    threading.Thread(target=auto_backup, daemon=True).start()
     try:
         webbrowser.open(url)
     except Exception:

@@ -298,8 +298,28 @@ class FileFixTest(unittest.TestCase):
         m = self.write(2)
         self.assertEqual((m.jobs[2]["state"], m.status()["n"][cm.ERROR], self.todo()), (ff.EDITED, 0, []))
         self.assertFalse([c for c in self.dev.calls if c[0] == "UPLOAD"])
-        m.skip()
-        self.assertEqual((m.jobs, self.todo()), ({}, [2]))
+        ff.post(ms, "/api/filefix", {"do": "leave"})
+        self.assertEqual((m.jobs[2]["state"], self.todo()), (ff.LEFT, []))
+
+    def test_photo_left_as_it_is_is_not_offered_again(self):
+        self.fixed(1, 2)
+        ff.post(ms, "/api/filefix", {"do": "leave", "ids": [1]})
+        self.assertEqual(self.todo(), [2])
+        ff.fixer(ms).clear()
+        ff.FIXER = None
+        self.assertEqual((self.todo(), ff.fixer(ms).status()["n"][ff.LEFT]), ([2], 1))
+        self.dev.add("Content", [{"id": 1, "taken_at": WHEN + 5, "taken": "2018-07-14 15:20:06"}])
+        ms.sync()
+        self.assertEqual(sorted(self.todo()), [1, 2])      # od te doby se zmenila
+        ff.post(ms, "/api/filefix", {"do": "leave", "ids": [1]})
+        ff.post(ms, "/api/filefix", {"do": "offer"})
+        self.assertEqual(sorted(self.todo()), [1, 2])
+
+    def test_leaving_never_touches_a_photo_in_progress(self):
+        self.fixed(1)
+        m = self.write(1)
+        m.leave([1])
+        self.assertEqual(m.jobs[1]["state"], ff.REVIEW)
 
     def test_phone_edit_can_be_left_out(self):
         self.turned(2, [{"type": "orientation", "options": {"rotation": 90}}, {"type": "filter", "options": {"identifier": "bw"}}])

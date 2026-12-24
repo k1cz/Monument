@@ -2589,7 +2589,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
-            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL))
+            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD))
         if p == "/api/catalog":
             if CAT is None:
                 return self._send(200, {"ready": False})
@@ -3303,7 +3303,7 @@ const EN={
 ' · firmware {0}':' · firmware {0}','Nastaveno {0}. Doplň clid a Authorization a ulož.':'Set {0}. Fill in clid and Authorization and save.','Hledání selhalo: {0}':'Search failed: {0}',
 'Připojeno · {0}':'Connected · {0}','Nedostupné · {0}':'Unavailable · {0}',
 'Synchronizace se nepovedla, později to zkusím znovu. {0}':'Sync failed, I will try again later. {0}',
-'Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
+'Studio je aktualizované, tahle stránka je ze starší verze.':'Studio has been updated, this page is from the older version.','Načíst znovu':'Reload','Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
 'Oprava data':'Fix dates','Kopie ke mně':'Copies to me','Opravy do souborů':'Fixes into files','Otočené fotky':'Rotated photos',
 'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
 'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
@@ -3480,7 +3480,7 @@ function route(){
   if(v==='cleanup'&&CLEAN&&CLEAN.rev!==REV)cleanLoad();
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
-addEventListener('hashchange',route);
+addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();});
 $('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 function render(){
   const v=ROUTE.v,nav={album:'albums',deletedalbum:'albums',deletedalbums:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
@@ -4835,18 +4835,31 @@ async function refresh(){
     else{VP=Math.min(VP,LIST.length-1);if(!SHOW)show();}
   }
 }
-let pollT;
+let pollT,DOWN=false;
+/* Po aktualizaci Studia je otevrena stranka od starsi verze. Sama se nacte, jen kdyz tim nikdo o nic neprijde. */
+const BUILD='/*@build*/';let STALE=false,TOUCHED=false;
+for(const e of ['pointerdown','keydown'])addEventListener(e,()=>{TOUCHED=true;},true);
+function freshen(){if(TOUCHED||BUSY||SEL.size||dlg.open||!$('#viewer').hidden)return false;location.reload();return true;}
+/* Cast stranky se nenacetla, treba kdyz se Studio zrovna spoustelo. Opakuje se nejvys jednou za pul minuty. */
+function mend(){
+  try{if(Date.now()-(+sessionStorage.getItem('mended')||0)<30000)return false;sessionStorage.setItem('mended',Date.now());}catch(e){return false;}
+  return freshen();
+}
 async function poll(){
   clearTimeout(pollT);let wait=5000;
   try{
     const s=await api('/api/status'),n=$('#note');
+    if(s.build!==BUILD)STALE=true;
+    if(STALE&&freshen()||window.LOST&&mend())return;
+    if(DOWN){DOWN=false;if(!$('#page').hidden&&!$('#page').innerText.trim())render();}
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
     $('#syncBtn').disabled=s.running;$('#syncBtn').textContent=s.running?'Synchronizuji':'Synchronizovat';
     n.hidden=!(s.error||(s.running&&s.full));n.classList.toggle('err',!!s.error);
     n.textContent=s.error?tf('Synchronizace se nepovedla, později to zkusím znovu. {0}',s.error):tf('Stahuji celý katalog: {0} %.',pct)+(CAT?t(' Do té doby vidíš starší stav a alba nejde měnit.'):'');
+    if(STALE){n.hidden=false;n.className='note';n.textContent=t('Studio je aktualizované, tahle stránka je ze starší verze.')+' ';n.append(button(t('Načíst znovu'),()=>location.reload()));}
     if(s.running)wait=1200;
     if(s.rev!==REV&&s.rev>0&&!BUSY)await refresh();
-  }catch(e){const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
+  }catch(e){DOWN=true;const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
   pollT=setTimeout(poll,wait);
 }
 $('#syncBtn').onclick=()=>api('/api/sync',{}).then(poll,fail);
@@ -4896,17 +4909,30 @@ if(LANG==='en'){
   if(!CMP)api('/api/compress').then(r=>{if(!CMP){CMP=r;compressDraw();compressPoll();}},()=>{});
 })();
 </script>
-<script src="/ai.js"></script>
-<script src="/repair.js"></script>
-<script src="/dates.js"></script>
-<script src="/copies.js"></script>
-<script src="/turns.js"></script>
-<script src="/file_fix.js"></script>
+<script src="/ai.js" onerror="LOST=true"></script>
+<script src="/repair.js" onerror="LOST=true"></script>
+<script src="/dates.js" onerror="LOST=true"></script>
+<script src="/copies.js" onerror="LOST=true"></script>
+<script src="/turns.js" onerror="LOST=true"></script>
+<script src="/file_fix.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
 
 INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE)
+
+
+def _build():
+    """Otisk kodu Studia: podle nej otevrena stranka pozna, ze je od starsi verze."""
+    h = hashlib.sha1()
+    for name in sorted(n for n in os.listdir(APP_DIR) if n.endswith((".py", ".js"))):
+        with open(os.path.join(APP_DIR, name), "rb") as f:
+            h.update(name.encode() + f.read())
+    return h.hexdigest()[:12]
+
+
+BUILD = _build()
+INDEX_HTML = INDEX_HTML.replace("/*@build*/", BUILD)
 
 
 SYNC_EVERY, SYNC_SLOWEST = 60, 600     # vterin mezi synchronizacemi: bezne a pri vypadku nejvys

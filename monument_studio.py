@@ -2657,7 +2657,7 @@ const EN={
 'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
 'V Monumentu je {0} z {1}':'{0} of {1} are on the Monument','chybí {0} ({1})':'{0} missing ({1})',
 'Složka teď není dostupná.':'The folder is not available now.','Žádné fotky ani videa.':'No photos or videos.','Ještě nezkontrolováno.':'Not checked yet.',
-'Zkontrolováno {0}':'Checked {0}','Monument zpracovává':'Being processed','Zařízení soubor opakovaně zahodilo':'The device keeps dropping this file','Zařízení ho považuje za kopii jiného souboru':'The device considers it a copy of another file',
+'Zkontrolováno {0}':'Checked {0}','Monument zpracovává':'Being processed','Monument teď odpovídá pomalu, čekám na něj.':'The Monument is responding slowly, waiting for it.','Zařízení soubor opakovaně zahodilo':'The device keeps dropping this file','Zařízení ho považuje za kopii jiného souboru':'The device considers it a copy of another file',
 'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.':'Uploaded files the Monument has not added to the library yet. This can take a few minutes. If it drops one, it will be uploaded again.','nahráno {0}':'uploaded {0}','bez data zůstalo {0}':'{0} left without a date','Všechno je v Monumentu.':'Everything is on the Monument.','Kontrola zálohy':'Backup check',
 'Chybí v Monumentu':'Missing on the Monument','Nepovedlo se nahrát':'Upload failed','Smazané v Monumentu':'Deleted on the Monument','V koši Monumentu':'In the Monument trash','Jen v cloudu':'Cloud only','Monument je neumí':'Not supported',
 'Tyhle soubory jsou jen v počítači.':'These files are only on this computer.','Zkusí se znovu při dalším zálohování.':'They will be tried again at the next backup.',
@@ -3753,7 +3753,7 @@ function exportWatch(job){
 }
 
 /* ---- zaloha slozek z pocitace ---- */
-let BAK=null,BAKTAB='missing',bakT;
+let BAK=null,BAKTAB='missing',bakT,bakAt=Date.now();
 const BSTATE={missing:'Chybí v Monumentu',waiting:'Monument zpracovává',error:'Nepovedlo se nahrát',removed:'Smazané v Monumentu',trash:'V koši Monumentu',cloud:'Jen v cloudu',refused:'Monument je neumí'};
 const BHELP={waiting:'Nahrané soubory, které Monument ještě nezařadil do knihovny. Může to trvat několik minut. Kdyby některý zahodil, nahraje se znovu.',missing:'Tyhle soubory jsou jen v počítači.',error:'Zkusí se znovu při dalším zálohování.',
   removed:'V Monumentu už byly a někdo je tam smazal, proto se samy znovu nenahrají.',trash:'V Monumentu leží v koši. Obnovit je jde tam.',
@@ -3775,7 +3775,8 @@ function backupPoll(){
     const was=JSON.stringify(BAK),run=BAK.running;
     try{BAK=await api('/api/backup');}catch(e){return fail(e);}
     if(ROUTE.v!=='backup')return;
-    if(was!==JSON.stringify(BAK))backupDraw();
+    if(was!==JSON.stringify(BAK)){bakAt=Date.now();backupDraw();}
+    if($('#bSlow'))$('#bSlow').hidden=Date.now()-bakAt<20000;
     if(!BAK.running&&run&&BAK.job.sent)refresh().catch(()=>{});
     backupPoll();
   },BAK.running?1000:10000);
@@ -3796,7 +3797,7 @@ function backupDraw(){
   h+='</div>';
   if(b.running){
     const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
-    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div></div>`;
+    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
   }else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
   else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
   $('#bTop').innerHTML=h;

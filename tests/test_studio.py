@@ -286,6 +286,31 @@ class StudioTest(unittest.TestCase):
         ms.run_op({"op": "trash", "ids": g["extra"]})
         self.assertEqual(sorted(ms.view_cleanup()["copies"][0]["ids"]), [3, 4])
 
+    def far_pair(self, big=None, small=None, look=None, taken=("2004-05-17 10:00:00", "2006-01-05 10:00:00")):
+        self.dev.photo(1, taken[0], **dict(dict(width=2288, height=1712, filesize=600000), **(big or {})))
+        self.dev.photo(2, taken[1], **dict(dict(width=640, height=479, filesize=100000), **(small or {})))
+        g, = self.cleanup({1: self.look(0), 2: look or self.look(0b11, contrast=40.5, rgb="828080")})["copies"]
+        self.assertFalse(g["sure"])
+        return g
+
+    def test_cleanup_smaller_copy_from_another_time(self):
+        self.assertEqual(self.far_pair()["small"], [2])
+        for small in (dict(width=1700, height=1272), dict(width=640, height=470), dict(filesize=700000)):
+            self.assertEqual(self.far_pair(small=small)["small"], [], small)
+        self.assertEqual(self.far_pair(big=dict(filename="a_opraveno.jpg"))["small"], [])   # zvetsena oprava
+        for look in (self.look(0, rgb="888080"), self.look(0, contrast=44)):                # upravene barvy
+            self.assertEqual(self.far_pair(look=look)["small"], [])
+
+    def test_cleanup_smaller_copy_with_the_only_good_date(self):
+        old = "2004-05-17 10:00:00"
+        for bad in ("", "2000-01-01 00:03:00"):
+            g = self.far_pair(taken=(bad, old))
+            self.assertEqual((g["ids"], g["small"], g["date"]), ([1, 2], [], 2))
+        g = self.far_pair(taken=(old, ""))
+        self.assertEqual((g["small"], "date" in g), ([2], False))
+        g = self.far_pair(taken=("", ""))
+        self.assertEqual((g["small"], "date" in g), ([2], False))
+
     def test_cleanup_plain_patterns_are_not_copies(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
         self.dev.photo(2, "2021-05-01 10:00:00")

@@ -18,7 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
 import ffmpeg_tool
+import collage
 import highlights
+from collage_page import PAGE as COLLAGE_PAGE
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError
 from tag_names import TAG_CS
@@ -1986,7 +1988,7 @@ def film_shots(p):
         out = []
         for i in items:
             c = content[i["id"]]
-            if not is_screenshot(c):
+            if p.get("exact") or not is_screenshot(c):    # exact = clovek vybral fotky sam
                 out.append(highlights.Shot(
                     i["id"], i["s"], bool(i.get("v")), c.get("duration"), c.get("width"), c.get("height"), "fav" in i,
                     i["id"] in albums, faces[i["id"]], len(known.get(i["id"], ())), LOOKS.get(i["id"]),
@@ -2371,8 +2373,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/film_music":     # telo je primo hudebni soubor; prazdne = bez hudby
                 name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
                 return self._send(200, {"music": get_films().set_music(name, body)})
+            if u.path == "/api/collage_save":   # telo je hotova kolaz, nebo snimky animace za sebou
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                return self._send(200, collage.save(sys.modules[__name__], q, body))
             self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
-        except (OpError, BackupError, ValueError, highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
+        except (OpError, BackupError, ValueError, collage.CollageError, highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
             self._send(400, {"error": str(e)})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -2431,7 +2436,7 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("id") in EXPORT_JOBS:
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
-        done = photo_repair.post(sys.modules[__name__], p, payload)
+        done = photo_repair.post(sys.modules[__name__], p, payload) or collage.post(sys.modules[__name__], p, payload)
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3018,7 +3023,7 @@ function render(){
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
-    if(isPhotos()&&!['trash','map','cleanup','library'].includes(v))filmAction();
+    if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
   }else({backup:backupPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
@@ -3418,6 +3423,7 @@ function selChanged(){
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
     bar.append(button('Export',()=>exportDlg(ids)));
+    if(ids.length>1)bar.append(button('Koláž / GIF',()=>collageDlg({ids,exact:true})));
     if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
     bar.append(button('Do koše',()=>toTrash(ids)));
   }
@@ -3491,6 +3497,7 @@ function cleanPick(d,r){
   const g=ROUTE.v==='cleanup'&&cleanGroups()?.[CGROUP.get(LIST[r.a].id)];if(!g)return false;
   const ids=cleanExtra(g);
   if(ids.length)d.append(button('Vybrat horší',()=>{const all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+  if(cleanTab()==='series')d.append(button('GIF',()=>collageDlg({ids:g.ids.filter(i=>BYID.has(i)),exact:true,gif:true})));
   return true;
 }
 function cleanCell(d,it){
@@ -4230,7 +4237,7 @@ if(LANG==='en'){
 </html>"""
 
 
-INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE)
+INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE)
 
 
 def auto_sync():

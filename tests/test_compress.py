@@ -52,11 +52,14 @@ class FakeTool:
     def probe(self, path):
         return self.source if os.path.basename(path).startswith("source") else self.result
 
-    def run(self, args, on_progress=None, cancelled=None):
+    def run(self, args, on_progress=None, cancelled=None, cwd=None):
         self.runs.append(args)
         self.during()
         if cancelled and cancelled():
             raise InterruptedError
+        if cwd:
+            with open(os.path.join(cwd, "vmaf.json"), "w") as f:
+                f.write('{"pooled_metrics": {"vmaf": {"mean": 95.44}}}')
         if args[-1] != "-":
             with open(args[-1], "wb") as f:
                 f.write(mp4(self.new_size))
@@ -85,7 +88,7 @@ class CompressTest(unittest.TestCase):
         raw = mp4(size)
         self.dev.files[cid] = raw
         self.dev.photo(cid, "2024-05-01 10:00:00", **dict(dict(type=2, filename="VID_{}.mp4".format(cid), filesize=size,
-                                                               checksum="v{}".format(cid), duration=10.0), **kw))
+                                                               checksum="v{}".format(cid), duration=1.0), **kw))
 
     def make(self, *ids):
         self.c.add(list(ids or (1,)), "normal")
@@ -107,7 +110,7 @@ class CompressTest(unittest.TestCase):
     def test_conversion_changes_nothing_on_the_device(self):
         self.make()
         job = self.c.jobs[1]
-        self.assertEqual((job["state"], job["size"]), (vc.READY, 9000))
+        self.assertEqual((job["state"], job["size"], job["score"]), (vc.READY, 9000, 95.4))
         self.assertLess(job["new_size"], 4000)
         self.assertEqual(self.writes(), [])
         self.assertFalse(self.send())
@@ -200,6 +203,13 @@ class CompressTest(unittest.TestCase):
             self.assertIn(text, self.c.jobs[1]["error"])
             self.assertFalse(os.path.exists(self.c.home(1)))
         self.assertEqual(self.writes(), [])
+
+    def test_lean_video_is_not_even_downloaded(self):
+        self.video(2, width=3840, height=2160, duration=202.0, filesize=573 * 10 ** 6)     # 2,7 Mbit/s na milion bodu
+        ms.sync()
+        self.c.dev.open = lambda cid: self.fail("downloaded")
+        self.make(2)
+        self.assertEqual(self.state(2), vc.NOGAIN)
 
     def test_only_own_unedited_library_videos(self):
         self.video(2, user_id=OTHER)
@@ -313,12 +323,12 @@ class SoftTool:
     def has_encoder(self, name):
         return True
 
-    def run(self, args, on_progress=None, cancelled=None):
+    def run(self, args, on_progress=None, cancelled=None, cwd=None):
         if "hevc_nvenc" in args:
             a, b = args.index("-c:v"), args.index("-tag:v")
             args = args[:a] + ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "32", "-x265-params", "log-level=none"] + args[b:]
             args = ["yuv420p10le" if x == "p010le" else x for x in args]
-        ffmpeg_tool.run(args, on_progress, cancelled)
+        ffmpeg_tool.run(args, on_progress, cancelled, cwd)
 
 
 @unittest.skipUnless(ffmpeg_tool.find() and ffmpeg_tool.has_encoder("libx265"), "chybi ffmpeg s libx265")
@@ -365,6 +375,19 @@ class TestRealFfmpeg(unittest.TestCase):
                                    "arib-std-b67", "-colorspace", "bt2020nc")
         v = vc.video_stream(after)
         self.assertEqual((v["pix_fmt"], v["color_transfer"], v["color_primaries"]), ("yuv420p10le", "arib-std-b67", "bt2020"))
+
+
+    def test_full_range_keeps_brightness(self):
+        """GoPro uklada plny rozsah jasu; spatne oznaceni by video zesedlo nebo ztmavilo."""
+        with tempfile.TemporaryDirectory() as d:
+            src, out, seen = os.path.join(d, "source.mp4"), os.path.join(d, "a.mp4"), []
+            subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "color=0xF0F0F0:s=320x240:r=30:d=1",
+                            "-vf", "scale=out_range=pc", "-c:v", "libx264", "-pix_fmt", "yuvj420p", src], check=True)
+            SoftTool().run(vc.encode_args(ffmpeg_tool.probe(src), src, out, 28))
+            for path in (src, out):
+                seen.append(subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-i", path, "-frames:v", "1", "-pix_fmt",
+                                            "rgb24", "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout[0])
+            self.assertAlmostEqual(seen[0], seen[1], delta=3)
 
 
 if __name__ == "__main__":

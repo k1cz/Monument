@@ -2918,6 +2918,8 @@ const EN={
 'Vyvážená':'Balanced',
 'Nejmenší soubor':'Smallest file',
 'Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.':'The Monument did not respond. Compression will wait a while and then try to continue.',
+'Porovnávám obraz s originálem':'Comparing the picture with the original','obraz {0} ze 100':'picture {0} out of 100','rozdíl může být vidět, porovnej':'a difference may be visible, please compare',
+'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.':'HDR stays, but any HDR10+ scene adjustments are not carried over.','Nahradit ta bez viditelného rozdílu ({0})':'Replace those without a visible difference ({0})',
 'Připravuji':'Preparing',
 'Stahuji originál':'Downloading the original',
 'Převádím na grafické kartě':'Converting on the graphics card',
@@ -4144,10 +4146,13 @@ async function backupFiles(){
 /* ---- zarizeni, explorer, nastaveni ---- */
 /* ---- komprese videi ---- */
 let CMP=null,cmpT;
-const CPHASE={start:'Připravuji',sync:'Připravuji',download:'Stahuji originál',encode:'Převádím na grafické kartě',check:'Kontroluji výsledek',upload:'Nahrávám do Monumentu',wait:'Čekám, až Monument video zařadí',verify:'Ověřuji nahrané video',transfer:'Přenáším datum a alba'};
+const CPHASE={start:'Připravuji',sync:'Připravuji',download:'Stahuji originál',encode:'Převádím na grafické kartě',check:'Kontroluji výsledek',compare:'Porovnávám obraz s originálem',upload:'Nahrávám do Monumentu',wait:'Čekám, až Monument video zařadí',verify:'Ověřuji nahrané video',transfer:'Přenáším datum a alba'};
 const CLOST={date:'datum',place:'poloha',albums:'zařazení do alba',cover:'obal alba',fav:'oblíbené',people:'označení lidé'};
-const CNOTE={dolby:'Dolby Vision se převede na běžné HDR.',telemetry:'Údaje z kamery (GPS trasa, senzory) se nepřenesou.'};
+const CNOTE={hdr10:'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.',dolby:'Dolby Vision se převede na běžné HDR.',telemetry:'Údaje z kamery (GPS trasa, senzory) se nepřenesou.'};
 const CQ=[['high','Vysoká'],['normal','Vyvážená'],['small','Nejmenší soubor']];
+/* hromadne jen to, co je obrazem blizko originalu a o nic neprijde */
+const SAFE=90,cmpSafe=j=>j.score>=SAFE&&!(j.losses||[]).length;
+const likeness=j=>j.score==null?'':' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
 const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
 async function cmp(body){try{CMP=await api('/api/compress',body);compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
 function compressDlg(ids){
@@ -4175,7 +4180,7 @@ function compressPoll(){
   },busy&&ROUTE.v==='compress'?1000:10000);
 }
 function compressDraw(){
-  const by=s=>CMP.jobs.filter(j=>j.state===s),ready=by('ready'),review=by('review');
+  const by=s=>CMP.jobs.filter(j=>j.state===s),ready=by('ready'),safe=ready.filter(cmpSafe),review=by('review');
   $('#nCmp').textContent=ready.length+review.length?num(ready.length+review.length):'';
   if(ROUTE.v!=='compress'||!$('#cTop'))return;
   const act=(id,a,label,cls)=>`<button data-act="${a}" data-id="${id}" class="${cls||''}">${t(label)}</button>`;
@@ -4189,8 +4194,8 @@ function compressDraw(){
   for(const n of CMP.now){const j=CMP.jobs.find(j=>j.id===n.id);if(!j)continue;
     h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
   if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
-  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join(''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
-    ready.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf('Nahradit všechna ({0})',num(ready.length))}</button></div>`:'');
+  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join(''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
+    safe.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button></div>`:'');
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
   h+=card('Nepovedlo se',by('error').map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
   h+=card('Potvrzené, čeká na nahrání',by('send').filter(j=>!working.has(j.id)).map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Zastavit','ghost'))));
@@ -4203,7 +4208,7 @@ function compressDraw(){
   $('#cTop').innerHTML=h;
   $('#cPick').onclick=()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='videos');};
   if($('#cInst'))$('#cInst').onclick=()=>cmp({action:'install'});
-  if($('#cAll'))$('#cAll').onclick=()=>compressReplace(ready);
+  if($('#cAll'))$('#cAll').onclick=()=>compressReplace(safe);
   $('#cTop').querySelectorAll('[data-cmp]').forEach(b=>b.onclick=()=>compressCompare(+b.dataset.cmp));
   $('#cTop').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
     const id=+b.dataset.id,a=b.dataset.act;
@@ -4218,7 +4223,7 @@ function compressReplace(js){
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
 function compressCompare(id){
   const j=CMP.jobs.find(j=>j.id===id);if(!j)return;
-  openDlg(`<h2>${esc(j.name)}</h2><p>${gain(j.size,j.new_size)}</p><div class="cwipe"><video id="cNew" src="/api/compress_file?id=${id}" playsinline preload="auto"></video><video id="cOld" src="${img(id,'orig')}" muted playsinline preload="auto"></video><i></i><span>${t('Originál')}</span><span>${t('Nové')}</span></div>
+  openDlg(`<h2>${esc(j.name)}</h2><p>${gain(j.size,j.new_size)+likeness(j)}</p><div class="cwipe"><video id="cNew" src="/api/compress_file?id=${id}" playsinline preload="auto"></video><video id="cOld" src="${img(id,'orig')}" muted playsinline preload="auto"></video><i></i><span>${t('Originál')}</span><span>${t('Nové')}</span></div>
     <input type="range" id="cCut" min="0" max="100" value="50" aria-label="Rozdělení obrazu"><div class="row" style="flex-wrap:nowrap"><button id="cPlay">Přehrát</button><input type="range" id="cSeek" min="0" max="1" step="any" value="0" aria-label="Místo ve videu"></div>
     <p id="cErr" hidden style="margin:10px 0 0"></p><div class="btns"><button data-close>Zavřít</button><button class="acc" id="cYes">Nahradit</button></div>`);
   dlg.classList.add('wide');

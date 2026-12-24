@@ -128,7 +128,8 @@ it; Studio keeps following such files and uploads dropped ones again. The folder
 **Video compression:** the converted file must match the original in length, resolution, sound, HDR and location, and decode
 from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,
 albums and favourite flag. If anything could not be carried over (for example tagged people), both versions stay and you
-decide. Results that save less than 15 % are thrown away. Dolby Vision becomes regular HDR and action-camera telemetry is lost;
+decide. The picture is also scored against the original (VMAF, if ffmpeg has it); only videos scoring 90 or more with no known loss
+can be replaced in bulk. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR and action-camera telemetry is lost;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `video_compress.py` (video compression), `ffmpeg_tool.py` (running ffmpeg), `world_map.py` (country outlines, Natural Earth, public domain),

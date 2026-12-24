@@ -13,8 +13,9 @@ import hashlib, http.client, json, os, re, shutil, struct, threading, time
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
 
-QUALITY = {"high": 24, "normal": 28, "small": 32}      # -cq: vetsi cislo = mensi soubor
+QUALITY = {"high": 24, "normal": 26, "small": 30}      # -cq: vetsi cislo = mensi soubor
 MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
+LEAN = 3                    # Mbit/s na milion bodu obrazu; videa pod touhle hranici se na vzorcich zmensila jen o 17-19 %
 PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
 SPEED = 15 * 1024 * 1024    # nejvyssi rychlost stahovani (B/s); plnou rychlosti po sobe zarizeni prestavalo odpovidat
 REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
@@ -81,13 +82,14 @@ def encode_args(info, src, out, cq):
     if v.get("field_order") in ("tt", "bb", "tb", "bt"):
         raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
     deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
-    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0",
-            "-movflags", "use_metadata_tags", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
-            "-cq", str(cq), "-b:v", "0", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
+    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+            "-cq", str(cq), "-b:v", "0", "-maxrate", "200M", "-bufsize", "400M", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
     args += ["-profile:v", "main10", "-pix_fmt", "p010le"] if deep else ["-pix_fmt", "yuv420p"]
+    if any(k.startswith("com.apple.quicktime.") for k in tags(info)):
+        args += ["-movflags", "use_metadata_tags"]      # jinak by zdvojil creation_time
     # bez techto udaju by HDR video vypadalo vybledle
     for key, opt in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"),
-                     ("color_space", "-colorspace"), ("color_range", "-color_range")):
+                     ("color_space", "-colorspace")):
         if v.get(key) not in (None, "unknown", "reserved"):
             args += [opt, v[key]]
     audio = {s.get("codec_name") for s in info["streams"] if s.get("codec_type") == "audio"}
@@ -103,7 +105,29 @@ def losses(info):
             out.append("dolby")
         if (s.get("codec_tag_string") or "") in ("gpmd", "camm", "djmd", "dbgi"):
             out.append("telemetry")
+        if s.get("color_transfer") == "smpte2084":
+            out.append("hdr10")
     return sorted(set(out))
+
+
+def is_lean(row):
+    """Je video podle katalogu uz tak uspore ulozene, ze ho nema smysl ani stahovat?"""
+    pixels, length = (row.get("width") or 0) * (row.get("height") or 0), row.get("duration") or 0
+    return pixels > 0 and length > 0 and row["filesize"] * 8 / length / pixels < LEAN
+
+
+def compare_args(src, out):
+    """Srovnani s originalem (VMAF 0-100, kazdy desaty snimek); vysledek je v souboru vmaf.json."""
+    return ["-xerror", "-hwaccel", "auto", "-i", out, "-hwaccel", "auto", "-i", src, "-lavfi",
+            "[0:v:0][1:v:0]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=10:n_threads=4", "-f", "null", "-"]
+
+
+def read_score(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return round(json.load(f)["pooled_metrics"]["vmaf"]["mean"], 1)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def add_location(path, place):
@@ -224,6 +248,8 @@ class Compressor:
                 self.clean(r["id"])
                 self.jobs[r["id"]] = {"id": r["id"], "state": QUEUED, "quality": quality, "name": r.get("filename") or "",
                                       "size": r["filesize"], "checksum": r.get("checksum"), "at": time.time()}
+                if is_lean(r):
+                    self.jobs[r["id"]]["state"] = NOGAIN
             self.save()
         self.wake[QUEUED].set()
 
@@ -395,12 +421,26 @@ class Compressor:
             # cele prehrani odhali i poskozeni uprostred souboru
             self.tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"],
                           self._phase(QUEUED, "check", length), stop)
+            score = self.compare(src, out, self._phase(QUEUED, "compare", length), stop)
         except BaseException:
             self.clean(cid)
             raise
         os.remove(src)
-        self.update(job, state=READY, size=size, checksum=row.get("checksum"), out=name, new_size=new, sha1=checksum(out),
+        self.update(job, state=READY, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
                     losses=losses(before), codec=video_stream(before).get("codec_name"))
+
+    def compare(self, src, out, progress, stop):
+        """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""
+        home = os.path.dirname(out)
+        try:
+            self.tool.run(compare_args(src, out), progress, stop, cwd=home)
+        except FfmpegError as e:
+            print("Compression, VMAF:", e)
+        log = os.path.join(home, "vmaf.json")
+        score = read_score(log)
+        if os.path.exists(log):
+            os.remove(log)
+        return score
 
     def download(self, cid, path, size, progress, stop):
         try:

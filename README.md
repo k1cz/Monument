@@ -76,6 +76,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   Monument and uploads them, once or automatically every 15 minutes while it runs. Files are matched by content,
   so a photo that is already there under another name is not uploaded again, and one you deleted on the Monument
   does not come back by itself. Files on the computer are only read, never changed
+- **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
+  on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
+  the original moved to the trash
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 
@@ -163,12 +166,20 @@ comparing it. Uploads follow the Android app (`POST v2/content`, or 10 MB parts 
 backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
 it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
 
+**Video compression:** the converted file must match the original in length, resolution, sound, HDR and location, and decode
+from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,
+albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
+one that had the original's name. If anything could not be carried over (for example tagged people), both versions stay and you
+decide. The picture is also scored against the original (VMAF, if ffmpeg has it); only videos scoring 90 or more with no known loss
+can be replaced in bulk. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR and action-camera telemetry is lost;
+Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
+
 Restoring photos runs on this computer's graphics card. The only download is the model weights (up to 145 MB, on first
 use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://github.com/JingyunLiang/SwinIR) (Apache 2.0),
 [SCUNet](https://github.com/cszn/SCUNet) (Apache 2.0) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

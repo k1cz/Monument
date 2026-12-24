@@ -1,5 +1,6 @@
 """Spusteni:  python -m unittest discover tests"""
 import http.client
+import io
 import json
 import os
 import re
@@ -26,6 +27,7 @@ class StudioTest(unittest.TestCase):
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
+        ms.REST = ms.DeviceRest()
         self.dev = FakeMonument()
         self.srv = self.dev.serve()
         port = self.srv.server_address[1]
@@ -46,6 +48,52 @@ class StudioTest(unittest.TestCase):
 
     def album(self, aid):
         return next((a for a in ms.view_library()["albums"] if a["id"] == aid), None)
+
+    def test_thumbnails_are_fetched_a_few_at_a_time(self):
+        now, most, lock, real = {True: 0, False: 0}, {True: 0, False: 0, "all": 0}, threading.Lock(), time.perf_counter
+
+        def slow(path, *a, **kw):
+            scan = int(path.split("/")[-1].split("?")[0]) < 100
+            with lock:
+                now[scan] += 1
+                most[scan] = max(most[scan], now[scan])
+                most["all"] = max(most["all"], sum(now.values()))
+            end = real() + 0.03
+            while real() < end:
+                pass
+            with lock:
+                now[scan] -= 1
+            return 200, {"content-type": "image/jpeg"}, b"x"
+        old, ms.dev_request = ms.dev_request, slow
+        self.addCleanup(setattr, ms, "dev_request", old)
+        jobs = [threading.Thread(target=ms.get_thumb, args=(n,), kwargs={"store": n >= 100})
+                for n in list(range(1, 11)) + list(range(100, 110))]
+        [j.start() for j in jobs]
+        [j.join() for j in jobs]
+        self.assertLessEqual(most["all"], 4)
+        self.assertLessEqual(most[True], 2)
+
+    def test_silent_device_gets_a_rest(self):
+        calls, answer, clock = [], [0], [1000.0]
+        old, mono = ms.dev_request, ms.time.monotonic
+        self.addCleanup(setattr, ms, "dev_request", old)
+        self.addCleanup(setattr, ms.time, "monotonic", mono)
+        ms.time.monotonic = lambda: clock[0]
+        ms.dev_request = lambda path, *a, **kw: calls.append(path) or (answer[0], {"content-type": "image/jpeg"}, b"x")
+        for n in range(10):
+            self.assertRaises(ms.DeviceDown, ms.get_thumb, n)
+        self.assertEqual(len(calls), 3)
+        clock[0] += 6                           # po pauze jeden pokus, pak delsi pauza
+        for n in range(5):
+            self.assertRaises(ms.DeviceDown, ms.get_thumb, n)
+        clock[0] += 6
+        self.assertRaises(ms.DeviceDown, ms.get_thumb, 1)
+        self.assertEqual(len(calls), 4)
+        clock[0], answer[0] = clock[0] + 6, 404     # odpoved "nahled neni" znamena, ze zarizeni zije
+        self.assertIsNone(ms.get_thumb(1))
+        self.assertFalse(ms.REST.resting())
+        ms.get_thumb(2, gone=lambda: True)      # o tenhle uz prohlizec nestoji
+        self.assertEqual(len(calls), 5)
 
     def test_newest_first_unknown_dates_last(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
@@ -253,6 +301,80 @@ class StudioTest(unittest.TestCase):
         self.dev.add("Content", [{"id": 1}], 11)                # zmeneny obrazek se musi porovnat znovu
         ms.sync()
         self.assertIn(1, ms.looks_todo())
+
+    # ---- nejlepsi ze serie ----
+    def burst(self, faces, boxes=None, **kw):
+        """Serie stejnych fotek 1, 2, ... po vterine; faces = posouzene obliceje, boxes = kolik jich zna zarizeni."""
+        ms.FACES.clear()
+        for i in range(1, len(faces) + 1):
+            self.dev.photo(i, "2020-05-01 10:00:0{}".format(i), **kw.get("p{}".format(i), {}))
+        for n in range(len(faces)):
+            if (boxes or [1] * len(faces))[n]:
+                self.dev.face(10 + n, [n + 1])
+        out = self.cleanup({n + 1: self.look(n) for n in range(len(faces))})
+        self.assertEqual(out["faces"], [0, len(faces)])
+        ms.add_faces({str(n + 1): f for n, f in enumerate(faces) if f is not None})
+        g, = ms.view_cleanup()["copies"]
+        return g
+
+    @staticmethod
+    def face(x=0.3, sharp=0.4, shut=0.1, size=0.2):
+        return [x, 0.4, size, sharp, shut]
+
+    def test_best_of_series_open_eyes_and_sharp(self):
+        f = self.face
+        g = self.burst([[f(shut=0.7), f(0.7)], [f(sharp=0.05), f(0.7)], [f(), f(0.7)], [f()]])
+        self.assertEqual(g["ids"], [3, 4, 1, 2])
+        self.assertEqual(g["marks"], {1: [1, 0, 0], 2: [0, 1, 0], 4: [0, 0, 1]})
+
+    def test_best_of_series_profile_without_eyes(self):
+        f = self.face
+        g = self.burst([[f(sharp=0.05, shut=-1)], [f(shut=-1)], [f(shut=0.9)]])
+        self.assertEqual(g["marks"], {1: [0, 1, 0], 3: [1, 0, 0]})
+        self.assertEqual(g["ids"][0], 2)
+
+    def test_best_of_series_ignores_background_and_sleepers(self):
+        f = self.face
+        g = self.burst([[f(shut=0.6), f(0.8, shut=0.9, size=0.04)], [f(shut=0.62), f(0.8, size=0.04)]])
+        self.assertNotIn("marks", g)
+
+    def test_best_of_series_keeps_favorites_and_full_size(self):
+        f = self.face
+        big = dict(width=4000, height=3000)
+        g = self.burst([[f(shut=0.7)], [f()], [f()]], p1=big, p2=big, p3=dict(width=400, height=300))
+        self.assertEqual(g["ids"], [2, 1, 3])
+        ms.run_op({"op": "fav_add", "ids": [1]})
+        g, = ms.view_cleanup()["copies"]
+        self.assertEqual((g["ids"][0], g["extra"]), (1, [2, 3]))
+
+    def test_faces_todo_looks_where_other_shots_have_a_face(self):
+        g = self.burst([None, [self.face()]], boxes=[1, 0])
+        self.assertNotIn("marks", g)                            # dokud neni posouzena cela skupina, nic se nemeni
+        ms.FACES.clear()
+        ms.LOOKS_REV += 1
+        todo = dict(ms.faces_todo())
+        self.assertEqual(todo[1], [[0.3, 0.2, 0.25, 0.3]])
+        self.assertEqual([round(v, 4) for v in todo[2][0]], [0.2375, 0.125, 0.375, 0.45, 1])
+
+    def test_faces_are_saved_checked_and_forgotten(self):
+        self.burst([[self.face()], []])
+        ms.save_looks()
+        ms.FACES.clear()
+        ms.load_looks()
+        self.assertEqual(ms.FACES, {1: [self.face()], 2: []})
+        for bad in ({"1": None}, {"1": [[1, 2]]}, {"1": [[0, 0, 0, 0, 0]]}, {"1": [[float("nan"), 0, 1, 0, 0]]}):
+            self.assertRaises(ms.OpError, ms.add_faces, bad)
+        self.dev.add("Content", [{"id": 1}], 11)
+        ms.sync()
+        self.assertNotIn(1, ms.FACES)
+
+    def test_face_model_is_checked(self):
+        self.addCleanup(setattr, ms, "MODEL_DIR", ms.MODEL_DIR)
+        ms.MODEL_DIR = os.path.join(self.tmp.name, "model")
+        self.addCleanup(setattr, ms.urllib.request, "urlopen", ms.urllib.request.urlopen)
+        ms.urllib.request.urlopen = lambda *a, **k: io.BytesIO(b"something else")
+        self.assertRaises(ms.OpError, ms.get_face_model)
+        self.assertFalse(os.path.exists(ms.MODEL_DIR))
 
     def test_search(self):
         self.dev.add("Location", [{"id": 1, "name": "Pustevny", "district": "Trojanovice", "country_id": 7}])

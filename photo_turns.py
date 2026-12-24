@@ -8,7 +8,7 @@ zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
 """
 import hashlib, http.client, json, os, subprocess, threading, time, urllib.error, urllib.request
 
-import ai_env, ai_search, original_read
+import ai_env, ai_search, original_read, photo_dates
 from photo_turns_page import JS
 
 FILE = os.path.join(ai_env.APP_DIR, "turns.json")       # git ho ignoruje
@@ -147,12 +147,13 @@ class Turner:
             same = {i for i, s in self.ok.items() if rows.get(i, {}).get("checksum") == s}
             same |= {i for i, j in self.jobs.items() if rows.get(i, {}).get("checksum") == j["sum"]}
             offer = sorted(((sure, i, deg) for i, (deg, sure) in found.items() if sure >= UNSURE and i not in same), reverse=True)
-            done = sorted((j for j in self.jobs.values() if j["state"] == DONE and j["id"] in rows),
+            done = sorted((j for j in self.jobs.values() if j["state"] == DONE
+                           and rows.get(j["id"], {}).get("type") and not rows[j["id"]].get("deleted_at")),
                           key=lambda j: -j["at"])
             return dict(self.status(), seen=seen, todo=todo, photos=total,
                         clear=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR],
                         unsure=[{"id": i, "deg": d} for s, i, d in offer if s < CLEAR],
-                        fixed=[{"id": j["id"]} for j in done])
+                        fixed=[{"id": j["id"], "jpeg": photo_dates.is_jpeg(rows[j["id"]])} for j in done])
 
     # ---- co clovek rozhodl ----
     def confirm(self, turns, keep):

@@ -25,11 +25,14 @@ Object.assign(EN,{
 'Soubor turns.json je poškozený, otáčení je vypnuté':'The file turns.json is damaged, turning is switched off','Tahle fotka už na otočení čeká':'This photo is already waiting to be turned',
 'Monument měl výpadek. Hledat půjde, až bude 10 minut bez potíží odpovídat.':'The Monument had an outage. You can search once it has been answering without trouble for 10 minutes.',
 'Hledání nečekaně skončilo':'The search ended unexpectedly','Model se nepodařilo stáhnout. Zkontroluj připojení k internetu.':'The model could not be downloaded. Check your internet connection.','Stažený model je poškozený, zkus to znovu.':'The downloaded model is damaged, try again.',
+'Zapsat do souborů':'Write into files','Zapsat do souborů ({0})':'Write into files ({0})','Zapsat do souborů: {0}?':'Write into files: {0}?','není JPEG':'not a JPEG',
+'Každá se nahraje jako nová fotka s otočením přímo v souboru. Původní půjde do koše, až na stránce Opravy do souborů obě porovnáš a potvrdíš to. Poprvé vyber jen jednu.':'Each is uploaded as a new photo with the rotation in the file itself. The original goes to the trash only after you compare both on the Fixes into files page and confirm. Pick just one the first time.',
+'Otočení zatím zná jen Monument. Aby platilo i jinde, vyber fotky a zapiš ho přímo do souborů (jen JPEG).':'Only the Monument knows the rotation so far. To make it hold elsewhere too, select photos and write it into the files (JPEG only).',
 'Fotku se nepodařilo otočit':'The photo could not be turned','Zařízení otočení neuložilo':'The device did not store the rotation','Fotka už v knihovně není':'The photo is no longer in the library',
 });
 document.head.insertAdjacentHTML('beforeend',`<style>
 .tn .tnc{position:relative;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
-.tn .tnc.on{border-color:var(--acc)}.tn .tnc:not(.on) .tnp{opacity:.45}
+.tn .tnc.on{border-color:var(--acc)}.tn .tnc:not(.on):not(.full) .tnp{opacity:.45}
 .tn .tnp{display:block;width:100%;padding:0;border:0;border-radius:0;background:#08090c;overflow:hidden}
 .tn .tnp img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:none;transition:transform .15s}
 .tn .tnc p{margin:0;padding:5px 8px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:38px}
@@ -119,8 +122,19 @@ function tnGrid(){
     +`<div class="dgrid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))"></div>${tab==='fixed'?'':'<div class="dbar"></div>'}`;
   const grid=m.querySelector('.dgrid');
   if(tab==='fixed'){
-    part.forEach(x=>{const d=document.createElement('div');d.className='tnc on';d.innerHTML=`<div class="tnp"><img alt="" loading="lazy" src="${img(x.id)}"></div><p><span></span></p>`;
-      const b=button(t('Vrátit'),()=>{b.disabled=true;tnDo({do:'undo',ids:[x.id]}).then(()=>{toast('Vrátí se původní natočení');return tnLoad();},fail);});d.lastChild.append(b);grid.append(d);});
+    const pick=TN.write||(TN.write=new Set()),able=part.filter(x=>x.jpeg),bar=document.createElement('div');bar.className='dbar';
+    [...pick].forEach(i=>able.some(x=>x.id===i)||pick.delete(i));
+    const go=button('',()=>ask(tf('Zapsat do souborů: {0}?',items(pick.size)),t('Každá se nahraje jako nová fotka s otočením přímo v souboru. Původní půjde do koše, až na stránce Opravy do souborů obě porovnáš a potvrdíš to. Poprvé vyber jen jednu.'),t('Zapsat do souborů'),
+      ()=>api('/api/filefix',{do:'add',ids:[...pick]}).then(()=>{pick.clear();location.hash='filefix';},fail)),'acc');
+    const all=button('',()=>{const y=pick.size<able.length;pick.clear();if(y)able.forEach(x=>pick.add(x.id));paint.forEach(f=>f());count();});
+    const count=()=>{go.textContent=tf('Zapsat do souborů ({0})',num(pick.size));go.disabled=!pick.size;all.disabled=!able.length;all.textContent=t(able.length&&pick.size===able.length?'Nevybrat nic':'Vybrat všechny');};
+    const paint=[];
+    part.forEach(x=>{const d=document.createElement('div');d.innerHTML=`<button class="tnp"><img alt="" loading="lazy" src="${img(x.id)}"></button><p><span class="muted">${x.jpeg?'':t('není JPEG')}</span></p>`;
+      const draw=()=>{const y=pick.has(x.id);d.className='tnc full'+(y?' on':'');d.firstChild.setAttribute('aria-pressed',y);};
+      d.firstChild.disabled=!x.jpeg;d.firstChild.onclick=()=>{pick.has(x.id)?pick.delete(x.id):pick.add(x.id);draw();count();};
+      const b=button(t('Vrátit'),()=>{b.disabled=true;tnDo({do:'undo',ids:[x.id]}).then(()=>{toast('Vrátí se původní natočení');return tnLoad();},fail);});d.lastChild.append(b);paint.push(draw);draw();grid.append(d);});
+    bar.append(go,all);bar.insertAdjacentHTML('beforeend',`<p class="muted" style="flex-basis:100%;margin:0;font-size:12px">${t('Otočení zatím zná jen Monument. Aby platilo i jinde, vyber fotky a zapiš ho přímo do souborů (jen JPEG).')}</p>`);
+    m.append(bar);count();
     return;
   }
   const deg=x=>TN.deg.get(x.id)??x.deg,on=x=>TN.on.get(x.id)??tab==='clear',picked=()=>part.filter(x=>on(x)&&deg(x));

@@ -45,6 +45,10 @@ No cloud. No accounts. No dependencies — **Python standard library only**.
 - **Export / backup** – originals in full quality with their real file names. An album or a trip gets its own
   folder, anything else can be sorted into year/month folders. Shows the size and free space first, never
   overwrites a different file, and re‑running it only downloads what is missing
+- **PC backup** – pick folders on this computer; Studio shows which photos and videos are missing on the
+  Monument and uploads them, once or automatically every 15 minutes while it runs. Files are matched by content,
+  so a photo that is already there under another name is not uploaded again, and one you deleted on the Monument
+  does not come back by itself. Files on the computer are only read, never changed
 - **Device** – firmware, network, disks, users, restart
 - **API Explorer** – fire any GET at the device and inspect the raw JSON
 
@@ -107,7 +111,13 @@ tiles from `tile.openstreetmap.org` and keeps them in `cache/tiles/` for 30 days
 and which map areas you look at; no photos, names or coordinates of photos are sent. The "Mapy.cz" link in photo
 details opens that photo's position on mapy.cz, only when you click it.
 
-Files: `monument_studio.py` (server and UI), `world_map.py` (country outlines, Natural Earth, public domain),
+**PC backup:** the device's `checksum` is the SHA-1 of the whole file for photos, but for most videos only the SHA-1 of
+the lowercased `name.size`. A renamed video is therefore recognized by downloading the device's video of the same size and
+comparing it. Uploads follow the Android app (`POST v2/content`, or 10 MB parts to `v2/content/chunk`), and a file counts as
+backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
+it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
+
+Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.

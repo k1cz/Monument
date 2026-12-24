@@ -213,6 +213,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([self.w.tile_size("swinir", mb) for mb in (7000, 4000, 2000, 900)], [256, 192, 128, 96])
         self.assertEqual([self.w.tile_size("scunet", mb) for mb in (7000, 900)], [384, 192])
 
+    def test_free_memory_counts_other_programs(self):
+        with mock.patch.object(self.w.subprocess, "run") as run:
+            run.return_value.stdout = b"4390\r\n"
+            self.assertEqual(self.w.free_memory(7032), 4390)
+            run.return_value.stdout = b"[N/A]\r\n"
+            self.assertEqual(self.w.free_memory(7032), 7032)
+            run.side_effect = FileNotFoundError
+            self.assertEqual(self.w.free_memory(7032), 7032)
+
     def test_revive_stretches_levels_only_as_needed(self):
         ramp = np.repeat(np.linspace(80, 180, 256).astype(np.uint8)[None, :, None], 3, 2).repeat(8, 0)
         out = self.w.revive(ramp)

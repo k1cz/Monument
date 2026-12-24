@@ -12,7 +12,7 @@ Modely (vsechny dovoluji i komercni pouziti):
 Varianta PSNR je ucena na co nejmensi odchylku od skutecnosti. Neostre misto necha neostre, kdezto modely ucene na
 "hezky vzhled" (GAN) nebo primo na obliceje si rysy domysli a z babicky udelaji nekoho jineho.
 """
-import hashlib, json, os, sys, threading, time, urllib.request
+import hashlib, json, os, subprocess, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = {
@@ -140,6 +140,17 @@ def enlarge(model, src, scale, tile, progress):
 SWINIR_MB = ((256, 4900), (192, 3000), (128, 1700))
 
 
+def free_memory(torch_mb):
+    """Volna pamet karty v MB. PyTorch na Windows nevidi, co zabraly jine programy, proto se pta i ovladace."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], timeout=10,
+                             stdin=subprocess.DEVNULL, capture_output=True, check=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return max(1, min(torch_mb, int(out.split()[0])))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return torch_mb
+
+
 def tile_size(name, free):
     """Velikost dlazdice podle modelu a volne pameti karty v MB (0 = pocita procesor)."""
     if not free:
@@ -160,7 +171,7 @@ def compute(job, src):
         torch.set_grad_enabled(False)
         cuda = torch.cuda.is_available()
         model = ModelLoader(device="cuda" if cuda else "cpu").load_from_file(path).eval()
-        tile = tile_size(name, torch.cuda.mem_get_info()[0] >> 20 if cuda else 0)
+        tile = tile_size(name, free_memory(torch.cuda.mem_get_info()[0] >> 20) if cuda else 0)
         while True:
             try:
                 out = enlarge(model, src, job["scale"], tile, lambda p: say(phase="run", part=p))

@@ -34,7 +34,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
   in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album.
-  **Change photo** picks the photo that stands for the trip; the choice stays on this PC in the git‑ignored `covers.json`
+  **Change photo** picks the photo that stands for the trip and **Rename** gives it your own name, used also for
+  albums, exports, collages and highlights made from it. Both stay on this PC in the git‑ignored `covers.json`
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change

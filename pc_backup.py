@@ -11,6 +11,8 @@ Prejmenovane video se proto pozna az porovnanim obsahu s videem stejne velikosti
 """
 import base64, calendar, hashlib, json, os, re, struct, threading, time
 
+import safe_file
+
 IMAGES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "heic": "image/heic", "heif": "image/heif",
           "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff",
           "dng": "image/x-adobe-dng", "cr2": "image/x-canon-cr2", "cr3": "image/x-canon-cr3",
@@ -303,10 +305,7 @@ class Backup:
                                "refused": self.refused, "remote": self.remote, "pending": self.pending,
                                "dropped": self.dropped, "undated": self.undated,
                                "resume": self.resume}, ensure_ascii=False, separators=(",", ":"))
-            tmp = self.file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(text)
-            os.replace(tmp, self.file)
+            safe_file.write(self.file, text)
             self.saved = time.time()
 
     # ---- slozky ----

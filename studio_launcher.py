@@ -50,7 +50,13 @@ def store(**change):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump({k: v for k, v in data.items() if v is not None}, f, ensure_ascii=False)
-    os.replace(STATE + ".tmp", STATE)
+    for wait in (0.05, 0.2, 0.8, None):     # na Windows selze, kdyz ma soubor zrovna otevreny nekdo jiny
+        try:
+            return os.replace(STATE + ".tmp", STATE)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 # ------- git -------

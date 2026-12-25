@@ -10,7 +10,7 @@ Postup u jednoho videa:
 """
 import hashlib, http.client, json, os, re, shutil, struct, threading, time
 
-import studio_log
+import safe_file, studio_log
 import updates
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
@@ -206,10 +206,7 @@ class Compressor:
     def save(self):
         with self.lock:
             os.makedirs(self.folder, exist_ok=True)
-            tmp = self.file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(list(self.jobs.values()), f, ensure_ascii=False)
-            os.replace(tmp, self.file)
+            safe_file.write(self.file, json.dumps(list(self.jobs.values()), ensure_ascii=False))
 
     def update(self, job, **kw):
         with self.lock:

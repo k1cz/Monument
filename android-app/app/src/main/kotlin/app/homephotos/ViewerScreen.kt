@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -218,9 +219,10 @@ private fun Details(model: Model, item: Item) {
     val place by read(model, item.id) { it.library.place(item.id) }
     val spot by read(model, item.id) { it.library.spot(item.id) }
     val things = read(model, item.id) { it.library.things(item.id) }.value.orEmpty()
+    val marked = read(model, item.id) { it.catalog.marked(item.id) }.value.orEmpty()
     val locale = locale()
     fun number(v: Double) = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 1 }.format(v)
-    Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
         Text(d.name, style = MaterialTheme.typography.titleMedium)
         d.shot?.let { Line(R.string.taken, dateTime(it)) }
         if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
@@ -247,6 +249,12 @@ private fun Details(model: Model, item: Item) {
         d.owner?.let { Line(R.string.owner, it) }
         if (things.isNotEmpty()) Line(R.string.things, things.joinToString())
         if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.joinToString())
+        marked.forEach { (id, name) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.mark_yours, name), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton({ model.arrange(R.string.who_removed) { mark(id, listOf(item.id), false) } }) { Text(stringResource(R.string.remove)) }
+            }
+        }
         if (d.albums.isNotEmpty()) Line(R.string.tab_albums, d.albums.joinToString())
     }
 }

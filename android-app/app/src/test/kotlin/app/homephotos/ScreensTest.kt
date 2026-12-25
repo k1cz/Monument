@@ -657,6 +657,21 @@ class WhoTest : Screens() {
             wait("Jméno zmizí jen z téhle fotky")
             tap("Odebrat")
             rule.waitUntil(10_000) { names() == listOf(null to false, null to false) }
+            // somebody whose face the device did not find
+            fun shown() = app.home.link.value!!.catalog.marked(750).map { it.second }
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Na fotce je i…")
+            tap("Na fotce je i…")
+            wait("obličej Monument nenašel")
+            wait("Alena")
+            window("vd-kdo-jeste")
+            tap("Alena")
+            rule.waitUntil(10_000) { shown() == listOf("Alena") }
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Alena, přidáno ručně")
+            window("ve-podrobnosti")
+            rule.onNodeWithText("Odebrat").performScrollTo().performClick()
+            rule.waitUntil(10_000) { shown().isEmpty() }
         }
     }
 }
@@ -916,10 +931,16 @@ class UpdateTest : Screens() {
             Thread.sleep(500)
             rule.onNode(hasText("Aktualizovat")).assertDoesNotExist()
         }
-        studio.call("""{"code": 1000}""")
         ActivityScenario.launch(MainActivity::class.java).use {
-            wait("Záloha")
             tap("Záloha")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Zkontrolovat"))
+            wait("novější neměl")
+            shot("t-verze", 20)
+            studio.call("""{"code": 1000}""")
+            tap("Zkontrolovat")
+            rule.waitForIdle()
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("Zkontrolovat").fetchSemanticsNodes().isEmpty() }
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Aktualizovat"))
             wait("je připravená verze 9.9")
             shot("t-aktualizace", 20)
             tap("Aktualizovat")

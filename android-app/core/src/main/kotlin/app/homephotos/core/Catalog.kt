@@ -27,6 +27,11 @@ data class Person(val id: Long, val name: String, val count: Long, val version: 
  * with the face are [edited], the box may be somewhere else now, [Faces] knows where.
  */
 class Face(val id: Long, val sample: Item, val box: Box, val count: Int, val edited: Boolean)
+
+/** Who is in which photo: people the device is sure about, and those the user added. */
+internal const val WHO = "(SELECT fc.content_id photo, f.person_id person FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id WHERE f.status=1 " +
+    "UNION SELECT photo, person FROM b_who WHERE live=1)"
+
 data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
                    val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>, val aperture: Double?, val exposure: Double?,
                    val focal: Double?, val iso: Long?)
@@ -61,6 +66,9 @@ sealed interface Shelf {
  * download goes on where it stopped.
  */
 class Catalog(internal val db: Db, private val clid: String) {
+    /** People the device did not see. */
+    val marks = PersonMarks(db)
+
     init {
         db.exec("CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value INTEGER)")
         for ((table, columns) in TABLES) {
@@ -101,7 +109,7 @@ class Catalog(internal val db: Db, private val clid: String) {
     val detailed get() = meta("refill") == 0L
 
     /** Changes with every change of the copy. */
-    internal val stamp: List<Any?> get() = listOf(meta("tid"), meta("refill"), resets)
+    internal val stamp: List<Any?> get() = listOf(meta("tid"), meta("refill"), resets, marks.stamp)
 
     /** Grows when the device was reset and its numbering started again. */
     val resets get() = meta("resets")
@@ -257,11 +265,11 @@ class Catalog(internal val db: Db, private val clid: String) {
         Album(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, it.long(3) ?: it.long(4), it.long(5) == me)
     }
 
-    /** Named people with at least one confirmed photo. */
+    /** Named people with at least one sure photo. */
     fun people(): List<Person> = db.query(
         "SELECT p.id, p.name, COUNT(DISTINCT c.id) n, p.rv, (SELECT COUNT(*) FROM c_face g WHERE g.person_id=p.id AND g.status=0 AND EXISTS " +
-            "($LIVE_FACE)) FROM c_person p JOIN c_face f ON f.person_id=p.id AND f.status=1 " +
-            "JOIN c_facecontent fc ON fc.face_id=f.id JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL " +
+            "($LIVE_FACE)) FROM c_person p JOIN $WHO w ON w.person=p.id " +
+            "JOIN c_content c ON c.id=w.photo AND c.type>0 AND c.deleted_at IS NULL " +
             "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
         Person(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, it.long(3) ?: 0, (it.long(4) ?: 0).toInt())
     }
@@ -288,11 +296,20 @@ class Catalog(internal val db: Db, private val clid: String) {
 
     internal fun personName(id: Long): String? = db.query("SELECT name FROM c_person WHERE id=?", id) { it.text(0).orEmpty() }.firstOrNull()
 
-    /** Faces the device gives to these people, confirmed or only guessed. */
+    /** Photos of these where the device itself sees the person, even if it only guesses. */
+    internal fun seen(person: Long, photos: Collection<Long>): List<Long> = db.query("SELECT DISTINCT fc.content_id FROM c_facecontent fc " +
+        "JOIN c_face f ON f.id=fc.face_id WHERE f.person_id=? AND f.status IN (0,1)", person) { it.long(0)!! }.toHashSet().let { all -> photos.filter { it in all } }
+
+    /** People who are in the photo only because the user said so. */
+    fun marked(photo: Long): List<Pair<Long, String>> = db.query("SELECT p.id, p.name FROM b_who m JOIN c_person p ON p.id=m.person WHERE m.photo=? AND m.live=1 " +
+        "AND p.name<>'' AND NOT EXISTS (SELECT 1 FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id WHERE fc.content_id=m.photo AND f.person_id=p.id " +
+        "AND f.status=1) ORDER BY p.name", photo) { it.long(0)!! to it.text(1)!! }
+
     /** Faces surely of the person, without those in [except]. */
     internal fun confirmed(person: Long, except: Collection<Long>): List<Long> =
         db.query("SELECT id FROM c_face WHERE person_id=? AND status=1 ORDER BY id", person) { it.long(0)!! }.filter { it !in except }
 
+    /** Faces the device gives to these people, confirmed or only guessed. */
     internal fun faces(people: Collection<Long>): List<Long> = people.flatMap { p ->
         db.query("SELECT id FROM c_face WHERE person_id=? AND status IN (0,1) ORDER BY id", p) { it.long(0)!! }
     }
@@ -316,8 +333,8 @@ class Catalog(internal val db: Db, private val clid: String) {
     fun details(id: Long): Details? {
         val albums = db.query("SELECT DISTINCT a.name FROM c_album a JOIN c_albumcontent ac ON ac.album_id=a.id " +
             "WHERE ac.content_id=? AND COALESCE(a.hidden,0)=0 ORDER BY a.name", id) { it.text(0).orEmpty() }
-        val people = db.query("SELECT DISTINCT p.name FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id AND f.status=1 " +
-            "JOIN c_person p ON p.id=f.person_id WHERE fc.content_id=? AND p.name<>'' ORDER BY p.name", id) { it.text(0)!! }
+        val people = db.query("SELECT DISTINCT p.name FROM $WHO w JOIN c_person p ON p.id=w.person WHERE w.photo=? AND p.name<>'' " +
+            "ORDER BY p.name", id) { it.text(0)!! }
         return db.query("SELECT c.filename, c.filesize, c.width, c.height, c.shot, c.stored_at, u.name, " +
             "COALESCE(k.display_name, k.model), c.aperture, c.exposure_time, c.focal_length, c.iso FROM c_content c LEFT JOIN c_user u ON u.id=c.user_id " +
             "LEFT JOIN c_camera k ON k.id=c.camera_id WHERE c.id=?", id) {
@@ -346,8 +363,7 @@ class Catalog(internal val db: Db, private val clid: String) {
         const val DELETE = 20L
         const val DELETE_ALL = 21L
         const val LIVE_FACE = "SELECT 1 FROM c_facecontent h JOIN c_content d ON d.id=h.content_id AND d.type>0 AND d.deleted_at IS NULL WHERE h.face_id=g.id"
-        const val OF_PERSON = "SELECT fc.content_id FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id " +
-            "WHERE f.status=1 AND f.person_id=?"
+        const val OF_PERSON = "SELECT photo FROM $WHO WHERE person=?"
         val DATED = setOf("taken_at", "taken", "tzo", "filename")
         const val LAYOUT = 2L
         val MORE_CONTENT = listOf("location_id", "geo_lat", "geo_lon", "aperture", "exposure_time", "focal_length", "iso", "status", "edited")

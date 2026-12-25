@@ -1,6 +1,6 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, marks, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
 import hashlib, json, os, shutil, sys, tempfile, threading, time, types
@@ -12,6 +12,7 @@ import phone_link as pl
 folder = tempfile.mkdtemp()
 pl.FILE, pl.CERT = os.path.join(folder, "phones.json"), os.path.join(folder, "key.pem")
 ms.COVERS_FILE = os.path.join(folder, "covers.json")
+ms.people_marks.FILE = os.path.join(folder, "marks.json")
 data = {"text": [], "said": [], "look": [], "describe": True}
 asked = []
 
@@ -168,7 +169,7 @@ photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["descr
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
 # nobody listens on the first address, like on a network card the phone cannot reach
-app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, shot_time=lambda c: 0, CACHE_DIR=folder,
+app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, LOCK=threading.RLock(), CAT=None, shot_time=lambda c: 0, CACHE_DIR=folder,
                             OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
                             get_compress=lambda: compressor, compress_status=lambda: {"ffmpeg": True, "gpu": data["describe"], "resting": False,
                                                                                       "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values())})
@@ -190,8 +191,10 @@ for line in sys.stdin:
         answer = json.dumps([p["name"] for p in link.phones])
     elif line == "trips":
         answer = json.dumps(ms.trip_choices())
+    elif line == "marks":
+        answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"]
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":
@@ -206,6 +209,7 @@ for line in sys.stdin:
         new = json.loads(line)
         if "device" in new:
             app.CONFIG["serial"] = new["device"]
+        ms.people_marks.share(app, new.pop("marks", []))
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
         data.update(new)

@@ -70,6 +70,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val videos = mine.filter { it.video && studio != null }
     var open by remember { mutableStateOf(false) }
     var shrink by remember { mutableStateOf(false) }
+    var who by remember { mutableStateOf(false) }
     var by by remember { mutableStateOf<Int?>(null) }
     var date by remember { mutableStateOf(false) }
     var wrong by remember { mutableStateOf(false) }
@@ -77,7 +78,6 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         open = false
         if (photos.size > 1) by = degrees else { model.editor.turn(photos, degrees); done() }
     }
-    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet && old == null && !filmed) return
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
@@ -89,6 +89,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })
             }
             old?.let { DropdownMenuItem({ Text(stringResource(R.string.repair_make)) }, { open = false; model.pages += Page.Repairing(it); done() }) }
+            DropdownMenuItem({ Text(stringResource(R.string.mark_who)) }, { open = false; who = true })
             if (videos.isNotEmpty()) DropdownMenuItem({ Text(stringResource(R.string.shrink)) }, { open = false; shrink = true })
             if (mine.isNotEmpty()) DropdownMenuItem({ Text(stringResource(R.string.change_date)) }, { open = false; date = true })
             album?.takeIf { items.size == 1 }?.let { a ->
@@ -119,6 +120,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         Ask(pluralStringResource(R.plurals.turn_title, photos.size, photos.size), stringResource(R.string.turn_text),
             stringResource(if (degrees > 0) R.string.turn_right else R.string.turn_left), { by = null }) { model.editor.turn(photos, degrees); done() }
     }
+    if (who) MarkSheet(model, items.map { it.id }, { who = false }, done)
     if (shrink) ShrinkDialog(model, videos.map { it.id }, { shrink = false }, done)
     if (date) DateSheet(model, mine, { date = false }) { model.editor.redate(it); done() }
     if (wrong) person?.let { p ->

@@ -36,6 +36,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album.
   **Change photo** picks the photo that stands for the trip and **Rename** gives it your own name, used also for
   albums, exports, collages and highlights made from it. Both stay on this PC in the git‑ignored `covers.json`
+- **Also in the photo…** – add a known person to a photo where the device did not find their face; the photo then belongs to them
+  in People, search and filters. The official app does not see it; the list stays in the git‑ignored `marks.json`
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change
@@ -191,7 +193,7 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `phones.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `phones.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
 - Only the page on this computer can start an update; a paired phone cannot.
@@ -209,8 +211,8 @@ download; file names may be in it, so look through it before you post it publicl
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
-**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, a highlight video made or large videos made smaller on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, and does nothing else, and
+**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, a highlight video made or large videos made smaller on this computer and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)
@@ -266,7 +268,7 @@ downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bi
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `video_compress.py` (video compression), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `video_compress.py` (video compression), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

@@ -83,7 +83,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     } else PairScreen(model)
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
-    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepTrips() } }
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepSharing() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.onlyHere.keep() } }
 
     val studio by model.home.studio.collectAsStateWithLifecycle()

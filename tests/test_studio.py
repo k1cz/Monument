@@ -39,6 +39,7 @@ class StudioTest(unittest.TestCase):
         os.makedirs(ms.THUMB_DIR)
         ms.CATALOG_FILE = os.path.join(self.tmp.name, "catalog.json")
         ms.COVERS_FILE = os.path.join(self.tmp.name, "covers.json")
+        ms.people_marks.FILE = os.path.join(self.tmp.name, "marks.json")
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
@@ -689,6 +690,43 @@ class StudioTest(unittest.TestCase):
                   {"op": "person_name", "name": " ", "accept": [41]}):
             self.assertRaises(ms.OpError, ms.run_op, p)
         self.assertEqual(len(self.dev.calls), calls)
+
+    def test_people_the_device_did_not_see(self):
+        self.crowd()
+        pm, calls = ms.people_marks, len(self.dev.calls)
+        def mark(on=True, person=1, ids=(8,)):
+            return pm.mark(ms, {"person": person, "ids": list(ids), "on": on})
+        before = self.people()[0]["Alena"][0]
+        self.assertEqual(mark(ids=[1, 8]), 1)       # na 1 ji zarizeni vidi samo
+        self.assertEqual(self.people()[0]["Alena"][0], sorted(before + [8]))
+        self.assertEqual(ms.item_detail(8)["marks"], [{"pid": 1, "name": "Alena"}])
+        self.assertEqual((mark(), mark(False), mark(False), mark()), (0, 1, 0, 1))
+        for bad in ({"person": 99, "ids": [8], "on": True}, {"person": 3, "ids": [8], "on": True}, {"person": 1, "ids": [], "on": True}, {"person": 1, "ids": ["8"], "on": True}):
+            self.assertRaises(pm.MarkError, pm.mark, ms, bad)
+        self.assertEqual(len(self.dev.calls), calls)
+        # odebrani: zarizeni se ptame jen na fotku, na ktere obliceje zna
+        ms.run_op({"op": "person_remove", "person": 1, "ids": [8]})
+        self.assertEqual(len(self.dev.calls), calls)
+        mark()
+        ms.run_op({"op": "person_remove", "person": 1, "ids": [1, 8]})
+        self.assertEqual(self.dev.calls[-1], ("DELETE", "person/1/content", [1]))
+        self.assertEqual(self.people()[0]["Alena"][0], [2])
+        # slouceni a nahrazena fotka
+        mark()
+        self.dev.merge_keeps = max
+        ms.run_op({"op": "person_merge", "ids": [1, 2]})
+        self.assertIn(8, self.people()[0]["Alena"][0])
+        self.assertEqual(pm.shown(ms), {(2, 8)})
+        pm.copy(ms, 8, 7)
+        self.assertEqual(pm.shown(ms), {(2, 7), (2, 8)})
+        # poskozeny soubor nic nerozbije a zustane, jak je
+        with open(pm.FILE, "w") as f:
+            f.write('{"marks": [[1, 2]]}')
+        ms.set_catalog(ms.CAT)
+        self.assertNotIn(8, self.people()[0]["Alena"][0])
+        self.assertRaises(pm.MarkError, mark, True, 2)
+        with open(pm.FILE) as f:
+            self.assertEqual(f.read(), '{"marks": [[1, 2]]}')
 
     # ---- mista, stitky, vylety ----
     def places(self):

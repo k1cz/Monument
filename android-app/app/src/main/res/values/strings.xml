@@ -182,7 +182,7 @@
     <string name="studio_short">Find photos by what is in them and share trip names, using Monument Studio on a computer</string>
     <string name="studio_connected">Connected</string>
     <string name="studio_connect">Connect Studio</string>
-    <string name="studio_text">With Studio connected, Search also finds text in photos, words said in videos, and photos that match a description such as dog on a beach. It can also restore an old photo and make a film from a trip, an album or a year, and make large videos smaller. Names and main photos of trips are the same in the app and in Studio, a change in one place shows in the other.</string>
+    <string name="studio_text">With Studio connected, Search also finds text in photos, words said in videos, and photos that match a description such as dog on a beach. It can also restore an old photo and make a film from a trip, an album or a year, and make large videos smaller. Names and main photos of trips and people you add to photos are the same in the app and in Studio, a change in one place shows in the other.</string>
     <string name="studio_how">In Studio on the computer, open Settings, allow access under Studio on the phone and show the code. It works at home while Studio is running. Everything else works without it.</string>
     <string name="studio_silent">Studio does not answer. Is it running, and is the phone at home?</string>
     <string name="studio_dropped">This phone was disconnected in Studio. Disconnect it here too and scan a new code.</string>
@@ -234,7 +234,7 @@
     <string name="gif_normal">Normal</string>
     <string name="gif_fast">Fast</string>
     <string name="gif_back">There and back</string>
-    <string name="studio_old">This Studio does not share trips yet. Update it and start it again.</string>
+    <string name="studio_old">This Studio does not share everything with the app yet. Update it and start it again.</string>
     <string name="repair">Restore photo</string>
     <string name="repair_make">Restore on the computer</string>
     <string name="repair_start">Restore</string>
@@ -400,6 +400,14 @@
     <string name="shrink_differs">The uploaded video differs from the converted one, the original stayed</string>
     <string name="shrink_old">This Studio cannot do this for the app yet. Update it and start it again.</string>
     <string name="shrink_failed">It did not work out. Details are in Studio\'s log.</string>
+    <string name="mark_who">Also in the photo…</string>
+    <string name="mark_text">For people whose face the Monument did not find. You see them here and in Studio, not in the official app.</string>
+    <string name="mark_yours">%1$s, added by you</string>
+    <string name="version_runs">Version %1$s</string>
+    <string name="version_asking">Asking the computer for a newer one</string>
+    <string name="version_silent">The computer did not answer at %1$s</string>
+    <string name="version_newest">The computer had no newer one at %1$s</string>
+    <string name="version_ask">Check</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

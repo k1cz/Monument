@@ -110,7 +110,7 @@ fun FaceSheet(model: Model, item: Item, mark: Who, onDismiss: () -> Unit) {
                 MaterialTheme.colorScheme.onSurfaceVariant)
             if (mark.elsewhere > 0 && (naming || !mark.sure)) Text(pluralStringResource(R.plurals.who_elsewhere, mark.elsewhere, mark.elsewhere),
                 Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            if (naming) People(model, mark) { who ->
+            if (naming) People(model, mark.person) { _, who ->
                 onDismiss()
                 model.change(R.string.who_saved) { nameFace(mark.face, who) }
             } else if (person != null) {
@@ -133,22 +133,39 @@ fun FaceSheet(model: Model, item: Item, mark: Who, onDismiss: () -> Unit) {
     }
 }
 
+/** Says who else is in the photos, where the device did not find the face. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MarkSheet(model: Model, photos: List<Long>, onDismiss: () -> Unit, done: () -> Unit) =
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 24.dp).imePadding()) {
+            Text(stringResource(R.string.mark_who), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.mark_text), Modifier.padding(24.dp, 0.dp, 24.dp, 4.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+            People(model, null, onlyKnown = true) { person, _ ->
+                onDismiss()
+                model.arrange(R.string.who_saved) { mark(person!!, photos, true) }
+                done()
+            }
+        }
+    }
+
 /** Known people to pick from, narrowed by what is typed. A name nobody has yet makes a new person. */
 @Composable
-private fun People(model: Model, mark: Who, onPick: (String) -> Unit) {
+fun People(model: Model, except: Long?, onlyKnown: Boolean = false, onPick: (Long?, String) -> Unit) {
     val people by read(model) { it.catalog.people() }
     var typed by remember { mutableStateOf("") }
     val text = typed.trim()
     val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
-    OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(24.dp, 4.dp), singleLine = true, label = { Text(stringResource(R.string.who_find)) })
-    val list = people.orEmpty().filter { it.id != mark.person && it.name.contains(text, ignoreCase = true) }
+    OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(24.dp, 4.dp), singleLine = true, label = { Text(stringResource(if (onlyKnown) R.string.find_in_list else R.string.who_find)) })
+    val list = people.orEmpty().filter { it.id != except && it.name.contains(text, ignoreCase = true) }
     LazyColumn {
-        if (text.isNotEmpty() && people.orEmpty().none { it.name.equals(text, ignoreCase = true) }) item {
-            ListItem({ Text(stringResource(R.string.who_new, text)) }, Modifier.clickable { onPick(text) },
+        if (!onlyKnown && text.isNotEmpty() && people.orEmpty().none { it.name.equals(text, ignoreCase = true) }) item {
+            ListItem({ Text(stringResource(R.string.who_new, text)) }, Modifier.clickable { onPick(null, text) },
                 leadingContent = { Icon(painterResource(R.drawable.ic_add), null) }, colors = clear)
         }
         items(list, key = { it.id }) { p ->
-            ListItem({ Text(p.name) }, Modifier.clickable { onPick(p.name) }, trailingContent = { Text("${p.count}") }, colors = clear)
+            ListItem({ Text(p.name) }, Modifier.clickable { onPick(p.id, p.name) }, trailingContent = { Text("${p.count}") }, colors = clear)
         }
     }
 }

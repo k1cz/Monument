@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +87,8 @@ fun BackupScreen(model: Model) = Column {
     var listed by remember { mutableStateOf<State?>(null) }
 
     val update by model.updating.state.collectAsStateWithLifecycle()
+    val studio by home.studio.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { model.updating.look() }
 
     Header(stringResource(R.string.tab_backup))
     LazyColumn(contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -110,6 +113,7 @@ fun BackupScreen(model: Model) = Column {
         item { Settings(model, resumed) }
         item { Links(model) }
         item { Connection(model) }
+        if (studio != null && update == null) item { VersionBlock(model) }
     }
     listed?.let { s -> Files(model, s) { listed = null } }
 }

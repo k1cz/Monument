@@ -54,6 +54,19 @@ class TurnsTest(unittest.TestCase):
     def offers(self, tab="clear"):
         return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
 
+    def test_photo_the_device_cannot_convert_does_not_hold_up_the_queue(self):
+        heic, real = b"\0\0\0\x18ftypheic", ms.dev_request
+        for status in (500, 0):
+            self.sent.clear()
+            with mock.patch.object(fake_monument, "image", lambda cid, size="tn": heic if cid == 1 else ORIG), \
+                    mock.patch.object(ms, "dev_request", lambda path, *a, **k: (status, {}, b"") if "content/1?" in path
+                                      and "format=jpeg" in path else real(path, *a, **k)):
+                self.m.confirm([{"id": 1, "deg": 90}, {"id": 2 if status else 3, "deg": 90}], [])
+                self.assertTrue(self.m.work())
+                self.assertTrue(self.m.work())
+            state = self.m.status()
+            self.assertEqual((state["n"]["error"], state["resting"], len(self.sent)), (1, False, 1))
+
     def test_offers_only_own_undecided_photos_by_certainty(self):
         self.judged(p1=(180, .99), p2=(180, .9), p3=(270, .3))
         self.assertEqual((self.offers(), self.offers("flip")), ([], [(1, 180)]))      # vzhuru nohama se nepredvybira

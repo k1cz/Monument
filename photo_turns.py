@@ -324,8 +324,9 @@ class Turner:
             source = raw
             if not raw.startswith(b"\xff\xd8"):     # HEIC, PNG: na JPEG je prevede zarizeni
                 st, _, source = app.dev_request(app.image_path(cid, "orig") + "&format=jpeg", timeout=120)
-                if st != 200:
-                    raise Unavailable("Originál fotky se nepodařilo stáhnout ze zařízení")
+                if st != 200:       # original prave prisel cely, nejde tedy o vypadek: neopakovat a nezdrzovat ostatni
+                    raise TurnError("Monument fotku nepřevedl na JPEG (HTTP {})".format(st) if st else
+                                    "Monument při převodu fotky na JPEG neodpověděl")
             jpeg, size = turned(source, job["to"], backup)
         st, _, raw = app.send_rotation(cid, job["to"], jpeg, size)
         if st == 0 or st >= 500:

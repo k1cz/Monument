@@ -131,6 +131,35 @@ class StudioTest(unittest.TestCase):
         self.assertTrue(ms.REST.resting())
         self.assertEqual(status(""), 200)       # co si clovek otevre sam, se neomezuje
 
+    def test_bulk_reading_skips_what_the_browser_gave_up(self):
+        self.dev.photo(1, "2020-05-01 10:00:00")
+        ms.sync()
+        srv = ms.Server(("127.0.0.1", 0), ms.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        asked, waiting, opened = [], threading.Event(), ms.dev_open
+        self.addCleanup(setattr, ms, "dev_open", opened)
+        ms.dev_open = lambda path, *a, **kw: asked.append(path) or opened(path, *a, **kw)
+
+        class Slots:                            # rada, ve ktere se ceka, dokud prohlizec neodejde
+            def __enter__(self):
+                waiting.set()
+                left.wait(5)
+
+            def __exit__(self, *a):
+                done.set()
+        left, done, slots = threading.Event(), threading.Event(), ms.SCAN_SLOTS
+        self.addCleanup(setattr, ms, "SCAN_SLOTS", slots)
+        ms.SCAN_SLOTS = Slots()
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
+        c.request("GET", "/api/img?id=1&size=fs&bulk=1", headers={"Host": "127.0.0.1:{}".format(ms.UI_PORT)})
+        self.assertTrue(waiting.wait(5))
+        c.close()
+        left.set()
+        self.assertTrue(done.wait(5))
+        self.assertEqual(asked, [])
+
     def test_background_sync_backs_off(self):
         class Enough(Exception):
             pass

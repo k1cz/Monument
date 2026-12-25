@@ -23,6 +23,7 @@ import copy_to_me
 import file_fix
 import highlights
 from collage_page import PAGE as COLLAGE_PAGE
+from compare_page import PAGE as COMPARE_PAGE
 import original_read
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
@@ -2806,6 +2807,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Neznámá velikost"})
             if size != "tn":
                 with SCAN_SLOTS if "bulk" in q else contextlib.nullcontext():
+                    if "bulk" in q and self._gone():        # prohlizec behem cekani na radu presel jinam
+                        self.close_connection = True
+                        return
                     return self._stream(cid, size, "dl" in q, "bulk" in q)
             try:
                 raw = get_thumb(cid, store="nc" not in q, gone=self._gone)
@@ -3066,6 +3070,10 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .cell .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--dim);font-size:11px;overflow-wrap:anywhere}
 .cell .chk{position:absolute;left:6px;top:6px;width:24px;height:24px;padding:0;border-radius:50%;background:#0008;border:2px solid #fffc;color:transparent;font-size:13px;line-height:1;opacity:0}
 .cell:hover .chk,.cell .chk:focus-visible,body.sel .chk{opacity:1}
+.cell .zoom{position:absolute;left:6px;bottom:6px;z-index:2;display:none;padding:4px;border:0;background:#000a}.cell .zoom svg{display:block;width:16px;height:16px}
+.cell .have~.zoom{bottom:30px}.cell .hit~.zoom{bottom:56px}
+body.sel .cell:hover .zoom,body.sel .cell .zoom:focus-visible{display:block}
+.cleanup .cell .chk{opacity:1}.cleanup .cell .chk::before{content:"";position:absolute;inset:-8px}
 .cell.on{outline:3px solid var(--acc);outline-offset:-3px}
 .cell.on img{filter:brightness(.7)}
 .cell.on .chk{background:var(--acc);border-color:var(--acc);color:#1a1300;opacity:1}
@@ -3302,7 +3310,7 @@ input::placeholder{color:#7f8798}
   <div class="vtop">
     <button class="ghost" id="vClose">✕ Zavřít</button><b id="vTitle"></b><span class="sp"></span>
     <span class="muted" id="vPos"></span>
-    <button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
+    <button class="ghost" id="vSel"></button><button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
     <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb"></button>
     <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button>
     <button class="ghost" id="vInf"></button>
@@ -3343,7 +3351,7 @@ const EN={
 'Jen fotky':'Photos only','Jen videa':'Videos only','Po dnech':'By day','Po měsících':'By month',
 'Malé náhledy':'Small thumbnails','Střední náhledy':'Medium thumbnails','Velké náhledy':'Large thumbnails',
 'Filtry':'Filters','Přiblížit':'Zoom in','Oddálit':'Zoom out','Zobrazit všechny fotky':'Show all photos',
-'✕ Zavřít':'✕ Close','Do alba':'To album','Stáhnout originál':'Download original','Do koše':'To trash',
+'✕ Zavřít':'✕ Close','Zvětšit':'Enlarge','Vybrat fotku':'Select photo','Vybraná':'Selected','Do alba':'To album','Stáhnout originál':'Download original','Do koše':'To trash',
 'Informace':'Info','Otočit doleva':'Rotate left','Otočit doprava':'Rotate right','Otočení je uložené.':'Rotation saved.','Otočení se nepodařilo uložit.':'The rotation could not be saved.',
 'Otočit jde jen vlastní fotky':'You can only rotate your own photos','Otočit jde jen fotka z knihovny':'Only photos in the library can be rotated','Tenhle formát fotky neumím otočit':'This photo format cannot be rotated',
 'Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.':'This photo was edited on the phone (crop, filter). Rotating it here would lose that edit, so rotate it on the phone.',
@@ -3673,7 +3681,7 @@ function route(){
   const both=['library','map'].includes(v)&&['library','map'].includes(ROUTE.v);
   if(!both&&!KEEPF)F=noFilter();
   if(!both){HITS=FOUND=null;$('#q').value='';qSeq++;}
-  KEEPF=false;ROUTE={v,id:id?+id:null};clearSel();PICKP=null;
+  KEEPF=false;cvClose();ROUTE={v,id:id?+id:null};clearSel();PICKP=null;
   if(v==='cleanup'&&CLEAN&&CLEAN.rev!==REV)cleanLoad();
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
@@ -3710,7 +3718,7 @@ function button(label,run,cls){const b=document.createElement('button');b.textCo
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
 const ICON={left:'<path d="M4 4v5h5M4.600 9A8 8 0 1 1 4 13"/>',right:'<path d="M20 4v5h-5M19.400 9A8 8 0 1 0 20 13"/>',play:'<path d="M7 4.500v15l12-7.500z"/>',pause:'<path d="M8 5v14M16 5v14"/>',
   star:'<path d="M12 3l2.800 5.800 6.200.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/>',album:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M6 3.500h12M12 11v6M9 14h6"/>',down:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
-  bin:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',back:'<path d="M4 9h10a6 6 0 0 1 0 12H8M8 5L4 9l4 4"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',prev:'<path d="M15 5l-7 7 7 7"/>',next:'<path d="M9 5l7 7-7 7"/>',mix:'<path d="M3 7h4l9 10h5M3 17h4l3-3.300M13.500 9.700L16 7h5M18 4l3 3-3 3M18 14l3 3-3 3"/>',end:'<path d="M6 6l12 12M18 6L6 18"/>'};
+  bin:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',back:'<path d="M4 9h10a6 6 0 0 1 0 12H8M8 5L4 9l4 4"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',prev:'<path d="M15 5l-7 7 7 7"/>',next:'<path d="M9 5l7 7-7 7"/>',mix:'<path d="M3 7h4l9 10h5M3 17h4l3-3.300M13.500 9.700L16 7h5M18 4l3 3-3 3M18 14l3 3-3 3"/>',end:'<path d="M6 6l12 12M18 6L6 18"/>',zoom:'<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21M10.500 7.500v6M7.500 10.500h6"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12.300l3 3 5.500-6"/>'};
 function iconBtn(b,icon,label,bare){b.innerHTML=`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>${bare?'':`<span>${esc(t(label))}</span>`}`;b.title=t(label);b.setAttribute('aria-label',t(label));return b;}
 function firstRun(){
   $('#page').innerHTML=CFG.configured
@@ -3808,7 +3816,8 @@ function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).
 const hitText=h=>h.x||h.t>0?`<span class="hit">${h.t>0?`<b>${dur(Math.floor(h.t))}</b> `:''}${esc(h.x||'')}</span>`:'';
 function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
-  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}<button class="chk" aria-label="Vybrat">✓</button>`;
+  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}<button class="chk" aria-label="Vybrat">✓</button><button class="zoom"></button>`;
+  iconBtn(d.lastChild,'zoom','Zvětšit',true);
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
   m.onerror=async()=>{if(!m.getAttribute('src'))return;if(!await imgBack(m))return;const e=document.createElement('div');e.className='noimg';e.textContent=tf('Náhled není k dispozici: {0}',it.n||it.id);m.replaceWith(e);};
@@ -3831,7 +3840,8 @@ async function imgBack(m){
 $('#canvas').onclick=e=>{
   const c=e.target.closest('.cell');if(!c)return;
   const n=+c.dataset.n,id=+c.dataset.id;
-  if(!SEL.size&&!e.target.closest('.chk')&&!e.ctrlKey&&!e.shiftKey)return openViewer(n);
+  // v uklidu byva neco vybrane porad, proto se tam vybira krouzkem a klik na fotku ji vzdy zvetsi
+  if(e.target.closest('.zoom')||(!SEL.size||ROUTE.v==='cleanup')&&!e.target.closest('.chk')&&!e.ctrlKey&&!e.shiftKey)return openViewer(n);
   if(e.shiftKey&&ANCHOR!=null&&LIST[ANCHOR])for(let i=Math.min(n,ANCHOR);i<=Math.max(n,ANCHOR);i++)SEL.add(LIST[i].id);
   else SEL.has(id)?SEL.delete(id):SEL.add(id);
   ANCHOR=n;selChanged();
@@ -4109,7 +4119,11 @@ function memoryActions(){
 
 /* ---- hromadne akce ---- */
 function clearSel(){SEL.clear();ANCHOR=null;selChanged();}
+/* akce s jednou fotkou z prohlizece nesmi zahodit zbytek vyberu */
+function unselect(ids){ids.forEach(i=>SEL.delete(i));ANCHOR=null;selChanged();}
 function selChanged(){
+  if(CV)cvMarks();
+  if(!$('#viewer').hidden)selBtn();
   document.body.classList.toggle('sel',SEL.size>0);
   document.querySelectorAll('#canvas .cell').forEach(c=>c.classList.toggle('on',SEL.has(+c.dataset.id)));
   const bar=$('#selbar');bar.hidden=!SEL.size;if(!SEL.size)return;
@@ -4162,17 +4176,17 @@ function removeFromAlbum(ids){const id=ROUTE.id;op({op:'album_remove',album:id,i
 function toTrash(ids,then){
   const foreign=CAT.me!=null&&ids.some(i=>BYID.get(i)?.u!==CAT.me);
   ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+cleanWarn(ids)+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
-    ()=>op({op:'trash',ids},'Přesunuto do koše',()=>op({op:'recover',ids},'Obnoveno').catch(quiet)).then(()=>{clearSel();then?.();},quiet),true);
+    ()=>op({op:'trash',ids},'Přesunuto do koše',()=>op({op:'recover',ids},'Obnoveno').catch(quiet)).then(()=>{unselect(ids);then?.();},quiet),true);
 }
 function pickAlbum(ids){
   openDlg(`<h2>Přidat do alba</h2><div class="row" style="flex-wrap:nowrap"><input id="pQ" placeholder="Najít album nebo napsat název nového" aria-label="Album"><button class="acc" id="pNew">Vytvořit</button></div><div class="pick" id="pList"></div><div class="btns"><button data-close>Zrušit</button></div>`);
   const add=a=>{dlg.close();const fresh=ids.filter(i=>!a.ids.includes(i));
     if(!fresh.length)return toast('Všechno už v albu je.');
-    op({op:'album_add',album:a.id,ids:fresh},tf('Přidáno do alba {0}',a.name)).then(clearSel,quiet);};
+    op({op:'album_add',album:a.id,ids:fresh},tf('Přidáno do alba {0}',a.name)).then(()=>unselect(ids),quiet);};
   const list=()=>{const q=$('#pQ').value.trim().toLowerCase(),box=$('#pList');box.innerHTML='';$('#pNew').disabled=!q;
     sortedAlbums(true).filter(a=>a.name.toLowerCase().includes(q)).forEach(a=>{const b=button('',()=>add(a));b.innerHTML=`${a.cover?`<img alt="" src="${img(a.cover)}">`:'<i></i>'}${esc(a.name)}<span>${num(a.ids.length)}</span>`;box.append(b);});};
   $('#pQ').oninput=list;list();$('#pQ').focus();
-  $('#pNew').onclick=()=>{const name=$('#pQ').value.trim();dlg.close();op({op:'album_create',name,ids},tf('Album {0} je vytvořené',name)).then(clearSel,quiet);};
+  $('#pNew').onclick=()=>{const name=$('#pQ').value.trim();dlg.close();op({op:'album_create',name,ids},tf('Album {0} je vytvořené',name)).then(()=>unselect(ids),quiet);};
 }
 
 /* ---- uklid ---- */
@@ -4186,7 +4200,7 @@ const cleanBytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
 async function cleanLoad(){
   if(CLOAD)return;CLOAD=true;
   try{CLEAN=await api('/api/cleanup');if(!CLEAN.copies)CLEAN=null;}catch(e){fail(e);}
-  CLOAD=false;if(ROUTE.v==='cleanup'&&CLEAN)render();
+  CLOAD=false;if(ROUTE.v==='cleanup'&&CLEAN){render();cvSync();}
 }
 function cleanList(){
   if(!CLEAN){cleanLoad();return [];}
@@ -4266,6 +4280,7 @@ function cleanHead(k,a,b){
 function cleanPick(d,r){
   const g=ROUTE.v==='cleanup'&&cleanGroups()?.[CGROUP.get(LIST[r.a].id)];if(!g)return false;
   const ids=cleanSuggest(g,new Set(LIST.slice(r.a,r.b).map(i=>i.id)));
+  const cmp=button('Porovnat',()=>cvOpen(LIST[r.a].id));cmp.title=t('Otevře celou skupinu velkou vedle sebe.');d.append(cmp);
   if(ids.length)d.append(button('Vybrat horší',()=>{const all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
   if(g.date&&LIST[r.a].id===g.ids[0]&&BYID.has(g.date)){const b=button('Převzít datum',()=>cleanDate(g,b));
     b.title=t('Větší fotka nemá správné datum. Dostane ho z menší kopie, a když jí chybí místo, tak i to.');d.append(b);}
@@ -4277,10 +4292,16 @@ function cleanCell(d,it){
   d.querySelector('.tag')?.remove();
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
-  if(g&&!g.sure&&cleanTab()==='copies'){const main=BYID.get(g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
-    d.insertAdjacentHTML('beforeend',`<span class="flaw when">${cleanTime(it.s)}${g.date===it.id?'<br>'+t('datum jen tady'):old&&g.small?.includes(it.id)?'<br>'+t('starší datum'):''}${cleanFar(g).has(it.id)||g.date===it.id?'<br>'+t('zmenšená kopie'):''}</span>`);}
-  const m=g?.marks?.[it.id];
-  if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', ')}</span>`);
+  if(g&&!g.sure&&cleanTab()==='copies')d.insertAdjacentHTML('beforeend',`<span class="flaw when">${[cleanTime(it.s)].concat(cleanNotes(g,it)).join('<br>')}</span>`);
+  const m=cleanFlaw(g?.marks?.[it.id]);
+  if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${m}</span>`);
+}
+/* proc je fotka horsi: obliceje, a u fotek z ruzne doby datum a zmenseni */
+const cleanFlaw=m=>m?['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', '):'';
+function cleanNotes(g,it){
+  if(g.sure||cleanTab()!=='copies')return [];
+  const main=BYID.get(g.ids[0]),only=g.date===it.id,small=cleanFar(g).has(it.id),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
+  return [only?t('datum jen tady'):old&&small?t('starší datum'):'',small||only?t('zmenšená kopie'):''].filter(Boolean);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -4338,7 +4359,7 @@ async function lookAt(id,cv,signal){
   g.drawImage(bmp,0,0);bmp.close();return lookOf(g.getImageData(0,0,W,H).data,W,H);
 }
 /* Prohlizec drzi k serveru jen 6 spojeni a zarizeni je pomale: nahledy, na ktere clovek ceka, maji prednost. */
-const imgsWaiting=()=>[...document.querySelectorAll('#canvas img,#vMedia img,#sStage img')].some(m=>m.getAttribute('src')&&!m.complete);
+const imgsWaiting=()=>cvBusy()||[...document.querySelectorAll('#canvas img,#vMedia img,#sStage img')].some(m=>m.getAttribute('src')&&!m.complete);
 /* Bezi, i kdyz se clovek v aplikaci prepne jinam; hotove otisky zustavaji ulozene, takze jde kdykoli pokracovat. */
 async function cleanScan(){
   if(CSCAN)return;const job=CSCAN={stop:false,ac:new AbortController(),done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
@@ -4356,7 +4377,7 @@ async function cleanScan(){
           await new Promise(ok=>setTimeout(ok,2000));}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
-        if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden)cleanLoad();}
+        if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden&&!CV)cleanLoad();}
       }};
     await Promise.all([1,2].map(worker));await send();
     if(job.down)toast('Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.',{err:true});
@@ -4572,9 +4593,10 @@ function show(){
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
   const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=$('#vPlay').hidden=tr;
   $('#vRotL').hidden=$('#vRotR').hidden=$('#vFix').hidden=tr||!!it.v;
-  favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
+  selBtn();favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
   $('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(it.id);
 }
+function selBtn(){const on=SEL.has(VID),b=iconBtn($('#vSel'),'check',on?'Vybraná':'Vybrat fotku');b.title+=' (X)';b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);}
 function favBtn(it){iconBtn($('#vFav'),'star','Oblíbené').classList.toggle('on',!!it.fav);$('#vFav').classList.toggle('fill',!!it.fav);$('#vFav').setAttribute('aria-pressed',!!it.fav);}
 async function info(id){
   const box=$('#vInfo');
@@ -4603,13 +4625,15 @@ const step=d=>{if(LIST[VP+d]){VP+=d;show();}};
 $('#vClose').onclick=closeViewer;$('#vPrev').onclick=()=>step(-1);$('#vNext').onclick=()=>step(1);
 $('#vInf').onclick=()=>{PREF.info=!PREF.info;savePref();$('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(VID);};
 $('#vDl').onclick=()=>{const a=document.createElement('a');a.href=img(VID,'orig')+'&dl=1';a.download='';a.click();};
+$('#vSel').onclick=()=>{SEL.has(VID)?SEL.delete(VID):SEL.add(VID);selChanged();};
 $('#vAlb').onclick=()=>pickAlbum([VID]);
 $('#vFav').onclick=()=>{const f=LIST[VP].fav;op({op:f?'fav_remove':'fav_add',ids:[VID]},f?'Odebráno z oblíbených':'Přidáno do oblíbených').catch(quiet);};
 $('#vDel').onclick=()=>ROUTE.v==='trash'?op({op:'recover',ids:[VID]},'Obnoveno').catch(quiet):toTrash([VID]);
 addEventListener('keydown',e=>{
   if(dlg.open||$('#fix')?.open)return;
   if(SHOW)return showKey(e);
-  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
+  if(CV)return cvKey(e);
+  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
   else if(e.key==='Escape'&&SEL.size)clearSel();
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
 });
@@ -5107,6 +5131,7 @@ async function refresh(){
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
+  cvSync();
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
     if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
@@ -5118,7 +5143,7 @@ let pollT,DOWN=false;
 /* Po aktualizaci Studia je otevrena stranka od starsi verze. Sama se nacte, jen kdyz tim nikdo o nic neprijde. */
 const BUILD='/*@build*/';let STALE=false,TOUCHED=false;
 for(const e of ['pointerdown','keydown'])addEventListener(e,()=>{TOUCHED=true;},true);
-function freshen(){if(TOUCHED||BUSY||SEL.size||dlg.open||!$('#viewer').hidden)return false;location.reload();return true;}
+function freshen(){if(TOUCHED||BUSY||SEL.size||dlg.open||CV||!$('#viewer').hidden)return false;location.reload();return true;}
 /* Cast stranky se nenacetla, treba kdyz se Studio zrovna spoustelo. Opakuje se nejvys jednou za pul minuty. */
 function mend(){
   try{if(Date.now()-(+sessionStorage.getItem('mended')||0)<30000)return false;sessionStorage.setItem('mended',Date.now());}catch(e){return false;}
@@ -5198,7 +5223,7 @@ if(LANG==='en'){
 </html>"""
 
 
-INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE)
+INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE + COMPARE_PAGE)
 
 
 def _build():

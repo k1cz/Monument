@@ -40,6 +40,10 @@ class TurnError(ValueError):
     pass
 
 
+class Unfit(TurnError):
+    """Nejde otocit zrovna tahle fotka, s ostatnimi to nesouvisi."""
+
+
 class Unavailable(Exception):
     """Zarizeni neodpovida, polozka se zkusi pozdeji."""
 
@@ -348,7 +352,7 @@ class Turner:
                 raise TurnError(NEED_HEIF)
         head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
         if c.get("edited") and photo_dates.is_jpeg(c) and c.get("filesize") and total != c["filesize"]:
-            raise TurnError(NOT_ORIGINAL)
+            raise Unfit(NOT_ORIGINAL)
         now = app.edit_rotation(header)
         if now is None or (c.get("edited") and not header):
             raise TurnError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")

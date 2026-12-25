@@ -277,6 +277,11 @@
     <string name="safe_of">Na zařízení je %1$,d z %2$,d</string>
     <string name="about_device_short">Připojení, úložiště, restart</string>
     <string name="notes_short">K odeslání, když něco nefunguje</string>
+    <string name="show_phone">Nezálohované z telefonu</string>
+    <string name="not_backed_up">Nezálohováno</string>
+    <string name="back_up">Zálohovat</string>
+    <string name="added_to_backup">Přidáno k zálohování</string>
+    <string name="only_here_text">Tenhle soubor je jen v telefonu. Vidíš ho tu, protože jeho složka patří mezi zálohované.</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

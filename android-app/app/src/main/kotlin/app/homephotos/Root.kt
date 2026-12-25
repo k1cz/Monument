@@ -53,6 +53,7 @@ fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(
     darkColorScheme(
         primary = Color(0xFFF5B301), onPrimary = Color(0xFF1B1400),
         primaryContainer = Color(0xFF3A2E08), onPrimaryContainer = Color(0xFFFFDF92),
+        secondary = Color(0xFFF5B301), onSecondary = Color(0xFF1B1400), tertiary = Color(0xFF7FB2FF), onTertiary = Color(0xFF0B1826),
         secondaryContainer = Color(0xFF2E2A1C), onSecondaryContainer = Color(0xFFF5B301),
         background = Color(0xFF0E0F13), onBackground = Color(0xFFE7E9EE),
         surface = Color(0xFF0E0F13), onSurface = Color(0xFFE7E9EE), onSurfaceVariant = Color(0xFF9AA1B1),
@@ -81,6 +82,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepTrips() } }
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.onlyHere.keep() } }
 
     val snack = remember { SnackbarHostState() }
     val resources = LocalResources.current

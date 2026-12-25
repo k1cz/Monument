@@ -41,6 +41,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
 - **Folders of the phone** with a mark on every photo (on the device, missing, waiting, failed, unsure), and picking single
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
+- **Photos not backed up yet** are on the timeline among the others with a mark on them, taken from the folders that are backed up. They
+  can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
 - Czech and English
 
 Copies from different times and everything else that needs the PC stay in Monument Studio for now.

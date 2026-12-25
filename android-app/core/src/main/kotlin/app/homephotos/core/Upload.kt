@@ -20,6 +20,9 @@ interface LocalFile {
     val mime: String
     /** Unix seconds, when the phone knows it. */
     val takenAt: Long?
+    /** Width to height, and the length of a video, when the phone knows them. */
+    val ratio: Float get() = 1f
+    val seconds: Long get() = 0
 
     fun open(): InputStream
 

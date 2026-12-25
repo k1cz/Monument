@@ -277,6 +277,11 @@
     <string name="safe_of">%1$,d of %2$,d on the device</string>
     <string name="about_device_short">Connection, storage, restart</string>
     <string name="notes_short">To send when something goes wrong</string>
+    <string name="show_phone">Photos not backed up yet</string>
+    <string name="not_backed_up">Not backed up</string>
+    <string name="back_up">Back up</string>
+    <string name="added_to_backup">Added to the backup</string>
+    <string name="only_here_text">This file is only in the phone. It is shown here because its folder is among those that are backed up.</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

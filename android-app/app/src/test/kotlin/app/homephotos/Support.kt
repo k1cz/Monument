@@ -77,7 +77,8 @@ class FakeStudio : Closeable {
 
 /** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
 class FakeMedia : ContentProvider() {
-    class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false) {
+    class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false,
+                val taken: Long = 1_700_000_000) {
         /** What the system would show as a small picture of it. */
         val thumb: ByteArray by lazy {
             val seed = id.toInt()
@@ -105,7 +106,11 @@ class FakeMedia : ContentProvider() {
                     MediaColumns.DISPLAY_NAME -> e.name
                     MediaColumns.SIZE -> e.bytes.size
                     MediaColumns.DATE_MODIFIED -> 1_700_000_000
-                    MediaColumns.DATE_TAKEN -> 1_700_000_000_000
+                    MediaColumns.DATE_TAKEN -> e.taken * 1000
+                    MediaColumns.WIDTH -> 4000
+                    MediaColumns.HEIGHT -> 3000
+                    MediaColumns.ORIENTATION -> 0
+                    MediaColumns.DURATION -> if (e.video) 75_000 else null
                     MediaColumns.MIME_TYPE -> if (e.video) "video/mp4" else "image/jpeg"
                     MediaColumns.RELATIVE_PATH -> e.folder
                     else -> error(it)
@@ -119,7 +124,7 @@ class FakeMedia : ContentProvider() {
         check(mode == "r") { "The app must only read" }
         val e = entries.single { it.id == uri.lastPathSegment!!.toLong() }
         val f = File.createTempFile("media", null)
-        f.writeBytes(if (MediaStore.getRequireOriginal(uri)) e.bytes else ByteArray(e.bytes.size))
+        f.writeBytes(if (MediaStore.getRequireOriginal(uri)) e.bytes else e.thumb)
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 

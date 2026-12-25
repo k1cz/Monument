@@ -16,6 +16,7 @@ import app.homephotos.core.Filter
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Library
+import app.homephotos.core.Local
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Shelf
 import app.homephotos.core.Spot
@@ -123,6 +124,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun say(message: Int) = _messages.tryEmit(message)
 
     val asking = Asking(home, viewModelScope)
+
+    val onlyHere = OnlyHere(home)
 
     val repair = Repair(home, viewModelScope, asking::trouble)
 
@@ -260,6 +263,10 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.changed()
         BackupWorker.chosen(getApplication())
     }
+
+    /** A file of the phone can be given to another app as it is. */
+    fun shareLocal(local: Local, open: (Intent) -> Unit) = open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(local.file.mime)
+        .putExtra(Intent.EXTRA_STREAM, Uri.parse(local.file.key)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 
     // ---- collages and animations ----
     val drawing = MutableStateFlow(false)

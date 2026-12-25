@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.test.core.app.ActivityScenario
+import app.homephotos.core.Dates
 import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
@@ -736,6 +737,49 @@ class ScreensTest : Screens() {
             app.home.backUp()
             wait("Všechno je zálohované")
             shot("8-zaloha")
+        }
+    }
+}
+
+class OnlyHereTest : Screens() {
+    @Test
+    fun `photos that are only in the phone are among the others`() {
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        start()
+        app.home.decided = true
+        assertEquals(End.FINISHED, app.home.backUp())
+        val newest = app.home.link.value!!.library.items(Shelf.Library)[0].shot!!
+        fun photo(id: Long, name: String, video: Boolean = false) =
+            FakeMedia.Entry(id, name, FakeMedia.Entry(id, name, ByteArray(0)).thumb, video = video, taken = Dates.fromWall(newest) + 60 * id)
+        media.entries += listOf(photo(5, "PXL_5.jpg"), photo(6, "VID_6.mp4", video = true), photo(7, "PXL_7.jpg"))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun phone(name: String) = hasContentDescription("$name, Nezálohováno")
+            rule.waitUntilAtLeastOneExists(phone("PXL_7.jpg"), 10_000)
+            rule.onNode(phone("VID_6.mp4")).assertExists()
+            rule.onAllNodes(hasContentDescription("PXL_1.jpg", substring = true)).assertCountEquals(0)     // it is on the device
+            shot("zb-telefon")
+            rule.onNode(phone("PXL_7.jpg")).performClick()
+            wait("Nezálohováno")
+            shot("zc-telefon-fotka", 40)
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Tenhle soubor je jen v telefonu")
+            window("zd-telefon-podrobnosti")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("PXL_7.jpg", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Zobrazení")).performClick()
+            wait("Nezálohované z telefonu")
+            window("ze-telefon-volba")
+            tap("Nezálohované z telefonu")
+            rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription("PXL_7.jpg", substring = true)).fetchSemanticsNodes().isEmpty() }
+            app.home.link.value!!.backup.choose(app.home.phone.files(setOf(Phone.CAMERA)).filter { it.name == "PXL_7.jpg" })
+            app.home.backUp(chosen = true)
+            rule.onNode(hasContentDescription("Zobrazení")).performClick()
+            wait("Nezálohované z telefonu")
+            tap("Nezálohované z telefonu")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("PXL_5.jpg, Nezálohováno"), 10_000)
+            rule.onAllNodes(hasContentDescription("PXL_7.jpg, Nezálohováno")).assertCountEquals(0)
         }
     }
 }

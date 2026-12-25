@@ -5363,6 +5363,7 @@ if(LANG==='en'){
 <script src="/repair.js" onerror="LOST=true"></script>
 <script src="/dates.js" onerror="LOST=true"></script>
 <script src="/series.js" onerror="LOST=true"></script>
+<script src="/finder.js" onerror="LOST=true"></script>
 <script src="/copies.js" onerror="LOST=true"></script>
 <script src="/turns.js" onerror="LOST=true"></script>
 <script src="/file_fix.js" onerror="LOST=true"></script>

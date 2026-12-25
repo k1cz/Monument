@@ -65,6 +65,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   others line up around it: by file name, in the stored order, or keeping their gaps. You can set several photos,
   such as the first and the last one, and the rest is spread between them, also past midnight. Other photos of the same night
   are shown next to it, so a time can be taken over from a different camera with one click. Undo works as in Fix dates
+  *Fix dates > Series* finds such series by itself: undated photos with consecutive file names, or a run from a camera with
+  a reset clock. It compares them with dated photos of the same event (this needs the content search index) and keeps only
+  matches that also agree in order, or in one common clock shift. The matched pairs are shown side by side, all other times
+  are marked as estimates, and without matches no time is suggested. Nothing is written until you confirm
 - **Fixes into files** – writes the corrected date, the location taken over with it and the rotation into the photo file
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to

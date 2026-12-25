@@ -9,6 +9,7 @@ import struct
 import sys
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -206,7 +207,7 @@ class FileFixTest(unittest.TestCase):
         self.fixed(1, 2)
         m = self.write(1, 2)
         real = m.dev.transfer
-        m.dev.transfer = lambda old, new: ["albums", "people"] if old == 1 else real(old, new)
+        m.dev.transfer = lambda old, new, *a: ["albums", "people"] if old == 1 else real(old, new, *a)
         self.confirm(1, 2, accepted=True)
         self.assertEqual((m.jobs[1]["state"], m.jobs[1]["lost"], m.jobs[2]["state"]), (ff.REVIEW, ["albums", "people"], ff.DONE))
         self.confirm(1, accepted=True)
@@ -292,6 +293,71 @@ class FileFixTest(unittest.TestCase):
         m = self.write(1, 2, 3, 4, 5)
         self.assertEqual([j["state"] for j in m.jobs.values()], [ff.REVIEW, cm.ERROR] + [ff.REVIEW] * 3)
         self.assertFalse(m.status()["resting"])
+
+    def test_other_file_than_listed_is_skipped_without_a_rest(self):
+        """Fotka s datem i otocenim: zarizeni pro ni vydava jiny soubor, nez ma v katalogu."""
+        self.fixed(1, 2)
+        self.dev.files[1] = PLAIN + b"neco jineho"
+        notes = []
+        with mock.patch.object(ff.studio_log, "note", lambda kind, text, key=None: notes.append(text)):
+            m = self.write(1, 2)
+        self.assertEqual([(j["state"], j.get("error")) for j in m.jobs.values()], [(cm.ERROR, ff.OTHER), (ff.REVIEW, None)])
+        self.assertEqual((m.status()["resting"], self.uploads()), (False, 1))
+        self.assertIn("{} B instead of {} B".format(len(self.dev.files[1]), len(PLAIN)), notes[0])
+        self.assertIn("64x64", notes[0])
+
+    def test_date_of_a_rotated_photo_waits_for_the_file(self):
+        """Po zmene data by zarizeni misto originalu vydavalo otocenou kopii, proto se v nem datum nemeni."""
+        raw = self.dev.files[5] = PLAIN + b"5"
+        self.dev.photo(5, "2000-01-01 00:10:00", filename="p5.jpg", filesize=len(raw), checksum=hashlib.sha1(raw).hexdigest())
+        self.turned(5, [{"type": "orientation", "options": {"rotation": 90}}])
+        ms.run_op({"op": "fav_add", "ids": [5]})
+        r = pd.set_dates(ms, {"items": [{"id": 5, "s": WHEN}]})
+        self.assertEqual((r["done"], r["held"], r["failed"], r["stale"]), ([5], 1, 0, False))
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content")])
+        self.assertEqual(pd.overview(ms)["items"], [])
+        self.assertTrue(pd.overview(ms)["fixed"][0]["held"])
+        self.assertEqual(ff.candidates(ms)[0]["s"], WHEN)
+        job = self.write(5).jobs[5]
+        self.assertEqual((job["state"], job["lost"], job["turn"]), (ff.REVIEW, [], 90), job)
+        self.assertEqual(self.dev.files[job["new_id"]], exif_write.stamp(raw, WHEN, None, 90))
+        self.assertEqual(ms.shot_time(self.row(job["new_id"])), WHEN)       # stare datum se na novou fotku neprenese
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content") and 5 in c[2]["cids"]])
+        self.assertEqual(self.confirm(5).jobs[5]["state"], ff.DONE)
+
+    def test_waiting_date_can_be_changed_and_undone_without_the_device(self):
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 90}}])
+        pd.set_dates(ms, {"items": [{"id": 1, "s": WHEN + 60}]})
+        job = self.write(1).jobs[1]
+        pd.set_dates(ms, {"items": [{"id": 1, "s": WHEN + 120}]})
+        self.assertEqual(self.confirm(1).jobs[1]["state"], cm.ERROR)        # nova fotka ma jeste predchozi datum
+        self.assertEqual(job["when"], WHEN + 60)
+        self.assertEqual(pd.undo(ms, {"ids": [1]}), {"done": [1], "failed": 0})
+        self.assertEqual(pd.overview(ms)["fixed"], [])
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content") and 1 in c[2]["cids"]])
+
+    def test_date_already_written_to_a_rotated_photo_is_not_taken_back(self):
+        self.fixed(1)
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 90}}])
+        with self.assertRaises(pd.DateError):
+            pd.undo(ms, {"ids": [1]})
+        self.assertFalse([c for c in self.dev.calls if c[0] != "GET"])
+
+    def test_rotated_photo_that_is_not_jpeg_keeps_its_date(self):
+        self.file(4, name="p4.heic", edited=1)
+        ms.sync()
+        with self.assertRaises(pd.DateError) as e:
+            pd.set_dates(ms, {"items": [{"id": 4, "s": WHEN + 60}]})
+        self.assertEqual(str(e.exception), pd.EDITED)
+        r = pd.set_dates(ms, {"items": [{"id": 4, "s": WHEN + 60}, {"id": 2, "s": WHEN + 60}]})
+        self.assertEqual((r["done"], r["failed"], r["held"]), ([2], 1, 0))
+        self.assertNotIn(4, pd.state()["fixed"])
+
+    def test_wrong_size_in_the_catalog_does_not_matter_when_the_content_fits(self):
+        self.dev.add("Content", [{"id": 1, "filesize": len(PLAIN) + 7}])
+        ms.sync()
+        self.fixed(1)
+        self.assertEqual(self.write(1).jobs[1]["state"], ff.REVIEW)
 
     def test_queue_pauses_after_several_failures_and_goes_on(self):
         for i in range(3, 7):
@@ -556,6 +622,18 @@ class OrientationTest(unittest.TestCase):
                 self.assertEqual({exif[0x0132], ifd[0x9003], ifd[0x9004]}, {"2018:07:14 15:20:01" if when else "2000:01:01 00:00:00"})
                 self.assertEqual((0x9011 in ifd, ifd[0x927C]), (when is None, b"MAKE"))
                 self.assertEqual(out[out.index(b"n" * 50):][:60000], b"n" * 60000)
+
+    def test_describe_reads_the_header_and_survives_anything(self):
+        exif = Image.Exif()
+        exif.update({0x0112: 6, 0x0131: "Program"})
+        exif.get_ifd(0x8769)[0x9003] = "2000:01:01 00:00:00"
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 4)).save(buf, "JPEG", exif=exif)
+        raw = buf.getvalue()
+        for part in ("8x4", "orientation 6", "software Program", "taken 2000:01:01 00:00:00"):
+            self.assertIn(part, exif_write.describe(raw))
+        for n in range(0, len(raw), 7):
+            exif_write.describe(raw[:n])
 
     def test_time_zone_stays_when_the_date_does(self):
         exif = Image.Exif()

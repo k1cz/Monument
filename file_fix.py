@@ -43,6 +43,9 @@ WHY = {"neni JPEG": "Soubor není JPEG, i když se tak jmenuje",
        "rozmer JPEG nejde zmensit": "Z fotky nejde ubrat řádek bodů bez přepočítání obrazu, Monument by ji smazal jako stejnou"}
 
 
+OTHER = "Monument místo původní fotky vydává jiný soubor, než má v seznamu. Pro jistotu jsem do něj nic nezapsal."
+
+
 class PhoneEdit(FixError):
     """Orez nebo filtr z mobilu, do souboru se zapsat neda. O dalsim rozhodne clovek."""
 
@@ -55,14 +58,14 @@ def candidates(app):
             return []
         rows = [c for c in app.CAT.tables["content"].values()
                 if _live(c) and c["type"] == 1 and c.get("user_id") == me and photo_dates.is_jpeg(c)]
-        out = [{"id": c["id"], "n": c.get("filename"), "s": app.shot_time(c), "date": bool(photo_dates.record(c)),
+        out = [{"id": c["id"], "n": c.get("filename"), "s": photo_dates.true_time(app, c), "date": bool(photo_dates.record(c)),
                 "edited": bool(c.get("edited"))} for c in rows if c.get("edited") or photo_dates.record(c)]
     return sorted(out, key=lambda x: (-(x["s"] or 0), x["id"]))
 
 
 def state_of(row):
     """Na cem oprava zavisi. Kdyz se to do potvrzeni zmeni, nova fotka uz neodpovida."""
-    return [row.get("checksum"), row.get("taken_at"), bool(row.get("edited"))]
+    return [row.get("checksum"), photo_dates.record(row)["s"] if photo_dates.held(row) else row.get("taken_at"), bool(row.get("edited"))]
 
 
 class Fixer(Copier):
@@ -286,7 +289,7 @@ class Fixer(Copier):
 
     def details(self, job, row):
         try:
-            lost = self.dev.transfer(job["id"], job["new_id"])
+            lost = self.dev.transfer(job["id"], job["new_id"], job["when"] if photo_dates.held(row) else None)
         except (RuntimeError, OSError) as e:
             raise Unavailable("Zařízení neodpovídá: {}".format(e)) from e
         new = self.row(job["new_id"])
@@ -325,12 +328,15 @@ class Fixer(Copier):
         path = os.path.join(self.home(cid), stem + SUFFIX + ext)
         with open(path, "wb") as f:
             got, sha1 = self.read(cid, self.phase("download", size), f)
-        if got != size:
-            raise Unavailable("Stažený originál nemá správnou velikost")
+        # Nedotazeny soubor ohlasi uz cteni po castech. Co dorazilo cele, posoudi otisk: kdyz nesedi, zarizeni vydava neco
+        # jineho nez ulozeny original. Opakovani nepomuze a ostatni fotky na to necekaji.
         if (row.get("checksum") or "").lower() != sha1:
-            raise FixError("Stažený originál neodpovídá údajům v Monumentu")
+            with open(path, "rb") as f:
+                studio_log.note("queue", "Fixes into files {}: got another file, {} B instead of {} B, SHA-1 {} instead of {}, {}".format(
+                    cid, got, size, sha1, row.get("checksum"), exif_write.describe(f.read())))
+            raise FixError(OTHER)
         fix = photo_dates.record(row)
-        when, pos = (app.shot_time(row), fix.get("pos")) if fix else (None, None)
+        when, pos = (photo_dates.true_time(app, row), fix.get("pos")) if fix else (None, None)
         turn = self.turn(job, row)
         if when is None and not turn and job.get("plain"):
             self.update(job, plain=False, nothing=True)
@@ -353,7 +359,7 @@ class Fixer(Copier):
             f.write(new)
         self.update(job, size=len(new), sha1=hashlib.sha1(new).hexdigest(), was=state_of(row), when=when, turn=turn, place=bool(pos),
                     confirmed=False, accepted=[])
-        new_id, fresh = upload(path, len(new), max(0, int(row.get("taken_at") or 0)), app.backup_send,
+        new_id, fresh = upload(path, len(new), max(0, int((when if photo_dates.held(row) else row.get("taken_at")) or 0)), app.backup_send,
                                self.phase("upload", len(new)))
         if type(new_id) is not int or new_id == cid:
             raise FixError("Monument novou verzi nepřijal jako samostatný soubor")

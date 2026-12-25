@@ -1929,7 +1929,7 @@ def rotation_source(cid):
             raise OpError("Otočit jde jen fotka z knihovny")
         if me is not None and c.get("user_id") != me:
             raise OpError("Otočit jde jen vlastní fotky")
-        edited = c.get("edited")
+        edited, size = c.get("edited"), photo_dates.is_jpeg(c) and c.get("filesize")
     hd, raw = get_original(cid, True)
     header = hd.get("x-monument-edits")
     deg = edit_rotation(header)
@@ -1937,6 +1937,8 @@ def rotation_source(cid):
         raise OpError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")
     if not raw.startswith(b"\xff\xd8"):
         raise OpError("Tenhle formát fotky neumím otočit")
+    if edited and size and len(raw) != size:
+        raise OpError(photo_turns.NOT_ORIGINAL)
     SOURCES[cid] = hashlib.sha256(raw).digest()
     return deg, raw
 
@@ -2692,8 +2694,8 @@ class CompressDevice:
             fav = any(f.get("content_id") == cid and f.get("user_id") == me for f in T["fave"].values())
         return albums, covers, fav, self.people([cid])[cid]
 
-    def transfer(self, old, new):
-        """Prenese datum, alba a oblibene na novou polozku. Vrati seznam toho, co se neprenslo."""
+    def transfer(self, old, new, when=None):
+        """Prenese datum, alba a oblibene na novou polozku. when = spravny cas, ktery stara polozka v katalogu nema. Vrati seznam toho, co se neprenslo."""
         try:
             people_marks.copy(sys.modules[__name__], old, new)
         except people_marks.MarkError as e:
@@ -2701,7 +2703,7 @@ class CompressDevice:
         albums, covers, fav, people = self.links(old)
         has = self.links(new)
         a, b = self.row(old), self.row(new)
-        when, dated = shot_time(a), (a.get("taken_at") or 0) > 86400
+        when, dated = (when, True) if when else (shot_time(a), (a.get("taken_at") or 0) > 86400)
 
         def try_op(**p):
             try:
@@ -3585,6 +3587,7 @@ const EN={
 '✕ Zavřít':'✕ Close','Zvětšit':'Enlarge','Vybrat fotku':'Select photo','Vybraná':'Selected','Do alba':'To album','Stáhnout originál':'Download original','Do koše':'To trash',
 'Informace':'Info','Otočit doleva':'Rotate left','Otočit doprava':'Rotate right','Otočení je uložené.':'Rotation saved.','Otočení se nepodařilo uložit.':'The rotation could not be saved.',
 'Otočit jde jen vlastní fotky':'You can only rotate your own photos','Otočit jde jen fotka z knihovny':'Only photos in the library can be rotated','Tenhle formát fotky neumím otočit':'This photo format cannot be rotated',
+'Monument místo původní fotky vydává její upravenou kopii. Otočila by se podruhé, proto jsem s ní nic neudělal.':'The Monument returns the edited copy instead of the original photo. It would be rotated twice, so I left it alone.',
 'Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.':'This photo was edited on the phone (crop, filter). Rotating it here would lose that edit, so rotate it on the phone.',
 'Originál fotky se nepodařilo stáhnout ze zařízení':'The original photo could not be downloaded from the device','Fotka je na otočení moc velká.':'The photo is too large to rotate.',
 'Promítat':'Slideshow','Pozastavit':'Pause','Pokračovat':'Resume','Zamíchat':'Shuffle','Ukončit promítání':'End slideshow','Délka snímku':'Seconds per slide','Není co promítat.':'There is nothing to show.','Fotky se nepodařilo načíst.':'The photos could not be loaded.',

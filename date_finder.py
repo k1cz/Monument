@@ -104,7 +104,7 @@ def groups(app):
     """[{key, ids v poradi, clock, why, count}] od nejvetsi; ids obsahuji i druhe kopie stejnych fotek."""
     rows, bad, *_ = pd.view(app)
     with app.LOCK:
-        key = (pd.VIEW["key"], app.LOOKS_REV)
+        key = (pd.VIEW["key"], app.LOOKS_REV, pd.HELD[0])
         if VIEW["key"] == key:
             return VIEW["data"]
         plain, clocks, num, clock = {}, {}, {}, {}
@@ -113,6 +113,8 @@ def groups(app):
             clock[at] = clock.get(at, 0) + 1
         for i, why in bad.items():
             c = rows[i]
+            if pd.held(c):
+                continue
             # fotak bez hodin da vsem fotkam tentyz cas, ten pak nerika nic o rozestupech ani o poradi
             if why == "none" or why != "name" and clock[c.get("camera_id"), app.shot_time(c)] >= LEAST:
                 n = pd.number(app, c.get("filename"))

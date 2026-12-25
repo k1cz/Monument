@@ -66,6 +66,21 @@ def record(c):
     return r if r and r["sum"] == c.get("checksum") else None
 
 
+def held(c):
+    """Datum ceka jen tady ve Studiu, do Monumentu se nezapsalo.
+
+    Upravene fotce (otoceni, orez) se datum v Monumentu menit nesmi: zarizeni pak misto ulozeneho originalu vydava
+    upravenou kopii bez EXIF (zmereno 25. 12. 2026) a do souboru uz neni z ceho zapisovat. Dostane ho az novy soubor.
+    """
+    r = record(c)
+    return bool(r and r.get("held"))
+
+
+def true_time(app, c):
+    """Spravny cas fotky, i kdyz ho Monument jeste nezna."""
+    return record(c)["s"] if held(c) else app.shot_time(c)
+
+
 # ======================= ktere fotky a podle ceho =======================
 def suspect(app, c, now):
     """Proc je datum fotky podezrele: none, name (zna ho jen nazev souboru), future, reset, early; jinak None."""
@@ -234,13 +249,14 @@ def neighbours(app, rows, bad, seq, c):
 
 
 CLEAR = {"key": None, "data": None}
+HELD = [0]      # kolikrat se zmenila cekajici data; katalog se pri tom nemeni
 
 
 def clear_cases(app):
     """Fotky, u kterych je datum jasne a staci ho potvrdit: [{id, s, src, ref, rough, place}]."""
     with app.LOCK:
         rows, bad, seq, series = view(app)
-        key = (VIEW["key"], app.LOOKS_REV)
+        key = (VIEW["key"], app.LOOKS_REV, HELD[0])
         if CLEAR["key"] == key:
             return CLEAR["data"]
         looks = {i: app.LOOKS[i] for i in rows if i in app.LOOKS and rows[i]["type"] == 1}
@@ -262,6 +278,8 @@ def clear_cases(app):
                 copies.setdefault(j, []).append((d, i, app.shot_time(rows[i])))
     out = []
     for i in bad:
+        if held(rows[i]):
+            continue
         near = sorted(copies.get(i, ()))
         got = suggest(app, rows[i], near, neighbours(app, rows, bad, seq, rows[i]), series)
         if not got or not got["sure"]:
@@ -289,8 +307,8 @@ def overview(app):
         for i, r in state()["fixed"].items():
             if i in rows and record(rows[i]):
                 fixed.append({"id": i, "n": rows[i].get("filename"), "old": r["old"]["s"], "s": r["s"], "at": r["at"],
-                              "wait": app.shot_time(rows[i]) != r["s"]})
-        order = sorted(bad, key=lambda i: (app.shot_time(rows[i]) or 0, rows[i].get("filename") or "", i))
+                              "held": held(rows[i]), "wait": app.shot_time(rows[i]) != r["s"]})
+        order = sorted((i for i in bad if not held(rows[i])), key=lambda i: (app.shot_time(rows[i]) or 0, rows[i].get("filename") or "", i))
         items = [{"id": i, "n": rows[i].get("filename"), "why": bad[i]} for i in order]
     fixed.sort(key=lambda f: (-f["at"], f["id"]))
     return {"items": items, "fixed": fixed, "seen": seen, "photos": len(photos), "clear": clear, "series": date_finder.groups(app), "ai": os.path.exists(ai_file(app))}
@@ -440,6 +458,9 @@ def plan(app, rows, bad, cid, mates, when):
     return out
 
 
+EDITED = "Fotka je v Monumentu otočená nebo upravená a není to JPEG. Změna data by jí v Monumentu poškodila originál, proto zůstalo původní."
+
+
 class Down(str):
     """Text chyby, po ktere nema smysl zkouset dalsi zapis."""
 
@@ -543,22 +564,29 @@ def write(app, rows, dates, sources, refs):
     Polohu podle fotek sources {id: radek} si jen zapamatuje a doplni ji zapis do souboru (file_fix.py) nebo export:
     udaj o miste (location_id) Monument vzdycky odmitl (firmware 3.3.5, chyba 400), proto se mu neposila.
     """
+    keep = {i for i in dates if rows[i].get("edited")}       # viz held()
+    errors = {i: EDITED for i in keep if not is_jpeg(rows[i])}
     where = {i: app.gps(c) for i, c in sources.items() if app.gps(c) and can_place(app, rows[i])}
     with LOCK:
         fixed, before = state()["fixed"], {}
         for i, s in dates.items():
+            if i in errors:
+                continue
             c, last = rows[i], record(rows[i])
             before[i] = fixed.get(i)
             old = last["old"] if last else {"s": app.shot_time(c), "at": c.get("taken_at")}
-            fixed[i] = {"old": old, "s": s, "at": int(time.time()), "sum": c.get("checksum"), "refs": refs[i],
+            fixed[i] = {"old": old, "s": s, "at": int(time.time()), "sum": c.get("checksum"), "refs": refs[i], "held": i in keep,
                         "pos": where.get(i) or (last or {}).get("pos")}
         save(app)       # puvodni hodnoty musi byt na disku driv, nez je zarizeni prepise
-    errors = put_dates(app, dates)
-    done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in dates.items() if i not in errors))
+        HELD[0] += 1
+    sent = {i: s for i, s in dates.items() if i not in keep}
+    errors.update(put_dates(app, sent))
+    done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in sent.items() if i not in errors)) \
+        if sent else (True, False)
     with app.LOCK, LOCK:
         now = app.CAT.tables["content"]
         first = next(iter(errors.values()), None)
-        for i in list(errors):
+        for i in set(errors) - keep:
             if app.shot_time(now.get(i, {})) == dates[i]:      # odpoved se ztratila, zmena ne
                 del errors[i]
             elif fresh:
@@ -568,9 +596,14 @@ def write(app, rows, dates, sources, refs):
                     fixed.pop(i, None)
         save(app)
     if len(errors) == len(dates):
+        if first == EDITED:
+            raise DateError(EDITED)
         raise DateError("Zařízení změnu data nepřijalo: {}".format(first))
-    return {"done": [i for i in dates if i not in errors], "failed": len(errors),
+    return {"done": [i for i in dates if i not in errors], "failed": len(errors), "held": len(keep - set(errors)),
             "placed": sum(i not in errors for i in where), "stale": not done}
+
+
+NO_UNDO = "Fotka je v Monumentu otočená nebo upravená, vrácení data by jí v Monumentu poškodilo originál. Můžeš jí dát jiné datum, zapíše se do souboru."
 
 
 def undo(app, p):
@@ -581,6 +614,11 @@ def undo(app, p):
             old = {i: dict(record(rows[i])) for i in ids if i in rows and record(rows[i])}
         if not old:
             raise DateError("Tahle změna už je vrácená")
+        # cekajici datum Monument nikdy nedostal; upravene fotce se zadne posilat nesmi, viz held()
+        home = {i for i in old if held(rows[i]) and rows[i].get("taken_at") == old[i]["old"]["at"]}
+        stuck = {i for i in old if rows[i].get("edited")} - home
+        if stuck == set(old):
+            raise DateError(NO_UNDO)
 
         def value(r):
             at = r["old"]["at"] or 0
@@ -591,11 +629,13 @@ def undo(app, p):
             if value(r) <= NO_DATE:
                 return (c.get("taken_at") or 0) <= NO_DATE
             return app.shot_time(c) == r["old"]["s"]
-        errors = put_dates(app, {i: value(r) for i, r in old.items()})
-        wait_for(app, lambda t: all(back(t, i) for i in old if i not in errors))
+        errors = put_dates(app, {i: value(r) for i, r in old.items() if i not in home | stuck})
+        if set(old) - home - stuck:
+            wait_for(app, lambda t: all(back(t, i) for i in old if i not in errors and i not in home | stuck))
         with app.LOCK, LOCK:
             now = app.CAT.tables["content"]
-            done = [i for i in old if back(now, i)]
+            done = [i for i in old if i in home or i not in stuck and back(now, i)]
+            HELD[0] += 1
             for i in done:
                 state()["fixed"].pop(i, None)
             save(app)
@@ -622,7 +662,8 @@ def hints(app, p):
     """Co se vi o vybrane serii: ktere fotky maji podezrele datum a u kterych je datum jasne, nejjistejsi napred."""
     ids = set(_ids(p.get("ids")))
     clear = [x for x in clear_cases(app) if x["id"] in ids]
-    _, bad, *_ = view(app)
+    rows, bad, *_ = view(app)
+    bad = {i: why for i, why in bad.items() if not held(rows[i])}
     clear.sort(key=lambda x: x["rough"])
     return {"bad": sorted(ids & set(bad)), "named": sorted(i for i in ids if bad.get(i) == "name"),
             "hints": [{k: x[k] for k in ("id", "s", "src", "rough", "timed")} for x in clear]}
@@ -662,7 +703,7 @@ def is_jpeg(c):
 
 def stamp(app, c, path):
     """Do stazeneho JPEG opravene fotky dopise datum a polohu. Kdyz to nejde, soubor zustane, jaky byl."""
-    r, when = record(c), app.shot_time(c)
+    r, when = record(c), true_time(app, c)
     if not r or not is_jpeg(c) or when is None:
         return
     with open(path, "rb") as f:

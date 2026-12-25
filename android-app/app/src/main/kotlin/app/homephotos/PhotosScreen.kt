@@ -192,6 +192,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
             actions()
             if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
             LookMenu(model, shelf)
+            FilmAction(model, shelf, title, items.orEmpty())
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
             if (shelf is Shelf.OfPerson) PersonMenu(model, shelf.id, title)
             if (shelf is Shelf.OfTrip) TripMenu(model, shelf.id, title)

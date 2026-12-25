@@ -1,9 +1,9 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved, films or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
-import json, os, shutil, sys, tempfile, time, types
+import json, os, shutil, sys, tempfile, threading, time, types
 
 sys.path.insert(0, sys.argv[1])
 import monument_studio as ms
@@ -56,13 +56,55 @@ def save(app, p):
     return {"cid": 1, "new": len(saved) == 1}
 
 
+class Films:
+    """In place of highlights.Studio: "film" is the file it ends with, "trouble" the error."""
+    job, made = None, []
+
+    def films(self):
+        return self.made
+
+    def music(self):
+        return "Piseň.mp3"
+
+
+def plan(p):
+    asked_films.append(p)
+    ids = [i for i in p.get("ids", range(700, 760)) if i not in p["skip"]]
+    chosen = ids[:p["seconds"] // 5]
+    return {"picks": [{"id": i, "v": 0, "text": "Rovinj" if n == 0 else ""} for n, i in enumerate(chosen)], "of": len(ids), "seconds": 5 * len(chosen)}
+
+
+def start(p):
+    asked_films.append(p)
+    if films.job and not films.job["finished"]:
+        raise ms.highlights.FilmError("Ještě se skládá předchozí sestřih")
+    films.job = {"id": str(len(asked_films)), "phase": "load", "done": 1, "total": len(p["ids"]), "skipped": [], "finished": False, "cancel": False,
+                 "error": "", "path": ""}
+
+    def run(job):
+        job["phase"] = "render"
+        while data.get("hold") and not job["cancel"]:
+            time.sleep(0.02)
+        if data.get("trouble"):
+            job["error"] = data["trouble"]
+        elif not job["cancel"]:
+            job["path"] = data["film"]
+            films.made = [{"path": data["film"], "name": p["title"] + " " + p["subtitle"], "cover": p["ids"][0], "seconds": 5 * len(p["ids"]), "made": 1}]
+        job["finished"] = True
+    threading.Thread(target=run, args=(films.job,), daemon=True).start()
+    return {"job": films.job["id"]}
+
+
+films, asked_films = Films(), []
+pl.ffmpeg_tool.find = lambda: ("ffmpeg", "ffprobe") if data["describe"] else None
 saved = []
 photo_repair = pl.photo_repair
 photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["describe"] else None
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
 # nobody listens on the first address, like on a network card the phone cannot reach
-app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, shot_time=lambda c: 0, CACHE_DIR=folder)
+app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, shot_time=lambda c: 0, CACHE_DIR=folder,
+                            OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start)
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []
@@ -82,9 +124,11 @@ for line in sys.stdin:
     elif line == "trips":
         answer = json.dumps(ms.trip_choices())
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"]
     elif line == "saved":
         answer = json.dumps(saved)
+    elif line == "films":
+        answer = json.dumps(asked_films)
     elif line == "asked":
         answer = json.dumps(asked)
     elif line in ("on", "off"):

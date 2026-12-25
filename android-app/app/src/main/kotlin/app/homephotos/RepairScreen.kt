@@ -303,7 +303,7 @@ fun RepairScreen(model: Model, item: Item) = Column(Modifier.fillMaxSize()) {
 }
 
 @Composable
-private fun Choice(text: Int, on: Boolean, set: (Boolean) -> Unit) =
+fun Choice(text: Int, on: Boolean, set: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(text), Modifier.weight(1f))
         Switch(on, null)

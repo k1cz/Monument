@@ -899,3 +899,49 @@ class RepairTest : Screens() {
         }
     }
 }
+
+class FilmTest : Screens() {
+    @Test
+    fun `highlights are chosen, made by Studio and brought to the phone`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val made = File.createTempFile("film", ".mp4").apply { writeBytes(ByteArray(200_000) { it.toByte() }) }
+        studio.call("""{"film": "$made", "hold": true}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun pass() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Alba")
+            wait("Výlety")
+            shot("s-alba", 20)
+            tap("Výlety")
+            wait("Rovinj")
+            rule.onAllNodesWithText("Rovinj", substring = true).onFirst().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Udělat sestřih"), 10_000)
+            rule.onNode(hasContentDescription("Udělat sestřih")).performClick()
+            wait("Vybráno")
+            tap("30 s")
+            until { sees("Vybráno 6 z") }
+            shot("sa-vyber", 40)
+            rule.onAllNodes(hasContentDescription("Nahradit jinou fotkou")).onFirst().performClick()
+            wait("Vrátit")
+            until { !sees("Studio vybírá") }
+            rule.mainClock.autoAdvance = false
+            tap("Vytvořit na počítači")
+            until { pass(); sees("Skládají se záběry") }
+            shot("sb-prubeh", 10)
+            studio.call("""{"hold": false}""")
+            until { pass(); sees("Sestřih je hotový") }
+            rule.mainClock.autoAdvance = true
+            shot("sc-hotove", 20)
+            val asked = studio.call("films")
+            assertTrue(asked, "\"title\": \"Rovinj, Chorvatsko\"" in asked && "\"music\": true" in asked)
+            rule.onNode(hasText("Rovinj", substring = true)).performClick()
+            wait("Uložit do telefonu")
+            val file = app.cacheDir.resolve("films").walk().single { it.isFile }
+            assertTrue(file.name.startsWith("Rovinj, ") && file.name.endsWith(".mp4"))
+            assertTrue(made.readBytes().contentEquals(file.readBytes()))
+        }
+    }
+}

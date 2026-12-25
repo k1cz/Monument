@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu a na opravu fotky, a ma
-s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky a ulozit do Monumentu novou opravenou kopii.
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky a na
+sestrihy, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou opravenou kopii a nechat
+v pocitaci slozit novy sestrih; hotove sestrihy si muze stahnout.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -14,6 +15,8 @@ import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
+import ffmpeg_tool
+import highlights
 import photo_repair
 import qr_code
 import tls_cert
@@ -29,7 +32,9 @@ MOST_FROM_ONE = 4       # a z jedne adresy, aby jeden pocitac v siti nezabral vs
 ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz chodi po bajtech
 MOST_BODY = 4096
 MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
+MOST_FILM = 1 << 18      # vsechny polozky, ze kterych se sestrih vybira
 MOST_HITS = 1000
+FILM_SECONDS = 20, 600
 HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
 
 
@@ -244,6 +249,105 @@ def _repair(link, p):
     raise LinkError("Neznámá akce")
 
 
+# Totez pro sestrihy.
+FILM_TROUBLE = {
+    "Chybí program ffmpeg": "no_ffmpeg",
+    "Katalog ještě není stažený": "catalog",
+    "Na sestřih je tu málo fotek": "few",
+    "Ještě se skládá předchozí sestřih": "busy",
+    "Na disku není dost místa": "space",
+    "Do složky nejde zapisovat": "folder",
+    "Tenhle disk tu není": "folder",
+    "Zařízení přestalo odpovídat, zkus to později": "silent",
+    "Ze zařízení se nepodařilo načíst dost fotek": "silent",
+}
+
+
+class FileAnswer:
+    """Soubor od mista, kde telefonu posledne spadlo spojeni."""
+
+    def __init__(self, path, start):
+        self.file = open(path, "rb")
+        size = os.fstat(self.file.fileno()).st_size
+        self.left = max(0, size - start)
+        self.file.seek(start)
+
+
+def _film_key(path):
+    """Cislo hotoveho filmu; cestu v pocitaci telefon nevidi a jiny soubor nez film si rict nemuze."""
+    st = os.stat(path)
+    return hashlib.sha256("{}|{}|{}".format(path, st.st_size, int(st.st_mtime)).encode("utf-8", "replace")).hexdigest()[:24], st.st_size
+
+
+def _films(app):
+    out = []
+    for f in app.get_films().films():
+        try:
+            key, size = _film_key(f["path"])
+        except OSError:         # mezitim smazany
+            continue
+        out.append(({"key": key, "name": f["name"], "cover": f["cover"], "seconds": round(f["seconds"]), "made": f["made"], "size": size}, f["path"]))
+    return out
+
+
+def _film(link, p):
+    """Totez co okno Sestrih ve Studiu. Slozku telefon nevybira, uklada se tam, kde je posledni sestrih."""
+    do, app = p.get("do"), link.app
+    try:
+        if do == "file":
+            path = next((path for f, path in _films(app) if f["key"] == p.get("key")), None)
+            start = p.get("from", 0)
+            if type(start) is not int or start < 0:
+                raise LinkError("Neplatný začátek")
+            return FileAnswer(path, start) if path else {"failed": "gone"}
+        if do == "stop":
+            job = app.get_films().job
+            if job and job["id"] == p.get("job"):
+                job["cancel"] = True
+            return {}
+        _same_device(link, p)
+        if do == "state":
+            films, job = app.get_films(), app.get_films().job
+            ready = _films(app)
+            return {"ready": bool(ffmpeg_tool.find()), "song": films.music(), "films": [f for f, _ in ready], "job": job and {
+                "job": job["id"], "phase": job["phase"], "done": job["done"], "total": job["total"], "skipped": len(job["skipped"]),
+                "finished": job["finished"], "cancelled": job["cancel"], "error": FILM_TROUBLE.get(job["error"], "failed") if job["error"] else None,
+                "film": next((f["key"] for f, path in ready if path == job["path"]), None)}}
+        if do not in ("plan", "start"):
+            raise LinkError("Neznámá akce")
+        what = {"lang": str(p.get("lang") or "")[:5]}
+        if type(p.get("year")) is int and 1800 < p["year"] < 3000:
+            what.update(year=p["year"], others=False)       # cizi fotky do roku nepatri, stejne jako ve Studiu
+        else:
+            what["ids"] = _numbers(p.get("ids"))
+        if do == "plan":
+            seconds = p.get("seconds")
+            if type(seconds) is not int or not FILM_SECONDS[0] <= seconds <= FILM_SECONDS[1]:
+                raise LinkError("Neplatná délka")
+            plan = app.film_plan(dict(what, seconds=seconds, clips=bool(p.get("clips")), skip=_numbers(p.get("skip") or [])))
+            return {k: plan[k] for k in ("picks", "of", "seconds")}
+        if "year" in what:
+            raise LinkError("Chybí výběr")
+        made = _films(app)
+        folder = os.path.dirname(made[0][1]) if made else app.film_status()["dir"]
+        return app.film_start(dict(what, dir=folder, music=bool(p.get("music")), texts=bool(p.get("texts")),
+                                   **{k: _line(p.get(k)) for k in ("title", "subtitle")}))
+    except (highlights.FilmError, app.OpError) as e:
+        return {"failed": FILM_TROUBLE.get(str(e), "failed")}
+
+
+def _numbers(ids):
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+        raise LinkError("Chybí fotky")
+    return ids
+
+
+def _line(text):
+    """Text do obrazu a do nazvu souboru: jeden radek bez ridicich znaku."""
+    text = text if isinstance(text, str) else ""
+    return "".join(c for c in text if c.isprintable() and not "\ud800" <= c <= "\udfff").strip()[:80]
+
+
 def _query(p):
     q = p.get("q")
     if not isinstance(q, str) or not q.strip():
@@ -251,7 +355,8 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film}
+MOST = {"/link/trips": MOST_TRIPS, "/link/film": MOST_FILM}
 
 
 def _cut(sock):
@@ -314,7 +419,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, data):
-        """Data jako JSON, obrazek (bytes) tak, jak je."""
+        """Data jako JSON, obrazek (bytes) a film tak, jak jsou."""
+        if isinstance(data, FileAnswer):
+            return self._send_file(data)
         picture = isinstance(data, bytes)
         raw = data if picture else json.dumps(data).encode("utf-8")
         self.send_response(code)
@@ -326,6 +433,21 @@ class Handler(BaseHTTPRequestHandler):
         for i in range(0, len(raw), 1 << 16):       # casovy limit spojeni plati pro kazdy kus zvlast
             self.wfile.write(raw[i:i + (1 << 16)])
 
+    def _send_file(self, film):
+        with film.file:
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(film.left))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while film.left > 0 and self.server.link.server is self.server:     # vypnuti pristupu utne i rozdelane stahovani
+                part = film.file.read(min(film.left, 1 << 16))
+                if not part:
+                    break
+                self.wfile.write(part)
+                film.left -= len(part)
+
     def do_GET(self):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
         self._send(200, {"version": 1}) if self.path == "/link/hello" else self._send(404, {})
@@ -336,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        most = MOST_TRIPS if self.path == "/link/trips" else MOST_BODY
+        most = MOST.get(self.path, MOST_BODY)
         raw = self.rfile.read(min(max(n, 0), max(most, 1 << 16)))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
         self.connection.asked.cancel()      # dotaz je cely, odpoved uz muze trvat
         if link.server is not self.server:                  # mezitim to nekdo vypnul

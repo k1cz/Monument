@@ -12,6 +12,8 @@ import app.homephotos.core.Actions
 import app.homephotos.core.Computer
 import app.homephotos.core.Credentials
 import app.homephotos.core.DeviceException
+import app.homephotos.core.Film
+import app.homephotos.core.FilmSource
 import app.homephotos.core.Filter
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
@@ -65,6 +67,10 @@ sealed interface Page {
     data class Moving(val items: List<Item>) : Page
     /** Restoring a photo in Studio. */
     data class Repairing(val item: Item) : Page
+    /** Highlights made by Studio. */
+    data object Films : Page
+    data class Filming(val from: FilmSource, val title: String, val subtitle: String) : Page
+    data class Watching(val film: Film) : Page
     data object Cleaning : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
@@ -128,6 +134,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     val onlyHere = OnlyHere(home)
 
     val repair = Repair(home, viewModelScope, asking::trouble)
+
+    val filming = Filming(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
     val found = MutableStateFlow<List<String>?>(null)
@@ -310,6 +318,14 @@ class Model(app: Application) : AndroidViewModel(app) {
             shared().resolve(madeName("animation", "gif")).also { f -> f.outputStream().use { it.gif(frames, ms) } }
         }))
     }
+
+    fun saveFilm(file: File) = making(R.string.film_save_failed) {
+        withContext(Dispatchers.IO) { saveToGallery(getApplication(), file.name, "video/mp4") { out -> file.inputStream().use { it.copyTo(out) } } }
+        _messages.emit(R.string.film_saved)
+    }
+
+    /** The film is given away from where it is, a copy would take its room once more. */
+    fun shareFilm(file: File, open: (Intent) -> Unit) = open(sending(file))
 
     // ---- notes about errors ----
     fun shareNotes(open: (Intent) -> Unit) = viewModelScope.launch {

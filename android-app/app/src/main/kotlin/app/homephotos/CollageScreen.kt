@@ -134,16 +134,18 @@ fun Bitmap.part(b: app.homephotos.core.Box): Rect {
 /** Name of a file made here just now. */
 fun madeName(what: String, type: String) = "${what}_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.$type"
 
-/** Adds a new picture to the phone's gallery. This is the only thing the app ever writes there. */
+/** Adds a new picture or film to the phone's gallery. This is the only thing the app ever writes there. */
 fun saveToGallery(context: Application, name: String, type: String, write: (OutputStream) -> Unit) {
-    val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    val video = type.startsWith("video/")
+    val place = MediaStore.VOLUME_EXTERNAL_PRIMARY
+    val collection = if (video) MediaStore.Video.Media.getContentUri(place) else MediaStore.Images.Media.getContentUri(place)
     val values = ContentValues().apply {
         put(MediaColumns.DISPLAY_NAME, name)
         put(MediaColumns.MIME_TYPE, type)
-        put(MediaColumns.RELATIVE_PATH, "Pictures/" + context.getString(R.string.app_name))
+        put(MediaColumns.RELATIVE_PATH, (if (video) "Movies/" else "Pictures/") + context.getString(R.string.app_name))
         put(MediaColumns.IS_PENDING, 1)     // others do not see it until it is whole
     }
-    val uri = context.contentResolver.insert(images, values) ?: throw IOException("No gallery")
+    val uri = context.contentResolver.insert(collection, values) ?: throw IOException("No gallery")
     try {
         (context.contentResolver.openOutputStream(uri) ?: throw IOException("No file")).use(write)
         context.contentResolver.update(uri, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)

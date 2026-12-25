@@ -305,14 +305,19 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
     if (faces != null) Names(faces, { scale }, { shift }, onFace)
 }
 
+@Composable
+private fun Video(device: Device, item: Item) = Player(item.local?.file?.key ?: device.preview(item.id, true).toString(), device.takeIf { item.local == null },
+    Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp))
+
+/** Plays a file of the phone, or a video from the [device]. */
 @OptIn(UnstableApi::class)
 @Composable
-private fun Video(device: Device, item: Item) {
+fun Player(address: String, device: Device?, modifier: Modifier) {
     val context = LocalContext.current
-    val player = remember(item.id) {
-        val source = if (item.local != null) DefaultMediaSourceFactory(context) else DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))
+    val player = remember(address) {
+        val source = if (device == null) DefaultMediaSourceFactory(context) else DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))
         ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply {
-            setMediaItem(MediaItem.fromUri(item.local?.file?.key ?: device.preview(item.id, true).toString()))
+            setMediaItem(MediaItem.fromUri(address))
             playWhenReady = true
             prepare()
         }
@@ -320,5 +325,5 @@ private fun Video(device: Device, item: Item) {
     DisposableEffect(player) { onDispose { player.release() } }
     androidx.lifecycle.compose.LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
     AndroidView({ PlayerView(it).apply { setShowNextButton(false); setShowPreviousButton(false) } },
-        Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp), update = { it.player = player })
+        modifier, update = { it.player = player })
 }

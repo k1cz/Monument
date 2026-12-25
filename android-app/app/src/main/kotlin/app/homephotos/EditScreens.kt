@@ -39,6 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Collage
 import app.homephotos.core.Dates
 import app.homephotos.core.Item
@@ -61,6 +62,8 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val album by read(model, shelf) { l -> (shelf as? Shelf.InAlbum)?.let { s -> l.catalog.albums().find { it.id == s.id && it.mine } } }
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
     val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    val old = items.singleOrNull()?.takeIf { still && studio != null }
     var open by remember { mutableStateOf(false) }
     var by by remember { mutableStateOf<Int?>(null) }
     var date by remember { mutableStateOf(false) }
@@ -69,7 +72,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         open = false
         if (photos.size > 1) by = degrees else { model.editor.turn(photos, degrees); done() }
     }
-    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet) return
+    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet && old == null) return
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
@@ -79,6 +82,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })
             }
+            old?.let { DropdownMenuItem({ Text(stringResource(R.string.repair_make)) }, { open = false; model.pages += Page.Repairing(it); done() }) }
             if (mine.isNotEmpty()) DropdownMenuItem({ Text(stringResource(R.string.change_date)) }, { open = false; date = true })
             album?.takeIf { items.size == 1 }?.let { a ->
                 DropdownMenuItem({ Text(stringResource(R.string.album_cover)) }, {

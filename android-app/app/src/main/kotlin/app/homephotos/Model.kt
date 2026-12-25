@@ -62,6 +62,8 @@ sealed interface Page {
     data class Making(val items: List<Item>) : Page
     /** Making an animation of the photos. */
     data class Moving(val items: List<Item>) : Page
+    /** Restoring a photo in Studio. */
+    data class Repairing(val item: Item) : Page
     data object Cleaning : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
@@ -121,6 +123,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun say(message: Int) = _messages.tryEmit(message)
 
     val asking = Asking(home, viewModelScope)
+
+    val repair = Repair(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
     val found = MutableStateFlow<List<String>?>(null)

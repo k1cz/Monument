@@ -1,5 +1,6 @@
 package app.homephotos.core
 
+import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
@@ -17,6 +19,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 /** Where Monument Studio runs and how it is recognized. The computer may have more addresses, [hosts] are tried in turn. */
 data class Computer(val hosts: List<String>, val port: Int, val fingerprint: String)
@@ -31,6 +34,15 @@ data class Heard(val text: List<Long>, val said: List<Long>, val years: Set<Int>
 
 /** Studio works for another device: its numbers would mean other photos here. */
 class OtherLibrary : DeviceException("Studio is connected to another device", 409)
+
+/** What Studio can do with a photo of this size. [ready] is false when it has nothing to restore photos with. */
+data class RepairOffer(val ready: Boolean, val width: Int, val height: Int, val scales: List<Int>, val scale: Int)
+
+/** [part] of the [phase] is done, from 0 to 1. [edited] says that the original is restored without the changes made on the device. */
+data class RepairState(val phase: String, val part: Float, val error: String?, val edited: Boolean)
+
+/** Studio understood but did not do it, [why] is one of the words in its phone_link.py. */
+class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
 
 /** Asks Monument Studio on a computer in the same network about things the phone cannot find out by itself. */
 class Studio(val pairing: StudioPairing) {
@@ -90,8 +102,74 @@ class Studio(val pairing: StudioPairing) {
         }
     }
 
-    private fun ask(what: String, body: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        client.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it }
+    // ---- restoring a photo; the computer works on one at a time ----
+    fun repairOffer(photo: Long, serial: String): RepairOffer = repair("info") { photo(photo, serial) }.run {
+        fun flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
+        RepairOffer(flag("ready"), long("w")?.toInt() ?: 0, long("h")?.toInt() ?: 0,
+            list("scales").mapNotNull { (it as? JsonPrimitive)?.longOrNull?.toInt() }, long("scale")?.toInt() ?: 1)
+    }
+
+    /** Starts the work and returns its mark for the other calls. */
+    fun repairStart(photo: Long, serial: String, sharp: Boolean, scale: Int, revive: Boolean): String = repair("start") {
+        photo(photo, serial)
+        put("mode", if (sharp) "sharp" else "faithful")
+        put("scale", scale)
+        put("revive", revive)
+    }.text("job") ?: throw DeviceException("No job", 502)
+
+    fun repairState(job: String): RepairState = repair("status") { put("job", job) }.run {
+        RepairState(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, text("error"),
+            (this["edited"] as? JsonPrimitive)?.booleanOrNull == true)
+    }
+
+    fun repairStop(job: String) {
+        repair("stop") { put("job", job) }
+    }
+
+    /** Writes the picture before or after the repair to the file; both cover the same area. */
+    fun repairPicture(job: String, after: Boolean, to: File) = client.post(pairing.computer, "link/repair", buildJsonObject {
+        put("do", "picture")
+        put("job", job)
+        put("kind", if (after) "after" else "before")
+    }, pairing.key, works, { works = it }) { r ->
+        if (r.body.contentType()?.type != "image") throw RepairFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
+        to.outputStream().use { r.body.byteStream().copyTo(it) }
+    }
+
+    /** Studio saves a new copy to the device. False when the device has the same one already, so it can be tried again safely. */
+    fun repairSave(job: String, strength: Int, language: String): Boolean = (repair("save", patient) {
+        put("job", job)
+        put("strength", strength)
+        put("lang", language)
+    }["new"] as? JsonPrimitive)?.booleanOrNull != false
+
+    /** Sending a large picture to the device takes a while. */
+    private val patient by lazy { client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build() }
+
+    private fun JsonObjectBuilder.photo(id: Long, serial: String) {
+        put("id", id)
+        put("device", mark(serial))
+    }
+
+    private fun repair(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit): JsonObject {
+        val r = try {
+            ask("repair", with) {
+                put("do", what)
+                body()
+            }
+        } catch (e: DeviceException) {
+            throw when (e.status) {
+                404 -> RepairFailed("old")
+                409 -> OtherLibrary()
+                else -> e
+            }
+        }
+        r.text("failed")?.let { throw RepairFailed(it) }
+        return r
+    }
+
+    private fun ask(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit = {}): JsonObject =
+        with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it }
 
     companion object {
         const val HELLO = "link/hello"
@@ -124,7 +202,11 @@ private fun JsonObject.list(key: String): List<JsonElement> = this[key] as? Json
 private val JSON = "application/json".toMediaType()
 
 /** Only a computer that does not answer is replaced by its next address; an answer, even a refusal, is final. */
-private fun OkHttpClient.post(computer: Computer, path: String, body: JsonObject, key: String?, first: String?, answered: (String) -> Unit): JsonObject {
+private fun OkHttpClient.post(computer: Computer, path: String, body: JsonObject, key: String?, first: String?, answered: (String) -> Unit): JsonObject =
+    post(computer, path, body, key, first, answered) { r -> parse(r.body.string()) as? JsonObject ?: throw DeviceException("HTTP ${r.code}", 502) }
+
+private fun <T> OkHttpClient.post(computer: Computer, path: String, body: JsonObject, key: String?, first: String?, answered: (String) -> Unit,
+                                  read: (Response) -> T): T {
     var silent: IOException? = null
     for (host in listOfNotNull(first) + (computer.hosts - setOfNotNull(first))) {
         try {
@@ -132,10 +214,9 @@ private fun OkHttpClient.post(computer: Computer, path: String, body: JsonObject
             val request = Request.Builder().url(url).post(body.toString().toRequestBody(JSON))
                 .apply { key?.let { header("Authorization", "Bearer $it") } }.build()
             newCall(request).execute().use { r ->
-                val o = parse(r.body.string()) as? JsonObject
                 answered(host)
-                if (!r.isSuccessful || o == null) throw DeviceException("HTTP ${r.code}", if (r.isSuccessful) 502 else r.code)
-                return o
+                if (!r.isSuccessful) throw DeviceException("HTTP ${r.code}", r.code)
+                return read(r)
             }
         } catch (e: DeviceException) {
             throw e

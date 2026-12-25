@@ -28,6 +28,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
   away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
   place of a face is not known, only the names are shown
+- **Restoring an old photo** on the computer with Monument Studio: less noise, a larger size, revived colors. The phone shows the original and
+  the result next to each other, and only then Studio saves a new copy to the device. The original stays
 - **Error log** (Backup, at the end): crashes, a stuck screen, failed and slow requests, backup runs, troubles with Studio. It stays in the
   phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
@@ -53,7 +55,7 @@ two minutes. Do not photograph or share it.
 ### Connecting to Monument Studio
 Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
 there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
-which can only ask for a search and share the names and main photos of trips (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+which can only ask for a search, have a photo restored and saved as a copy, and share the names and main photos of trips (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
 from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
 the pictures still come from the device.
 

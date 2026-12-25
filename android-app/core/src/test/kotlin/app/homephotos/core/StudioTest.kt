@@ -119,6 +119,38 @@ class StudioTest {
     }
 
     @Test
+    fun `a photo is restored and its copy saved`() {
+        val studio = Studio(join())
+        val dir = java.nio.file.Files.createTempDirectory("repair").toFile()
+        val (before, after) = listOf("before", "after").map { n -> dir.resolve(n).apply { writeText("picture $n") } }
+        fake.call("""{"pictures": ["$before", "$after"], "hold": true}""")
+        assertEquals(RepairOffer(true, 1200, 900, listOf(1, 2, 4), 2), studio.repairOffer(5, "serial"))
+        val job = studio.repairStart(5, "serial", sharp = false, scale = 2, revive = true)
+        assertEquals("busy", assertFailsWith<RepairFailed> { studio.repairStart(6, "serial", false, 1, false) }.why)
+        assertFailsWith<RepairFailed> { studio.repairPicture(job, true, dir.resolve("x")) }
+        assertFalse(dir.resolve("x").exists())
+        fun wait(phase: String): RepairState {
+            repeat(200) { studio.repairState(job).let { if (it.phase == phase) return it }; Thread.sleep(20) }
+            error("never $phase")
+        }
+        wait("run")
+        fake.call("""{"hold": false}""")
+        wait("done")
+        studio.repairPicture(job, true, dir.resolve("x"))
+        assertEquals("picture after", dir.resolve("x").readText())
+        assertTrue(studio.repairSave(job, 70, "cs"))
+        assertFalse(studio.repairSave(job, 70, "cs"))
+        assertEquals("[70, 70]", fake.call("saved"))
+        assertFailsWith<OtherLibrary> { studio.repairOffer(5, "other") }
+        assertEquals("gone", assertFailsWith<RepairFailed> { studio.repairState("1") }.why)
+        fake.call("""{"describe": false}""")
+        assertFalse(studio.repairOffer(5, "serial").ready)
+        fake.call("old")
+        assertEquals("old", assertFailsWith<RepairFailed> { studio.repairOffer(5, "serial") }.why)
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun `computer is found again by its key`() {
         val p = join()
         assertEquals(p.computer.fingerprint, identify("127.0.0.1", fake.port, path = Studio.HELLO).fingerprint)

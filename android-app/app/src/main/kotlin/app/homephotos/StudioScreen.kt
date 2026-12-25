@@ -93,7 +93,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
         }
     }
 
-    private fun trouble(e: DeviceException) = when {
+    fun trouble(e: DeviceException) = when {
         e is OtherLibrary -> StudioTrouble.OTHER
         e.status == 0 -> StudioTrouble.SILENT
         e.status == 401 -> StudioTrouble.DROPPED

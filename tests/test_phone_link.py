@@ -134,6 +134,66 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertNotEqual(share([new])[0], 200)
         self.assertEqual(stored(), "{")     # poskozeny soubor zustava, jak je
 
+    def test_photo_is_restored_only_the_way_the_page_does_it(self):
+        pr, calls = pl.photo_repair, []
+        def says(name, answer):
+            def f(app, *a):
+                calls.append((name,) + a)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            self.patch(pr, name, f)
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def ask(do, **kw):
+            return self.ask("/link/repair", dict(kw, do=do), key)
+        says("info", {"ready": True, "installer": True, "w": 10, "h": 5, "scales": [1, 2], "scale": 2})
+        self.assertEqual(ask("info", id=5, device=device), (200, {"ready": True, "w": 10, "h": 5, "scales": [1, 2], "scale": 2}))
+        says("start", {"job": "7"})
+        self.assertEqual(ask("start", id=5, device=device, mode="sharp", scale=2, revive=True, dir="C:/")[1], {"job": "7"})
+        self.assertEqual(calls[-1], ("start", {"id": 5, "mode": "sharp", "scale": 2, "revive": True}))
+        done = len(calls)
+        self.assertEqual((ask("start", id=5, device="jiny")[0], ask("start", id="5", device=device)[0], ask("format")[0]), (409, 400, 400))
+        self.assertEqual(ask("save", job="7", strength=101)[0], 400)
+        self.assertEqual(self.ask("/link/repair", {"do": "start", "id": 5, "device": device}, "spatny")[0], 401)
+        self.assertEqual(len(calls), done)
+        says("save", {"cid": 9, "new": True})
+        self.assertEqual(ask("save", job="7", strength=70, lang="cs", to="folder", dir="C:/")[1], {"new": True})
+        self.assertEqual(calls[-1][1], {"job": "7", "to": "monument", "strength": 70, "lang": "cs"})       # do slozky ne
+        says("start", pr.RepairError("Ještě se opravuje jiná fotka"))
+        self.assertEqual(ask("start", id=5, device=device), (200, {"failed": "busy"}))
+        says("start", pr.RepairError("C:/tajna/cesta"))
+        self.assertEqual(ask("start", id=5, device=device), (200, {"failed": "failed"}))
+
+    def test_restored_picture_and_its_trouble_get_to_the_phone(self):
+        pr = pl.photo_repair
+        self.link.switch(True)
+        key = self.pair()
+        job = {"id": "7", "phase": "done", "error": None, "dir": os.path.dirname(pl.FILE), "part": 1, "w": 2, "h": 1, "edited": False, "turned": False}
+        self.patch(pr, "JOB", job)
+        big = os.urandom(3 << 20)
+        with open(os.path.join(job["dir"], "after.jpg"), "wb") as f:
+            f.write(big)
+        c = ssl.create_default_context()
+        c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
+        h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=10)
+        self.addCleanup(h.close)
+        h.request("POST", "/link/repair", json.dumps({"do": "picture", "job": "7", "kind": "after"}), {"Authorization": "Bearer " + key})
+        r = h.getresponse()
+        self.assertEqual((r.getheader("Content-Type"), r.read()), ("image/jpeg", big))
+        self.assertEqual(self.ask("/link/repair", {"do": "picture", "job": "7", "kind": "../phones"}, key), (200, {"failed": "failed"}))
+        self.assertEqual(self.ask("/link/repair", {"do": "status", "job": "8"}, key)[1], {"failed": "gone"})
+        job.update(phase="error", error="Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
+        self.assertEqual(self.ask("/link/repair", {"do": "status", "job": "7"}, key)[1]["error"], "memory")
+
+    def test_every_trouble_still_exists(self):
+        source = ""
+        for name in ("photo_repair.py", "repair_worker.py"):
+            with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:
+                source += f.read().split("JS = r")[0]
+        for text in pl.REPAIR_TROUBLE:
+            self.assertIn('"' + text + '"', source)
+
     def test_phone_and_key_survive_a_restart(self):
         self.link.switch(True)
         key, mark = self.pair(), tls_cert.fingerprint(pl.CERT)

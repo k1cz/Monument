@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, a ma s nim spolecne
-nazvy a hlavni fotky vyletu. To je jedine, co muze telefon ve Studiu zmenit.
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu a na opravu fotky, a ma
+s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky a ulozit do Monumentu novou opravenou kopii.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -14,6 +14,7 @@ import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
+import photo_repair
 import qr_code
 import tls_cert
 
@@ -181,14 +182,66 @@ def _look(link, p):
     return {"hits": [h for h in hits if h[1] >= ai_search.LOOK_FLOOR][:MOST_HITS]}
 
 
-def _trips(link, p):
-    """Nazvy a fotky vyletu: vezme ty z telefonu a vrati vsechny. Cisla fotek z jineho Monumentu by tu znamenala jine fotky."""
-    mine, rows = link.serial(), p.get("trips")
+def _same_device(link, p):
+    """Cisla fotek z jineho Monumentu by tu znamenala jine fotky."""
+    mine = link.serial()
     if mine and p.get("device") != mine:
         raise OtherDevice("Jiné zařízení")
+    return mine
+
+
+def _trips(link, p):
+    """Nazvy a fotky vyletu: vezme ty z telefonu a vrati vsechny."""
+    mine, rows = _same_device(link, p), p.get("trips")
     if not isinstance(rows, list):
         raise LinkError("Chybí seznam")
     return {"device": mine, "trips": link.app.share_trips(rows)}
+
+
+# Proc oprava nejde, tak, aby to appka umela rict vlastnimi slovy; na ostatni staci "failed".
+REPAIR_TROUBLE = {
+    "Lokální AI není nainstalovaná": "no_ai",
+    "Ještě se opravuje jiná fotka": "busy",
+    "Tahle oprava už tu není, spusť ji znovu": "gone",
+    "Výsledek by byl moc velký, zvol menší zvětšení": "large",
+    "Tenhle formát fotky neumím opravit": "format",
+    "Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.": "memory",
+    "Kopie se už ukládá": "saving",
+    "Zařízení kopii nepřijalo": "refused",
+}
+
+
+def _trouble(text):
+    return REPAIR_TROUBLE.get(text, "failed")
+
+
+def _repair(link, p):
+    """Totez co okno Oprava fotky ve Studiu. Do slozky v pocitaci telefon ukladat nesmi."""
+    do, app = p.get("do"), link.app
+    try:
+        if do in ("info", "start"):
+            _same_device(link, p)
+            if type(p.get("id")) is not int:
+                raise LinkError("Chybí fotka")
+            if do == "info":
+                return {k: v for k, v in photo_repair.info(app, p["id"]).items() if k != "installer"}
+            return photo_repair.start(app, {k: p.get(k) for k in ("id", "mode", "scale", "revive")})
+        job = str(p.get("job") or "")
+        if do == "status":
+            st = json.loads(json.dumps(photo_repair.get(app, "/api/repair_status", {"job": job})[1]))
+            return dict(st, error=_trouble(st["error"]) if st["error"] else None)
+        if do == "stop":
+            return photo_repair.cancel(job)
+        if do == "picture":
+            return photo_repair.get(app, "/api/repair_image", {"job": job, "kind": p.get("kind")})[1]
+        if do == "save":
+            strength = p.get("strength")
+            if type(strength) is not int or not 0 <= strength <= 100:
+                raise LinkError("Neplatná síla opravy")
+            return {"new": bool(photo_repair.save(app, {"job": job, "to": "monument", "strength": strength, "lang": p.get("lang")})["new"])}
+    except photo_repair.RepairError as e:
+        return {"failed": _trouble(str(e))}
+    raise LinkError("Neznámá akce")
 
 
 def _query(p):
@@ -198,7 +251,7 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair}
 
 
 def _cut(sock):
@@ -261,14 +314,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, data):
-        raw = json.dumps(data).encode("utf-8")
+        """Data jako JSON, obrazek (bytes) tak, jak je."""
+        picture = isinstance(data, bytes)
+        raw = data if picture else json.dumps(data).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "image/jpeg" if picture else "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(raw)
+        for i in range(0, len(raw), 1 << 16):       # casovy limit spojeni plati pro kazdy kus zvlast
+            self.wfile.write(raw[i:i + (1 << 16)])
 
     def do_GET(self):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice

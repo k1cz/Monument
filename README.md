@@ -42,7 +42,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change
   a person's photo, remove wrong photos, see who appears together. Faces you reject wait under **Rejected faces**, where you can
-  name several at once
+  name several at once. A group you mark as **Unknown** is no longer offered and waits under **Unknown people**, from where it can be
+  brought back. Studio remembers both in the git‑ignored `hidden.json`, so an answered offer stays gone
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
   which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by
@@ -203,7 +204,7 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `phones.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `hidden.json`, `phones.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
 - Only the page on this computer can start an update; a paired phone cannot.

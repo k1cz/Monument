@@ -463,6 +463,7 @@ if __name__ == "__main__":
     tmp = tempfile.mkdtemp()
     ms.CACHE_DIR, ms.THUMB_DIR, ms.TILE_DIR = tmp, os.path.join(tmp, "thumbs"), os.path.join(tmp, "tiles")
     ms.people_marks.FILE = os.path.join(tmp, "marks.json")
+    ms.people_hidden.FILE = os.path.join(tmp, "hidden.json")
     ms.BACKUP_FILE, ms.COVERS_FILE = os.path.join(tmp, "backup.json"), os.path.join(tmp, "covers.json")
     ms.CATALOG_FILE, ms.CONFIG_FILE = os.path.join(tmp, "catalog.json"), os.path.join(tmp, "config.json")
     ms.CONFIG.update(host="demo", clid="1", auth="x")

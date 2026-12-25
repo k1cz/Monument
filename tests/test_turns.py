@@ -24,7 +24,7 @@ class TurnsTest(unittest.TestCase):
         self.addCleanup(test_studio.StudioTest.tearDown, self)
         self.sent = []
 
-        def turned(jpeg, deg, base):
+        def turned(jpeg, deg, base, shown=None, now=0):
             self.sent.append((jpeg, deg))
             return b"\xff\xd8turned%d" % deg, (64, 48)
         for p in (mock.patch.object(fake_monument, "image", lambda cid, size="tn": b"\xff\xd8%s%d" % (size.encode(), cid)),
@@ -54,18 +54,28 @@ class TurnsTest(unittest.TestCase):
     def offers(self, tab="clear"):
         return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
 
-    def test_photo_the_device_cannot_convert_does_not_hold_up_the_queue(self):
-        heic, real = b"\0\0\0\x18ftypheic", ms.dev_request
-        for status in (500, 0):
-            self.sent.clear()
-            with mock.patch.object(fake_monument, "image", lambda cid, size="tn": heic if cid == 1 else ORIG), \
-                    mock.patch.object(ms, "dev_request", lambda path, *a, **k: (status, {}, b"") if "content/1?" in path
-                                      and "format=jpeg" in path else real(path, *a, **k)):
-                self.m.confirm([{"id": 1, "deg": 90}, {"id": 2 if status else 3, "deg": 90}], [])
+    def test_heic_is_turned_here_and_raw_is_left_out(self):
+        self.dev.photo(5, "2020-05-01 10:00:00", filename="p5.HEIC")
+        self.dev.photo(6, "2020-05-01 10:00:00", filename="p6.dng")
+        ms.sync()
+        self.judged(p5=(90, .99), p6=(90, .99))
+        self.assertEqual((self.offers(), self.m.overview()["raw"]), ([(5, 90)], 1))
+        heic = b"\0\0\0\x18ftypheic"
+        with mock.patch.object(fake_monument, "image", lambda cid, size="tn": heic if size == "orig" else b"\xff\xd8look"):
+            self.m.confirm([{"id": 5, "deg": 90}, {"id": 6, "deg": 90}], [])
+            asked = len(self.dev.reads)
+            with mock.patch.object(pt, "heif_ready", lambda: False):
+                self.assertTrue(self.m.work() and self.m.work())
+                state = self.m.status()
+            # bez doplnku se zarizeni na nic neptame, nic se nezdrzi a RAW mezi chybami nestrasi
+            self.assertEqual((len(self.dev.reads), state["resting"], state["heif"]["n"]), (asked, False, 1))
+            self.assertEqual(state["errors"], [{"id": 5, "error": pt.NEED_HEIF}])
+            with mock.patch.object(pt, "heif_ready", lambda: True), mock.patch.object(pt, "turned", side_effect=pt.turned) as go:
+                self.m._heif()
                 self.assertTrue(self.m.work())
-                self.assertTrue(self.m.work())
-            state = self.m.status()
-            self.assertEqual((state["n"]["error"], state["resting"], len(self.sent)), (1, False, 1))
+                self.assertFalse(self.m.work())
+            self.assertEqual(go.call_args.args[:2] + go.call_args.args[3:], (heic, 90, b"\xff\xd8look", 0))
+        self.assertEqual((self.m.status()["n"]["done"], self.m.status()["n"]["error"]), (1, 0))
 
     def test_offers_only_own_undecided_photos_by_certainty(self):
         self.judged(p1=(180, .99), p2=(180, .9), p3=(270, .3))

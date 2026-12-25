@@ -24,6 +24,12 @@ PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); 
 REST = 300                      # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3
 REDRAW = (2, 3, 5, 10, 15)      # kdy se po ulozeni ptat, jestli uz zarizeni prekreslilo nahled
+# HEIC cte na tomhle pocitaci knihovna pi-heif (jen dekoder), Monument ho na JPEG v plne velikosti nevydal. Surova data
+# z DNG Studio na obrazek neprevede, takove fotky se vubec nenabizeji.
+HEIF, HEIF_PACKAGE = (".heic", ".heif", ".hif"), "pi-heif==1.4.0"
+RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
+NEED_HEIF = "Pro otáčení fotek HEIC je potřeba stáhnout doplněk"
+NO_RAW = "Surová data (DNG) Studio neumí převést na obrázek, který Monument k otočení potřebuje"
 
 
 class TurnError(ValueError):
@@ -38,12 +44,17 @@ def model_path():
     return os.path.join(ai_env.MODEL_DIR, "orientation", "orientation_model_v2.onnx")
 
 
+def heif_ready():
+    return ai_env.ai_ready("pi_heif")
+
+
 class Turner:
     def __init__(self, app):
         self.app, self.lock, self.wake = app, threading.RLock(), threading.Event()
         self.resting, self.now, self.asked = 0, None, set()
         self.scan = {"proc": None, "phase": None, "done": 0, "total": 0, "left": None, "waiting": False, "paused": False,
                      "error": None}
+        self.heif = {"busy": False, "error": None}
         data = {}
         try:
             with open(FILE, encoding="utf-8") as f:
@@ -128,13 +139,38 @@ class Turner:
         if self.scan["proc"]:
             ai_search._tell(self.scan["proc"], "stop")
 
+    # ---- HEIC a RAW ----
+    def named(self, cid, kinds):
+        rows = self.app.CAT.tables["content"] if self.app.CAT else {}
+        return ((rows.get(cid) or {}).get("filename") or "").lower().endswith(kinds)
+
+    def heif_start(self):
+        """Doplni do ai-env dekoder HEIC a zkusi znovu fotky, ktere na nem skoncily."""
+        with self.lock:
+            if self.heif["busy"] or not ai_env.ai_ready("onnxruntime"):
+                return
+            self.heif.update(busy=True, error=None)
+        threading.Thread(target=self._heif, daemon=True).start()
+
+    def _heif(self):
+        error = None
+        try:
+            if not heif_ready():
+                fetch_heif()
+            self.retry(HEIF)
+        except Exception as e:
+            error = str(e)
+        self.heif.update(busy=False, error=error)
+
     # ---- prehled ----
     def status(self):
-        with self.lock:
+        with self.app.LOCK, self.lock:
             by = {s: [j for j in self.jobs.values() if j["state"] == s] for s in (QUEUED, ERROR, DONE)}
+            by[ERROR] = [j for j in by[ERROR] if not self.named(j["id"], RAW)]      # RAW ma na strance vlastni vysvetleni
             now = self.now
             return {"installed": ai_env.ai_ready("onnxruntime"), "model": os.path.isfile(model_path()),
                     "scan": {k: self.scan[k] for k in ("phase", "done", "total", "left", "waiting", "paused", "error")},
+                    "heif": dict(self.heif, ready=heif_ready(), n=sum(self.named(j["id"], HEIF) for j in by[ERROR])),
                     "n": {s: len(v) for s, v in by.items()}, "now": now, "resting": self.resting > time.time(),
                     "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED]),
                     "errors": [{"id": j["id"], "error": j["error"]} for j in by[ERROR][:50]]}
@@ -148,11 +184,13 @@ class Turner:
             rows = app.CAT.tables["content"]
             same = {i for i, s in self.ok.items() if rows.get(i, {}).get("checksum") == s}
             same |= {i for i, j in self.jobs.items() if rows.get(i, {}).get("checksum") == j["sum"]}
+            raw = {i for i, (deg, sure) in found.items() if sure >= UNSURE and self.named(i, RAW)}
+            same |= raw
             offer = sorted(((sure, i, deg) for i, (deg, sure) in found.items() if sure >= UNSURE and i not in same), reverse=True)
             done = sorted((j for j in self.jobs.values() if j["state"] == DONE
                            and rows.get(j["id"], {}).get("type") and not rows[j["id"]].get("deleted_at")),
                           key=lambda j: -j["at"])
-            return dict(self.status(), seen=seen, todo=todo, photos=total,
+            return dict(self.status(), seen=seen, todo=todo, photos=total, raw=len(raw),
                         clear=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR and d != 180],
                         flip=[{"id": i, "deg": d} for s, i, d in offer if s >= CLEAR and d == 180],
                         unsure=[{"id": i, "deg": d} for s, i, d in offer if s < CLEAR],
@@ -197,10 +235,10 @@ class Turner:
             self.save()
         self.wake.set()
 
-    def retry(self):
-        with self.lock:
+    def retry(self, kinds=""):
+        with self.app.LOCK, self.lock:
             for j in self.jobs.values():
-                if j["state"] == ERROR:
+                if j["state"] == ERROR and self.named(j["id"], kinds) and not self.named(j["id"], RAW):
                     j.update(state=QUEUED, tries=0)
                     self.asked.add(j["id"])
             self.resting = 0
@@ -289,6 +327,11 @@ class Turner:
             c = dict(app.CAT.tables["content"].get(cid) or {})
         if not c.get("type") or c.get("deleted_at") or c.get("checksum") != job["sum"]:
             raise TurnError("Fotka už v knihovně není")
+        if job.get("to") != 0:          # vratit puvodni natoceni jde i bez prevodu
+            if self.named(cid, RAW):
+                raise TurnError(NO_RAW)
+            if self.named(cid, HEIF) and not heif_ready():
+                raise TurnError(NEED_HEIF)
         head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
         now = app.edit_rotation(header)
         if now is None or (c.get("edited") and not header):
@@ -321,13 +364,15 @@ class Turner:
                 raise TurnError("Originál se mezitím změnil")
             with open(backup, "wb") as f:
                 f.write(raw)
-            source = raw
-            if not raw.startswith(b"\xff\xd8"):     # HEIC, PNG: na JPEG je prevede zarizeni
-                st, _, source = app.dev_request(app.image_path(cid, "orig") + "&format=jpeg", timeout=120)
-                if st != 200:       # original prave prisel cely, nejde tedy o vypadek: neopakovat a nezdrzovat ostatni
-                    raise TurnError("Monument fotku nepřevedl na JPEG (HTTP {})".format(st) if st else
-                                    "Monument při převodu fotky na JPEG neodpověděl")
-            jpeg, size = turned(source, job["to"], backup)
+            shown = None
+            if not raw.startswith(b"\xff\xd8"):     # HEIC, PNG: overi se, ze je Monument ukazuje stejne natocene
+                try:
+                    shown = app.get_thumb(cid)
+                except app.DeviceDown as e:
+                    raise Unavailable("Zařízení neodpovídá") from e
+                if not shown:
+                    raise TurnError("Monument nevydal náhled fotky")
+            jpeg, size = turned(raw, job["to"], backup, shown, job["from"])
         st, _, raw = app.send_rotation(cid, job["to"], jpeg, size)
         if st == 0 or st >= 500:
             raise Unavailable("Zařízení neodpovídá")
@@ -380,15 +425,19 @@ def worker(args, **kw):
                             cwd=ai_env.APP_DIR, creationflags=flags, **kw)
 
 
-def turned(jpeg, deg, base):
-    """Otoci JPEG po smeru hodin; vrati (novy JPEG, rozmery puvodniho)."""
-    if not jpeg.startswith(b"\xff\xd8"):
-        raise TurnError("Tenhle formát fotky neumím otočit")
-    source, target = base + ".in.tmp", base + ".out.tmp"
+def turned(photo, deg, base, shown=None, now=0):
+    """Otoci fotku po smeru hodin; vrati (novy JPEG, rozmery puvodni).
+
+    shown = nahled ze zarizeni, na kterem je fotka uz otocena o now. Nesedi-li s ni, nic se neotoci.
+    """
+    source, target, look = base + ".in.tmp", base + ".out.tmp", base + ".look.tmp"
     try:
         with open(source, "wb") as f:
-            f.write(jpeg)
-        proc = worker(["turn", source, target, str(deg)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            f.write(photo)
+        if shown:
+            with open(look, "wb") as f:
+                f.write(shown)
+        proc = worker(["turn", source, target, str(deg)] + ([look, str(now)] if shown else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                       stderr=subprocess.PIPE)
         try:
             out, err = proc.communicate(timeout=300)
@@ -400,12 +449,28 @@ def turned(jpeg, deg, base):
             print("Turning photos:", err.decode("utf-8", "replace")[-500:])
             raise TurnError("Fotku se nepodařilo otočit")
         size = json.loads(out)
+        if size.get("differs"):
+            raise TurnError("Soubor je natočený jinak, než jak fotku ukazuje Monument. Radši ji nechávám být.")
         with open(target, "rb") as f:
             return f.read(), (size["w"], size["h"])
     finally:
-        for p in (source, target):
+        for p in (source, target, look):
             if os.path.exists(p):
                 os.remove(p)
+
+
+def fetch_heif():
+    """Prida do ai-env dekoder HEIC (2 MB z pypi.org). Fotky nikam neposila."""
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        done = subprocess.run([ai_env.ai_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir",
+                               "--no-deps", "--only-binary", ":all:", HEIF_PACKAGE], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise TurnError("Doplněk se nepodařilo stáhnout. Zkontroluj připojení k internetu.") from e
+    if done.returncode or not heif_ready():
+        print("HEIC decoder:", done.stdout.decode("utf-8", "replace")[-800:])
+        raise TurnError("Doplněk se nepodařilo stáhnout. Zkontroluj připojení k internetu.")
 
 
 def fetch_model():
@@ -468,7 +533,7 @@ def post(app, path, p):
         m.confirm(p.get("turn"), p.get("keep"))
     elif act == "undo":
         m.undo(app._ids(p))
-    elif act in ("retry", "cancel", "scan_start", "scan_stop"):
+    elif act in ("retry", "cancel", "scan_start", "scan_stop", "heif_start"):
         getattr(m, act)()
     else:
         raise TurnError("Neznámá akce")

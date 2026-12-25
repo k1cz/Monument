@@ -12,7 +12,12 @@ Object.assign(EN,{
 'Posouzeno {0} z {1} fotek.':'{0} of {1} photos checked.','Zbytek přibude, až je projde Hledání podle obsahu.':'The rest will be added once Content search goes through them.',
 'Žádné jasné případy tu nejsou.':'There are no clear cases here.','Žádné nejisté případy tu nejsou.':'There are no uncertain cases here.','Zatím není nic narovnané.':'Nothing has been straightened yet.',
 'Otočit {0} a {1} nechat':'Turn {0} and leave {1}','Otočit {0}':'Turn {0}','Nechat všech {0}, jak jsou':'Leave all {0} as they are',
-'Vybrat všechny':'Select all','Nevybrat nic':'Select none','doprava':'to the right','doleva':'to the left','o půl otáčky':'by half a turn','zůstane, jak je':'stays as it is','teď':'now','po otočení':'after turning','Vzhůru nohama':'Upside down','Žádné fotky vzhůru nohama tu nejsou.':'There are no upside-down photos here.',
+'Vybrat všechny':'Select all','Nevybrat nic':'Select none','doprava':'to the right','doleva':'to the left','o půl otáčky':'by half a turn','zůstane, jak je':'stays as it is','Stahuji doplněk pro fotky HEIC':'Downloading the add-on for HEIC photos','Ve formátu HEIC: {0}.':'In the HEIC format: {0}.',
+'Studio je umí otočit s malým doplňkem (2 MB z pypi.org). Všechno běží na tomhle počítači, fotky ho neopustí.':'Studio can turn them with a small add-on (2 MB from pypi.org). Everything runs on this computer, the photos never leave it.',
+'Stáhnout a otočit':'Download and turn','Vynecháno: {0} RAW (DNG).':'Left out: {0}, RAW (DNG).','Jejich surová data Studio neumí převést na obrázek, který Monument k otočení potřebuje.':'Studio cannot convert their raw data into the picture the Monument needs for turning.',
+'Pro otáčení fotek HEIC je potřeba stáhnout doplněk':'An add-on is needed to turn HEIC photos','Doplněk se nepodařilo stáhnout. Zkontroluj připojení k internetu.':'The add-on could not be downloaded. Check the internet connection.',
+'Monument nevydal náhled fotky':'The Monument did not return the thumbnail','Soubor je natočený jinak, než jak fotku ukazuje Monument. Radši ji nechávám být.':'The file lies differently from how the Monument shows the photo, so it is left as it is.',
+'teď':'now','po otočení':'after turning','Vzhůru nohama':'Upside down','Žádné fotky vzhůru nohama tu nejsou.':'There are no upside-down photos here.',
 'zbývá asi {0}':'about {0} left','Nejpodezřelejší jsou první, potvrzovat můžeš už teď.':'The most suspicious ones come first, you can already confirm.','Hledání počká, až se dootáčejí potvrzené fotky.':'The search waits until the confirmed photos are turned.',
 'Vlevo je fotka, jak leží teď, vpravo jak bude vypadat po otočení. Když je vpravo špatně, dotoč ji šipkou. Co má zůstat, jak je, odklikni.':'On the left is the photo as it lies now, on the right after turning. If the right one is wrong, turn it with the arrow. Click off what should stay as it is.',
 'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady se Studio plete častěji, proto není nic vybrané. Klikni na ty, které jsou správně vpravo.':'On the left is the photo as it lies now, on the right after turning. Studio is wrong more often here, so nothing is selected. Click the ones that are right on the right.',
@@ -67,7 +72,7 @@ async function tnLoad(){
 }
 function tnPoll(){
   clearTimeout(tnT);const D=TN.data;
-  if(!tnHere()||!(D.scan.phase||D.n.queued))return;
+  if(!tnHere()||!(D.scan.phase||D.n.queued||D.heif.busy))return;
   tnT=setTimeout(async()=>{
     const was=[D.scan.phase,D.n.done,D.n.error].join(),found=D.scan.done;let s;
     try{s=await api('/api/turns?light=1');}catch(e){return tnPoll();}
@@ -115,7 +120,11 @@ function tnTop(){
     const why=D.resting?'Monument neodpovídal, za pár minut to zkusím znovu.':D.settling&&!D.now?'Začnu, až bude Monument 10 minut bez potíží odpovídat.':'Jde to schválně pomalu, aby to Monument nezatížilo. Stránku můžeš zavřít, Studio musí běžet.';
     card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+' '+t(why),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)));
   }
-  if(D.n.error){
+  const H=D.heif;
+  if(H.busy)card(t('Stahuji doplněk pro fotky HEIC'));
+  else if(D.installed&&H.n&&!H.ready)card(tf('Ve formátu HEIC: {0}.',items(H.n))+' '+t('Studio je umí otočit s malým doplňkem (2 MB z pypi.org). Všechno běží na tomhle počítači, fotky ho neopustí.')+(H.error?`<br><br>${esc(t(H.error))}`:''),button(t('Stáhnout a otočit'),run({do:'heif_start'}),'acc'));
+  if(D.raw)box.insertAdjacentHTML('beforeend',`<p class="muted">${tf('Vynecháno: {0} RAW (DNG).',items(D.raw))} ${t('Jejich surová data Studio neumí převést na obrázek, který Monument k otočení potřebuje.')}</p>`);
+  if(D.n.error>(H.ready?0:H.n)){
     const why=[...new Set(D.errors.map(e=>t(e.error)))].slice(0,3).map(esc).join('<br>');
     card(`${tf('Nepovedlo se otočit: {0}',items(D.n.error))}<br><span class="muted">${why}</span>`,button(t('Zkusit znovu'),run({do:'retry'})),button(t('Vynechat'),()=>tnDo({do:'undo',ids:D.errors.map(e=>e.id)}).then(tnLoad,fail)));
   }

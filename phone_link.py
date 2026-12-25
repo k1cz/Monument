@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, zatim na hledani podle obsahu.
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu a na opravu fotky, a ma
+s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky a ulozit do Monumentu novou opravenou kopii.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -13,6 +14,7 @@ import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
+import photo_repair
 import qr_code
 import tls_cert
 
@@ -26,12 +28,17 @@ MOST_AT_ONCE = 16       # spojeni najednou
 MOST_FROM_ONE = 4       # a z jedne adresy, aby jeden pocitac v siti nezabral vsechna
 ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz chodi po bajtech
 MOST_BODY = 4096
+MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_HITS = 1000
 HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
 
 
 class LinkError(ValueError):
-    pass
+    status = 400
+
+
+class OtherDevice(LinkError):
+    status = 409
 
 
 def _hash(key):
@@ -175,6 +182,68 @@ def _look(link, p):
     return {"hits": [h for h in hits if h[1] >= ai_search.LOOK_FLOOR][:MOST_HITS]}
 
 
+def _same_device(link, p):
+    """Cisla fotek z jineho Monumentu by tu znamenala jine fotky."""
+    mine = link.serial()
+    if mine and p.get("device") != mine:
+        raise OtherDevice("Jiné zařízení")
+    return mine
+
+
+def _trips(link, p):
+    """Nazvy a fotky vyletu: vezme ty z telefonu a vrati vsechny."""
+    mine, rows = _same_device(link, p), p.get("trips")
+    if not isinstance(rows, list):
+        raise LinkError("Chybí seznam")
+    return {"device": mine, "trips": link.app.share_trips(rows)}
+
+
+# Proc oprava nejde, tak, aby to appka umela rict vlastnimi slovy; na ostatni staci "failed".
+REPAIR_TROUBLE = {
+    "Lokální AI není nainstalovaná": "no_ai",
+    "Ještě se opravuje jiná fotka": "busy",
+    "Tahle oprava už tu není, spusť ji znovu": "gone",
+    "Výsledek by byl moc velký, zvol menší zvětšení": "large",
+    "Tenhle formát fotky neumím opravit": "format",
+    "Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.": "memory",
+    "Kopie se už ukládá": "saving",
+    "Zařízení kopii nepřijalo": "refused",
+}
+
+
+def _trouble(text):
+    return REPAIR_TROUBLE.get(text, "failed")
+
+
+def _repair(link, p):
+    """Totez co okno Oprava fotky ve Studiu. Do slozky v pocitaci telefon ukladat nesmi."""
+    do, app = p.get("do"), link.app
+    try:
+        if do in ("info", "start"):
+            _same_device(link, p)
+            if type(p.get("id")) is not int:
+                raise LinkError("Chybí fotka")
+            if do == "info":
+                return {k: v for k, v in photo_repair.info(app, p["id"]).items() if k != "installer"}
+            return photo_repair.start(app, {k: p.get(k) for k in ("id", "mode", "scale", "revive")})
+        job = str(p.get("job") or "")
+        if do == "status":
+            st = json.loads(json.dumps(photo_repair.get(app, "/api/repair_status", {"job": job})[1]))
+            return dict(st, error=_trouble(st["error"]) if st["error"] else None)
+        if do == "stop":
+            return photo_repair.cancel(job)
+        if do == "picture":
+            return photo_repair.get(app, "/api/repair_image", {"job": job, "kind": p.get("kind")})[1]
+        if do == "save":
+            strength = p.get("strength")
+            if type(strength) is not int or not 0 <= strength <= 100:
+                raise LinkError("Neplatná síla opravy")
+            return {"new": bool(photo_repair.save(app, {"job": job, "to": "monument", "strength": strength, "lang": p.get("lang")})["new"])}
+    except photo_repair.RepairError as e:
+        return {"failed": _trouble(str(e))}
+    raise LinkError("Neznámá akce")
+
+
 def _query(p):
     q = p.get("q")
     if not isinstance(q, str) or not q.strip():
@@ -182,7 +251,7 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair}
 
 
 def _cut(sock):
@@ -245,14 +314,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, data):
-        raw = json.dumps(data).encode("utf-8")
+        """Data jako JSON, obrazek (bytes) tak, jak je."""
+        picture = isinstance(data, bytes)
+        raw = data if picture else json.dumps(data).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "image/jpeg" if picture else "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(raw)
+        for i in range(0, len(raw), 1 << 16):       # casovy limit spojeni plati pro kazdy kus zvlast
+            self.wfile.write(raw[i:i + (1 << 16)])
 
     def do_GET(self):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
@@ -264,11 +336,12 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        raw = self.rfile.read(min(max(n, 0), 1 << 16))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
+        most = MOST_TRIPS if self.path == "/link/trips" else MOST_BODY
+        raw = self.rfile.read(min(max(n, 0), max(most, 1 << 16)))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
         self.connection.asked.cancel()      # dotaz je cely, odpoved uz muze trvat
         if link.server is not self.server:                  # mezitim to nekdo vypnul
             return
-        if not 0 <= n <= MOST_BODY or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
+        if not 0 <= n <= most or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
             return self._send(400, {})
         try:
             p = json.loads(raw or b"{}")
@@ -291,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(401, {})
         except LinkError as e:
-            self._send(400, {"error": str(e)})
+            self._send(e.status, {"error": str(e)})
         except RuntimeError:                # hledani se nepodarilo spustit; proc, to rekne stranka Studia
             self._send(503, {})
         except OSError:

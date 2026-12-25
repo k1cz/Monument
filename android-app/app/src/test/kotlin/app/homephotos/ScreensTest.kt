@@ -795,3 +795,51 @@ class GifScreenTest : Screens() {
         assertEquals("GIF89a", file.readBytes().decodeToString(0, 6))
     }
 }
+
+class RepairTest : Screens() {
+    @Test
+    fun `photo is restored by Studio and compared in the phone`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val pictures = listOf(0.35f, 1f).map { saturation ->
+            val b = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(b)
+            canvas.drawColor(Color.HSVToColor(floatArrayOf(205f, 0.5f * saturation, 0.95f)))
+            canvas.drawCircle(600f, 900f, 420f, Paint().apply { color = Color.HSVToColor(floatArrayOf(110f, 0.6f * saturation, 0.6f)) })
+            canvas.drawCircle(900f, 200f, 90f, Paint().apply { color = Color.HSVToColor(floatArrayOf(45f, 0.8f * saturation, 1f)) })
+            File.createTempFile("picture", ".jpg").apply { outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+        }
+        studio.call("""{"pictures": ["${pictures[0]}", "${pictures[1]}"], "hold": true}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        /** The app waits between questions by the clock of the phone. */
+        fun pass() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            photo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Další"), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Opravit na počítači")
+            tap("Opravit na počítači")
+            wait("2× větší")
+            shot("r-volby", 40)
+            rule.mainClock.autoAdvance = false      // the progress never comes to rest
+            tap("Opravit")
+            until { pass(); sees("Opravuje se") }
+            shot("ra-prubeh", 5)
+            studio.call("""{"hold": false}""")
+            until { pass(); sees("Uložit kopii do zařízení") }
+            rule.mainClock.autoAdvance = true
+            shot("rb-porovnani", 20)
+            tap("Uložit kopii do zařízení")
+            until { sees("Kopie je uložená") }
+            assertEquals("[80]", studio.call("saved"))
+            // trouble on the computer is told in words
+            studio.call("""{"repair": "Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program."}""")
+            rule.onAllNodesWithText("Opravit znovu").onFirst().performScrollTo().performClick()
+            rule.mainClock.autoAdvance = false
+            until { pass(); sees("Na grafické kartě") }
+        }
+    }
+}

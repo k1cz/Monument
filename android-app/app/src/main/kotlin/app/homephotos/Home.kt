@@ -102,6 +102,14 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         studio.value = p?.let(::Studio)
     }
 
+    /** Names and photos of trips are the same here and in Studio, the newer choice wins. False when Studio is too old for that. Blocks. */
+    fun shareTrips(with: Studio): Boolean {
+        val l = link.value ?: return true
+        val all = with.trips(l.library.tripChoices(), pairing?.who?.serial.orEmpty()) ?: return false
+        if (link.value === l && l.library.addTripChoices(all)) changed()
+        return true
+    }
+
     private val _changes = MutableStateFlow(0)
     /** Grows whenever the catalog or the backup changed and the screens should read again. */
     val changes = _changes.asStateFlow()

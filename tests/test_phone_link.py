@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import hashlib, http.client, json, os, socket, ssl, sys, tempfile, threading, time, types, unittest
+import hashlib, http.client, json, os, socket, ssl, sys, tempfile, threading, time, types, unittest, warnings
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import monument_studio as ms            # noqa: E402
@@ -133,13 +133,13 @@ class PhoneLinkTest(unittest.TestCase):
         self.patch(pl.ai_search, "find_text", lambda q: {"text": [{"id": 1, "x": q}], "speech": [{"id": 2, "x": "y", "t": 3.5}]})
         self.patch(pl.ai_search, "find_look", lambda q, lang: [[7, 4.0, 0], [8, 2.5, 12.0], [9, 2.4, 0]])
         self.assertEqual(self.ask("/link/find", {"q": "účet 2021"}, key)[1],
-                         {"text": [{"id": 1, "x": "účet"}], "speech": [{"id": 2, "x": "y", "t": 3.5}], "years": [2021]})
+                         {"text": [{"id": 1}], "speech": [{"id": 2, "t": 3.5}], "years": [2021]})
         self.assertEqual(self.ask("/link/look", {"q": "pes", "lang": "cs"}, key)[1], {"hits": [[7, 4.0, 0], [8, 2.5, 12.0]]})
 
         def broken(q, lang):
             raise RuntimeError("Hledání popisem neodpovědělo")
         self.patch(pl.ai_search, "find_look", broken)
-        self.assertEqual(self.ask("/link/look", {"q": "pes"}, key), (503, {"error": "Hledání popisem neodpovědělo"}))
+        self.assertEqual(self.ask("/link/look", {"q": "pes"}, key), (503, {}))
 
     def test_foreign_addresses_are_refused_and_a_silent_client_blocks_nobody(self):
         self.link.switch(True)
@@ -149,6 +149,93 @@ class PhoneLinkTest(unittest.TestCase):
         with socket.create_connection(("127.0.0.1", self.link.port)):
             self.assertEqual(self.ask("/link/hello", None, None, "GET")[0], 200)
 
+    def test_nothing_but_the_greeting_answers_without_pairing(self):
+        self.link.switch(True)
+        for path in list(pl.POSTS) + ["/", "/api/config", "/api/phones_code", "/phones.json", "/phone_link.pem"]:
+            self.assertEqual(self.ask(path, {"q": "a"})[0], 401)
+            self.assertEqual(self.ask(path, None, None, "GET")[0], 404)
+        for method in ("PUT", "DELETE", "HEAD", "OPTIONS"):
+            c = ssl._create_unverified_context()
+            h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=5)
+            h.request(method, "/link/find")
+            self.assertEqual(h.getresponse().status, 501)
+            h.close()
+        # hodne zanoreny JSON a nesmyslny kod nic neshodi
+        self.assertEqual(self.ask("/link/pair", {"code": "\ud800"})[0], 403)
+        self.assertEqual(self.ask("/link/pair", {"code": ["x"]})[0], 403)
+        deep = "[" * 4000
+        c = ssl._create_unverified_context()
+        h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=5)
+        h.request("POST", "/link/pair", deep)
+        self.assertEqual(h.getresponse().status, 400)
+        h.close()
+
+    def test_only_encrypted_and_modern(self):
+        self.link.switch(True)
+        with socket.create_connection(("127.0.0.1", self.link.port), 5) as s:
+            s.sendall(b"GET /link/hello HTTP/1.0\r\n\r\n")
+            try:
+                self.assertNotIn(b"version", s.recv(200))
+            except ConnectionError:
+                pass
+        old = ssl._create_unverified_context()
+        old.set_ciphers("ALL:@SECLEVEL=0")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            old.minimum_version, old.maximum_version = ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1
+        with socket.create_connection(("127.0.0.1", self.link.port), 5) as s, self.assertRaises((ssl.SSLError, ConnectionError)):
+            old.wrap_socket(s)
+
+    def open(self):
+        s = ssl._create_unverified_context().wrap_socket(socket.create_connection(("127.0.0.1", self.link.port), 5))
+        self.addCleanup(s.close)
+        return s
+
+    def test_slow_sender_is_cut_off_and_one_address_cannot_take_everything(self):
+        self.patch(pl, "ASK_LIFE", 1)
+        self.link.switch(True)
+        slow = [self.open() for _ in range(pl.MOST_FROM_ONE)]
+        with self.assertRaises(OSError):
+            self.ask("/link/hello", None, None, "GET")
+        self.assertTrue(self.link.server.free.acquire(blocking=False))     # na jine adresy misto zbylo
+        self.link.server.free.release()
+        began = time.monotonic()
+        try:
+            while time.monotonic() - began < 5:
+                slow[0].sendall(b"P")           # po bajtech, kazdy vcas
+                time.sleep(.1)
+            self.fail("neodpojeno")
+        except OSError:
+            pass
+        time.sleep(.3)
+        self.assertEqual(self.ask("/link/hello", None, None, "GET")[0], 200)
+        self.assertEqual(self.link.server.busy, {})
+
+    def test_phone_dropped_or_link_turned_off_during_a_question_gets_nothing(self):
+        self.link.switch(True)
+        key = self.pair()
+
+        def dropped(q, lang):
+            self.link.drop(self.link.phones[0]["id"])
+            return [[7, 4.0, 0]]
+        self.patch(pl.ai_search, "find_look", dropped)
+        self.assertEqual(self.ask("/link/look", {"q": "pes"}, key), (401, {}))
+        key, s = self.pair(), self.open()
+        self.link.switch(False)
+        body = b'{"q": "pes"}'
+        s.sendall(b"POST /link/status HTTP/1.0\r\nAuthorization: Bearer " + key.encode() + b"\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        try:
+            self.assertEqual(s.recv(100), b"")
+        except OSError:
+            pass
+
+    def test_answer_may_take_longer_than_the_question(self):
+        self.patch(pl, "ASK_LIFE", 1)
+        self.link.switch(True)
+        key = self.pair()
+        self.patch(pl.ai_search, "find_look", lambda q, lang: time.sleep(1.6) or [[7, 4.0, 0]])
+        self.assertEqual(self.ask("/link/look", {"q": "pes"}, key)[1], {"hits": [[7, 4.0, 0]]})
+
     def test_damaged_file_turns_it_off_and_is_kept(self):
         with open(pl.FILE, "w") as f:
             f.write('{"on": true, "pho')
@@ -157,6 +244,9 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertIsNone(self.link.server)
         self.assertRaises(pl.LinkError, self.link.switch, True)
         self.assertEqual(self.saved(), '{"on": true, "pho')
+        with open(pl.FILE, "w") as f:
+            f.write("[]")
+        self.assertTrue(self.make().broken)
 
     def test_busy_port_is_said_and_stays_off(self):
         with socket.socket() as s:

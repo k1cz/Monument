@@ -23,6 +23,8 @@ PORT = 8788
 CODE_LIFE = 120         # jak dlouho plati kod (s)
 MOST_PHONES = 20
 MOST_AT_ONCE = 16       # spojeni najednou
+MOST_FROM_ONE = 4       # a z jedne adresy, aby jeden pocitac v siti nezabral vsechna
+ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz chodi po bajtech
 MOST_BODY = 4096
 MOST_HITS = 1000
 HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
@@ -44,9 +46,12 @@ class Link:
         try:
             with open(FILE, encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError
         except FileNotFoundError:
             pass
         except ValueError:          # nikoho nepoustet a soubor neprepsat
+            data = {}
             self.broken, self.error = True, "Soubor phones.json je poškozený, připojení telefonu je vypnuté"
         self.on, self.phones = bool(data.get("on")), data.get("phones") or []
 
@@ -63,6 +68,7 @@ class Link:
                 tls_cert.ensure(CERT)
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.minimum_version = ssl.TLSVersion.TLSv1_2
+                context.options |= ssl.OP_NO_RENEGOTIATION
                 context.load_cert_chain(CERT)
                 self.server = Server((self.bind, self.port), Handler, self, context)
                 self.port = self.server.server_address[1]
@@ -160,7 +166,8 @@ def _status(link, p):
 
 def _find(link, p):
     text, years = ai_search.split_years(_query(p))
-    return dict(ai_search.find_text(text), years=years)
+    found = ai_search.find_text(text)       # telefonu staci cisla fotek, precteny text zustava v pocitaci
+    return {"text": [{"id": i["id"]} for i in found["text"]], "speech": [{"id": i["id"], "t": i["t"]} for i in found["speech"]], "years": years}
 
 
 def _look(link, p):
@@ -178,12 +185,20 @@ def _query(p):
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look}
 
 
+def _cut(sock):
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
 
     def __init__(self, address, handler, link, context):
         self.link, self.context, self.free = link, context, threading.BoundedSemaphore(MOST_AT_ONCE)
+        self.lock, self.busy = threading.Lock(), {}
         super().__init__(address, handler)
 
     def verify_request(self, request, client_address):
@@ -193,23 +208,37 @@ class Server(ThreadingHTTPServer):
 
     def finish_request(self, request, client_address):
         # TLS se domlouva az ve vlakne spojeni, aby mlcici klient nezastavil ostatni
-        if not self.free.acquire(blocking=False):
-            return
+        ip = client_address[0]
+        with self.lock:
+            if self.busy.get(ip, 0) >= MOST_FROM_ONE or not self.free.acquire(blocking=False):
+                return
+            self.busy[ip] = self.busy.get(ip, 0) + 1
+        late = None
         try:
-            request.settimeout(Handler.timeout)
-            with self.context.wrap_socket(request, server_side=True) as tls:
+            request.settimeout(ASK_LIFE)
+            with self.context.wrap_socket(request, server_side=True, do_handshake_on_connect=False) as tls:
+                tls.asked = late = threading.Timer(ASK_LIFE, _cut, (tls,))
+                late.daemon = True
+                late.start()
+                tls.do_handshake()
                 self.RequestHandlerClass(tls, client_address, self)
         except (OSError, ValueError):
             pass
         finally:
+            if late:
+                late.cancel()
             self.free.release()
+            with self.lock:
+                self.busy[ip] -= 1
+                if not self.busy[ip]:
+                    del self.busy[ip]
 
     def handle_error(self, request, client_address):
         pass
 
 
 class Handler(BaseHTTPRequestHandler):
-    timeout = 15
+    timeout = ASK_LIFE
     server_version, sys_version = "Studio", ""
 
     def log_message(self, *a):
@@ -236,11 +265,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = -1
         raw = self.rfile.read(min(max(n, 0), 1 << 16))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
+        self.connection.asked.cancel()      # dotaz je cely, odpoved uz muze trvat
+        if link.server is not self.server:                  # mezitim to nekdo vypnul
+            return
         if not 0 <= n <= MOST_BODY or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
             return self._send(400, {})
         try:
             p = json.loads(raw or b"{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             p = None
         if not isinstance(p, dict):
             return self._send(400, {})
@@ -253,11 +285,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in POSTS:
             return self._send(404, {})
         try:
-            self._send(200, POSTS[self.path](link, p))
+            answer = POSTS[self.path](link, p)
+            if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
+                self._send(200, answer)
+            else:
+                self._send(401, {})
         except LinkError as e:
             self._send(400, {"error": str(e)})
-        except RuntimeError as e:           # hledani se nepodarilo spustit
-            self._send(503, {"error": str(e)})
+        except RuntimeError:                # hledani se nepodarilo spustit; proc, to rekne stranka Studia
+            self._send(503, {})
         except OSError:
             raise
         except Exception as e:

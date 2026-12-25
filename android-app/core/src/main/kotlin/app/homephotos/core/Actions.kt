@@ -67,7 +67,13 @@ class Actions(private val device: Device, private val catalog: Catalog) {
     }
 
     /** The person is not in these photos. */
-    fun removePerson(id: Long, ids: Collection<Long>) = change("DELETE", "person/$id/content", list(ids))
+    fun removePerson(id: Long, ids: Collection<Long>) {
+        val marked = ids intersect catalog.marks.photos(id)
+        catalog.marks.put(id, marked, false)
+        // the device does not know about those the user added
+        val rest = ids.filter { it !in marked } + catalog.seen(id, marked)
+        if (rest.isNotEmpty()) change("DELETE", "person/$id/content", list(rest))
+    }
 
     /** Puts two people together under the name of the first one. There is no way back. Returns who is left. */
     fun mergePeople(keep: Long, other: Long): Long {
@@ -76,6 +82,7 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         change("POST", "person/merge", JsonObject(mapOf("pids" to list(both), "fids" to list(catalog.faces(both)))))
         // Which of them stays is up to the device, so the name may have to be put back.
         val left = both.filter { catalog.personName(it) != null }.singleOrNull() ?: return keep
+        both.filter { it != left }.forEach { catalog.marks.move(it, left) }
         if (name.isNotEmpty() && catalog.personName(left) != name) renamePerson(left, name)
         return left
     }

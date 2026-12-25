@@ -182,7 +182,7 @@
     <string name="studio_short">Hledání podle toho, co na fotkách je, a společné názvy výletů přes Monument Studio v počítači</string>
     <string name="studio_connected">Připojené</string>
     <string name="studio_connect">Připojit Studio</string>
-    <string name="studio_text">S připojeným Studiem najde Hledání i text na fotkách, slova řečená ve videích a fotky podle popisu, třeba pes na pláži. Umí taky opravit starou fotku a složit sestřih z výletu, alba nebo roku a zmenšit velká videa. Názvy a hlavní fotky výletů jsou v appce a ve Studiu stejné, změna na jednom místě se projeví i na druhém.</string>
+    <string name="studio_text">S připojeným Studiem najde Hledání i text na fotkách, slova řečená ve videích a fotky podle popisu, třeba pes na pláži. Umí taky opravit starou fotku a složit sestřih z výletu, alba nebo roku a zmenšit velká videa. Názvy a hlavní fotky výletů a lidé, které na fotky přidáš, jsou v appce a ve Studiu stejné, změna na jednom místě se projeví i na druhém.</string>
     <string name="studio_how">Ve Studiu na počítači otevři Nastavení, v části Studio v telefonu povol přístup a zobraz kód. Funguje to doma, když je Studio spuštěné. Všechno ostatní jde i bez něj.</string>
     <string name="studio_silent">Studio neodpovídá. Je spuštěné a telefon v domácí síti?</string>
     <string name="studio_dropped">Telefon je ve Studiu odpojený. Odpoj ho i tady a naskenuj nový kód.</string>
@@ -234,7 +234,7 @@
     <string name="gif_normal">Normálně</string>
     <string name="gif_fast">Rychle</string>
     <string name="gif_back">Tam a zpět</string>
-    <string name="studio_old">Tohle Studio ještě výlety s appkou nesdílí. Aktualizuj ho a znovu spusť.</string>
+    <string name="studio_old">Tohle Studio ještě nesdílí s appkou všechno. Aktualizuj ho a znovu spusť.</string>
     <string name="repair">Oprava fotky</string>
     <string name="repair_make">Opravit na počítači</string>
     <string name="repair_start">Opravit</string>
@@ -400,6 +400,14 @@
     <string name="shrink_differs">Nahrané video se liší od převedeného, originál zůstal</string>
     <string name="shrink_old">Tohle Studio to pro appku ještě neumí. Aktualizuj ho a znovu spusť.</string>
     <string name="shrink_failed">Nepodařilo se to. Podrobnosti jsou v záznamu Studia.</string>
+    <string name="mark_who">Na fotce je i…</string>
+    <string name="mark_text">Pro lidi, jejichž obličej Monument nenašel. Uvidíš je tady a ve Studiu, v oficiální appce ne.</string>
+    <string name="mark_yours">%1$s, přidáno ručně</string>
+    <string name="version_runs">Verze %1$s</string>
+    <string name="version_asking">Ptám se počítače na novější</string>
+    <string name="version_silent">Počítač v %1$s neodpověděl</string>
+    <string name="version_newest">Počítač v %1$s novější neměl</string>
+    <string name="version_ask">Zkontrolovat</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

@@ -36,6 +36,7 @@ from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
+import people_marks
 import photo_dates
 import photo_repair
 import phone_link
@@ -800,6 +801,9 @@ def view_library(cat):
     for r, pid, ok in face_links(cat):
         if pid and r.get("content_id") in order:
             (sure if ok else maybe).setdefault(pid, set()).add(r["content_id"])
+    for pid, cid in people_marks.shown(sys.modules[__name__]):
+        if cid in order and T["person"].get(pid, {}).get("name"):
+            sure.setdefault(pid, set()).add(cid)
     people, groups = [], []     # pojmenovani lide a skupiny obliceju, ktere jeste nikdo nepojmenoval
     for p in T["person"].values():
         a, b = sure.get(p["id"], set()), maybe.get(p["id"], set())
@@ -1613,6 +1617,9 @@ def item_detail(cid):
         faces = [dict(face_box(r), f=r.get("face_id"), pid=pid, ok=ok, name=T["person"].get(pid, {}).get("name") or None)
                  for r, pid, ok in face_links(CAT) if r.get("content_id") == cid]
         faces.sort(key=lambda f: (f["name"] is None, f["box"][0]))
+        surely = {f["pid"] for f in faces if f["ok"]}
+        marks = [{"pid": pid, "name": T["person"][pid]["name"]} for pid, i in people_marks.shown(sys.modules[__name__])
+                 if i == cid and pid not in surely and T["person"].get(pid, {}).get("name")]
         return {
             "id": cid, "name": c.get("filename"), "size": c.get("filesize"), "w": c.get("width"), "h": c.get("height"),
             "s": shot_time(c), "guessed": (c.get("taken_at") or 0) <= 86400, "stored": c.get("stored_at"),
@@ -1624,7 +1631,7 @@ def item_detail(cid):
             "albums": [{"id": a["id"], "name": a["name"]} for a in view_library()["albums"] if cid in a["ids"]],
             "tags": sorted({tag_name(T["tag"][r["tag_id"]]) for r in T["tagcontent"].values()
                             if r.get("content_id") == cid and r.get("tag_id") in T["tag"]}),
-            "faces": faces,
+            "faces": faces, "marks": sorted(marks, key=lambda m: m["name"].lower()),
         }
 
 
@@ -1754,11 +1761,28 @@ def dev_message(data):
     return data.get("message") or (ui.get("message") if isinstance(ui, dict) else None)
 
 
+def _unmark(p):
+    """Fotky, ktere k cloveku patri jen nasi znackou, zarizeni nezna. Vrati zbytek a to, jestli uz nic nezbylo."""
+    pid, ids = _id(p, "person"), _ids(p)
+    with LOCK:
+        marked = {c for q, c in people_marks.shown(sys.modules[__name__]) if q == pid} & set(ids)
+        if not marked:
+            return p, False
+        people_marks.put(sys.modules[__name__], [(pid, c) for c in marked], False)
+        faces = {r.get("content_id") for r, q, _ in face_links(CAT) if q == pid}
+    rest = [i for i in ids if i in faces or i not in marked]
+    return dict(p, ids=rest), not rest
+
+
 def run_op(p):
     if p.get("op") not in OPS:
         raise OpError("Neznámá akce")
     if p["op"] != "restart" and (CAT is None or NEEDS_FULL):
         raise OpError("Počkej, až se dokončí stažení katalogu")
+    if p["op"] == "person_remove":
+        p, done = _unmark(p)
+        if done:
+            return {"ok": True}
     steps = OPS[p["op"]](p)
     if isinstance(steps, tuple):
         steps = [steps]
@@ -1796,6 +1820,14 @@ def run_op(p):
             break
     else:
         out["stale"] = True
+    for pids in (s[2]["pids"] for s in steps if s[1] == "v2/person/merge"):     # i pojmenovani skupiny jmenem, ktere uz existuje
+        with LOCK:
+            left = [i for i in pids if i in CAT.tables["person"]]
+        try:
+            if len(left) == 1:
+                people_marks.move(sys.modules[__name__], pids, left[0])
+        except people_marks.MarkError as e:
+            out["warning"] = str(e)
     if p["op"] == "person_merge":
         # Kterou z osob zarizeni nechalo, neni zdokumentovane: pripadne vrat vybrane jmeno
         with LOCK:
@@ -2415,6 +2447,9 @@ def film_shots(p):
                 faces[r["content_id"]] += 1
                 if pid in names:
                     known.setdefault(r["content_id"], set()).add(pid)
+        for pid, cid in people_marks.shown(sys.modules[__name__]):
+            if cid in want and pid in names:
+                known.setdefault(cid, set()).add(pid)
         albums = {i for a in lib["albums"] for i in a["ids"]}
         out = []
         for i in items:
@@ -2650,6 +2685,10 @@ class CompressDevice:
 
     def transfer(self, old, new):
         """Prenese datum, alba a oblibene na novou polozku. Vrati seznam toho, co se neprenslo."""
+        try:
+            people_marks.copy(sys.modules[__name__], old, new)
+        except people_marks.MarkError as e:
+            print("Compression:", e)
         albums, covers, fav, people = self.links(old)
         has = self.links(new)
         a, b = self.row(old), self.row(new)
@@ -3068,6 +3107,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/mark":
+            return self._send(200, {"ok": True, "n": people_marks.mark(sys.modules[__name__], payload)})
         if p == "/api/trip_cover":
             set_trip(payload, "photo")
             return self._send(200, {"ok": True})
@@ -3353,6 +3394,8 @@ a{color:var(--link)}
 .crop img{position:absolute;max-width:none}
 .vfaces{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .vfaces button{width:76px;padding:0;background:none;border:0;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.vmarks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.vmarks span{display:inline-flex;align-items:center;gap:4px;padding-left:10px;border-radius:16px;background:#fff2}
+.vmarks span button{background:none;border:0;padding:4px 9px}
 .vfaces .crop{width:56px;height:56px;border-radius:50%;margin:0 auto 4px}
 /* prohlizec: ikony, otaceni */
 #title{min-width:min(9em,30vw)}
@@ -3563,7 +3606,8 @@ const EN={
 'Nastavit jako fotku osoby':'Set as profile photo','Fotka osoby je změněná':'Profile photo changed','Změnit fotku':'Change photo',
 'Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.':'Click the photo that should represent this person. Photos where they are alone come first.','Žádná fotka s touhle osobou tu není.':'There is no photo of this person here.',
 'Klikni na fotku, která má výlet zastupovat.':'Click the photo that should represent this trip.','Fotka':'Photo','Nahoře jsou oblíbené.':'Favorites come first.','Fotka výletu je změněná':'Trip photo changed',
-'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, výlety nejde upravit':'The file covers.json is damaged, trips cannot be changed',
+'Na fotce je i…':'Also in the photo…','Na fotkách je i…':'Also in the photos…','Přidat':'Add','Pro lidi, jejichž obličej Monument nenašel. Uvidíš je ve Studiu a v appce Domácí fotky, v oficiální appce ne.':'For people whose face the Monument did not find. You see them in Studio and in the Home Photos app, not in the official app.','Tohle jméno mezi lidmi není. Nového člověka jde založit jen z obličeje.':'This name is not among people. A new person can only be made from a face.','Tenhle člověk už mezi lidmi není':'This person is no longer among people','Soubor marks.json je poškozený, lidi teď nejde přidat':'The file marks.json is damaged, people cannot be added now',
+ 'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, výlety nejde upravit':'The file covers.json is damaged, trips cannot be changed',
 'Tenhle výlet už tu není, načti stránku znovu':'This trip is no longer here, reload the page','Přejmenovat výlet':'Rename trip','Název výletu':'Trip name','Výlet je přejmenovaný':'Trip renamed','Vrátit původní název':'Restore the original name','Výlet má zase původní název':'The trip has its original name again',
 'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
 'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
@@ -3619,7 +3663,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -4323,6 +4367,7 @@ function selChanged(){
       bar.append(button(p.name?tf('Není to {0}',p.name):'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',tf('{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.',items(ids.length),p.name||t('téhle skupině')),'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
       if(p.name&&ids.length===1)bar.append(button('Nastavit jako fotku osoby',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Fotka osoby je změněná').then(clearSel,quiet)));
     }
+    bar.append(button(ids.length>1?'Na fotkách je i…':'Na fotce je i…',()=>markDlg(ids)));
     if(ROUTE.v==='trip'&&ids.length===1&&!BYID.get(ids[0])?.v){
       const tp=TRIPS?.find(x=>x.id===ROUTE.id);
       if(tp&&tp.cover!==ids[0])bar.append(button('Nastavit jako fotku výletu',()=>setTripCover(tp,ids[0])));
@@ -4740,6 +4785,19 @@ function nameDlg(pid,faces,review){
     if(!accept.length)return toast('Nech vybraný aspoň jeden obličej.');
     saveName(pid,name,accept,reject);};
 }
+/* lide, jejichz oblicej zarizeni nenaslo; seznam je jen ve Studiu a v appce */
+async function mark(person,ids,on,done){
+  try{await api('/api/mark',{person,ids,on});await refresh();toast(t(done)+'.');}catch(e){fail(e);throw e;}
+  if(!$('#viewer').hidden&&PREF.info)info(VID);
+}
+function markDlg(ids){
+  openDlg(`<form><h2>${t(ids.length>1?'Na fotkách je i…':'Na fotce je i…')}</h2><p style="margin-top:0">Pro lidi, jejichž obličej Monument nenašel. Uvidíš je ve Studiu a v appce Domácí fotky, v oficiální appce ne.</p>${nameInput()}<p id="nHint" style="margin:10px 0 0"></p>
+    <div class="btns"><button type="button" data-close>Zrušit</button><button class="acc">Přidat</button></div></form>`);
+  $('#nName').focus();$('#nName').oninput=()=>{$('#nHint').textContent='';};
+  dlg.querySelector('form').onsubmit=e=>{e.preventDefault();const p=knownName();
+    if(!p){$('#nHint').textContent=t('Tohle jméno mezi lidmi není. Nového člověka jde založit jen z obličeje.');return;}
+    dlg.close();mark(p.id,ids,true,tf('Přidáno k {0}',p.name)).then(()=>unselect(ids),quiet);};
+}
 function dropPerson(p){if(!p)return;
   ask(p.name?tf('Zrušit osobu {0}?',p.name):'Smazat skupinu obličejů?',tf('Zařízení zapomene, kdo je na {0}. Vrátit to nejde. Fotky v knihovně zůstanou.',items(p.ids.length)),p.name?'Zrušit osobu':'Smazat skupinu',()=>op({op:'person_delete',ids:[p.id]},p.name?'Osoba je zrušená':'Skupina je smazaná').then(()=>{if(ROUTE.v==='person')location.hash='people';},quiet),true);}
 function personActions(p){
@@ -4792,11 +4850,13 @@ async function info(id){
       ['Datum',d.s==null?t('Neznámé'):esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?t(' (podle názvu souboru)'):'')],
       ['Místo',esc(d.place)+(d.lat?`<br><a href="#map" data-map>Ukázat na mapě</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:'')],
       ['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
-      ['Lidé',d.faces.length?'<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div>':''],
+      ['Lidé','<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div><div class="vmarks">'+d.marks.map(m=>`<span><a href="#person/${m.pid}">${esc(m.name)}</a><button data-unmark="${m.pid}" aria-label="${esc(tf('Není to {0}',m.name))}" title="${esc(tf('Není to {0}',m.name))}">×</button></span>`).join('')+(ROUTE.v==='trash'?'':`<button data-mark>${t('Na fotce je i…')}</button>`)+'</div>'],
       ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')]];
     box.innerHTML='<dl style="margin:0">'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
     placeCrops(box);
     box.querySelectorAll('a[href^="#"]').forEach(a=>a.onclick=()=>{if(a.dataset.map!=null)MAPGO=BYID.get(id);closeViewer();if(MAPGO&&ROUTE.v==='map')mapShow();});
+    if(box.querySelector('[data-mark]'))box.querySelector('[data-mark]').onclick=()=>markDlg([id]);
+    box.querySelectorAll('[data-unmark]').forEach(b=>b.onclick=()=>mark(+b.dataset.unmark,[id],false,'Odebráno od člověka').catch(quiet));
     box.querySelectorAll('[data-face]').forEach(b=>b.onclick=()=>{
       const f=d.faces[+b.dataset.face];
       if(f.name){closeViewer();location.hash='person/'+f.pid;}
@@ -5231,7 +5291,7 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
     (s.app?`<p class="muted" style="margin:12px 0 0">${esc(tf('Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.',s.app))}</p>`:'')+

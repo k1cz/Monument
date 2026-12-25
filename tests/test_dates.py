@@ -3,7 +3,7 @@ import calendar
 import io
 import json
 import os
-import sqlite3
+import random
 import struct
 import sys
 import time
@@ -12,6 +12,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import ai_search                        # noqa: E402
 import exif_write                       # noqa: E402
 import fake_monument                    # noqa: E402
 import monument_studio as ms            # noqa: E402
@@ -88,17 +89,45 @@ class DatesTest(unittest.TestCase):
             self.dev.photo(i, "2015-05-01 10:00:00")
         ms.sync()
         self.assertEqual(pd.near(ms, 1)["refs"], [])
-        os.makedirs(os.path.join(ms.CACHE_DIR, "ai"))
-        db = sqlite3.connect(pd.ai_file(ms))
-        db.execute("CREATE TABLE vec(id INTEGER PRIMARY KEY, cid INTEGER, kind TEXT, t REAL, v BLOB)")
+        db = ai_search.open_index(pd.ai_file(ms))
         for cid, v in ((1, (1, 0)), (2, (0.6, 0.8)), (3, (0.8, 0.6)), (99, (1, 0))):
             db.execute("INSERT INTO vec(cid,kind,t,v) VALUES(?,'look',-1,?)", (cid, struct.pack("2e", *v)))
         db.commit()
-        db.close()
         self.assertEqual([(r["id"], r["why"]) for r in pd.near(ms, 1)["refs"]], [(3, ["ai"])])
+        db.execute("INSERT INTO vec(cid,kind,t,v) VALUES(4,'look',-1,?)", (struct.pack("2e", 0.9, 0.1),))   # index prubezne roste
+        self.dev.photo(4, "2015-05-01 10:00:00")
+        db.commit()
+        ms.sync()
+        self.assertEqual([r["id"] for r in pd.near(ms, 1)["refs"]], [4, 3])
+        db.execute("DELETE FROM vec WHERE cid=4")
+        db.execute("UPDATE meta SET v=v+1 WHERE k='gen'")
+        db.commit()
+        db.close()
+        self.assertEqual([r["id"] for r in pd.near(ms, 1)["refs"]], [3])
         with open(pd.ai_file(ms), "wb") as f:
             f.write(b"poskozeny index" * 100)
         self.assertEqual(pd.near(ms, 1)["refs"], [])
+
+    def test_fast_search_finds_what_a_full_comparison_would(self):
+        rnd = random.Random(1)
+        self.dev.photo(1)
+        db = ai_search.open_index(pd.ai_file(ms))
+        base = [rnd.gauss(0, 1) for _ in range(128)]
+        for i in range(1, 2501):
+            near = 0.5 if i % 50 == 0 else 3
+            v = base if i == 1 else [b + near * rnd.gauss(0, 1) for b in base]
+            size = sum(x * x for x in v) ** 0.5
+            db.execute("INSERT INTO vec(cid,kind,t,v) VALUES(?,'look',-1,?)", (i, struct.pack("128e", *[x / size for x in v])))
+        db.commit()
+        db.close()
+        self.assertEqual({i for _, i in pd.ai_similar(ms, 1)[:50]}, set(range(50, 2501, 50)))
+
+    def test_abandoned_search_is_skipped(self):
+        self.dev.photo(1)
+        ms.sync()
+        with mock.patch.object(pd, "near", side_effect=AssertionError):
+            self.assertEqual(pd.get(ms, "/api/dates_near", {"id": "1"}, lambda: True)[1], {})
+        self.assertEqual(pd.get(ms, "/api/dates_near", {"id": "1"}, lambda: False)[1]["id"], 1)
 
     def test_fix_with_place_and_undo(self):
         self.dev.photo(1, "2000-01-01 00:10:00")

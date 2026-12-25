@@ -11,8 +11,8 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
-import base64, calendar, collections, concurrent.futures, contextlib, gzip, hashlib, io, itertools, json, math, os, re
-import select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading, time, unicodedata, webbrowser, zlib
+import base64, calendar, collections, concurrent.futures, contextlib, gzip, hashlib, io, itertools, json, math, os, platform
+import re, select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading, time, traceback, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -34,6 +34,7 @@ import photo_repair
 import phone_link
 import photo_turns
 import qr_code
+import studio_log
 
 # ======================= CONFIG (vychozi hodnoty) =======================
 CONFIG = {
@@ -118,6 +119,7 @@ class DeviceHealth:
                 self.failing = self.failing or now
                 return
             if self.failing and now - self.failing > self.BLIP:
+                studio_log.note("device", "Monument answers again after {:.0f} s".format(now - self.failing))
                 self.up, self.outage = now, True
             self.up, self.failing = self.up or now, None
 
@@ -154,12 +156,17 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     elif method == "POST":
         data = b""
     req = urllib.request.Request(dev_url(path), data=data, headers=h, method=method)
+    what, start = "Monument {} {}".format(method, path), time.monotonic()
     try:
-        r = urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
+        with studio_log.watch(what, studio_log.SLOW_DEVICE):
+            r = urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
     except urllib.error.HTTPError as e:
+        studio_log.note("device", "{}: HTTP {}".format(what, e.code), (studio_log.shape(what), e.code))
         HEALTH.note(e.code not in (502, 503, 504))
         raise
-    except Exception:
+    except Exception as e:
+        studio_log.note("device", "{}: no answer after {:.1f} s, {}".format(what, time.monotonic() - start, e),
+                        studio_log.shape(what))
         HEALTH.note(False)
         raise
     HEALTH.note(True)
@@ -180,6 +187,8 @@ def dev_request(path, method="GET", body=None, timeout=30, extra_headers=None):
                 raw = gzip.decompress(raw)
             return r.status if hasattr(r, "status") else r.code, hdrs, raw
     except Exception as e:
+        if not isinstance(e, urllib.error.URLError):    # odpoved zacala a nedosla cela; ostatni uz zapsal dev_open
+            studio_log.note("device", "Monument {} {}: {!r}".format(method, path, e), (studio_log.shape(path), type(e)))
         return 0, {}, json.dumps({"message": "Zařízení neodpovídá: {}".format(e)}).encode()
 
 
@@ -374,7 +383,7 @@ class Catalog:
         return c, current
 
 
-LOCK = threading.RLock()        # chrani CAT, REV a VIEWS
+LOCK = studio_log.Lock("catalog")        # chrani CAT, REV a VIEWS
 SYNC_LOCK = threading.Lock()    # vzdy bezi nejvys jedna synchronizace
 CAT = None
 REV = 0                         # zvysi se pri kazde zmene katalogu
@@ -1887,6 +1896,7 @@ def image_path(cid, size):
 # porovnavani v uklidu smi zabrat nejvys polovinu, a kdyz zarizeni prestane odpovidat, dostane pauzu.
 THUMB_SLOTS = threading.BoundedSemaphore(4)
 SCAN_SLOTS = threading.BoundedSemaphore(2)
+FULL_SLOTS = threading.BoundedSemaphore(3)      # velke obrazky fotek; pri rychlem prohlizeni jich vetsinu uz nikdo neceka
 REST_AFTER, REST_MAX = 3, 60        # po kolika nezdarech za sebou a na kolik sekund nejvys
 
 
@@ -1905,7 +1915,9 @@ class DeviceRest:
             elif not self.resting():        # nezdary dotazu poslanych jeste pred pauzou ji neprodluzuji
                 self.fails += 1
                 if self.fails >= REST_AFTER:
-                    self.until = time.monotonic() + min(5 * 2 ** (self.fails - REST_AFTER), REST_MAX)
+                    pause = min(5 * 2 ** (self.fails - REST_AFTER), REST_MAX)
+                    self.until = time.monotonic() + pause
+                    studio_log.note("device", "{} failures in a row, thumbnails pause for {} s".format(self.fails, pause))
 
 
 REST = DeviceRest()
@@ -2181,6 +2193,7 @@ def export_worker(job, ids, by_month):
                 name = (CAT.tables["content"].get(cid) or {}).get("filename")
                 job["fail"] += 1
                 job["errors"].append([name or str(cid), str(e)])
+                studio_log.note("queue", "Export of {}: {!r}".format(cid, e), ("export", str(e)))
                 dead = dead + 1 if isinstance(e, OSError) and getattr(e, "code", 500) >= 500 else 0
             job["done"] += 1
     finally:
@@ -2667,8 +2680,13 @@ class Handler(BaseHTTPRequestHandler):
         rng = self.headers.get("Range")
         if size == "orig":
             return self._stream_original(cid, rng, download)
+        photo = CAT is not None and CAT.tables["content"].get(cid, {}).get("type") != 2
         try:
-            r = dev_open(image_path(cid, size), extra_headers={"Range": rng} if rng else None, timeout=60)
+            with FULL_SLOTS if photo and not bulk else contextlib.nullcontext():
+                if self._gone():
+                    self.close_connection = True
+                    return
+                r = dev_open(image_path(cid, size), extra_headers={"Range": rng} if rng else None, timeout=60)
         except urllib.error.HTTPError as e:
             e.close()
             silent = bulk and e.code in (502, 503, 504)
@@ -2734,12 +2752,21 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if not self._trusted():
             return self._send(403, {"error": "Nepovolený přístup"})
+        media = "file" in u.path or (u.path == "/api/img" and q.get("size", "tn") != "tn")      # video se posila, dokud se prehrava
         try:
-            self._get(u.path, q)
+            with studio_log.watch("GET " + self.path, *((None, None) if media else ())):
+                self._get(u.path, q)
         except OpError as e:
-            self._send(400, {"error": str(e)})
+            self._failed(400, e)
         except Exception as e:
-            self._send(500, {"error": str(e)})
+            self._failed(500, e)
+
+    def _failed(self, code, e):
+        what = "{} {}: {} {}".format(self.command, self.path, code, e)
+        if code == 500 and not isinstance(e, ConnectionError):
+            what += "\n" + traceback.format_exc()
+        studio_log.note("error", what, (studio_log.shape(self.path), str(e)))
+        self._send(code, {"error": str(e)})
 
     def _get(self, p, q):
         if p in ("/", "/index.html"):
@@ -2753,6 +2780,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/scan":
             port = int(q.get("port") or CONFIG["port"] or 8201)
             return self._send(200, scan_network(port))
+        if p == "/api/log":
+            return self._send(200, studio_log.export(known_names()), "text/plain; charset=utf-8",
+                              {"Content-Disposition": 'attachment; filename="monument-studio-log.txt"', "Cache-Control": "no-store"})
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
@@ -2868,7 +2898,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is not None:
                 return self._send(200, data)
         app = sys.modules[__name__]
-        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q) \
+        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q)
         if found:
             return self._send(200, found[1], found[0])
@@ -2879,22 +2909,26 @@ class Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return self._send(403, {"error": "Nepovolený přístup"})
         try:
-            u = urllib.parse.urlparse(self.path)
-            if u.path == "/api/rotate":     # telo je primo otoceny JPEG
-                q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(u.query).items()}
-                return self._send(200, save_rotation(q["id"], q["deg"], body, (q.get("w", 0), q.get("h", 0))))
-            if u.path == "/api/film_music":     # telo je primo hudebni soubor; prazdne = bez hudby
-                name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
-                return self._send(200, {"music": get_films().set_music(name, body)})
-            if u.path == "/api/collage_save":   # telo je hotova kolaz, nebo snimky animace za sebou
-                q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-                return self._send(200, collage.save(sys.modules[__name__], q, body))
-            self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
+            with studio_log.watch("POST " + self.path):
+                self._do_post(body)
         except (OpError, BackupError, ValueError, video_compress.CompressError, collage.CollageError,
                 highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
-            self._send(400, {"error": str(e)})
+            self._failed(400, e)
         except Exception as e:
-            self._send(500, {"error": str(e)})
+            self._failed(500, e)
+
+    def _do_post(self, body):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/rotate":     # telo je primo otoceny JPEG
+            q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(u.query).items()}
+            return self._send(200, save_rotation(q["id"], q["deg"], body, (q.get("w", 0), q.get("h", 0))))
+        if u.path == "/api/film_music":     # telo je primo hudebni soubor; prazdne = bez hudby
+            name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
+            return self._send(200, {"music": get_films().set_music(name, body)})
+        if u.path == "/api/collage_save":   # telo je hotova kolaz, nebo snimky animace za sebou
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            return self._send(200, collage.save(sys.modules[__name__], q, body))
+        self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
 
     def _post(self, p, payload):
         if p == "/api/config":
@@ -2905,6 +2939,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
             return self._send(200, {"rows": phone_code()})
+        if p == "/api/log":
+            studio_log.from_page(payload)
+            return self._send(200, {"ok": True})
         if p == "/api/sync":
             sync_background(bool(payload.get("full")))
             return self._send(200, {"ok": True})
@@ -2971,6 +3008,11 @@ class Handler(BaseHTTPRequestHandler):
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
+
+
+def known_names():
+    with LOCK:
+        return [r.get("name") for t in ("person", "user") for r in CAT.tables[t].values()] if CAT else []
 
 
 def device_info():
@@ -3322,6 +3364,22 @@ input::placeholder{color:#7f8798}
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
+/* ---- zaznam chyb: stranka je posila Studiu, ktere je zapise do logs/studio.log ---- */
+const PLOG=[],OPEN=new Map();let plogT=0;
+function pageLog(text){if(PLOG.length<50)PLOG.push({text:String(text).slice(0,1500),at:location.hash.slice(1),t:Date.now()});plogT=plogT||setTimeout(plogSend,1500);}
+async function plogSend(){
+  const out=PLOG.splice(0,20);
+  try{const r=await fetch('/api/log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:out.map(x=>({text:x.text,at:x.at,ago:Math.round((Date.now()-x.t)/1000)}))})});if(!r.ok)throw 0;}
+  catch(e){PLOG.unshift(...out);}
+  plogT=PLOG.length?setTimeout(plogSend,15000):0;
+}
+const errText=e=>e&&e.stack?(e.stack.includes(e.message)?e.stack:e+' '+e.stack):String(e);
+addEventListener('error',e=>{
+  if(e.target.tagName==='SCRIPT')pageLog('script not loaded: '+e.target.getAttribute('src'));
+  else if(e.message&&!e.message.includes('ResizeObserver'))pageLog('page error: '+(e.error?errText(e.error):e.message)+' '+e.lineno+':'+e.colno);
+},true);
+addEventListener('unhandledrejection',e=>pageLog('unhandled: '+errText(e.reason)));
+try{new PerformanceObserver(l=>l.getEntries().forEach(x=>{if(x.duration>1000)pageLog('page was frozen for '+(x.duration/1000).toFixed(1)+' s');})).observe({type:'longtask'});}catch(e){}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* ---- jazyk (cestina + anglictina) ---- */
 const LANG=(()=>{try{const s=localStorage.getItem('lang');if(s==='cs'||s==='en')return s;}catch(e){}return (navigator.language||'').toLowerCase().startsWith('cs')?'cs':'en';})();
@@ -3432,6 +3490,8 @@ const EN={
 'Libovolný GET na zařízení':'Any GET to the device','Odeslat':'Send','Cesta':'Path','Odpověď se zobrazí tady.':'The response shows here.','Čekám na odpověď':'Waiting for a response','(prázdné)':'(empty)',
 'Připojení k zařízení':'Connect to the device','IP adresa':'IP address','Port':'Port','Sériové číslo':'Serial number',
 'Najít v síti':'Find on network','Uložit a vyzkoušet':'Save and test',
+'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
+'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
 'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search. Studio then answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
@@ -3623,12 +3683,15 @@ const unit=(n,k)=>{const u=UNITS[k];return num(n)+' '+(LANG==='cs'?(n===1?u[0][0
 const items=n=>unit(n,'items');
 let VER=new Map(); // id -> verze obrazku; po otoceni se zmeni a prohlizec nevezme stary z cache
 const img=(id,size)=>`/api/img?id=${id}&size=${size||'tn'}${VER.has(id)?'&v='+VER.get(id):''}`;
-async function api(path,body){
-  let r,d;
+async function api(path,body,signal){
+  let r,d;const key={},start=Date.now(),took=()=>((Date.now()-start)/1000).toFixed(1)+' s';
+  OPEN.set(key,path);const late=setTimeout(()=>pageLog(path+' still waiting after '+took()+', open requests: '+[...OPEN.values()].slice(0,10).join(' ')),15000);
   try{
-    r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    r=await fetch(path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
     d=await r.json();
-  }catch(e){throw new Error('Monument Studio neodpovídá. Běží ještě jeho okno?');}
+  }catch(e){if(!signal?.aborted)pageLog(path+' failed after '+took()+': '+e);throw new Error('Monument Studio neodpovídá. Běží ještě jeho okno?');}
+  finally{clearTimeout(late);OPEN.delete(key);}
+  if(Date.now()-start>5000)pageLog(path+' took '+took());
   if(!r.ok)throw new Error(d.error||tf('Chyba {0}',r.status));
   return d;
 }
@@ -3639,7 +3702,7 @@ function toast(text,opt={}){
   while($('#toasts').children.length>2)$('#toasts').firstChild.remove();
   $('#toasts').append(d);setTimeout(()=>d.remove(),opt.err||opt.action?8000:3500);
 }
-const fail=e=>toast(t(e.message||String(e)),{err:true});
+const fail=e=>{if(e instanceof TypeError||e instanceof ReferenceError||e instanceof RangeError)pageLog('page error: '+errText(e));toast(t(e.message||String(e)),{err:true});};
 
 /* ---- dialogy ---- */
 const dlg=$('#dlg');
@@ -5046,6 +5109,8 @@ function settingsPage(){
     $('#cPhone').onclick=()=>phoneCode('/api/phone_code','V appce klepni na Naskenovat kód a namiř na obrazovku.','V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.');
     $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();
   }
+  $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Záznam chyb</h2><p class="muted">Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.</p><button id="cLog">Stáhnout záznam</button></div>');
+  $('#cLog').onclick=()=>{location.href='/api/log';};
   $('#cScan').onclick=async()=>{
     const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
     m.textContent=tf('Hledám na portu {0}…',(+$('#cPort').value||8201));
@@ -5236,6 +5301,10 @@ class Server(ThreadingHTTPServer):
     # na Windows by SO_REUSEADDR dovolil spustit dve instance na stejnem portu
     allow_reuse_address = os.name != "nt"
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):      # prohlizec odesel jinam, to neni chyba
+            super().handle_error(request, client_address)
+
 
 def main():
     os.makedirs(THUMB_DIR, exist_ok=True)
@@ -5247,6 +5316,8 @@ def main():
         print("Port {} is busy - Monument Studio is probably already running. Close its window and start it again.\n({})"
               .format(UI_PORT, e))
         return
+    studio_log.start(lambda: [CONFIG[k] for k in ("auth", "clid", "serial", "host")],
+                     "Monument Studio {}, Python {}, {}".format(BUILD, sys.version.split()[0], platform.platform()))
     print("=" * 60)
     print(" Monument Studio")
     print(" Device: {}:{}".format(CONFIG["host"], CONFIG["port"]))

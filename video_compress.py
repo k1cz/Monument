@@ -10,6 +10,7 @@ Postup u jednoho videa:
 """
 import hashlib, http.client, json, os, re, shutil, struct, threading, time
 
+import studio_log
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
 
@@ -212,6 +213,8 @@ class Compressor:
         with self.lock:
             job.update(kw)
             self.save()
+        if kw.get("state") == ERROR:
+            studio_log.note("queue", "Compression {}: {}".format(job["id"], kw.get("error")))
 
     def home(self, cid):
         return os.path.join(self.folder, str(int(cid)))
@@ -371,6 +374,7 @@ class Compressor:
                 self.update(job, state=ERROR, error=str(e), tries=0)
             else:
                 self.update(job, tries=tries)
+                studio_log.note("queue", "Compression {}: {}. The queue rests for {} s".format(job["id"], e, REST))
                 self.resting = time.time() + REST       # odpocine si cela fronta, ne jen tohle video
         except Exception as e:
             self.update(job, state=ERROR, error=str(e) or type(e).__name__)

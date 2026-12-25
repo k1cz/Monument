@@ -44,7 +44,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .ffpair{display:flex;flex-wrap:wrap;gap:6px}.ffpair figure{margin:0}.ffpair figcaption{font-size:12px;color:var(--dim);margin-bottom:4px}
 .ffpair .was{width:150px;height:110px;overflow:hidden;background:#08090c;border-radius:6px;display:grid;place-items:center}.ffpair .was img{background:none}.ffpair .was{--w:150px}.ffpair .was .side{width:110px;height:var(--w)}
 .ffpair img{width:150px;height:110px;object-fit:contain;background:#08090c;border-radius:6px;display:block}
-@media(min-width:701px){.ffpair{flex:none}}
+@media(min-width:701px){.cjob .ffpair{flex:none}}
 @media(max-width:700px){.ffpair img,.ffpair .was{width:32vw;--w:32vw}}
 </style>`);
 let FF=null,ffT=0,ffBusy=false;const ffPick=new Set();

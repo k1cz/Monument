@@ -3,6 +3,7 @@ package app.homephotos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -13,6 +14,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,7 +56,8 @@ fun MemoriesScreen(model: Model) {
 }
 
 @Composable
-private fun Trip.name(): String {
+private fun Trip.title(): String {
+    name?.let { return it }
     val home = java.util.Locale.Builder().setRegion("CZ").build().getDisplayCountry(locale())
     val where = place?.let { if (it.country == home || it.town.isEmpty()) it.town.ifEmpty { it.country } else it.shown() }
     return where ?: stringResource(R.string.unknown_place)
@@ -75,7 +79,7 @@ fun TripsScreen(model: Model) = Column {
         trips.orEmpty().groupBy { it.first.year }.forEach { (year, list) ->
             item(key = "y$year", span = { GridItemSpan(maxLineSpan) }) { Text("$year", style = MaterialTheme.typography.titleMedium) }
             items(list, key = { it.id }) { t ->
-                val name = t.name()
+                val name = t.title()
                 val dates = range(t.first, t.last)
                 Column(Modifier.clickable { model.pages += Page.Photos(Shelf.OfTrip(t.id), name) }) {
                     AsyncImage(remember(t.cover.id, device) { device?.let { thumbnail(context, it, t.cover.id, t.cover.version) } }, null,
@@ -91,16 +95,31 @@ fun TripsScreen(model: Model) = Column {
     }
 }
 
-/** Offers to keep a trip as an album. */
+/** Offers to keep a trip as an album, and to call it differently. */
 @Composable
-fun TripAlbum(model: Model, id: Long, title: String) {
+fun TripMenu(model: Model, id: Long, title: String) {
     val trip by read(model, id) { l -> l.library.trips().find { it.id == id } }
-    var naming by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    var album by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf(false) }
     val t = trip ?: return
     val dates = range(t.first, t.last)
-    Action(R.drawable.ic_add, R.string.make_album) { naming = true }
-    if (naming) NameDialog(R.string.make_album, "", { naming = false }, "$title $dates") { name ->
-        naming = false
+    val automatic = t.copy(name = null).title()
+    fun call(name: String) {
+        model.arrange { nameTrip(t, name) }
+        model.pages[model.pages.lastIndex] = Page.Photos(Shelf.OfTrip(id), name.ifEmpty { automatic })
+    }
+    Box {
+        Action(R.drawable.ic_more, R.string.more) { open = true }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.trip_rename)) }, { open = false; rename = true })
+            if (t.name != null) DropdownMenuItem({ Text(stringResource(R.string.trip_automatic, automatic)) }, { open = false; call("") })
+            DropdownMenuItem({ Text(stringResource(R.string.make_album)) }, { open = false; album = true })
+        }
+    }
+    if (rename) NameDialog(R.string.trip_rename, title, { rename = false }, label = R.string.trip_name) { rename = false; call(it.take(100)) }
+    if (album) NameDialog(R.string.make_album, "", { album = false }, t.name ?: "$title $dates") { name ->
+        album = false
         model.change(R.string.added) { createAlbum(name, t.items.map { it.id }) }
     }
 }

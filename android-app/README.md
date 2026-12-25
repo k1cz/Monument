@@ -10,7 +10,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Photos** by day, by month, as a mosaic or as an overview of years, with a fast scroll handle; pinching changes the size of
   the thumbnails and the choice is remembered. **Albums**, **people**, **favorites**, **trash**; full screen with zoom, video
 - **Search** by place, person, thing in the photo, camera, file name or date (`2021`, `10/2021`, `24. 10. 2021`), and **filters** with
-  the number of photos each option gives. **Memories** from around this day in earlier years. **Trips**, which can be kept as an album
+  the number of photos each option gives. **Memories** from around this day in earlier years. **Trips**, which can get
+  a name and a main photo of your own (kept in the phone) or be kept as an album
 - **Search by content** with Monument Studio on a computer: text in photos, words said in videos and photos that match a description.
   It is off until both sides are connected, and everything else works without it
 - **Map** of all photos or of what was found, on outlines of countries that are part of the app, so nothing is downloaded from the

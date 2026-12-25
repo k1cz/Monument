@@ -56,6 +56,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val photos = mine.filter { !it.video }
     val album by read(model, shelf) { l -> (shelf as? Shelf.InAlbum)?.let { s -> l.catalog.albums().find { it.id == s.id && it.mine } } }
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
+    val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
     var open by remember { mutableStateOf(false) }
     var by by remember { mutableStateOf<Int?>(null) }
     var date by remember { mutableStateOf(false) }
@@ -64,7 +65,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         open = false
         if (photos.size > 1) by = degrees else { model.editor.turn(photos, degrees); done() }
     }
-    if (mine.isEmpty() && album == null && person == null) return
+    if (mine.isEmpty() && album == null && person == null && trip == null) return
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
@@ -77,6 +78,13 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
                 DropdownMenuItem({ Text(stringResource(R.string.album_cover)) }, {
                     open = false
                     model.change(R.string.album_cover_done) { albumCover(a.id, items[0].id) }
+                    done()
+                })
+            }
+            trip?.takeIf { items.size == 1 }?.let { t ->
+                DropdownMenuItem({ Text(stringResource(R.string.trip_photo)) }, {
+                    open = false
+                    model.arrange(R.string.trip_photo_done) { tripPhoto(t, items[0].id) }
                     done()
                 })
             }

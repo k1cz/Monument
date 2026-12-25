@@ -39,8 +39,8 @@ class Options(val people: List<Option<Long>>, val countries: List<Option<String>
 
 class Found(val items: List<Item>, val options: Options)
 
-/** Days spent away from home. [id] is the first of them. */
-class Trip(val id: Long, val first: LocalDate, val last: LocalDate, val place: Place?, val cover: Item, val items: List<Item>)
+/** Days spent away from home. [id] is the first of them, [name] is what the user calls it. */
+data class Trip(val id: Long, val first: LocalDate, val last: LocalDate, val place: Place?, val cover: Item, val items: List<Item>, val name: String? = null)
 
 /**
  * Searching, memories and trips. Everything is worked out in the phone from the copy of the catalog, the device is not asked.
@@ -57,6 +57,7 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
     }
 
     private var index: Index? = null
+    private val choices = TripChoices(db)
 
     @Synchronized
     private fun index(): Index {
@@ -225,7 +226,11 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
         return index().items.filter { i -> i.date?.let { it.year < day.year && (it.monthValue to it.dayOfMonth) in near } == true }
     }
 
-    fun trips(): List<Trip> = index().trips
+    fun trips(): List<Trip> = choices.shown(index().trips)
+
+    /** An empty name brings the automatic one back. */
+    fun nameTrip(trip: Trip, name: String) = choices.name(trip, name)
+    fun tripPhoto(trip: Trip, photo: Long) = choices.photo(trip, photo)
 
     fun find(filter: Filter): Found {
         val x = index()

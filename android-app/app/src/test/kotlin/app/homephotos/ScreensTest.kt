@@ -249,7 +249,34 @@ class SearchTest : Screens() {
             wait("Rovinj")
             shot("r-vylety")
             tap("Rovinj, Chorvatsko")
-            rule.waitUntilAtLeastOneExists(hasContentDescription("Vytvořit album"), 10_000)
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Přejmenovat výlet")
+            assertEquals(0, rule.onAllNodesWithText("Vrátit název", substring = true).fetchSemanticsNodes().size)
+            // the dialog with the name cannot be typed into here, a text field in it never gets idle
+            app.home.link.value!!.library.run { nameTrip(trips().first { it.place?.town == "Rovinj" }, "Moře s dětmi") }
+            app.home.changed()
+            wait("Vrátit název Rovinj, Chorvatsko")
+            window("ra-vylet")
+            tap("Vrátit název Rovinj, Chorvatsko")
+            rule.waitUntil(10_000) { app.home.link.value!!.library.trips().none { it.name != null } }
+            app.home.link.value!!.library.run { nameTrip(trips().first { it.place?.town == "Rovinj" }, "Moře s dětmi") }
+            app.home.changed()
+            rule.waitForIdle()
+            rule.onAllNodes(hasContentDescription("IMG_", substring = true))[3].performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Dát jako hlavní fotku výletu")
+            tap("Dát jako hlavní fotku výletu")
+            fun trip() = app.home.link.value!!.library.trips().single { it.name == "Moře s dětmi" }
+            rule.waitUntil(10_000) { trip().cover.id == trip().items[3].id }
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Další"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Moře s dětmi")
+            shot("rb-vylety", 60)
+            tap("Moře s dětmi")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
             photo().performClick()
             rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
             rule.onNode(hasContentDescription("Podrobnosti")).performClick()

@@ -197,6 +197,11 @@
     <string name="source_text">Text na fotkách</string>
     <string name="source_said">Řečeno ve videu</string>
     <string name="source_look">Podle popisu</string>
+    <string name="trip_rename">Přejmenovat výlet</string>
+    <string name="trip_name">Název výletu</string>
+    <string name="trip_automatic">Vrátit název %1$s</string>
+    <string name="trip_photo">Dát jako hlavní fotku výletu</string>
+    <string name="trip_photo_done">Výlet má novou hlavní fotku</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

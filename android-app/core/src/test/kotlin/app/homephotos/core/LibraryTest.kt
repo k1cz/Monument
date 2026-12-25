@@ -133,6 +133,24 @@ class LibraryTest {
         assertEquals("Rovinj", trip.place!!.town)
         assertEquals(13, trip.items.size)
         assertEquals(trip.items, library.items(Shelf.OfTrip(trip.id)))
+
+        // The user's own name and photo stay with the trip even when it starts earlier or the photo is gone.
+        fun now() = library.trips().single()
+        library.nameTrip(trip, " Dovolená  ")
+        val chosen = trip.items.last { it.id != trip.cover.id }
+        library.tripPhoto(trip, chosen.id)
+        assertEquals("Dovolená" to chosen.id, now().name to now().cover.id)
+        assertEquals("Dovolená", Library(catalog, db) { locale }.trips().single().name)     // after the app was closed
+        photo(900, "2023-08-09 12:00:00", "geo_lat" to 45.08, "geo_lon" to 13.64)
+        fake.call("write", "DELETE", "content", listOf(chosen.id))
+        catalog.sync(device)
+        assertEquals(LocalDate.of(2023, 8, 9), now().first)
+        assertEquals("Dovolená", now().name)
+        assertFalse(now().cover.id == chosen.id)
+        library.nameTrip(now(), "Moře")
+        assertEquals("Moře", now().name)
+        library.nameTrip(now(), "")
+        assertNull(now().name)
     }
 
     @Test

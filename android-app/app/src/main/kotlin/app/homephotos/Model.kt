@@ -12,6 +12,7 @@ import app.homephotos.core.Credentials
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Filter
 import app.homephotos.core.Item
+import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Shelf
 import app.homephotos.core.Spot
@@ -141,6 +142,13 @@ class Model(app: Application) : AndroidViewModel(app) {
             _messages.emit(R.string.change_failed)
         }
         home.changed()
+    }
+
+    /** Changes something that is kept only in the phone. */
+    fun arrange(done: Int? = null, what: Library.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.library?.what() ?: return@launch
+        home.changed()
+        done?.let { _messages.emit(it) }
     }
 
     fun restart() = viewModelScope.launch(Dispatchers.IO) {

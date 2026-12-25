@@ -180,7 +180,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
             LookMenu(model, dated = shelf.dated)
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
             if (shelf is Shelf.OfPerson) PersonMenu(model, shelf.id, title)
-            if (shelf is Shelf.OfTrip) TripAlbum(model, shelf.id, title)
+            if (shelf is Shelf.OfTrip) TripMenu(model, shelf.id, title)
         } else Header(pluralStringResource(R.plurals.selected, picked.size, picked.size), { picked = emptySet() }, R.drawable.ic_close) {
             Selection(model, shelf, items.orEmpty().filter { it.id in picked }) { picked = emptySet() }
         }

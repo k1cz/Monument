@@ -263,14 +263,11 @@ FILM_TROUBLE = {
 }
 
 
-class FileAnswer:
-    """Soubor od mista, kde telefonu posledne spadlo spojeni."""
+class File:
+    """Odpoved, ktera se posila po castech ze souboru od pozice start."""
 
-    def __init__(self, path, start):
-        self.file = open(path, "rb")
-        size = os.fstat(self.file.fileno()).st_size
-        self.left = max(0, size - start)
-        self.file.seek(start)
+    def __init__(self, path, start, size, kind):
+        self.path, self.start, self.size, self.kind = path, start, size, kind
 
 
 def _film_key(path):
@@ -295,11 +292,13 @@ def _film(link, p):
     do, app = p.get("do"), link.app
     try:
         if do == "file":
-            path = next((path for f, path in _films(app) if f["key"] == p.get("key")), None)
+            film, path = next(((f, path) for f, path in _films(app) if f["key"] == p.get("key")), (None, None))
+            if not film:
+                return {"failed": "gone"}
             start = p.get("from", 0)
-            if type(start) is not int or start < 0:
-                raise LinkError("Neplatný začátek")
-            return FileAnswer(path, start) if path else {"failed": "gone"}
+            if type(start) is not int or not 0 <= start < film["size"]:
+                raise LinkError("Neplatná pozice")
+            return File(path, start, film["size"], "video/mp4")
         if do == "stop":
             job = app.get_films().job
             if job and job["id"] == p.get("job"):
@@ -419,9 +418,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, data):
-        """Data jako JSON, obrazek (bytes) a film tak, jak jsou."""
-        if isinstance(data, FileAnswer):
-            return self._send_file(data)
+        """Data jako JSON, obrazek (bytes) tak, jak je."""
         picture = isinstance(data, bytes)
         raw = data if picture else json.dumps(data).encode("utf-8")
         self.send_response(code)
@@ -433,20 +430,22 @@ class Handler(BaseHTTPRequestHandler):
         for i in range(0, len(raw), 1 << 16):       # casovy limit spojeni plati pro kazdy kus zvlast
             self.wfile.write(raw[i:i + (1 << 16)])
 
-    def _send_file(self, film):
-        with film.file:
+    def _send_file(self, f):
+        with open(f.path, "rb") as src:
+            src.seek(f.start)
+            left = f.size - f.start
             self.send_response(200)
-            self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(film.left))
+            self.send_header("Content-Type", f.kind)
+            self.send_header("Content-Length", str(left))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
-            while film.left > 0 and self.server.link.server is self.server:     # vypnuti pristupu utne i rozdelane stahovani
-                part = film.file.read(min(film.left, 1 << 16))
+            while left and self.server.link.server is self.server:      # vypnuti pristupu utne i rozdelane stahovani
+                part = src.read(min(left, 1 << 16))
                 if not part:
                     break
                 self.wfile.write(part)
-                film.left -= len(part)
+                left -= len(part)
 
     def do_GET(self):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
@@ -482,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             answer = POSTS[self.path](link, p)
             if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
-                self._send(200, answer)
+                self._send_file(answer) if isinstance(answer, File) else self._send(200, answer)
             else:
                 self._send(401, {})
         except LinkError as e:

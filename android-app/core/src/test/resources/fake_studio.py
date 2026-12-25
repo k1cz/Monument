@@ -3,7 +3,7 @@
 Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved, films or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
-import json, os, shutil, sys, tempfile, threading, time, types
+import hashlib, json, os, shutil, sys, tempfile, threading, time, types
 
 sys.path.insert(0, sys.argv[1])
 import monument_studio as ms
@@ -97,6 +97,23 @@ def start(p):
 
 films, asked_films = Films(), []
 pl.ffmpeg_tool.find = lambda: ("ffmpeg", "ffprobe") if data["describe"] else None
+
+
+def newest(link, p):
+    if "app" not in data:
+        return {"app": None}
+    with open(data["app"], "rb") as f:
+        raw = f.read()
+    return {"app": {"code": data["code"], "name": "9.9", "size": len(raw), "sha256": data.get("sha256") or hashlib.sha256(raw).hexdigest()}}
+
+
+def app_file(link, p):
+    if p.get("sha256") != newest(link, p)["app"]["sha256"]:
+        raise pl.OtherDevice("?")
+    return pl.File(data["app"], p["from"], os.path.getsize(data["app"]), "application/vnd.android.package-archive")
+
+
+pl.POSTS.update({"/link/app": newest, "/link/app_file": app_file})
 saved = []
 photo_repair = pl.photo_repair
 photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["describe"] else None
@@ -124,7 +141,7 @@ for line in sys.stdin:
     elif line == "trips":
         answer = json.dumps(ms.trip_choices())
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"]
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":

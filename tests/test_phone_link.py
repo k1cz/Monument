@@ -264,7 +264,7 @@ class PhoneLinkTest(unittest.TestCase):
             return r.getheader("Content-Type"), r.read()
         self.assertEqual(fetch(key=film["key"]), ("video/mp4", big))
         self.assertEqual(fetch(key=film["key"], **{"from": len(big) - 5}), ("video/mp4", big[-5:]))
-        self.assertEqual(fetch(key=film["key"], **{"from": len(big) + 5}), ("video/mp4", b""))
+        self.assertEqual(ask("file", key=film["key"], **{"from": len(big)})[0], 400)
         for other in (path, "../phones.json", None):
             self.assertEqual(ask("file", key=other), (200, {"failed": "gone"}))
 

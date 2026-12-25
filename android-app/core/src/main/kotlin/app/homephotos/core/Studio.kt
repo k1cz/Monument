@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -68,6 +69,9 @@ data class Shot(val id: Long, val video: Boolean, val text: String)
 /** What Studio would put in the film, chosen from [of] photos. */
 data class FilmPlan(val shots: List<Shot>, val of: Int, val seconds: Int)
 
+/** A version of this app; [code] is what Android compares. */
+data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
+
 /** What a film is made of: these photos, or a whole year. */
 data class FilmSource(val ids: List<Long> = emptyList(), val year: Int? = null)
 
@@ -78,6 +82,22 @@ class Studio(val pairing: StudioPairing) {
         .readTimeout(100, TimeUnit.SECONDS).build()
 
     @Volatile private var works: String? = null
+
+    /** Studio drops the fifth connection from one phone without a word, so a question too many waits here. */
+    private val turns = Semaphore(2, true)
+
+    private fun <T> turn(what: () -> T): T {
+        try {
+            turns.acquire()
+        } catch (e: InterruptedException) {
+            throw DeviceException("Interrupted", cause = e)
+        }
+        try {
+            return what()
+        } finally {
+            turns.release()
+        }
+    }
 
     /** Whether Studio can search by description. Fails when it belongs to another device than the one with this [serial]. */
     fun describes(serial: String): Boolean {
@@ -154,14 +174,14 @@ class Studio(val pairing: StudioPairing) {
     }
 
     /** Writes the picture before or after the repair to the file; both cover the same area. */
-    fun repairPicture(job: String, after: Boolean, to: File) = client.post(pairing.computer, "link/repair", buildJsonObject {
+    fun repairPicture(job: String, after: Boolean, to: File) = turn { client.post(pairing.computer, "link/repair", buildJsonObject {
         put("do", "picture")
         put("job", job)
         put("kind", if (after) "after" else "before")
     }, pairing.key, works, { works = it }) { r ->
         if (r.body.contentType()?.type != "image") throw RepairFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
         to.outputStream().use { r.body.byteStream().copyTo(it) }
-    }
+    } }
 
     /** Studio saves a new copy to the device. False when the device has the same one already, so it can be tried again safely. */
     fun repairSave(job: String, strength: Int, language: String): Boolean = (repair("save", patient) {
@@ -212,15 +232,45 @@ class Studio(val pairing: StudioPairing) {
     }
 
     /** Downloads the film to a file and goes on where it ended the last time. */
-    fun film(film: Film, to: File, stop: () -> Boolean, progress: (Float) -> Unit) {
-        val start = to.length().takeIf { it <= film.size } ?: 0
+    fun film(film: Film, to: File, stop: () -> Boolean, progress: (Float) -> Unit) = fetch("film", film.size, to, stop, progress, ::FilmFailed) {
+        put("do", "file")
+        put("key", film.key)
+    }
+
+    // ---- the app itself ----
+    /** The newest version that the computer has, not necessarily newer than this one. Null when it has none or is too old to offer it. */
+    fun newestApp(): AppOffer? = try {
+        (ask("app")["app"] as? JsonObject)?.run {
+            AppOffer(long("code") ?: return@run null, text("name").orEmpty(), long("size") ?: return@run null, text("sha256") ?: return@run null)
+        }
+    } catch (e: DeviceException) {
+        if (e.status == 404) null else throw e
+    }
+
+    /** Downloads the version to a file. A file that is not the promised one is deleted. */
+    fun app(offer: AppOffer, to: File, stop: () -> Boolean, progress: (Float) -> Unit) {
+        fetch("app_file", offer.size, to, stop, progress, { DeviceException("App: $it", 502) }) { put("sha256", offer.sha256) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        to.inputStream().use { input ->
+            val part = ByteArray(1 shl 16)
+            while (true) digest.update(part, 0, input.read(part).takeIf { it >= 0 } ?: break)
+        }
+        if (digest.digest().hex() != offer.sha256.lowercase()) {
+            to.delete()
+            throw DeviceException("The downloaded app is damaged", 502)
+        }
+    }
+
+    private fun fetch(path: String, size: Long, to: File, stop: () -> Boolean, progress: (Float) -> Unit, failed: (String) -> DeviceException,
+                      question: JsonObjectBuilder.() -> Unit) {
+        val start = to.length().takeIf { it <= size } ?: 0
+        if (size > 0 && start == size) return
         val body = buildJsonObject {
-            put("do", "file")
-            put("key", film.key)
+            question()
             put("from", start)
         }
-        client.post(pairing.computer, "link/film", body, pairing.key, works, { works = it }) { r ->
-            if (r.body.contentType()?.type != "video") throw FilmFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
+        client.post(pairing.computer, "link/$path", body, pairing.key, works, { works = it }) { r ->
+            if (r.body.contentType()?.subtype == "json") throw failed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
             RandomAccessFile(to, "rw").use { out ->
                 out.setLength(start)
                 out.seek(start)
@@ -233,11 +283,11 @@ class Studio(val pairing: StudioPairing) {
                     if (n < 0) break
                     out.write(part, 0, n)
                     at += n
-                    progress(if (film.size > 0) at.toFloat() / film.size else 0f)
+                    progress(at.toFloat() / size)
                 }
             }
         }
-        if (to.length() != film.size) throw DeviceException("The answer ended early")
+        if (to.length() != size) throw DeviceException("The answer ended early")
     }
 
     private fun film(what: String, body: JsonObjectBuilder.() -> Unit): JsonObject = task("film", what, ::FilmFailed, client, body)
@@ -270,7 +320,7 @@ class Studio(val pairing: StudioPairing) {
     }
 
     private fun ask(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it }
+        turn { with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it } }
 
     companion object {
         const val HELLO = "link/hello"

@@ -237,8 +237,8 @@ class FilmTest(unittest.TestCase):
         self.assertEqual((state["job"]["job"], state["job"]["finished"], state["job"]["error"]), (job, True, None))
         self.assertEqual([(f["name"], f["key"]) for f in state["films"]], [("Léto", state["job"]["film"])])
         film = ask("file", key=state["job"]["film"])
-        with film.file as f:
-            self.assertEqual((film.left, f.read(12)[4:8]), (state["films"][0]["size"], b"ftyp"))
+        with open(film.path, "rb") as f:
+            self.assertEqual((film.start, film.size, f.read(12)[4:8]), (0, state["films"][0]["size"], b"ftyp"))
         self.assertEqual(ask("start", ids=[1]), {"failed": "few"})
 
     def test_open_only_known_films(self):

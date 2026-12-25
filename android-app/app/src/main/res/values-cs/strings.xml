@@ -327,6 +327,11 @@
     <string name="film_full">V telefonu není dost místa</string>
     <string name="film_old">Tohle Studio ještě sestřihy pro appku neumí. Aktualizuj ho a znovu spusť.</string>
     <string name="film_failed">Sestřih se nepodařilo udělat. Podrobnosti jsou v záznamu Studia.</string>
+    <string name="update_title">Nová verze appky</string>
+    <string name="update_text">V počítači je připravená verze %1$s (%2$s). Před instalací se Android ještě zeptá.</string>
+    <string name="update_install">Aktualizovat</string>
+    <string name="update_failed">Novou verzi se nepodařilo stáhnout. Zkus to znovu.</string>
+    <string name="update_changed">V počítači je mezitím jiná verze. Zkus to znovu.</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

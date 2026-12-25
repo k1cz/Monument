@@ -85,8 +85,11 @@ fun BackupScreen(model: Model) = Column {
     val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { resumed++ }
     var listed by remember { mutableStateOf<State?>(null) }
 
+    val update by model.updating.state.collectAsStateWithLifecycle()
+
     Header(stringResource(R.string.tab_backup))
     LazyColumn(contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        update?.let { item { UpdateBlock(model, it) } }
         if (access == Access.NONE || access == Access.NO_LOCATION) {
             item {
                 Block(R.string.access_title) {

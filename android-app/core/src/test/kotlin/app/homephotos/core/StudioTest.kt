@@ -192,10 +192,37 @@ class StudioTest {
         studio.film(film, to, { false }) { parts += it }
         assertTrue(source.readBytes().contentEquals(to.readBytes()))
         assertTrue(parts.first() > had / 300_000f && parts.last() == 1f)
-        assertEquals("gone", assertFailsWith<FilmFailed> { studio.film(film.copy(key = "x"), to, { false }) {} }.why)
+        assertEquals("gone", assertFailsWith<FilmFailed> { studio.film(film.copy(key = "x"), dir.resolve("c.mp4"), { false }) {} }.why)
         assertFailsWith<OtherLibrary> { studio.films("other") }
         fake.call("old")
         assertEquals("old", assertFailsWith<FilmFailed> { studio.films("serial") }.why)
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `a newer app is downloaded and checked`() {
+        val studio = Studio(join())
+        assertEquals(null, studio.newestApp())
+        val dir = java.nio.file.Files.createTempDirectory("app").toFile()
+        val source = dir.resolve("a.apk").apply { writeBytes(ByteArray(300_000) { (it / 3).toByte() }) }
+        fake.call("""{"app": "$source", "code": 99}""")
+        val offer = studio.newestApp()!!
+        assertEquals(Triple(99L, "9.9", 300_000L), Triple(offer.code, offer.name, offer.size))
+        val to = dir.resolve("b.apk")
+        var asked = 0
+        assertFailsWith<Stopped> { studio.app(offer, to, { ++asked > 2 }) {} }
+        assertTrue(to.length() in 1..299_999)
+        repeat(2) {      // the second time there is nothing to download
+            studio.app(offer, to, { false }) {}
+            assertTrue(source.readBytes().contentEquals(to.readBytes()))
+        }
+        // replaced on the computer in the meantime
+        assertEquals(409, assertFailsWith<DeviceException> { studio.app(offer.copy(sha256 = "0"), dir.resolve("c"), { false }) {} }.status)
+        fake.call("""{"sha256": "00"}""")
+        assertFailsWith<DeviceException> { studio.app(studio.newestApp()!!, to, { false }) {} }
+        assertFalse(to.exists())
+        fake.call("old")
+        assertEquals(null, studio.newestApp())
         dir.deleteRecursively()
     }
 

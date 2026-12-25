@@ -135,6 +135,8 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     val repair = Repair(home, viewModelScope, asking::trouble)
 
+    val updating = Updating(home, viewModelScope, asking::trouble)
+
     val filming = Filming(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)

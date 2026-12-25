@@ -1,6 +1,7 @@
 package app.homephotos
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -896,6 +897,36 @@ class RepairTest : Screens() {
             rule.onAllNodesWithText("Opravit znovu").onFirst().performScrollTo().performClick()
             rule.mainClock.autoAdvance = false
             until { pass(); sees("Na grafické kartě") }
+        }
+    }
+}
+
+/** ViewModels get the application of the first test in the process, so every class here has only one test. */
+class UpdateTest : Screens() {
+    @Test
+    fun `newer app is offered and handed to Android`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val apk = File.createTempFile("app", ".apk").apply { writeBytes(ByteArray(100_000) { (it / 5).toByte() }) }
+        studio.call("""{"app": "$apk", "code": 1}""")      // older than this one
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Záloha")
+            wait("Nastavení")
+            Thread.sleep(500)
+            rule.onNode(hasText("Aktualizovat")).assertDoesNotExist()
+        }
+        studio.call("""{"code": 1000}""")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Záloha")
+            tap("Záloha")
+            wait("je připravená verze 9.9")
+            shot("t-aktualizace", 20)
+            tap("Aktualizovat")
+            var intent: Intent? = null
+            rule.waitUntil(10_000) { rule.waitForIdle(); intent = intent ?: shadowOf(app).nextStartedActivity; intent != null }
+            assertEquals("application/vnd.android.package-archive", intent!!.type)
+            assertTrue(apk.readBytes().contentEquals(app.contentResolver.openInputStream(intent!!.data!!)!!.use { it.readBytes() }))
         }
     }
 }

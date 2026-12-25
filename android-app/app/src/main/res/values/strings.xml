@@ -327,6 +327,11 @@
     <string name="film_full">There is not enough space in the phone</string>
     <string name="film_old">This Studio cannot make films for the app yet. Update it and start it again.</string>
     <string name="film_failed">The film could not be made. Details are in Studio\'s log.</string>
+    <string name="update_title">New version of the app</string>
+    <string name="update_text">Version %1$s is ready on the computer (%2$s). Android asks before it installs it.</string>
+    <string name="update_install">Update</string>
+    <string name="update_failed">The new version could not be downloaded. Try it again.</string>
+    <string name="update_changed">There is another version on the computer now. Try it again.</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

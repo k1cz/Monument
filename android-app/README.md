@@ -35,6 +35,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Highlights** of a trip, an album, a person, a year or selected photos, made on the computer by Monument Studio. The app shows the chosen photos,
   lets you replace any of them and set the title and length, and shows the progress. The film stays on the computer; the phone downloads it to play,
   save or send it
+- **Updates**: when Studio on the computer has a newer version of the app, the Backup tab offers it. The app checks that the file is whole,
+  Android checks its signature and asks before it installs it
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
   shapes, a frame, swapping photos. The result goes to the phone's gallery or to another app, the device gets nothing
 - **Animations (GIF)** of 2 to 30 selected photos in the order they were taken, with a choice of speed, shape and playing there and back.

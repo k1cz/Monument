@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +86,10 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepTrips() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.onlyHere.keep() } }
 
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    LaunchedEffect(link, studio) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.updating.keep() } }
+    val update by model.updating.state.collectAsStateWithLifecycle()
+
     val snack = remember { SnackbarHostState() }
     val resources = LocalResources.current
     LaunchedEffect(resources) { model.messages.collect { snack.showSnackbar(resources.getString(it)) } }
@@ -121,7 +127,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             null -> Scaffold(bottomBar = {
                 ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Tab.entries.forEach { t ->
-                        ShortNavigationBarItem(t == tab, { model.tab.value = t }, { Icon(painterResource(t.icon), null) },
+                        ShortNavigationBarItem(t == tab, { model.tab.value = t }, {
+                            BadgedBox({ if (t == Tab.BACKUP && update != null) Badge() }) { Icon(painterResource(t.icon), null) }
+                        },
                             label = { Text(stringResource(t.title), maxLines = 1) })
                     }
                 }

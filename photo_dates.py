@@ -9,6 +9,7 @@ import contextlib, heapq, json, math, operator, os, pathlib, re, sqlite3, struct
 
 import exif_write
 import studio_log
+from date_series_page import JS as SERIES_JS
 from photo_dates_page import JS
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dates.json")    # git ho ignoruje
@@ -617,6 +618,35 @@ def keep(app, p):
     return {"ok": True}
 
 
+def hints(app, p):
+    """Co se vi o vybrane serii: ktere fotky maji podezrele datum a u kterych je datum jasne, nejjistejsi napred."""
+    ids = set(_ids(p.get("ids")))
+    clear = [x for x in clear_cases(app) if x["id"] in ids]
+    _, bad, *_ = view(app)
+    clear.sort(key=lambda x: x["rough"])
+    return {"bad": sorted(ids & set(bad)), "named": sorted(i for i in ids if bad.get(i) == "name"),
+            "hints": [{k: x[k] for k in ("id", "s", "src", "rough", "timed")} for x in clear]}
+
+
+def set_dates(app, p):
+    """Data serie vybrane v Knihovne, jak je clovek videl a potvrdil. Na rozdil od fix() nemusi byt puvodni datum podezrele."""
+    items = p.get("items")
+    if not isinstance(items, list) or not 0 < len(items) <= 200:
+        raise DateError("Nejsou vybrané žádné položky")
+    dates = {}
+    for x in items:
+        if not isinstance(x, dict) or type(x.get("id")) is not int or type(x.get("s")) is not int:
+            raise DateError("Zadej datum")
+        if not NO_DATE < x["s"] < time.time() + DAY:
+            raise DateError("Datum musí být od roku 1970 do dneška")
+        dates[x["id"]] = x["s"]
+    with writing():
+        rows, *_ = view(app)
+        if any(i not in rows for i in dates):
+            raise DateError("Opravovat jde jen vlastní fotky")
+        return write(app, rows, dates, {}, {i: [] for i in dates})
+
+
 # ======================= export =======================
 def export_size(c):
     """Jak velky je uz jednou vyexportovany soubor. None = opravena fotka se jeste neexportovala, starsi kopie neplati."""
@@ -655,6 +685,8 @@ def get(app, path, q, gone=lambda: False):
     """(typ, telo) pro GET, nebo None, kdyz adresa patri jinam."""
     if path == "/dates.js":
         return "text/javascript; charset=utf-8", JS
+    if path == "/series.js":
+        return "text/javascript; charset=utf-8", SERIES_JS
     if path == "/api/dates":
         return "application/json", overview(app)
     if path == "/api/dates_near":
@@ -665,7 +697,7 @@ def get(app, path, q, gone=lambda: False):
 def post(app, path, p):
     if path != "/api/dates":
         return None
-    act = {"fix": fix, "fix_many": fix_many, "undo": undo, "keep": keep}.get(p.get("do"))
+    act = {"fix": fix, "fix_many": fix_many, "undo": undo, "keep": keep, "hints": hints, "set": set_dates}.get(p.get("do"))
     if not act:
         raise DateError("Neznámá akce")
     return act(app, p)

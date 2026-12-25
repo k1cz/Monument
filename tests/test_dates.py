@@ -300,11 +300,39 @@ class DatesTest(unittest.TestCase):
         self.assertEqual(tuple(pd.state()["fixed"][4]["pos"]), (45.1, 13.6))
         self.assertEqual((pd.overview(ms)["clear"], len(pd.overview(ms)["fixed"])), ([], 2))
 
+    def test_series_from_the_library(self):
+        """Serie bez data i s datem, ktere samo podezrele neni; vrati se cela."""
+        for i in (1, 2, 3):
+            self.dev.photo(i, filename="P101000{}.JPG".format(i))
+        self.dev.photo(4, "2015-05-01 10:00:00", filename="P1010004.JPG")
+        self.dev.photo(5, "2015-05-01 10:10:00", filename="P1010006.JPG")
+        self.dev.photo(6, filename="P1010005.JPG")
+        self.dev.photo(9, user_id=fake_monument.OTHER)
+        ms.sync()
+        r = pd.hints(ms, {"ids": [1, 4, 6]})
+        self.assertEqual((r["bad"], [(h["id"], h["s"], h["src"]) for h in r["hints"]]), ([1, 6], [(6, at("2015-05-01 10:05:00"), "seq")]))
+        self.assertEqual(r["named"], [])
+        start = at("2005-11-12 20:00:00")
+        for items in ([], [{"id": 1, "s": None}], [{"id": 1, "s": 5}], [{"id": 1, "s": int(time.time()) + 200000}],
+                      [{"id": 1, "s": start}, {"id": 9, "s": start}]):
+            with self.assertRaises(pd.DateError):
+                pd.set_dates(ms, {"items": items})
+        self.assertEqual(self.writes(), [])
+        want = {1: start, 2: start, 3: start + 60, 4: start + 120}
+        r = pd.set_dates(ms, {"items": [{"id": i, "s": s} for i, s in want.items()]})
+        self.assertEqual((sorted(r["done"]), r["failed"], r["stale"]), ([1, 2, 3, 4], 0, False))
+        self.assertEqual({i: self.shot(i) for i in want}, want)
+        self.assertEqual(len(self.writes()), 3)
+        self.assertEqual(pd.record(ms.CAT.tables["content"][4])["old"]["s"], at("2015-05-01 10:00:00"))
+        self.assertIn(4, pd.undo(ms, {"ids": [1, 2, 3, 4]})["done"])
+        self.assertEqual(self.shot(4), at("2015-05-01 10:00:00"))
+
     def test_http(self):
         self.dev.photo(1)
         ms.sync()
         self.assertEqual(json.loads(json.dumps(pd.get(ms, "/api/dates", {})[1]))["items"][0]["id"], 1)
         self.assertIn("datesPage", pd.get(ms, "/dates.js", {})[1])
+        self.assertIn("seriesDlg", pd.get(ms, "/series.js", {})[1])
         self.assertIsNone(pd.get(ms, "/api/jine", {}))
         self.assertIsNone(pd.post(ms, "/api/jine", {}))
         with self.assertRaises(pd.DateError):

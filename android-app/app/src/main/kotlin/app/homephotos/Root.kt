@@ -73,7 +73,10 @@ fun <T> read(model: Model, vararg keys: Any?, query: (Link) -> T): State<T?> {
 @Composable
 fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     val link by model.home.link.collectAsStateWithLifecycle()
-    if (link == null) return@Surface PairScreen(model)
+    if (link == null) return@Surface if (model.pages.lastOrNull() == Page.Notes) {
+        BackHandler { model.back() }
+        NotesScreen(model)
+    } else PairScreen(model)
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
 
@@ -100,7 +103,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             is Page.Map -> saved.SaveableStateProvider("$page") { MapScreen(model, page) }
             Page.Cleaning -> saved.SaveableStateProvider("cleaning") { CleanupScreen(model) }
             is Page.Faces -> FacesScreen(model, page)
+            is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
             Page.Computer -> StudioScreen(model)
+            Page.Notes -> NotesScreen(model)
             Page.AboutDevice -> DeviceScreen(model)
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             is Page.PhoneFolder -> FolderScreen(model, page.path)

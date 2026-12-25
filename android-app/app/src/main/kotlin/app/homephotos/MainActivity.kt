@@ -23,6 +23,16 @@ class MainActivity : ComponentActivity() {
         open(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as HomeApp).watch.start()
+    }
+
+    override fun onStop() {
+        (application as HomeApp).watch.stop()
+        super.onStop()
+    }
+
     private fun open(intent: Intent) {
         if (intent.getStringExtra("tab") == "backup") model.tab.value = Tab.BACKUP
     }

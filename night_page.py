@@ -17,7 +17,7 @@ Object.assign(EN,{
 'Studio teď s Monumentem dělá něco jiného, počkám, až to skončí.':'Studio is doing something else with the Monument, waiting until that ends.',
 'Monument tuhle noc několikrát přestal odpovídat, do další noci ho nechám v klidu.':'The Monument stopped answering several times tonight, it is left alone until the next night.',
 'Souhrn noci':'Summary of the night','Noční úlohy':'Night tasks','otočeno {0}':'turned {0}','ke kontrole {0} se zápisem do souboru':'written into files, to check: {0}','do hledání přidáno {0}':'added to the search: {0}','nepovedlo se {0}':'failed: {0}',
-'nic se neudělalo':'nothing was done','zbývá {0}':'left: {0}','hotovo':'done','Podrobnosti':'Details','Zavřít':'Close','Otáčení fotek':'Turning photos','Zápis do souborů':'Writing into files','Hledání podle obsahu':'Content search',
+'nic se neudělalo':'nothing was done','zbývá {0}':'left: {0}','nic nezbývá':'nothing left','Podrobnosti':'Details','Zavřít':'Close','Otáčení fotek':'Turning photos','Zápis do souborů':'Writing into files','Hledání podle obsahu':'Content search',
 'připraveno ke kontrole {0}':'ready to check: {0}','upravené v mobilu, čekají na tebe: {0}':'edited on the phone, waiting for you: {0}','nešlo přečíst: {0}':'unreadable: {0}','přidáno {0}':'added: {0}',
 'Co práci zdrželo':'What held the work up','Od {0} do {1} počítač spal.':'The computer slept from {0} to {1}.','Od {0} do {1} Studio neběželo.':'Studio was not running from {0} to {1}.',
 'Spící počítač Studio neprobudí. Pomůže začít dřív, dokud u něj ještě jsi.':'Studio does not wake a sleeping computer. An earlier start helps, while you are still at it.',
@@ -63,7 +63,7 @@ function details(L){
   const why=x=>(x.why||[]).length?`<ul style="margin:4px 0 0;padding-left:20px" class="muted">${x.why.map(([e,n])=>`<li>${esc(t(e||'bez popisu'))}${n>1?` (${num(n)})`:''}</li>`).join('')}</ul>`:'';
   const halted=k=>L.halted[k]!=null?`<p style="margin:4px 0 0;color:#ffe2a0">${esc(t('Zastaveno kvůli opakovaným chybám, samo to nepoběží.')+' '+(L.halted[k]?tf('Důvod: {0}',t(L.halted[k])):''))}</p>`:'';
   const part=(name,body)=>`<h3 style="margin:14px 0 4px;font-size:14px">${t(name)}</h3>${body}`;
-  const left=n=>n?tf('zbývá {0}',num(n)):t('hotovo');
+  const left=n=>n?tf('zbývá {0}',num(n)):t('nic nezbývá');
   const used=x=>x.done||x.failed||x.left||x.edited;
   let h=`<h2>${t('Souhrn noci')}</h2><p class="muted" style="margin-top:0">${day(L.start)} – ${day(L.end)}</p>`;
   if(used(r.turn))h+=part('Otáčení fotek',esc(line([tf('otočeno {0}',num(r.turn.done)),r.turn.failed&&tf('nepovedlo se {0}',num(r.turn.failed)),left(r.turn.left)]))+why(r.turn)+halted('turn'));

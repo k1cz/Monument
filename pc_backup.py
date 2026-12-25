@@ -254,7 +254,8 @@ class Backup:
         self.file, self.rows, self.send, self.fetch, self.from_name = state_file, rows, send, fetch, from_name
         self.lock = threading.RLock()
         self.busy = threading.Lock()
-        self.cancel = False
+        self.cancel, self.pausing, self.args, self.auto_run = False, False, None, False
+        self.resume = None      # co ma zaloha po restartu Studia dodelat
         self.asked = False      # zadal uzivatel od spusteni Studia zalohu nebo kontrolu sam?
         self.wanted = None      # (send_missing, again), co uzivatel zadal a ceka, az se zarizeni vzpamatuje
         self.folders, self.auto = [], False
@@ -284,12 +285,15 @@ class Backup:
         self.sums, self.seen, self.refused = d.get("sums") or {}, d.get("seen") or {}, d.get("refused") or {}
         self.remote, self.pending = d.get("remote") or {}, d.get("pending") or {}
         self.dropped, self.undated = d.get("dropped") or {}, d.get("undated") or {}
+        if isinstance(d.get("resume"), list) and len(d["resume"]) == 2:
+            self.wanted = tuple(map(bool, d["resume"]))
 
     def save(self):
         with self.lock:
             text = json.dumps({"folders": self.folders, "auto": self.auto, "sums": self.sums, "seen": self.seen,
                                "refused": self.refused, "remote": self.remote, "pending": self.pending,
-                               "dropped": self.dropped, "undated": self.undated}, ensure_ascii=False, separators=(",", ":"))
+                               "dropped": self.dropped, "undated": self.undated,
+                               "resume": self.resume}, ensure_ascii=False, separators=(",", ":"))
             tmp = self.file + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(text)
@@ -361,6 +365,7 @@ class Backup:
         if not self.busy.acquire(False):
             raise BackupError("Kontrola nebo zálohování už běží")
         self.cancel, self.tried, self.wanted = False, time.time(), None
+        self.args, self.auto_run = (send_missing, again), auto
         self.job = {"phase": "sync", "done": 0, "total": 0, "bytes": 0, "all_bytes": 0, "sent": 0, "error": None}
         threading.Thread(target=self._work, args=(send_missing, again, auto), daemon=True).start()
 
@@ -373,7 +378,25 @@ class Backup:
         self.wanted = (send_missing, again)
 
     def stop(self):
-        self.cancel, self.wanted = True, None
+        had, self.cancel, self.wanted = self.wanted, True, None
+        if had:
+            self.save()     # odlozena zaloha po restartu Studia je i na disku, tak at se neozve znovu
+
+    def pause(self):
+        """Pred restartem Studia: dokonci rozdelany soubor a zbytek zalohy si zapamatuje i na disk."""
+        with self.lock:
+            if not self.busy.locked():
+                self.resume = self.wanted
+            elif not self.cancel and not self.auto_run:
+                self.resume = self.args
+            self.wanted, self.pausing = None, True
+            self.save()
+
+    def unpause(self):
+        """Restart se nekona, zaloha muze pokracovat."""
+        with self.lock:
+            self.wanted, self.resume, self.pausing = self.resume, None, False
+            self.save()
 
     def unsettled(self):
         """Zbyva neco, co zarizeni po nahrani jeste zpracovavalo?"""
@@ -410,6 +433,10 @@ class Backup:
     def _stop(self):
         return self.cancel
 
+    def _stop_reading(self):
+        """Pri cteni se na zarizeni nic nemeni, pred restartem ho tedy jde prerusit hned."""
+        return self.cancel or self.pausing
+
     def check(self):
         """Porovna slozky s katalogem. Obsah cte jen u souboru, jejichz velikost v Monumentu existuje."""
         on = _Device(self.rows(True))
@@ -418,7 +445,7 @@ class Backup:
         found, gone = {}, [f for f in self.folders if not os.path.isdir(f)]
         for folder in self.folders:
             for path, size, mtime, cloud in scan(folder):
-                if self.cancel:
+                if self._stop_reading():
                     raise InterruptedError
                 found[path] = (size, mtime, cloud)
                 self.job["total"] = len(found)
@@ -432,7 +459,7 @@ class Backup:
         for path in todo:
             size, mtime, _ = found[path]
             try:
-                value = checksum(path, self._stop)
+                value = checksum(path, self._stop_reading)
                 with self.lock:
                     self.sums[path] = [size, mtime, value]
             except InterruptedError:
@@ -465,7 +492,7 @@ class Backup:
         todo = [r for cid, r in need.items() if str(cid) not in self.remote]
         self.job.update(phase="compare", done=0, total=len(todo), bytes=0, all_bytes=sum(r["filesize"] for r in todo))
         for r in todo:
-            value = checksum(self.fetch(r["id"]), self._stop)
+            value = checksum(self.fetch(r["id"]), self._stop_reading)
             with self.lock:
                 self.remote[str(r["id"])] = value
             self.job["done"] += 1
@@ -501,7 +528,7 @@ class Backup:
             self.job.update(phase="send", done=0, total=len(todo), bytes=0, all_bytes=sum(self.files[p][1] for p in todo))
         sent, bad_row = set(), 0
         for path in todo:
-            if self.cancel:
+            if self.cancel or self.pausing:
                 break
             size = self.files[path][1]
             base = self.job["bytes"]
@@ -561,7 +588,7 @@ class Backup:
         for delay in (0, 1, 2, 4, 8, 15, 30):
             time.sleep(delay)
             self._confirm(_Device(self.rows(True)))
-            if self.cancel or not any(v in self.pending for v in sent):
+            if self.cancel or self.pausing or not any(v in self.pending for v in sent):
                 break
 
     def _confirm(self, on):

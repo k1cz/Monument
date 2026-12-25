@@ -11,6 +11,7 @@ Postup u jednoho videa:
 import hashlib, http.client, json, os, re, shutil, struct, threading, time
 
 import studio_log
+import updates
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
 
@@ -365,7 +366,8 @@ class Compressor:
             step(job)
         except InterruptedError:
             if state == QUEUED:
-                self.forget(cid)
+                if cid in self.stopped:
+                    self.forget(cid)
             else:
                 self.update(job, state=REVIEW if job.get("new_id") else READY)
         except Unavailable as e:
@@ -398,7 +400,10 @@ class Compressor:
 
     def make(self, job):
         """Stahne original, prevede ho a zkontroluje. Na zarizeni nic nemeni."""
-        cid, stop = job["id"], self._stopper(job["id"])
+        cid, stopped = job["id"], self._stopper(job["id"])
+
+        def stop():         # pred restartem Studia prevod skonci hned a video zustane ve fronte
+            return stopped() or updates.held()
         row = self.dev.row(cid)
         self.allowed(row)
         if not self.tool.find():

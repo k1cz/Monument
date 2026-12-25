@@ -2,7 +2,7 @@
 """
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky a na
 sestrihy, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou opravenou kopii a nechat
-v pocitaci slozit novy sestrih; hotove sestrihy si muze stahnout.
+v pocitaci slozit novy sestrih; hotove sestrihy a svou novou verzi (app_apk.py) si muze stahnout.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -15,11 +15,13 @@ import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
+import app_apk
 import ffmpeg_tool
 import highlights
 import photo_repair
 import qr_code
 import tls_cert
+import updates
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(APP_DIR, "phones.json")             # git oba soubory ignoruje
@@ -43,6 +45,10 @@ class LinkError(ValueError):
 
 
 class OtherDevice(LinkError):
+    status = 409
+
+
+class OtherVersion(LinkError):
     status = 409
 
 
@@ -347,6 +353,22 @@ def _line(text):
     return "".join(c for c in text if c.isprintable() and not "\ud800" <= c <= "\udfff").strip()[:80]
 
 
+def _app(link, p):
+    """Nejnovejsi verze appky, ktera je na tomto pocitaci. Jestli je novejsi nez nainstalovana, si telefon porovna sam."""
+    return {"app": app_apk.newest()[1]}
+
+
+def _app_file(link, p):
+    """APK od pozice from. Telefon posila otisk, aby po vymene souboru nenavazal na jinou verzi."""
+    path, info = app_apk.newest()
+    start = p.get("from", 0)
+    if not info or p.get("sha256") != info["sha256"]:
+        raise OtherVersion("Tahle verze už tu není")
+    if type(start) is not int or not 0 <= start < info["size"]:
+        raise LinkError("Neplatná pozice")
+    return File(path, start, info["size"], "application/vnd.android.package-archive")
+
+
 def _query(p):
     q = p.get("q")
     if not isinstance(q, str) or not q.strip():
@@ -354,7 +376,8 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+         "/link/app": _app, "/link/app_file": _app_file}
 MOST = {"/link/trips": MOST_TRIPS, "/link/film": MOST_FILM}
 
 
@@ -479,11 +502,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in POSTS:
             return self._send(404, {})
         try:
-            answer = POSTS[self.path](link, p)
+            with updates.working():
+                answer = POSTS[self.path](link, p)
             if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
                 self._send_file(answer) if isinstance(answer, File) else self._send(200, answer)
             else:
                 self._send(401, {})
+        except updates.Held:                # Studio se za chvili restartuje
+            self._send(503, {})
         except LinkError as e:
             self._send(e.status, {"error": str(e)})
         except RuntimeError:                # hledani se nepodarilo spustit; proc, to rekne stranka Studia
@@ -507,7 +533,7 @@ def link(app):
 
 
 def get(app, path, q):
-    return ("application/json", link(app).status()) if path == "/api/phones" else None
+    return ("application/json", dict(link(app).status(), app=(app_apk.newest()[1] or {}).get("name"))) if path == "/api/phones" else None
 
 
 def post(app, path, p):

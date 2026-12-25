@@ -187,7 +187,7 @@ def settled():
 
 def index_start():
     with _lock:
-        if _index["proc"] or not ai_env.ai_ready():
+        if _index["proc"] or not ai_env.ai_ready() or _index["again"] == float("inf"):
             return
         os.makedirs(AI_CACHE, exist_ok=True)
         proc = _index["proc"] = _spawn("index")
@@ -207,7 +207,7 @@ def index_start():
             _index["proc"] = None
             if end is None or end["end"] in ("error", "offline"):
                 _index["error"] = (end or {}).get("error") or "Zpracování nečekaně skončilo"
-                _index["again"] = time.time() + RETRY
+                _index["again"] = max(_index["again"], time.time() + RETRY)
     threading.Thread(target=follow, daemon=True).start()
 
 
@@ -215,6 +215,13 @@ def index_stop():
     proc = _index["proc"]
     if proc:
         _tell(proc, "stop")
+
+
+def hold(on):
+    """Pred restartem Studia se indexovani zastavi a samo nezacne; po zruseni zas pokracuje."""
+    _index["again"] = float("inf") if on else 0
+    if on:
+        index_stop()
 
 
 def look_start():

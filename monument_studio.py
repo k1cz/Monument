@@ -11,6 +11,12 @@ Pristupove udaje patri do config.json (zalozka Nastaveni), ne do tohoto souboru.
 Authorization je klic k zarizeni - nesdilej ho.
 """
 
+if __name__ == "__main__":
+    import sys
+    import studio_launcher
+    if studio_launcher.wanted():        # pred ostatnimi importy: spoustec musi prezit i verzi, ktera se ani nenacte
+        sys.exit(studio_launcher.run())
+
 import base64, calendar, collections, concurrent.futures, contextlib, gzip, hashlib, io, itertools, json, math, os, platform
 import re, select, shutil, socket, ssl, string, subprocess, sys, tarfile, threading, time, traceback, unicodedata, webbrowser, zlib
 import http.client, urllib.error, urllib.parse, urllib.request
@@ -35,7 +41,9 @@ import photo_repair
 import phone_link
 import photo_turns
 import qr_code
+import studio_launcher
 import studio_log
+import updates
 
 # ======================= CONFIG (vychozi hodnoty) =======================
 CONFIG = {
@@ -161,8 +169,9 @@ DEVICE_TURN = InTurn()
 
 def may_start(asked):
     """Smi dlouha prace zatizit zarizeni? Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je
-    zarizeni chvili v poradku. Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek."""
-    return ai_search.settled() or (asked and not HEALTH.had_outage())
+    zarizeni chvili v poradku. Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek.
+    Pred restartem kvuli aktualizaci uz se nic noveho nezacina."""
+    return not updates.held() and ( ai_search.settled() or (asked and not HEALTH.had_outage()))
 
 
 def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
@@ -2848,7 +2857,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
-            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD))
+            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief()))
         if p == "/api/catalog":
             if CAT is None:
                 return self._send(200, {"ready": False})
@@ -2964,7 +2973,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
-            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q)
+            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2975,7 +2984,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "Nepovolený přístup"})
         try:
             with studio_log.watch("POST " + self.path):
-                self._do_post(body)
+                if self.path in ("/api/update", "/api/log"):
+                    return self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
+                with updates.working():
+                    self._do_post(body)
         except (OpError, BackupError, ValueError, video_compress.CompressError, collage.CollageError,
                 highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
             self._failed(400, e)
@@ -3004,6 +3016,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
             return self._send(200, {"rows": phone_code()})
+        if p == "/api/update":
+            return self._send(200, updates.post(payload))
         if p == "/api/log":
             studio_log.from_page(payload)
             return self._send(200, {"ok": True})
@@ -3382,6 +3396,7 @@ input::placeholder{color:#7f8798}
       <button class="ghost" id="back" hidden>← Zpět</button>
       <h1 id="title"></h1><span class="muted" id="sub"></span><span class="sp"></span>
       <span id="actions" class="row"></span>
+      <button id="updBtn" class="acc" hidden>Nová verze</button>
       <button id="syncBtn">Synchronizovat</button>
     </header>
     <div class="note" id="note" hidden></div>
@@ -3562,7 +3577,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu a nechat si tu opravit fotku, její kopii pak Studio uloží do Monumentu. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here; Studio then saves the copy to the Monument. They also share the names and main photos of trips, which the app can change. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu a nechat si tu opravit fotku, její kopii pak Studio uloží do Monumentu. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here; Studio then saves the copy to the Monument. They also share the names and main photos of trips, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -5173,9 +5188,10 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu a nechat si tu opravit fotku, její kopii pak Studio uloží do Monumentu. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu a nechat si tu opravit fotku, její kopii pak Studio uloží do Monumentu. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
+    (s.app?`<p class="muted" style="margin:12px 0 0">${esc(tf('Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.',s.app))}</p>`:'')+
     (s.phones.length?`<div class="kv" style="margin-top:14px">${s.phones.map(p=>`<div>${esc(p.name)}</div><div>${esc(p.seen?tf('naposledy {0}',day(p.seen)):tf('připojený {0}',day(p.added)))} <button data-drop="${esc(p.id)}">${t('Odpojit')}</button></div>`).join('')}</div>`:'');
   const act=b=>api('/api/phones',b).then(phonesCard,e=>{fail(e);phonesCard();});
   c.querySelector('[data-pl=switch]').onclick=()=>{
@@ -5196,6 +5212,7 @@ function settingsPage(){
     $('#cPhone').onclick=()=>phoneCode('/api/phone_code','V appce klepni na Naskenovat kód a namiř na obrazovku.','V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.');
     $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();
   }
+  $('#page').insertAdjacentHTML('beforeend','<div class="card" id="upCard"></div>');window.updateCard?.();
   $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Záznam chyb</h2><p class="muted">Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.</p><button id="cLog">Stáhnout záznam</button></div>');
   $('#cLog').onclick=()=>{location.href='/api/log';};
   $('#cScan').onclick=async()=>{
@@ -5282,6 +5299,7 @@ async function poll(){
   try{
     const s=await api('/api/status'),n=$('#note');
     if(s.build!==BUILD)STALE=true;
+    window.updateSeen?.(s.update);
     if(STALE&&freshen()||window.LOST&&mend())return;
     if(DOWN){DOWN=false;if(!$('#page').hidden&&!$('#page').innerText.trim())render();}
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
@@ -5348,6 +5366,7 @@ if(LANG==='en'){
 <script src="/copies.js" onerror="LOST=true"></script>
 <script src="/turns.js" onerror="LOST=true"></script>
 <script src="/file_fix.js" onerror="LOST=true"></script>
+<script src="/updates.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
@@ -5395,16 +5414,28 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+def bind(tries):
+    """Po restartu muze port chvili drzet jeste predchozi proces."""
+    for n in range(tries):
+        try:
+            return Server(("127.0.0.1", UI_PORT), Handler)
+        except OSError:
+            if n == tries - 1:
+                raise
+            time.sleep(0.5)
+
+
 def main():
+    """Vrati navratovy kod: 0, kdyz Studio ukoncil clovek."""
     os.makedirs(THUMB_DIR, exist_ok=True)
     load_config()
-    url = "http://127.0.0.1:{}".format(UI_PORT)
+    url, restarted = "http://127.0.0.1:{}".format(UI_PORT), bool(os.environ.get(studio_launcher.AFTER))
     try:
-        srv = Server(("127.0.0.1", UI_PORT), Handler)
+        srv = bind(20 if restarted else 1)
     except OSError as e:
         print("Port {} is busy - Monument Studio is probably already running. Close its window and start it again.\n({})"
               .format(UI_PORT, e))
-        return
+        return 1
     studio_log.start(lambda: [CONFIG[k] for k in ("auth", "clid", "serial", "host")],
                      "Monument Studio {}, Python {}, {}".format(BUILD, sys.version.split()[0], platform.platform()))
     print("=" * 60)
@@ -5422,15 +5453,18 @@ def main():
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()
     phone_link.link(sys.modules[__name__]).start()
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
+    updates.start(sys.modules[__name__])
+    if not restarted:       # stranka uz otevrena je a sama se nacte znovu
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nDone.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

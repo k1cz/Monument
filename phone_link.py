@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu a na opravu fotky, a ma
-s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky a ulozit do Monumentu novou opravenou kopii.
+s nim spolecne nazvy a hlavni fotky vyletu. Take si odsud stahne svou novou verzi (app_apk.py). Zmenit muze jen ty nazvy a fotky a ulozit do Monumentu novou opravenou kopii.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -14,9 +14,11 @@ import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
+import app_apk
 import photo_repair
 import qr_code
 import tls_cert
+import updates
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(APP_DIR, "phones.json")             # git oba soubory ignoruje
@@ -38,6 +40,10 @@ class LinkError(ValueError):
 
 
 class OtherDevice(LinkError):
+    status = 409
+
+
+class OtherVersion(LinkError):
     status = 409
 
 
@@ -244,6 +250,29 @@ def _repair(link, p):
     raise LinkError("Neznámá akce")
 
 
+class File:
+    """Odpoved, ktera se posila po castech ze souboru od pozice start."""
+
+    def __init__(self, path, start, size):
+        self.path, self.start, self.size = path, start, size
+
+
+def _app(link, p):
+    """Nejnovejsi verze appky, ktera je na tomto pocitaci. Jestli je novejsi nez nainstalovana, si telefon porovna sam."""
+    return {"app": app_apk.newest()[1]}
+
+
+def _app_file(link, p):
+    """APK od pozice from. Telefon posila otisk, aby po vymene souboru nenavazal na jinou verzi."""
+    path, info = app_apk.newest()
+    start = p.get("from", 0)
+    if not info or p.get("sha256") != info["sha256"]:
+        raise OtherVersion("Tahle verze už tu není")
+    if type(start) is not int or not 0 <= start < info["size"]:
+        raise LinkError("Neplatná pozice")
+    return File(path, start, info["size"])
+
+
 def _query(p):
     q = p.get("q")
     if not isinstance(q, str) or not q.strip():
@@ -251,7 +280,8 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair,
+         "/link/app": _app, "/link/app_file": _app_file}
 
 
 def _cut(sock):
@@ -326,6 +356,23 @@ class Handler(BaseHTTPRequestHandler):
         for i in range(0, len(raw), 1 << 16):       # casovy limit spojeni plati pro kazdy kus zvlast
             self.wfile.write(raw[i:i + (1 << 16)])
 
+    def _send_file(self, f):
+        with open(f.path, "rb") as src:
+            src.seek(f.start)
+            left = f.size - f.start
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(left))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while left:
+                part = src.read(min(left, 1 << 16))
+                if not part:
+                    break
+                self.wfile.write(part)
+                left -= len(part)
+
     def do_GET(self):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
         self._send(200, {"version": 1}) if self.path == "/link/hello" else self._send(404, {})
@@ -358,11 +405,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in POSTS:
             return self._send(404, {})
         try:
-            answer = POSTS[self.path](link, p)
+            with updates.working():
+                answer = POSTS[self.path](link, p)
             if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
-                self._send(200, answer)
+                self._send_file(answer) if isinstance(answer, File) else self._send(200, answer)
             else:
                 self._send(401, {})
+        except updates.Held:                # Studio se za chvili restartuje
+            self._send(503, {})
         except LinkError as e:
             self._send(e.status, {"error": str(e)})
         except RuntimeError:                # hledani se nepodarilo spustit; proc, to rekne stranka Studia
@@ -386,7 +436,7 @@ def link(app):
 
 
 def get(app, path, q):
-    return ("application/json", link(app).status()) if path == "/api/phones" else None
+    return ("application/json", dict(link(app).status(), app=(app_apk.newest()[1] or {}).get("name"))) if path == "/api/phones" else None
 
 
 def post(app, path, p):

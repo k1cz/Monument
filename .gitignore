@@ -4,6 +4,7 @@ dates.json
 turns.json
 phones.json
 phone_link.pem
+phone-app/
 covers.json
 cache/
 logs/

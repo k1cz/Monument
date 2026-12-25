@@ -178,6 +178,23 @@ private like the photos; delete that folder to remove it. To remove the AI itsel
 On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.txt && ai-env/bin/python ai_worker.py setup
 && touch ai-env/ready.txt` (not tested).
 
+## Updates
+When Studio runs from a git clone on the `main` branch, it asks GitHub every 30 minutes whether `main` is newer (`git fetch`, nothing else
+is sent). **New version** then appears at the top; it lists the merged changes and, once you confirm, updates and restarts Studio.
+
+- Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
+  queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
+- The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `phones.json`, `cache/`...) are not touched.
+- If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
+  **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
+- Only the page on this computer can start an update; a paired phone cannot.
+
+`python monument_studio.py` therefore runs as two processes: `studio_launcher.py` holds the window and restarts the other one.
+
+An APK of the Android app put into the git-ignored `phone-app/` folder is offered to paired phones as an update (the highest version code
+wins). Android itself checks that it is signed with the same key and asks before it installs it.
+
 ## When something goes wrong
 Studio writes errors, slow answers of the device, long waits and script errors of the page to `logs/studio.log` (git‑ignored, at most
 8 MB). **Settings → Error log** downloads it as one text file. The device key, search queries and names of people are left out of the
@@ -187,7 +204,7 @@ download; file names may be in it, so look through it before you post it publicl
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
 **Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, and does nothing else, and
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, hands over a newer version of the app, and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)

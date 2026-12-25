@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 import hashlib, http.client, json, os, socket, ssl, sys, tempfile, threading, time, types, unittest, warnings
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import monument_studio as ms            # noqa: E402
 import phone_link as pl                 # noqa: E402
 import tls_cert                         # noqa: E402
+import updates                          # noqa: E402
+from test_updates import fake_apk       # noqa: E402
 
 
 class PhoneLinkTest(unittest.TestCase):
@@ -29,7 +31,7 @@ class PhoneLinkTest(unittest.TestCase):
         self.addCleanup(link.stop)
         return link
 
-    def ask(self, path, body=None, key=None, method="POST", **headers):
+    def ask(self, path, body=None, key=None, method="POST", read=lambda raw: json.loads(raw or b"{}"), **headers):
         c = ssl.create_default_context()
         c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
         h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=10)
@@ -39,7 +41,7 @@ class PhoneLinkTest(unittest.TestCase):
             h.request(method, path, None if body is None else json.dumps(body), headers)
             self.seen = hashlib.sha256(h.sock.getpeercert(True)).hexdigest() if h.sock else None
             r = h.getresponse()
-            return r.status, json.loads(r.read() or b"{}")
+            return r.status, read(r.read())
         finally:
             h.close()
 
@@ -55,6 +57,34 @@ class PhoneLinkTest(unittest.TestCase):
 
     def pair(self, name="Pixel"):
         return self.ask("/link/pair", {"code": self.code()["code"], "name": name})[1]["key"]
+
+    def test_phone_takes_the_new_app(self):
+        self.patch(pl.app_apk, "DIR", os.path.dirname(pl.FILE))
+        self.link.switch(True)
+        key = self.pair()
+        self.assertEqual(self.ask("/link/app", {}, key), (200, {"app": None}))
+        path = os.path.join(pl.app_apk.DIR, "app.apk")
+        fake_apk(path, 21, "0.19")
+        with open(path, "rb") as f:
+            raw = f.read()
+        app = self.ask("/link/app", {}, key)[1]["app"]
+        self.assertEqual(app, {"code": 21, "name": "0.19", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+        for start in (0, 100):
+            self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"], "from": start}, key, read=bytes), (200, raw[start:]))
+        self.assertEqual(self.ask("/link/app_file", {"sha256": "0" * 64}, key)[0], 409)
+        for start in (-1, len(raw), "1", True):
+            self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"], "from": start}, key)[0], 400)
+        self.assertEqual(self.ask("/link/app", {})[0], 401)
+        self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"]})[0], 401)
+
+    def test_phone_cannot_update_studio_and_waits_during_restart(self):
+        self.link.switch(True)
+        key = self.pair()
+        for path in ("/api/update", "/link/update", "/update"):
+            self.assertEqual(self.ask(path, {"do": "update"}, key)[0], 404)
+        updates._hold.set()
+        self.addCleanup(updates._hold.clear)
+        self.assertEqual(self.ask("/link/app", {}, key)[0], 503)
 
     def test_nothing_listens_until_it_is_turned_on(self):
         self.link.start()

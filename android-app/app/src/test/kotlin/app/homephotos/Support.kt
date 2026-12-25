@@ -115,6 +115,7 @@ class FakeMedia : ContentProvider() {
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if ("made" in uri.pathSegments) return ParcelFileDescriptor.open(made[uri.lastPathSegment!!.toInt()].second, ParcelFileDescriptor.parseMode(mode))
         check(mode == "r") { "The app must only read" }
         val e = entries.single { it.id == uri.lastPathSegment!!.toLong() }
         val f = File.createTempFile("media", null)
@@ -130,9 +131,20 @@ class FakeMedia : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?) = error("The app must only read")
+    /** New pictures the app made. */
+    val made = mutableListOf<Pair<ContentValues, File>>()
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri {
+        made += values!! to File.createTempFile("made", null)
+        return Uri.withAppendedPath(uri, "made/${made.lastIndex}")
+    }
+
     override fun delete(uri: Uri, where: String?, args: Array<String>?) = error("The app must only read")
-    override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = error("The app must only read")
+    override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?): Int {
+        check("made" in uri.pathSegments) { "The app must only read" }
+        made[uri.lastPathSegment!!.toInt()].first.putAll(values!!)
+        return 1
+    }
 
     companion object {
         fun install(vararg entries: Entry) = ContentProviderController.of(FakeMedia()).create(MediaStore.AUTHORITY).get().apply { this.entries += entries }

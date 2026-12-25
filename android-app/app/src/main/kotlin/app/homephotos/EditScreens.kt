@@ -39,6 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.homephotos.core.Collage
 import app.homephotos.core.Dates
 import app.homephotos.core.Item
 import app.homephotos.core.Person
@@ -54,6 +55,7 @@ import java.time.format.FormatStyle
 fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val mine = items.filter { it.mine }
     val photos = mine.filter { !it.video }
+    val sheet = items.size in 2..Collage.MOST && items.none { it.video }
     val album by read(model, shelf) { l -> (shelf as? Shelf.InAlbum)?.let { s -> l.catalog.albums().find { it.id == s.id && it.mine } } }
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
     val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
@@ -65,10 +67,11 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         open = false
         if (photos.size > 1) by = degrees else { model.editor.turn(photos, degrees); done() }
     }
-    if (mine.isEmpty() && album == null && person == null && trip == null) return
+    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet) return
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
+            if (sheet) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { open = false; model.pages += Page.Making(items); done() })
             if (photos.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })

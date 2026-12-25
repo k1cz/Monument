@@ -328,6 +328,45 @@ class StudioTest : Screens() {
     }
 }
 
+class CollageTest : Screens() {
+    @Test
+    fun `chosen photos make a collage in the gallery`() {
+        val media = FakeMedia.install()
+        start()
+        val library = app.home.link.value!!.library.items(Shelf.Library)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            val tiles = rule.onAllNodes(hasContentDescription("IMG_", substring = true))
+            tiles[0].performTouchInput { longClick() }
+            wait("Vybrána 1")
+            for (n in 1..11) if (!library[n].video && rule.onAllNodesWithText("Vybrány 4").fetchSemanticsNodes().isEmpty()) tiles[n].performClick()
+            wait("Vybrány 4")
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Vytvořit koláž")
+            tap("Vytvořit koláž")
+            wait("Klepnutím na dvě fotky")
+            shot("x-kolaz")
+            rule.onNode(hasContentDescription("Fotka 1")).performClick()
+            wait("Teď klepni na druhou")
+            rule.onNode(hasContentDescription("Fotka 3")).performClick()
+            tap("Na výšku")
+            rule.onNode(hasContentDescription("Rozložení 2")).performClick()
+            tap("Černý rámeček")
+            shot("xa-kolaz")
+            tap("Uložit do telefonu")
+            shot("xc-ulozeno", 100)
+            rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); media.made.singleOrNull()?.first?.getAsInteger("is_pending") == 0 }
+            wait("Koláž je v galerii telefonu")
+        }
+        val (values, file) = media.made.single()
+        assertEquals("Pictures/Domácí fotky", values.getAsString("relative_path"))
+        val picture = BitmapFactory.decodeFile(file.path)
+        assertEquals(2048 to 2560, picture.width to picture.height)
+        assertEquals(Color.BLACK, picture.getPixel(3, 3))
+        File(System.getProperty("shots")!!).resolve("xb-kolaz.jpg").writeBytes(file.readBytes())
+    }
+}
+
 class MemoriesTest : Screens() {
     @Test
     fun `memories go day by day`() {

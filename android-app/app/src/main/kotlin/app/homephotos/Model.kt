@@ -2,6 +2,7 @@ package app.homephotos
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateListOf
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -20,6 +21,7 @@ import app.homephotos.core.Stopped
 import app.homephotos.core.identify
 import app.homephotos.core.restart
 import app.homephotos.core.search
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,6 +56,8 @@ sealed interface Page {
     data class Map(val filter: Filter = Filter(), val focus: Spot? = null) : Page
     data object AboutDevice : Page
     data object Computer : Page
+    /** Making a collage of the photos. */
+    data class Making(val items: List<Item>) : Page
     data object Cleaning : Page
     data class Faces(val person: Long, val name: String) : Page
     data object Folders : Page
@@ -245,21 +249,55 @@ class Model(app: Application) : AndroidViewModel(app) {
         BackupWorker.chosen(getApplication())
     }
 
+    // ---- collages ----
+    val drawing = MutableStateFlow(false)
+
+    private fun collage(plan: CollagePlan, use: suspend (Bitmap) -> Unit) = viewModelScope.launch {
+        if (!drawing.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            val link = home.link.value ?: return@launch
+            use(withContext(Dispatchers.Default) { draw(getApplication(), link, plan) })
+        } catch (_: IOException) {
+            _messages.emit(R.string.collage_failed)
+        } finally {
+            drawing.value = false
+        }
+    }
+
+    fun saveCollage(plan: CollagePlan) = collage(plan) { picture ->
+        withContext(Dispatchers.IO) { saveToGallery(getApplication(), collageName()) { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+        _messages.emit(R.string.collage_saved)
+    }
+
+    fun shareCollage(plan: CollagePlan, open: (Intent) -> Unit) = collage(plan) { picture ->
+        open(sending(withContext(Dispatchers.IO) {
+            shared().resolve(collageName()).also { f -> f.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+        }))
+    }
+
     // ---- sharing ----
+    /** An empty place for a file that is given to another app. */
+    private fun shared() = getApplication<Application>().cacheDir.resolve("share").apply { deleteRecursively(); mkdirs() }
+
+    private fun sending(file: File): Intent {
+        val app = getApplication<Application>()
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.share", file)
+        return Intent.createChooser(Intent(Intent.ACTION_SEND).setType(app.contentResolver.getType(uri) ?: "*/*")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
+    }
+
     fun share(item: Item, open: (Intent) -> Unit) = viewModelScope.launch {
         val app = getApplication<Application>()
         if (item.video) _messages.emit(R.string.downloading)
         try {
             val file = withContext(Dispatchers.IO) {
                 val device = home.link.value?.device ?: throw IOException()
-                val dir = app.cacheDir.resolve("share").apply { deleteRecursively(); mkdirs() }
+                val dir = shared()
                 val name = item.name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "${item.id}" }
                 val context = currentCoroutineContext()
                 dir.resolve(name).also { f -> f.outputStream().use { device.download(item.id, it, stop = { !context.isActive }) } }
             }
-            val uri = FileProvider.getUriForFile(app, "${app.packageName}.share", file)
-            open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(app.contentResolver.getType(uri) ?: "*/*")
-                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+            open(sending(file))
         } catch (_: IOException) {
             _messages.emit(R.string.download_failed)
         } catch (_: Stopped) {

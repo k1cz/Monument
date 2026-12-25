@@ -46,6 +46,19 @@ class LibraryTest {
     }
 
     @Test
+    fun `photos found by somebody else keep to the filters and to the order`() {
+        fill()
+        catalog.sync(device)
+        fun ids(shelf: Shelf.Picked) = library.items(shelf).map { it.id }
+        val found = listOf(4L, 999L, 1L, 3L, 2L)        // 999 is not in the library
+        assertEquals(listOf(4L, 1L, 3L, 2L), ids(Shelf.Picked(found, Filter(), ranked = true)))
+        assertEquals(listOf(4L, 3L, 2L, 1L), ids(Shelf.Picked(found, Filter())))
+        assertEquals(listOf(3L, 2L), ids(Shelf.Picked(found, Filter(), setOf(2021), ranked = true)))
+        assertEquals(listOf(1L, 2L), ids(Shelf.Picked(found, Filter(people = setOf(50)), ranked = true)))
+        assertEquals(emptyList(), ids(Shelf.Picked(emptyList(), Filter())))
+    }
+
+    @Test
     fun `words are found anywhere without accents`() {
         fill()
         catalog.sync(device)

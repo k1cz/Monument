@@ -33,10 +33,20 @@ sealed interface Shelf {
     data class InAlbum(val id: Long) : Shelf
     data class OfPerson(val id: Long) : Shelf
 
-    // these three are worked out by Library
+    /** Ordered by time of taking, so months and days make sense. */
+    val dated get() = this != Trash && (this as? Picked)?.ranked != true
+
+    // these are worked out by Library
     data class Matching(val filter: Filter) : Shelf
     data class Memories(val day: LocalDate) : Shelf
     data class OfTrip(val id: Long) : Shelf
+
+    /** Photos somebody else found, narrowed by [filter] and [years]. With [ranked] they stay in the given order, at most [MOST] of them. */
+    data class Picked(val ids: List<Long>, val filter: Filter, val years: Set<Int> = emptySet(), val ranked: Boolean = false) : Shelf {
+        companion object {
+            const val MOST = 300
+        }
+    }
 }
 
 /**
@@ -213,7 +223,7 @@ class Catalog(internal val db: Db, private val clid: String) {
             Shelf.Trash -> "c.deleted_at IS NOT NULL AND c.user_id=$mine" to null
             is Shelf.InAlbum -> "c.deleted_at IS NULL AND c.id IN (SELECT content_id FROM c_albumcontent WHERE album_id=?)" to shelf.id
             is Shelf.OfPerson -> "c.deleted_at IS NULL AND c.id IN ($OF_PERSON)" to shelf.id
-            is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip -> error("A question for Library")
+            is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip, is Shelf.Picked -> error("A question for Library")
         }
         val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
         return select(where, arg, order)

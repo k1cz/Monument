@@ -11,6 +11,8 @@ import app.homephotos.core.End
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import java.io.File
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -56,16 +58,45 @@ class HomeTest {
         val script = "import sys, monument_studio as s; s.CONFIG.update(host='10.0.0.5', port=8201, clid='12', auth='${"f0".repeat(40)}', serial='S-1');" +
             "print(chr(10).join(s.phone_code()))"
         val rows = ProcessBuilder("python3", "-c", script).directory(File(System.getProperty("repo")!!)).start().inputStream.bufferedReader().readLines()
-        val n = (rows.size + 8) * 4
-        val pixels = IntArray(n * n) { i ->
-            if (rows.getOrNull(i / n / 4 - 4)?.getOrNull(i % n / 4 - 4) == '1') 0xFF000000.toInt() else -1
-        }
-        val text = com.google.zxing.qrcode.QRCodeReader().decode(com.google.zxing.BinaryBitmap(
-            com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(n, n, pixels)))).text
+        val text = read(rows)
         val who = fromCode(text)!!
         assertEquals(listOf("10.0.0.5", 8201, "12", "f0".repeat(40), "S-1"), listOf(who.host, who.port, who.clid, who.auth, who.serial))
         assertNull(fromCode("https://example.com"))
         assertNull(fromCode("homephotos:{}"))
+    }
+
+    private fun read(rows: List<String>): String {
+        val n = (rows.size + 8) * 4
+        val pixels = IntArray(n * n) { i ->
+            if (rows.getOrNull(i / n / 4 - 4)?.getOrNull(i % n / 4 - 4) == '1') 0xFF000000.toInt() else -1
+        }
+        return com.google.zxing.qrcode.QRCodeReader().decode(com.google.zxing.BinaryBitmap(
+            com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(n, n, pixels)))).text
+    }
+
+    @Test
+    fun `phone connects to Studio by its code and keeps the key encrypted`() = FakeStudio().use { studio ->
+        server.pair()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val asking = Asking(home, scope)
+        fun result(what: () -> Unit): Asking.Health {
+            what()
+            return runBlocking { asking.health.first { !it.working && it != Asking.Health() } }
+        }
+        val code = studio.call("code")
+        assertNull(fromCode(code))
+        assertNull(fromStudioCode("homephotos:{}"))
+        assertEquals(StudioTrouble.BAD_CODE, result { asking.join("https://example.com") }.trouble)
+        asking.leave()
+        assertEquals(true, runBlocking { asking.join(code); asking.health.first { it.describes != null || it.trouble != null } }.describes)
+        val p = home.studio.value!!.pairing
+        val stored = app.getSharedPreferences("vault", 0).getString("studio", null)!!
+        assertFalse(p.key in stored || p.key in String(android.util.Base64.decode(stored, 0), Charsets.ISO_8859_1))
+        assertEquals(p, Vault(app) { javax.crypto.spec.SecretKeySpec(ByteArray(32) { it.toByte() }, "AES") }.studio())
+        home.forget()
+        assertNull(home.studio.value)
+        assertFalse(app.getSharedPreferences("vault", 0).contains("studio"))
+        scope.cancel()
     }
 
     @Test

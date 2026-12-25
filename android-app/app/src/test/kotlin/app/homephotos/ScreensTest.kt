@@ -37,6 +37,7 @@ import app.homephotos.core.End
 import app.homephotos.core.Filter
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.Studio
 import app.homephotos.core.Turned
 import coil3.SingletonImageLoader
 import java.io.ByteArrayOutputStream
@@ -253,6 +254,48 @@ class SearchTest : Screens() {
             rule.onNode(hasContentDescription("Podrobnosti")).performClick()
             wait("Fotoaparát")
             window("s-podrobnosti")
+        }
+    }
+}
+
+class StudioTest : Screens() {
+    @Test
+    fun `Studio finds photos by what is in them`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        val mine = app.home.link.value!!.library.items(Shelf.Library).map { it.id }
+        studio.call("""{"text": [${mine[40]}, 999999], "look": ${mine.slice(listOf(90, 7, 300, 55, 21, 130)).map { listOf(it, 5.0) }}}""")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Záloha")
+            wait("Zařízení")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Připojit Studio"))
+            tap("Připojit Studio")
+            wait("Naskenovat kód")
+            shot("studio-0", 20)
+            app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio v počítači"))
+            rule.onAllNodesWithText("Nastavení").onLast().performClick()
+            wait("Studio odpovídá")
+            shot("studio-1", 20)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            tap("Fotky")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Hledat")).performClick()
+            wait("Místo, člověk")
+            rule.onNode(hasSetTextAction()).performTextInput("pes na sněhu")
+            repeat(100) { rule.mainClock.advanceTimeBy(20); Thread.sleep(20); rule.waitForIdle() }
+            wait("Podle popisu")
+            wait("1 položka")           // the catalog has nothing, so what Studio found is shown at once; 999999 is not in the library
+            shot("studio-2", 60)
+            tap("Podle popisu")
+            wait("6 položek")
+            shot("studio-3", 60)
+            studio.call("off")
+            rule.onNode(hasSetTextAction()).performTextInput("x")
+            repeat(100) { rule.mainClock.advanceTimeBy(20); Thread.sleep(20); rule.waitForIdle() }
+            wait("Studio neodpovídá")
+            shot("studio-4", 20)
         }
     }
 }

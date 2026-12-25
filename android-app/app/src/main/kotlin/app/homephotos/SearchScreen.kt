@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,7 +72,17 @@ fun SearchScreen(model: Model) {
     val filter by model.filter.collectAsStateWithLifecycle()
     val found by read(model, filter) { it.library.find(filter) }
     var open by remember { mutableStateOf<Kind?>(null) }
-    PhotosScreen(model, Shelf.Matching(filter), stringResource(R.string.search), model::back, R.string.nothing_found, above = {
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    val answer by model.asking.state.collectAsStateWithLifecycle()
+    LaunchedEffect(filter.text, studio) { model.asking.about(filter.text) }
+    var wanted by rememberSaveable(filter.text) { mutableStateOf<Source?>(null) }
+    val asked = answer.takeIf { studio != null && it.words == filter.text }
+    // words the catalog does not know are most likely a description
+    val source = wanted ?: Source.entries.takeIf { found?.items?.isEmpty() == true }?.find { asked?.of(it).orEmpty().isNotEmpty() } ?: Source.PHONE
+    val shelf = if (source == Source.PHONE || asked == null) Shelf.Matching(filter)
+        else Shelf.Picked(asked.of(source).orEmpty(), filter.copy(text = ""), asked.years, ranked = source == Source.LOOK)
+    val shown by read(model, shelf, found) { if (shelf is Shelf.Picked) it.library.items(shelf).size else found?.items?.size }
+    PhotosScreen(model, shelf, stringResource(R.string.search), model::back, R.string.nothing_found, above = {
         Words(filter.text) { model.filter.value = model.filter.value.copy(text = it) }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
             Kind.entries.forEach { k ->
@@ -78,14 +90,30 @@ fun SearchScreen(model: Model) {
                 FilterChip(chosen != null, { open = k }, { Text(chosen ?: stringResource(k.title), maxLines = 1) })
             }
         }
+        if (asked != null) Sources(model, asked, source) { wanted = it }
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            val n = found?.items?.size ?: 0
+            val n = shown ?: 0
             Text(pluralStringResource(R.plurals.items, n, n), Modifier.weight(1f).padding(vertical = 14.dp), MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall)
             if (!filter.empty) TextButton({ model.filter.value = Filter() }) { Text(stringResource(R.string.clear)) }
         }
-    }) { Action(R.drawable.ic_map, R.string.show_on_map) { model.pages += Page.Map(filter) } }
+    }) { if (shelf is Shelf.Matching) Action(R.drawable.ic_map, R.string.show_on_map) { model.pages += Page.Map(filter) } }
     open?.let { k -> found?.let { Choice(k, filter, it.options, { f -> model.filter.value = f }) { open = null } } }
+}
+
+/** What Studio found next to the phone's own results. */
+@Composable
+private fun Sources(model: Model, asked: Asked, source: Source, onChoose: (Source) -> Unit) {
+    val offered = Source.entries.filter { it == Source.PHONE || asked.of(it).orEmpty().isNotEmpty() }
+    if (offered.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        offered.forEach { s -> FilterChip(s == source, { onChoose(s) }, { Text(stringResource(s.title), maxLines = 1) }) }
+    }
+    val said = asked.trouble?.text ?: if (asked.waiting) R.string.studio_searching else return
+    Row(Modifier.fillMaxWidth().then(if (asked.trouble != null) Modifier.clickable { model.pages += Page.Computer } else Modifier)
+        .padding(16.dp, 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        if (asked.trouble == null) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Text(stringResource(said), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

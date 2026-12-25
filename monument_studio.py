@@ -3727,6 +3727,7 @@ async function api(path,body,signal){
 function toast(text,opt={}){
   const d=document.createElement('div');d.className='toast'+(opt.err?' err':'');
   d.append(t(text));
+  if(opt.link){const a=document.createElement('a');a.href=opt.link[1];a.textContent=t(opt.link[0]);d.append(' ',a);}
   if(opt.action){const b=document.createElement('button');b.textContent=t(opt.action);b.onclick=()=>{d.remove();opt.run();};d.append(b);}
   while($('#toasts').children.length>2)$('#toasts').firstChild.remove();
   $('#toasts').append(d);setTimeout(()=>d.remove(),opt.err||opt.action?8000:3500);

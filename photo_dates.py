@@ -267,8 +267,8 @@ def clear_cases(app):
             continue
         ref = got["ref"]
         # misto jen od temer stejne fotky, soused v cisle mohl vzniknout jinde
-        place = ref if ref in {x[1] for x in near} and rows[ref].get("location_id") and ref in place_of and \
-            not rows[i].get("location_id") and not app.gps(rows[i]) else None
+        place = ref if ref in {x[1] for x in near} and app.gps(rows[ref]) and ref in place_of and \
+            can_place(app, rows[i]) else None
         out.append({"id": i, "n": rows[i].get("filename"), "old": app.shot_time(rows[i]), "s": got["s"], "src": got["src"],
                     "ref": ref, "rough": got.get("rough", False), "timed": got.get("timed", True), "from": place,
                     "place": places[place_of[place]]["n"] if place else None})
@@ -416,13 +416,13 @@ def near(app, cid):
         best = sorted(found.items(), key=lambda x: (x[1][0], x[0]))[:limit]
         return [{"id": i, "n": rows[i].get("filename"), "s": times[i], "why": sorted(r[1]), "v": rows[i]["type"] == 2,
                  "place": places[place_of[i]]["n"] if i in place_of else None,
-                 "loc": bool(rows[i].get("location_id"))} for i, r in best]
+                 "loc": bool(app.gps(rows[i]))} for i, r in best]
     copies = sorted((r[0], i, times[i]) for i, r in refs.items() if "copy" in r[1])
     guess = suggest(app, me, copies, neighbours(app, rows, bad, seq, me), series)
     if guess and guess["ref"] and guess["ref"] not in refs:     # soused z tehoz dne muze mit cislo dal nez SEQ_GAP
         refs[guess["ref"]] = [-1, {"seq"}]
     return {"id": cid, "guess": guess, "n": me.get("filename"), "s": times[cid], "why": why, "look": cid in looks,
-            "placed": bool(me.get("location_id") or app.gps(me)), "refs": out(refs, LIMIT), "mates": out(mates, 60)}
+            "placed": not can_place(app, me), "refs": out(refs, LIMIT), "mates": out(mates, 60)}
 
 
 # ======================= zapis =======================
@@ -531,33 +531,29 @@ def fix_many(app, p):
                      {i: [offer[i]["ref"]] if offer[i]["ref"] else [] for i in dates})
 
 
+def can_place(app, c):
+    """Lze fotce doplnit misto? Jen kdyz zadne nema a jde do ni zapsat poloha (viz file_fix.py)."""
+    return is_jpeg(c) and not c.get("location_id") and not app.gps(c)
+
+
 def write(app, rows, dates, sources, refs):
-    """Zapise data {id: cas} a mista podle fotek {id: radek}, overi je a puvodni hodnoty ulozi pro vraceni."""
-    where = {i: (c["location_id"], app.gps(c)) for i, c in sources.items()
-             if c.get("location_id") and not rows[i].get("location_id") and not app.gps(rows[i])}
+    """Zapise data {id: cas}, overi je a puvodni hodnoty ulozi pro vraceni.
+
+    Polohu podle fotek sources {id: radek} si jen zapamatuje a doplni ji zapis do souboru (file_fix.py) nebo export:
+    udaj o miste (location_id) Monument vzdycky odmitl (firmware 3.3.5, chyba 400), proto se mu neposila.
+    """
+    where = {i: app.gps(c) for i, c in sources.items() if app.gps(c) and can_place(app, rows[i])}
     with LOCK:
         fixed, before = state()["fixed"], {}
         for i, s in dates.items():
             c, last = rows[i], record(rows[i])
             before[i] = fixed.get(i)
-            old = last["old"] if last else {"s": app.shot_time(c), "at": c.get("taken_at"), "loc": c.get("location_id")}
-            loc, pos = where.get(i) or ((last or {}).get("loc"), (last or {}).get("pos"))
+            old = last["old"] if last else {"s": app.shot_time(c), "at": c.get("taken_at")}
             fixed[i] = {"old": old, "s": s, "at": int(time.time()), "sum": c.get("checksum"), "refs": refs[i],
-                        "loc": loc, "pos": pos}
+                        "pos": where.get(i) or (last or {}).get("pos")}
         save(app)       # puvodni hodnoty musi byt na disku driv, nez je zarizeni prepise
-    # misto jde prvni: kdyby ho zarizeni bralo jako prepis celeho zaznamu, datum se zapise az po nem
-    groups, unwritten = {}, set()
-    for i, (loc, _) in where.items():
-        groups.setdefault(loc, []).append(i)
-    down = None
-    for loc, ids in groups.items():
-        error = down or put(app, {"cids": ids, "location_id": loc})
-        if error:
-            unwritten.update(ids)
-            down = error if isinstance(error, Down) else None
     errors = put_dates(app, dates)
-    done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in dates.items() if i not in errors)
-                           and all(t.get(i, {}).get("location_id") == w[0] for i, w in where.items() if i not in unwritten))
+    done, fresh = wait_for(app, lambda t: all(app.shot_time(t.get(i, {})) == s for i, s in dates.items() if i not in errors))
     with app.LOCK, LOCK:
         now = app.CAT.tables["content"]
         first = next(iter(errors.values()), None)
@@ -569,15 +565,11 @@ def write(app, rows, dates, sources, refs):
                     fixed[i] = before[i]
                 else:
                     fixed.pop(i, None)
-        unplaced = [i for i, w in where.items() if now.get(i, {}).get("location_id") != w[0]]
-        if fresh:
-            for i in set(unplaced) & unwritten & set(fixed):
-                fixed[i].update(loc=None)
         save(app)
     if len(errors) == len(dates):
         raise DateError("Zařízení změnu data nepřijalo: {}".format(first))
-    return {"done": [i for i in dates if i not in errors], "failed": len(errors), "unplaced": len(unplaced),
-            "stale": not done}
+    return {"done": [i for i in dates if i not in errors], "failed": len(errors),
+            "placed": sum(i not in errors for i in where), "stale": not done}
 
 
 def undo(app, p):
@@ -598,12 +590,6 @@ def undo(app, p):
             if value(r) <= NO_DATE:
                 return (c.get("taken_at") or 0) <= NO_DATE
             return app.shot_time(c) == r["old"]["s"]
-        places = {}
-        for i, r in old.items():
-            if r.get("loc") and rows[i].get("location_id") == r["loc"]:
-                places.setdefault(r["old"]["loc"] or 0, []).append(i)
-        for loc, group in places.items():
-            put(app, {"cids": group, "location_id": loc})
         errors = put_dates(app, {i: value(r) for i, r in old.items()})
         wait_for(app, lambda t: all(back(t, i) for i in old if i not in errors))
         with app.LOCK, LOCK:
@@ -611,12 +597,11 @@ def undo(app, p):
             done = [i for i in old if back(now, i)]
             for i in done:
                 state()["fixed"].pop(i, None)
-            left = [i for i in sum(places.values(), []) if (now.get(i, {}).get("location_id") or 0) != (old[i]["old"]["loc"] or 0)]
             save(app)
         if not done:
             raise DateError("Monument původní stav nevrátil: {}".format(next(iter(errors.values())) if errors
                             else "prázdné datum nejspíš zapsat neumí"))
-        return {"done": done, "failed": len(old) - len(done), "unplaced": len(left)}
+        return {"done": done, "failed": len(old) - len(done)}
 
 
 def keep(app, p):

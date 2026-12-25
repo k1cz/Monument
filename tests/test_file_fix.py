@@ -96,6 +96,16 @@ class FileFixTest(unittest.TestCase):
     def todo(self):
         return [c["id"] for c in ff.fixer(ms).status()["todo"]]
 
+    def test_place_from_the_dates_page_gets_into_the_file(self):
+        raw = self.dev.files[5] = PLAIN + b"5"
+        self.dev.photo(5, filename="p5.jpg", filesize=len(raw), checksum=hashlib.sha1(raw).hexdigest())
+        self.dev.photo(6, "2018-07-14 15:20:01", location_id=7, geo_lat=49.5, geo_lon=18.25)
+        ms.sync()
+        self.assertEqual(pd.fix(ms, {"id": 5, "s": WHEN, "place": 6})["placed"], 1)
+        job = self.write(5).status()["review"][0]
+        self.assertTrue(job["place"])
+        self.assertEqual(self.dev.files[job["new_id"]], exif_write.trim(exif_write.stamp(raw, WHEN, (49.5, 18.25))))
+
     def test_offers_only_own_photos_with_a_fix(self):
         self.file(3, user_id=OTHER)
         self.file(4, name="p4.heic")

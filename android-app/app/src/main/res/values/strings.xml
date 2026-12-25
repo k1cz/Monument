@@ -408,6 +408,14 @@
     <string name="version_silent">The computer did not answer at %1$s</string>
     <string name="version_newest">The computer had no newer one at %1$s</string>
     <string name="version_ask">Check</string>
+    <string name="morning">Remind me in the morning</string>
+    <string name="morning_denied">Allow notifications for this app in the settings of the phone</string>
+    <string name="widget_add">Add to the home screen</string>
+    <string name="widget_about">A photo from this day in earlier years</string>
+    <string name="widget_later">The photo comes when the phone is at home, next to the Monument</string>
+    <string name="widget_empty">No memories today</string>
+    <string name="date_held_some">Rotated and edited photos kept their date</string>
+    <string name="turn_not_original">The Monument returns an edited copy instead of the original photo, so it would be rotated twice. Nothing was changed.</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>
@@ -512,6 +520,18 @@
     <string name="channel_problem">Backup problems</string>
     <string name="backing_up">Backing up photos</string>
     <string name="backup_problem">Backup needs attention</string>
+    <plurals name="date_held">
+        <item quantity="one">%d photo is rotated or edited and keeps its date. With another one the Monument would hand out the edited copy instead of the original.</item>
+        <item quantity="other">%d photos are rotated or edited and keep their dates. With other ones the Monument would hand out the edited copies instead of the originals.</item>
+    </plurals>
+    <plurals name="years_ago">
+        <item quantity="one">%d year ago</item>
+        <item quantity="other">%d years ago</item>
+    </plurals>
+    <plurals name="memories_count">
+        <item quantity="one">%d photo from these days in earlier years</item>
+        <item quantity="other">%d photos from these days in earlier years</item>
+    </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>
         <item quantity="other">Upload %1$d files</item>

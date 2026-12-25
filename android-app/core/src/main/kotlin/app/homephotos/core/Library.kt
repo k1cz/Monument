@@ -226,6 +226,21 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
         return index().items.filter { i -> i.date?.let { it.year < day.year && (it.monthValue to it.dayOfMonth) in near } == true }
     }
 
+    /**
+     * At most [most] photos to remember on that day, from as many years as possible and favorites first. A day without any gets one of the
+     * favorites, another one every day.
+     */
+    fun picks(day: LocalDate, most: Int): List<Item> {
+        val years = memories(day).filter { !it.video }.groupBy { it.date!!.year }.toSortedMap(reverseOrder()).values.map { all ->
+            val stars = all.filter { it.favorite }
+            stars + (all - stars.toSet()).let { it.drop(it.size / 2) + it.take(it.size / 2) }      // the first ones of a day are seldom the best
+        }
+        val picked = (0 until most).flatMap { n -> years.mapNotNull { it.getOrNull(n) } }.take(most)
+        if (picked.isNotEmpty()) return picked
+        val stars = index().items.filter { it.favorite && !it.video && it.date != null }
+        return if (stars.isEmpty()) emptyList() else listOf(stars[Math.floorMod(day.toEpochDay() * 7919, stars.size)])
+    }
+
     fun trips(): List<Trip> = choices.shown(index().trips)
 
     /** An empty name brings the automatic one back. */

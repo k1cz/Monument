@@ -27,6 +27,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -49,10 +57,33 @@ fun MemoriesScreen(model: Model) {
     PhotosScreen(model, Shelf.Memories(day), name, model::back, R.string.no_memories, above = {
         Text(stringResource(R.string.memories_text), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp)) { Reminders(model) }
     }) {
         if (ago != 0L) Action(R.drawable.ic_clock, R.string.today) { ago = 0 }
         Action(R.drawable.ic_previous, R.string.day_before) { ago-- }
         Action(R.drawable.ic_next, R.string.day_after) { ago++ }
+    }
+}
+
+/** The morning notification and the widget. */
+@Composable
+private fun Reminders(model: Model) {
+    val context = LocalContext.current
+    val home = model.home
+    var on by remember { mutableStateOf(home.morning) }
+    fun set(yes: Boolean) {
+        home.morning = yes
+        on = yes
+        MemoriesWorker.morning(context)
+    }
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) set(true) else model.say(R.string.morning_denied) }
+    Choice(R.string.morning, on) { yes ->
+        if (yes && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS) else set(yes)
+    }
+    val widgets = remember { AppWidgetManager.getInstance(context) }
+    if (widgets.isRequestPinAppWidgetSupported) TextButton({ widgets.requestPinAppWidget(ComponentName(context, MemoriesWidget::class.java), null, null) }) {
+        Text(stringResource(R.string.widget_add))
     }
 }
 

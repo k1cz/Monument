@@ -103,6 +103,36 @@ class EditsTest {
     }
 
     @Test
+    fun `turned and edited photos keep their date`() {
+        fill()
+        val first = catalog.taken(1)!!
+        turner.turn(1, 90)
+        fake.call("photo", 5, "2020-05-05 10:00:00")
+        fake.call("turned", 5, 90)      // elsewhere, the phone does not know about it yet
+        assertEquals(Redated(2, false, 2), redate.set(mapOf(1L to first + 60, 4L to first, 5L to first)))
+        assertEquals(listOf(first, first), listOf(catalog.taken(1), catalog.taken(4)))
+        assertEquals("0", fake.call("spoiled").content)
+        assertTrue(catalog.dateHeld(1) && catalog.dateHeld(5) && !catalog.dateHeld(4))
+        turner.turn(1, -90)
+        assertEquals(Redated(0, false), redate.set(mapOf(1L to first + 60)))
+        turner.turn(1, 90)      // the other way round the original is checked after the device has finished
+        assertEquals(90, rotation(1))
+    }
+
+    @Test
+    fun `a photo whose original the device no longer hands out is not turned twice`() {
+        fake.call("jpegs")
+        fake.call("photo", 1, "2020-05-01 10:00:00", kw = mapOf("checksum" to "a".repeat(40)))
+        fake.call("turned", 1, 90)
+        fake.call("spoil", 1)
+        catalog.sync(device)
+        assertEquals(Problem.NOT_ORIGINAL, fails(1))
+        assertEquals(90, rotation(1))
+        assertEquals(emptyList(), drawn)
+        assertEquals(emptyList(), safe.list()!!.toList())
+    }
+
+    @Test
     fun `a silent device is not asked for the rest of the dates`() {
         fill()
         fake.set("fail_next" to 99)

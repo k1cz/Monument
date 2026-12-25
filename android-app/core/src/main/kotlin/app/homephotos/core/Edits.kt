@@ -31,6 +31,8 @@ enum class Problem {
     /** Cropped or colored in the device's own app; turning it here would lose that. */
     EDITED_ELSEWHERE,
     TOO_LARGE,
+    /** The device hands out a changed copy in place of the original, so it would be turned twice. */
+    NOT_ORIGINAL,
     /** The device did not give back the same original afterwards, so the change was taken back. */
     ORIGINAL_CHANGED,
 }
@@ -53,24 +55,36 @@ class Turner(private val device: Device, private val catalog: Catalog, private v
             val (now, source) = source(id)
             val to = Math.floorMod(now + by, 360)
             if (to == now) return
-            val picture = if (to == 0) null else draw(source, to) ?: throw EditFailed(Problem.TOO_LARGE)
             safe.mkdirs()
             val copy = safe.resolve("$id")
             copy.outputStream().use { device.download(id, it, pause = pause) }
             val before = copy.sum()
+            if (stored.edited && stored.checksum.length == before.length && !stored.checksum.equals(before, ignoreCase = true)) {
+                copy.delete()
+                throw EditFailed(Problem.NOT_ORIGINAL)
+            }
+            val picture = if (to == 0) null else draw(source, to) ?: run { copy.delete(); throw EditFailed(Problem.TOO_LARGE) }
             val version = catalog.version(id)
             pause(500)
+            catalog.turned += id
             val failure = try {
                 save(id, to, picture)
                 null
             } catch (e: DeviceException) {
                 e
             }
+            // Checked only when the device has finished its work, as it could change its mind about the original until then.
+            if (failure == null) settle(id, version)
             check(id, before, source)
             copy.delete()
             // An error may come after the change was made, and only the photo itself says what is true.
-            if (failure != null && source(id).first != to) throw EditFailed(if (failure.status == 0) Problem.SILENT else Problem.REFUSED, failure)
-            settle(id, version)
+            if (failure != null) {
+                val left = source(id).first
+                if (left == 0) catalog.turned -= id
+                if (left != to) throw EditFailed(if (failure.status == 0) Problem.SILENT else Problem.REFUSED, failure)
+                settle(id, version)
+            }
+            if (to == 0) catalog.turned -= id
         } catch (e: DeviceException) {
             throw EditFailed(if (e.status in 400..499) Problem.REFUSED else Problem.SILENT, e)
         }
@@ -117,7 +131,10 @@ class Turner(private val device: Device, private val catalog: Catalog, private v
             now.delete()
         }
         if (same) return
+        val version = catalog.version(id)
         device.json("DELETE", "content/$id/edit")
+        settle(id, version)
+        catalog.turned -= id
         throw EditFailed(Problem.ORIGINAL_CHANGED)
     }
 
@@ -170,8 +187,8 @@ class Turner(private val device: Device, private val catalog: Catalog, private v
     }
 }
 
-/** [wrong] photos did not get their date. A [silent] device should not be asked for anything more now. */
-data class Redated(val wrong: Int, val silent: Boolean)
+/** [wrong] photos did not get their date, [held] of them because they are turned or edited. A [silent] device should not be asked for anything more now. */
+data class Redated(val wrong: Int, val silent: Boolean, val held: Int = 0)
 
 /** Dates on the device, with a memory of what they were before. The files themselves stay as they are. */
 class Redate(private val device: Device, private val catalog: Catalog, private val db: Db, private val pause: (Long) -> Unit = Thread::sleep) {
@@ -180,11 +197,18 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
     }
 
     /**
-     * Writes wall times and says how many of the photos did not get theirs. Photos of others are left out. [stop] is asked between requests.
+     * Writes wall times and says how many of the photos did not get theirs. Photos of others are left out, and so are turned and edited ones, see
+     * [Catalog.dateHeld]. [stop] is asked between requests.
      */
     fun set(dates: Map<Long, Long>, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}): Redated {
         var silent = false
-        val own = dates.filter { (id, at) -> at > NONE && catalog.byId(id)?.trashed == false }
+        try {
+            catalog.sync(device)        // a photo may have been turned elsewhere a moment ago
+        } catch (_: DeviceException) {
+            return Redated(dates.size, true)
+        }
+        val held = dates.keys.count(catalog::dateHeld)
+        val own = dates.filter { (id, at) -> at > NONE && catalog.byId(id)?.let { !it.trashed && !it.edited } == true }
         val before = own.keys.associateWith { catalog.taken(it) }
         var done = 0
         for ((at, ids) in own.entries.groupBy({ it.value }, { it.key })) {
@@ -219,7 +243,7 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
             if (first == at) db.exec("DELETE FROM b_dates WHERE id=?", id)
             else db.exec("INSERT OR REPLACE INTO b_dates VALUES(?,?,?)", id, first, at)
         }
-        return Redated(dates.size - right(), silent)
+        return Redated(dates.size - right(), silent, held)
     }
 
     /** What the date was before it was changed here, unless somebody else has changed it since. */

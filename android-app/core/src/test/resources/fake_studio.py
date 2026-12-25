@@ -1,6 +1,6 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved, films or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
 import hashlib, json, os, shutil, sys, tempfile, threading, time, types
@@ -99,6 +99,54 @@ films, asked_films = Films(), []
 pl.ffmpeg_tool.find = lambda: ("ffmpeg", "ffprobe") if data["describe"] else None
 
 
+class Compressor:
+    """In place of video_compress.Compressor: videos get to the state "becomes", "pictures" and "film" are shown."""
+
+    def __init__(self):
+        self.jobs, self.now, self.told = {}, [], []
+
+    def add(self, ids, quality):
+        for i in ids:
+            self.told.append(["add", i, quality])
+            self.jobs[i] = {"id": i, "name": "VID_{}.mp4".format(i), "state": "queued", "size": 9000000, "at": len(self.jobs)}
+        self.turn()
+
+    def turn(self):
+        self.now = []
+        for j in self.jobs.values():
+            if j["state"] == "queued" and data.get("becomes"):
+                j.update(state=data["becomes"], new_size=3000000, score=95.4, losses=["telemetry"], pictures=1, error=data.get("error"))
+            elif j["state"] == "queued" and not self.now:
+                self.now = [{"id": j["id"], "phase": "encode", "part": 0.4}]
+
+    def output(self, cid):
+        return data["film"] if self.jobs.get(cid, {}).get("state") == "ready" else None
+
+    def picture(self, cid, n, new):
+        return data["pictures"][new] if n == 0 and self.output(cid) else None
+
+    def tell(what):
+        def f(self, cid):
+            self.told.append([what, cid])
+            if self.jobs.get(cid, {}).get("state") in (None, "done"):
+                raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
+            if what in ("discard", "undo"):
+                del self.jobs[cid]
+            else:
+                self.jobs[cid].update(state="review", lost=["place"]) if what == "replace" and data.get("lose") else self.jobs[cid].update(state="done")
+        return f
+
+    discard, undo, retry, accept_loss = tell("discard"), tell("undo"), tell("retry"), tell("accept_loss")
+    one = tell("replace")
+
+    def replace(self, ids):
+        for i in ids:
+            self.one(i)
+
+
+compressor = Compressor()
+
+
 def newest(link, p):
     if "app" not in data:
         return {"app": None}
@@ -121,7 +169,9 @@ photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "
 photo_repair.work, photo_repair.save = work, save
 # nobody listens on the first address, like on a network card the phone cannot reach
 app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, shot_time=lambda c: 0, CACHE_DIR=folder,
-                            OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start)
+                            OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
+                            get_compress=lambda: compressor, compress_status=lambda: {"ffmpeg": True, "gpu": data["describe"], "resting": False,
+                                                                                      "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values())})
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []
@@ -141,11 +191,13 @@ for line in sys.stdin:
     elif line == "trips":
         answer = json.dumps(ms.trip_choices())
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"]
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":
         answer = json.dumps(asked_films)
+    elif line == "shrunk":
+        answer = json.dumps(compressor.told)
     elif line == "asked":
         answer = json.dumps(asked)
     elif line in ("on", "off"):
@@ -157,4 +209,5 @@ for line in sys.stdin:
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
         data.update(new)
+        compressor.turn()
     print(answer, flush=True)

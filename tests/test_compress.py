@@ -4,6 +4,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,6 +13,7 @@ import ffmpeg_tool                      # noqa: E402
 import monument_studio as ms            # noqa: E402
 import original_read                    # noqa: E402
 import pc_backup as pb                  # noqa: E402
+import phone_link as pl                 # noqa: E402
 import test_studio                      # noqa: E402
 import video_compress as vc             # noqa: E402
 from fake_monument import OTHER         # noqa: E402
@@ -64,7 +66,8 @@ class FakeTool:
         if args[-1] != "-":
             with open(args[-1], "wb") as f:
                 f.write(mp4(self.new_size))
-            on_progress(10)
+            if on_progress:
+                on_progress(10)
 
 
 class CompressTest(unittest.TestCase):
@@ -115,7 +118,43 @@ class CompressTest(unittest.TestCase):
         self.assertLess(job["new_size"], 4000)
         self.assertEqual(self.writes(), [])
         self.assertFalse(self.send())
-        self.assertEqual(os.listdir(self.c.home(1)), ["VID_1_komprese.mp4"])     # stazeny original uz nezabira misto
+        # stazeny original uz nezabira misto, zustaly z nej jen obrazky pro porovnani
+        pictures = [k + "_{}.jpg".format(n) for k in ("after", "before") for n in range(3)]
+        self.assertEqual(sorted(os.listdir(self.c.home(1))), ["VID_1_komprese.mp4"] + pictures)
+        self.assertEqual((job["pictures"], self.c.picture(1, 2, True)), (3, os.path.join(self.c.home(1), "after_2.jpg")))
+        self.assertIsNone(self.c.picture(1, 3, True))
+        starts = [a[1] for a in self.tool.runs if a[0] == "-ss"]
+        self.assertEqual(starts, ["2.000", "2.000", "5.000", "5.000", "8.000", "8.000"])    # stejne okamziky
+
+    def test_phone_replaces_only_one_confirmed_video(self):
+        self.video(2)
+        ms.sync()
+        link = types.SimpleNamespace(app=ms, serial=lambda: "")
+        def ask(do, **kw):
+            return pl._compress(link, dict(kw, do=do))
+        self.assertEqual(ask("add", ids=[1, 2], quality="normal"), {})
+        self.assertEqual(ask("add", ids=[99], quality="normal"), {"failed": "library"})
+        while self.c.work(vc.QUEUED, self.c.make):
+            pass
+        state = ask("state")
+        self.assertEqual([(j["id"], j["state"], j["score"], j["pictures"], j["error"]) for j in state["jobs"]], [(1, "ready", 95.4, 3, None), (2, "ready", 95.4, 3, None)])
+        self.assertNotIn(self.tmp.name, str(state))
+        with open(self.c.output(1), "rb") as f:
+            whole = f.read()
+        piece = ask("file", id=1, **{"from": 100})
+        self.assertEqual((piece.path, piece.start, piece.size), (self.c.output(1), 100, len(whole)))
+        self.assertTrue(ask("picture", id=1, n=0, after=True))
+        self.assertEqual((ask("picture", id=1, n=9), ask("file", id=5)), ({"failed": "gone"}, {"failed": "gone"}))
+        for bad in (dict(do="replace", ids=[1, 2]), dict(do="replace", id="1"), dict(do="replace"), dict(do="add", ids=[], quality="normal"),
+                    dict(do="add", ids=[1] * 101, quality="normal"), dict(do="install", id=1), dict(do="file", id=1, **{"from": len(whole)})):
+            with self.assertRaises(pl.LinkError):
+                pl._compress(link, bad)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(ask("replace", id=1), {})
+        self.send()
+        self.assertEqual((self.state(1), self.state(2), self.trashed()), (vc.DONE, vc.READY, [1]))
+        self.assertEqual(ask("replace", id=1), {"failed": "state"})
+        self.assertEqual(pl._compress_trouble("Originál se nepodařilo stáhnout: C:/tajna"), "silent")
 
     def test_confirmed_video_replaces_original_with_date_album_and_favourite(self):
         album = ms.run_op({"op": "album_create", "name": "A", "ids": [1]})["album"]
@@ -414,6 +453,16 @@ class TestRealFfmpeg(unittest.TestCase):
             SoftTool().run(["-xerror", "-i", out, "-f", "null", "-"])
             with open(out, "rb") as f:
                 return info, after, f.read()
+
+    def test_pictures_for_comparison(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, "source.mp4"), os.path.join(d, "a.mp4")
+            for path, extra in ((src, ["-c:v", "libx264"]), (out, ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=none"])):
+                subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2", *extra, path], check=True)
+            infos = ffmpeg_tool.probe(src), ffmpeg_tool.probe(out)
+            made = vc.Compressor(d, None, SoftTool()).pictures(*infos, src, out, 2)
+            sizes = [vc.video_stream(ffmpeg_tool.probe(vc.Compressor.picture_path(d, n, new)))["width"] for n in range(made) for new in (False, True)]
+            self.assertEqual(sizes, [640] * 6)
 
     def test_phone_video_keeps_place_and_time(self):
         before, after, raw = self.convert("a.mov", "-metadata", "location=" + PLACE, "-pix_fmt", "yuv420p")

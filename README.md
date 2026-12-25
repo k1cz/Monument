@@ -69,7 +69,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   *Fix dates > Series* finds such series by itself: undated photos with consecutive file names, or a run from a camera with
   a reset clock. It compares them with dated photos of the same event (this needs the content search index) and keeps only
   matches that also agree in order, or in one common clock shift. The matched pairs are shown side by side, all other times
-  are marked as estimates, and without matches no time is suggested. Nothing is written until you confirm
+  are marked as estimates (expect them to be off by tens of minutes), and without a clear match no time is suggested. Nothing is written until you confirm
 - **Fixes into files** – writes the corrected date, the location taken over with it and the rotation into the photo file
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to
@@ -209,8 +209,8 @@ download; file names may be in it, so look through it before you post it publicl
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
-**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored or a highlight video made on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over together with a newer version of the app, and does nothing else, and
+**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, a highlight video made or large videos made smaller on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)

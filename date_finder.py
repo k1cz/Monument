@@ -6,7 +6,7 @@ Kazda fotka serie ukaze na podobne fotky s datem. Za oporu se bere jen to, co se
 = pozdejsi cas (serie bez casu), nebo vsude stejny posun hodin (serie s vynulovanymi hodinami). Zbytek je odhad a jako
 odhad se i ukaze; bez opory se zadny cas nenavrhne. Zapis dela az okno Opravit datum serie (date_series_page.py).
 """
-import bisect, contextlib, heapq, os, pathlib, sqlite3, struct
+import bisect, contextlib, os, pathlib, re, sqlite3, struct, time
 
 import photo_dates as pd
 from date_finder_page import JS   # noqa: F401  posila ho photo_dates.get
@@ -15,13 +15,18 @@ LEAST = 3                   # od kolika ruznych fotek je to serie
 ID_GAP = 300                # o kolik se smi lisit id sousednich fotek; jina davka nahravani = jina serie
 CLOCK_GAP = 7 * pd.DAY      # delsi serii uz okno neumi posunout naraz
 EVENT_GAP = 5 * 3600        # delsi pauza mezi fotkami s datem oddeluje dve akce
-EVENT_SPAN = 10 * pd.DAY    # serie muze pokryt vic akci za sebou, treba dovolenou
+EVENT_SPAN = 7 * pd.DAY     # serie muze pokryt vic akci za sebou, treba dovolenou
 ASK = 24                    # kolika fotek serie se zepta cele knihovny, z jake akce asi jsou
-EVENTS, POOL = 6, 1500      # kolik akci a kolik jejich fotek se pak porovna presne
+POOL = 600                  # s kolika fotkami akce se serie porovna presne
 FLOOR = 0.75                # nejmensi podobnost obsahu, stejne jako v Oprave data
-ENOUGH = 3                  # kolik opor staci, aby byl den jisty
+NEAREST = 10                # z kolika nejpodobnejsich se pocita, jak bezna fotka je
+ENOUGH = 3                  # nejmene opor, ze kterych se da cist poradi
 SHIFT_SPREAD = 900          # o kolik sekund se smi lisit posun hodin zjisteny z ruznych fotek
-CHANCE, CLEAR = 1.2, 1.5    # kolikrat silnejsi nez nahoda musi opory byt, aby se cas ukazal / aby byl jisty
+# Zmereno na skutecne knihovne: 23 useku fotek, kde akci fotil i jiny fotak, se skrytym datem. Nad CLEAR vysla vzdy
+# spravna akce (nejvyssi pomer u spatne byl 1,32). Nad CHANCE byla polovina odhadnutych casu vedle nejvys o 4 az 50 minut,
+# desetina i o 2 az 3 hodiny; pod CHANCE uz podoba fotek o case nic nerikala.
+CLEAR, CHANCE = 1.5, 1.4
+_OLYMPUS = re.compile(r"P([1-9A-C])(0[1-9]|[12]\d|3[01])\d{4}\.\w+$", re.I)
 VIEW = {"key": None, "data": None}
 FOUND = {"key": None, "data": {}}
 
@@ -102,10 +107,14 @@ def groups(app):
         key = (pd.VIEW["key"], app.LOOKS_REV)
         if VIEW["key"] == key:
             return VIEW["data"]
-        plain, clocks, num = {}, {}, {}
+        plain, clocks, num, clock = {}, {}, {}, {}
+        for i, why in bad.items():
+            at = (rows[i].get("camera_id"), app.shot_time(rows[i]))
+            clock[at] = clock.get(at, 0) + 1
         for i, why in bad.items():
             c = rows[i]
-            if why == "none":
+            # fotak bez hodin da vsem fotkam tentyz cas, ten pak nerika nic o rozestupech ani o poradi
+            if why == "none" or why != "name" and clock[c.get("camera_id"), app.shot_time(c)] >= LEAST:
                 n = pd.number(app, c.get("filename"))
                 if n:
                     num[i] = n[1]
@@ -115,7 +124,7 @@ def groups(app):
         out = []
         for cameras in plain.values():
             for run in _join_copies(app, [r for ids in cameras.values() for r in _runs(app, rows, ids, num)]):
-                out.append((False, "none", [i for _, i in sorted(run)], len({n for n, _ in run})))
+                out.append((False, bad[run[0][1]], [i for _, i in sorted(run)], len({n for n, _ in run})))
         for (why, _), ids in clocks.items():
             for run in _clocks(app, rows, ids):
                 run.sort(key=lambda i: (app.shot_time(rows[i]), i))
@@ -143,20 +152,27 @@ def _events(app):
 
 def chain(pairs):
     """Nejsilnejsi rada dvojic (poradi, cas, vaha, id, vzor), ve ktere s poradim roste i cas. Kazda fotka nejvys jednou."""
-    pairs = sorted(pairs, key=lambda p: (p[0], p[1]))
-    best, prev = [], []
-    for n, p in enumerate(pairs):
-        top, where = 0, None
-        for k in range(n):
-            q = pairs[k]
-            if q[0] < p[0] and p[1] - q[1] >= p[0] - q[0] and best[k] > top:     # rychleji nez snimek za vterinu fotak nefoti
-                top, where = best[k], k
-        best.append(top + p[2])
-        prev.append(where)
-    out, at = [], max(range(len(pairs)), key=best.__getitem__, default=None)
-    while at is not None:
-        out.append(pairs[at])
-        at = prev[at]
+    pairs = sorted(pairs, key=lambda p: (p[0], -p[1]))
+    times = sorted({p[1] for p in pairs})
+    tree = [(0, None)] * (len(times) + 1)       # Fenwickuv strom: nejlepsi rada koncici nejpozdeji v danem case
+    top = (0, None)
+    for p in pairs:                             # sestupny cas: dvojice stejne fotky na sebe nenavazou
+        n = bisect.bisect_left(times, p[1]) + 1
+        best, k = (0, None), n
+        while k:
+            best = max(best, tree[k], key=lambda x: x[0])
+            k -= k & -k
+        if best[1] and best[1][0][0] == p[0]:   # stejny cas u teze fotky
+            continue
+        mine = (best[0] + p[2], (p, best[1]))
+        top = max(top, mine, key=lambda x: x[0])
+        while n <= len(times):
+            tree[n] = max(tree[n], mine, key=lambda x: x[0])
+            n += n & -n
+    out, at = [], top[1]
+    while at:
+        out.append(at[0])
+        at = at[1]
     return out[::-1]
 
 
@@ -176,36 +192,29 @@ def same_shift(pairs):
     return sorted(best)
 
 
-class _Vectors:
-    """Vektory hledani v obsahu; bez nainstalovaneho hledani je prazdny."""
-    CLOSE = 12          # kolik nejblizsich podle znamenek se porovna presne, viz photo_dates.Signs
+def _vectors(app, ids):
+    """{id: vektor} z indexu hledani v obsahu; bez nainstalovaneho hledani prazdne."""
+    path, ids, out = pd.ai_file(app), list(ids), {}
+    if not os.path.exists(path):
+        return out
+    try:
+        with contextlib.closing(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            for k in range(0, len(ids), 500):
+                part = ids[k:k + 500]
+                for i, v in db.execute("SELECT cid, v FROM vec WHERE kind='look' AND cid IN ({})".format(
+                        ",".join("?" * len(part))), part):
+                    out[i] = struct.unpack("{}e".format(len(v) // 2), v)
+    except (sqlite3.Error, struct.error, ValueError, TypeError) as e:
+        print("Dates: content index not used:", e)
+    return out
 
-    def __init__(self, app, ids):
-        self.v = {}
-        path = pd.ai_file(app)
-        if not os.path.exists(path):
-            return
-        try:
-            with contextlib.closing(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-                ids = list(ids)
-                for k in range(0, len(ids), 500):
-                    part = ids[k:k + 500]
-                    for i, v in db.execute("SELECT cid, v FROM vec WHERE kind='look' AND cid IN ({})".format(
-                            ",".join("?" * len(part))), part):
-                        self.v[i] = (int(v[1::2].translate(pd.Signs.BIT), 2), v)
-        except (sqlite3.Error, ValueError, TypeError) as e:
-            print("Dates: content index not used:", e)
 
-    def best(self, i, pool):
-        """[(podobnost, id)] fotek z pool, ktere se nejvic podobaji fotce i"""
-        if i not in self.v:
-            return []
-        sign, raw = self.v[i]
-        close = heapq.nsmallest(self.CLOSE, ((bin(self.v[j][0] ^ sign).count("1"), j) for j in pool
-                                             if j in self.v and len(self.v[j][1]) == len(raw)))
-        unpack = struct.Struct("{}e".format(len(raw) // 2)).unpack
-        mine = unpack(raw)
-        return [(pd._dot(mine, unpack(self.v[j][1])), j) for _, j in close]
+def _named_day(rows, ids):
+    """(mesic, den) z nazvu Olympusu: P5080012 = 8. kvetna. 1. leden znamena vynulovane hodiny, ten nic nerika."""
+    found = {_OLYMPUS.match(rows[i].get("filename") or "") for i in ids}
+    days = {(int(m[1], 16), int(m[2])) for m in found if m}
+    day = days.pop() if len(days) == 1 and None not in found else None
+    return day if day != (1, 1) else None
 
 
 class Gone(Exception):
@@ -215,8 +224,9 @@ class Gone(Exception):
 def propose(app, key, gone=lambda: False):
     """Navrh pro jednu serii:
 
-    pins  = [{id, s, ref, score}] opory; ostatni fotky dostanou cas odhadem mezi nimi, nebo stejnym posunem hodin
-    sure  = opor je dost a shodnou se, day = den, ze ktereho serie nejspis je, i kdyz se cas urcit neda (nebo None)
+    day, until = odkdy dokdy byla akce, ze ktere serie je, sure = zadna jina ji nekonkuruje; jinak je day None
+    pins  = [{id, s, ref, at}] opory pro cas; ostatni fotky dostanou odhad mezi nimi, nebo stejny posun hodin (shift).
+            Prazdne, kdyz podoba fotek nesedi s jejich poradim.
     """
     group = next((g for g in groups(app) if g["key"] == key), None)
     if not group:
@@ -267,69 +277,83 @@ def _propose(app, group, gone):
         k = bisect.bisect_left(ids, j)
         if any(abs(j - ids[n]) <= ID_GAP // 3 for n in (k - 1, k) if 0 <= n < len(ids)):
             beside[event(j)] = beside.get(event(j), 0) + 1
-    order = sorted(votes, key=lambda e: -votes[e])[:EVENTS]
-    order += [e for e in sorted(beside, key=lambda e: -beside[e])[:2] if e not in order]
+
+    def span(e):
+        return line[starts[e]][0], line[(starts[e + 1] if e + 1 < len(starts) else len(line)) - 1][0]
+
+    for e, n in beside.items():
+        if n >= LEAST:
+            votes[e] = votes.get(e, 0) * 1.15 + 0.01    # nahrane hned vedle; samo o sobe jen napoveda
+    named = _named_day(rows, group["ids"])
+    if named:
+        votes = {e: v for e, v in votes.items()
+                 if any(time.gmtime(s)[1:3] == named for s in {*range(span(e)[0], span(e)[1], pd.DAY), span(e)[1]})}
+    order = sorted(votes, key=lambda e: -votes[e])
+    out = {"key": group["key"], "pins": [], "sure": False, "day": None, "shift": None}
     if not order:
-        return {"key": group["key"], "pins": [], "sure": False, "day": None, "shift": None}
-    # 2. s jejich fotkami se presne porovna kazda fotka serie
-    pools = {}
-    for e in order:
-        end = starts[e + 1] if e + 1 < len(starts) else len(line)
-        pools[e] = [i for _, i in line[starts[e]:min(end, starts[e] + POOL)]]
+        return out
+    # sousedni dny teze dovolene si nekonkuruji
+    top = votes[order[0]]
+    mine = [e for e in order if votes[e] >= top / 2 and abs(span(e)[0] - span(order[0])[0]) <= EVENT_SPAN]
+    rest = max((votes[e] for e in order if e not in mine), default=0)
+    if named and beside.get(order[0], 0) >= LEAST:
+        out["sure"] = True      # den je v nazvu a fotky z toho dne jsou nahrane hned vedle
+    else:
+        out["sure"] = top >= 0.05 and top >= CLEAR * rest
+    if not out["sure"] and not copies:
+        return out
+    out["day"] = min(span(e)[0] for e in mine)
+    out["until"] = max(span(e)[1] for e in mine)
+    # 2. s fotkami nejlepsi akce se presne porovna cela serie; cas se cte, jen kdyz je jasna i mezi sousednimi dny
+    e = order[0]
+    trust = out["sure"] and top >= CLEAR * max((votes[x] for x in order[1:]), default=0)
+    pool = [i for _, i in line[starts[e]:starts[e + 1] if e + 1 < len(starts) else len(line)]]
+    if len(pool) > POOL:
+        pool = sorted({*pool[::len(pool) // POOL + 1], *(j for j in copies.values() if j in set(pool))}, key=dated.get)
     with pd.NEAR:
         if gone():
             raise Gone
-        vec = _Vectors(app, set(group["ids"]).union(*pools.values()))
+        vec = _vectors(app, {*group["ids"], *pool})
     with app.LOCK:
-        near = {i: app._Look(i, None, app.LOOKS[i]) for p in pools.values() for i in p if i in app.LOOKS}
-    place, pairs = {}, {e: [] for e in order}
+        near = {j: app._Look(j, None, app.LOOKS[j]) for j in pool if j in app.LOOKS}
+    alike, same = {}, set()
     for i in group["ids"]:
-        # kopie stejne fotky sdileji jedno misto v poradi
-        place.setdefault(own[i] if group["clock"] else names[i][1], len(place))
-        n, me = place[own[i] if group["clock"] else names[i][1]], app._Look(i, None, looks[i]) if i in looks else None
         with pd.NEAR:
             if gone():
                 raise Gone
-            for e in order:
-                best = {j: score for score, j in vec.best(i, pools[e]) if score >= FLOOR}
-                if copies.get(i) in pools[e]:
-                    best[copies[i]] = 1
-                if me and me.contrast >= app.FAR_CONTRAST:
-                    best.update((j, 1) for j in pools[e] if j in near and me.differs(near[j], 16) <= app.FAR_BITS)
-                for score, j in sorted(((s, j) for j, s in best.items()), reverse=True)[:3]:
-                    pairs[e].append((n, dated[j] - (own[i] if group["clock"] else 0), score - FLOOR + 0.01, i, j, score))
-    return _choose(group, order, pairs, beside, line, starts, own, dated)
-
-
-def _choose(group, order, pairs, beside, line, starts, own, dated):
-    """Z akci v order vybere tu, ktera k serii sedi nejlip; pairs[akce] viz chain()."""
-    pick = same_shift if group["clock"] else chain
-    found = sorted(((sum(p[2] for p in got), e, got) for e, got in ((e, pick(pairs[e])) for e in order)), key=lambda x: -x[0])
-    _, e, got = found[0]
-    # serie pres vic dni (dovolena): sousedni akce se pridaji, kdyz maji samy dost opor
-    near = [x for x in found[1:] if len(x[2]) >= ENOUGH and abs(line[starts[x[1]]][0] - line[starts[e]][0]) <= EVENT_SPAN]
-    if near:
-        more = pick([p for x in [found[0]] + near for p in pairs[x[1]]])
-        if len(more) >= len(got) + ENOUGH:
-            got = more
-    rest = [x for x in found[1:] if x not in near]
-    second = rest[0][0] if rest else 0
-    # Kolik by vyslo nahodou: totez s obracenym poradim serie. Podobne zabery z jednoho mista (podium) by jinak vzdycky
-    # slozily nejakou radu, a cas by byl vymysleny.
-    used = [p for x in ([found[0]] + near if len(got) > len(found[0][2]) else [found[0]]) for p in pairs[x[1]]]
-    ends = min(own.values()) + max(own.values()) if group["clock"] else 0
-    noise = sum(p[2] for p in pick([(-p[0], dated[p[4]] - ends + own[p[3]] if group["clock"] else p[1]) + p[2:] for p in used]))
-    total = sum(p[2] for p in got)
-    if len(got) >= ENOUGH and total < CHANCE * noise:
-        got = []
-    if not got:
-        e = max(beside, key=beside.get, default=None)
-        return {"key": group["key"], "pins": [], "sure": False, "day": line[starts[e]][0] if e is not None else None, "shift": None}
-    out = {"key": group["key"], "sure": len(got) >= ENOUGH and total >= CLEAR * max(second, noise), "day": dated[got[0][4]], "shift": None}
-    if group["clock"]:
-        shift = sorted(p[1] for p in got)[len(got) // 2]
-        out["shift"] = shift
-        out["spread"] = max(p[1] for p in got) - min(p[1] for p in got)
-    out["pins"] = [{"id": i, "s": own[i] + shift if group["clock"] else dated[j], "ref": j, "at": dated[j],
-                    "score": round(score, 3)} for _, _, _, i, j, score in got]
+            a = vec.get(i)
+            alike[i] = {j: pd._dot(a, vec[j]) for j in pool if j in vec and len(vec[j]) == len(a)} if a else {}
+        me = app._Look(i, None, looks[i]) if i in looks else None
+        same |= {(i, j) for j in pool if copies.get(i) == j or me and me.contrast >= app.FAR_CONTRAST and j in near and
+                 me.differs(near[j], 16) <= app.FAR_BITS}
+    out.update(_times(group, alike, same, own, dated, names, trust))
     return out
+
+
+def _times(group, alike, same, own, dated, names, trust):
+    """Opory pro cas. alike[id][vzor] = podobnost obsahu, same = dvojice temer stejnych fotek."""
+    clock, back, pairs, place = group["clock"], {}, [], {}
+    for row in alike.values():
+        for j, v in row.items():
+            back.setdefault(j, []).append(v)
+    # Podobnost se meri proti tomu, jak je fotka podobna vsem: cele podium v jednom svetle si je podobne porad.
+    usual = {j: sum(sorted(v)[-NEAREST:]) / len(v[-NEAREST:]) for j, v in back.items()}
+    for i in group["ids"]:
+        row = alike[i]
+        mine = sum(sorted(row.values())[-NEAREST:]) / max(1, min(NEAREST, len(row)))
+        weight = {j: 2 * v - mine - usual[j] for j, v in row.items() if v >= FLOOR}
+        weight.update((j, 0.3) for k, j in same if k == i)
+        n = place.setdefault(own[i] if clock else names[i][1], len(place))     # druha kopie ma stejne misto v poradi
+        pairs += [(n, dated[j] - (own[i] if clock else 0), w, i, j) for j, w in weight.items() if w > 0]
+    pick = same_shift if clock else chain
+    got = pick(pairs)
+    # kolik by vyslo nahodou: totez s obracenym poradim serie
+    ends = min(own.values()) + max(own.values()) if clock else 0
+    noise = pick([(-n, dated[j] - ends + own[i] if clock else at, w, i, j) for n, at, w, i, j in pairs])
+    if not trust or len(got) < ENOUGH or sum(p[2] for p in got) < CHANCE * sum(p[2] for p in noise):
+        got = [p for p in got if (p[3], p[4]) in same]      # temer stejna fotka staci i sama
+    if not got:
+        return {}
+    shift = sorted(p[1] for p in got)[len(got) // 2] if clock else None
+    return {"shift": shift, "pins": [{"id": i, "s": own[i] + shift if clock else dated[j], "ref": j, "at": dated[j]}
+                                     for _, _, _, i, j in got]}

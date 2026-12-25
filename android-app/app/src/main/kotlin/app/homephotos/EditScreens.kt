@@ -67,7 +67,9 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val filmed = studio != null && items.size >= 2
     val dates = span(items)
     val old = items.singleOrNull()?.takeIf { still && studio != null }
+    val videos = mine.filter { it.video && studio != null }
     var open by remember { mutableStateOf(false) }
+    var shrink by remember { mutableStateOf(false) }
     var by by remember { mutableStateOf<Int?>(null) }
     var date by remember { mutableStateOf(false) }
     var wrong by remember { mutableStateOf(false) }
@@ -87,6 +89,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })
             }
             old?.let { DropdownMenuItem({ Text(stringResource(R.string.repair_make)) }, { open = false; model.pages += Page.Repairing(it); done() }) }
+            if (videos.isNotEmpty()) DropdownMenuItem({ Text(stringResource(R.string.shrink)) }, { open = false; shrink = true })
             if (mine.isNotEmpty()) DropdownMenuItem({ Text(stringResource(R.string.change_date)) }, { open = false; date = true })
             album?.takeIf { items.size == 1 }?.let { a ->
                 DropdownMenuItem({ Text(stringResource(R.string.album_cover)) }, {
@@ -116,6 +119,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         Ask(pluralStringResource(R.plurals.turn_title, photos.size, photos.size), stringResource(R.string.turn_text),
             stringResource(if (degrees > 0) R.string.turn_right else R.string.turn_left), { by = null }) { model.editor.turn(photos, degrees); done() }
     }
+    if (shrink) ShrinkDialog(model, videos.map { it.id }, { shrink = false }, done)
     if (date) DateSheet(model, mine, { date = false }) { model.editor.redate(it); done() }
     if (wrong) person?.let { p ->
         Ask(stringResource(R.string.not_person, p.name), pluralStringResource(R.plurals.not_person_text, items.size, items.size, p.name),

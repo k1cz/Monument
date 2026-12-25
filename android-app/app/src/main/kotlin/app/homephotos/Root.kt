@@ -118,6 +118,8 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Films -> saved.SaveableStateProvider("films") { FilmsScreen(model) }
             is Page.Filming -> FilmScreen(model, page)
             is Page.Watching -> WatchScreen(model, page.film)
+            Page.Shrinking -> saved.SaveableStateProvider("shrinking") { ShrinkingScreen(model) }
+            is Page.Shrunk -> ShrunkScreen(model, page.id)
             is Page.Repairing -> RepairScreen(model, page.item)
             Page.Computer -> StudioScreen(model)
             Page.Notes -> NotesScreen(model)

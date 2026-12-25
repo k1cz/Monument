@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky a na
-sestrihy, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou opravenou kopii a nechat
-v pocitaci slozit novy sestrih; hotove sestrihy a svou novou verzi (app_apk.py) si muze stahnout.
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky, na
+sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou
+opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za
+original jen po jednom a na vyslovny pokyn.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -22,6 +23,7 @@ import photo_repair
 import qr_code
 import tls_cert
 import updates
+import video_compress
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(APP_DIR, "phones.json")             # git oba soubory ignoruje
@@ -35,6 +37,8 @@ ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz
 MOST_BODY = 4096
 MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_FILM = 1 << 18      # vsechny polozky, ze kterych se sestrih vybira
+MOST_VIDEOS = 100       # ke zmenseni jednim pokynem
+MOST_PIECE = 4 << 20    # kousek videa pro prehravac
 MOST_HITS = 1000
 FILM_SECONDS = 20, 600
 HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
@@ -341,6 +345,73 @@ def _film(link, p):
         return {"failed": FILM_TROUBLE.get(str(e), "failed")}
 
 
+# Totez pro zmenseni videi; chyby s dalsim textem za dvojteckou se poznaji podle zacatku.
+COMPRESS_TROUBLE = {
+    "Zmenšit jde jen video z knihovny": "library",
+    "Zmenšit jde jen vlastní videa": "own",
+    "Video je upravené v mobilu, úprava by se ztratila": "edited",
+    "Video už je v jiném stavu, obnov stránku": "state",
+    "Převedené video už na disku není, spusť převod znovu": "gone",
+    "Na počítači chybí program ffmpeg": "no_ffmpeg",
+    "Grafická karta převod videa neumí, nebo potřebuje novější ovladač": "no_gpu",
+    "Na disku není dost místa": "space",
+    "Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality": "interlaced",
+    "Originál se mezitím změnil, spusť převod znovu": "changed",
+    "Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž": "trash",
+    "Zařízení nové video nepřijalo jako samostatný soubor": "refused",
+    "Zařízení nové video opakovaně zahodilo": "refused",
+    "Zařízení nové video ani po hodině nezařadilo do knihovny": "refused",
+    "Video v Monumentu se liší od převedeného, originál zůstal na místě": "differs",
+    "Originál se nepodařilo stáhnout": "silent",
+    "Stažený originál nemá správnou velikost": "silent",
+    "Nahrané video se nepodařilo ověřit": "silent",
+}
+
+
+def _compress_trouble(text):
+    return COMPRESS_TROUBLE.get(text) or COMPRESS_TROUBLE.get(text.split(":")[0], "failed")
+
+
+def _compress(link, p):
+    """Totez co stranka Komprese videi. Original jde do kose jen u jednoho videa naraz, ktere clovek v telefonu potvrdil."""
+    do, app = p.get("do"), link.app
+    _same_device(link, p)
+    c = app.get_compress()
+    try:
+        if do == "state":
+            st = app.compress_status()
+            keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures")
+            return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now")},
+                        jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
+        if do == "add":
+            ids = _numbers(p.get("ids"))
+            if not 0 < len(ids) <= MOST_VIDEOS:
+                raise LinkError("Špatný počet videí")
+            video_compress.action(c, {"action": "add", "ids": ids, "quality": p.get("quality")})
+            return {}
+        cid = _numbers([p.get("id")])[0]
+        if do in ("replace", "discard", "retry", "undo", "accept_loss"):
+            video_compress.action(c, {"action": do, "ids": [cid]})
+            return {}
+        if do == "picture":
+            path = c.picture(cid, _numbers([p.get("n")])[0], bool(p.get("after")))
+            if not path:
+                return {"failed": "gone"}
+            with open(path, "rb") as f:
+                return f.read()
+        if do == "file":
+            path, start = c.output(cid), p.get("from", 0)
+            if not path:
+                return {"failed": "gone"}
+            size = os.path.getsize(path)
+            if type(start) is not int or not 0 <= start < size:
+                raise LinkError("Neplatná pozice")
+            return File(path, start, min(size, start + MOST_PIECE), "video/mp4")     # prehravac si rika o kousky
+    except (video_compress.CompressError, app.OpError) as e:
+        return {"failed": _compress_trouble(str(e))}
+    raise LinkError("Neznámá akce")
+
+
 def _numbers(ids):
     if not isinstance(ids, list) or any(type(i) is not int for i in ids):
         raise LinkError("Chybí fotky")
@@ -377,7 +448,7 @@ def _query(p):
 
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
-         "/link/app": _app, "/link/app_file": _app_file}
+         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress}
 MOST = {"/link/trips": MOST_TRIPS, "/link/film": MOST_FILM}
 
 

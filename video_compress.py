@@ -17,6 +17,7 @@ from pc_backup import BackupError, checksum, upload
 
 QUALITY = {"high": 24, "normal": 26, "small": 30}      # -cq: vetsi cislo = mensi soubor
 MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
+PICTURES = 0.2, 0.5, 0.8    # ze kterych mist videa jsou obrazky pro porovnani
 LEAN = 3                    # Mbit/s na milion bodu obrazu; videa pod touhle hranici se na vzorcich zmensila jen o 17-19 %
 PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
 REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
@@ -437,12 +438,39 @@ class Compressor:
             self.tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"],
                           self._phase(QUEUED, "check", length), stop)
             score = self.compare(before, after, src, out, self._phase(QUEUED, "compare", length), stop)
+            pictures = self.pictures(before, after, src, out, length)
         except BaseException:
             self.clean(cid)
             raise
         os.remove(src)
-        self.update(job, state=READY, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
+        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
                     losses=losses(before), codec=video_stream(before).get("codec_name"))
+
+    def pictures(self, before, after, src, out, length):
+        """Stejne okamziky z obou verzi pro porovnani v telefonu; original se pak uz znovu cist nemusi. Vrati pocet dvojic."""
+        made = 0
+        for n, part in enumerate(PICTURES):
+            paths = [self.picture_path(os.path.dirname(out), n, new) for new in (False, True)]
+            try:
+                for path, info, picture in ((src, before, paths[0]), (out, after, paths[1])):
+                    self.tool.run(["-ss", "{:.3f}".format(length * part), "-i", path, "-map", "0:{}".format(video_stream(info)["index"]),
+                                   "-frames:v", "1", "-q:v", "2", "-y", picture])
+                if not all(os.path.isfile(p) for p in paths):
+                    break
+            except FfmpegError as e:        # bez obrazku se da vysledek aspon prehrat
+                print("Compression, pictures:", e)
+                break
+            made += 1
+        return made
+
+    @staticmethod
+    def picture_path(home, n, new):
+        return os.path.join(home, "{}_{}.jpg".format("after" if new else "before", n))
+
+    def picture(self, cid, n, new):
+        """Cesta k obrazku pro porovnani, nebo None."""
+        path = self.picture_path(self.home(cid), int(n), new) if self.output(cid) else None
+        return path if path and os.path.isfile(path) else None
 
     def compare(self, before, after, src, out, progress, stop):
         """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""

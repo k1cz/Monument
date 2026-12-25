@@ -133,6 +133,8 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     var year by rememberSaveable { mutableStateOf<Int?>(null) }
     var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var ask by remember { mutableStateOf(false) }
+    var shrink by remember { mutableStateOf(false) }
+    val studio by model.home.studio.collectAsStateWithLifecycle()
     val found by read(model, year) { it.cleanup.suggestions(year) }
     val years by read(model) { it.cleanup.years() }
     val comparing by model.comparing.state.collectAsStateWithLifecycle()
@@ -149,6 +151,9 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.weight(1f)) {
         val f = found ?: return@LazyColumn
         if (kind.compares && (comparing != null || f.compared < f.comparable)) item { Progress(model, f, comparing, year) }
+        if (kind == Sort.VIDEOS && studio != null) item {
+            TextButton({ model.pages += Page.Shrinking }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.shrinking)) }
+        }
         if (groups.isEmpty()) item {
             Text(stringResource(if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
                 Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
@@ -180,10 +185,14 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             }
         }
     }
-    if (shown.isNotEmpty()) Button({ ask = true }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).navigationBarsPadding()) {
-        Icon(painterResource(R.drawable.ic_trash), null, Modifier.padding(end = 8.dp))
-        Text("${shown.size} · " + stringResource(R.string.to_trash_size, size(shown)))
+    if (shown.isNotEmpty()) Column(Modifier.padding(16.dp, 8.dp).navigationBarsPadding()) {
+        if (kind == Sort.VIDEOS && studio != null) OutlinedButton({ shrink = true }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.shrink)) }
+        Button({ ask = true }, Modifier.fillMaxWidth()) {
+            Icon(painterResource(R.drawable.ic_trash), null, Modifier.padding(end = 8.dp))
+            Text("${shown.size} · " + stringResource(R.string.to_trash_size, size(shown)))
+        }
     }
+    if (shrink) ShrinkDialog(model, shown.toList(), { shrink = false }) { picked = emptyList() }
     if (ask) TrashDialog(shown.size, 0, { ask = false },
         stringResource(R.string.clean_all_gone).takeIf { kind == Sort.COPIES || kind == Sort.SERIES }?.takeIf { groups.any { g -> g.items.all { it.id in shown } } }) {
         ask = false

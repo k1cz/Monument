@@ -40,6 +40,7 @@ class StudioTest(unittest.TestCase):
         ms.CATALOG_FILE = os.path.join(self.tmp.name, "catalog.json")
         ms.COVERS_FILE = os.path.join(self.tmp.name, "covers.json")
         ms.people_marks.FILE = os.path.join(self.tmp.name, "marks.json")
+        ms.people_hidden.FILE = os.path.join(self.tmp.name, "hidden.json")
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
@@ -643,6 +644,43 @@ class StudioTest(unittest.TestCase):
         ms.run_op({"op": "person_review", "person": 1, "accept": [], "reject": [12]})
         self.assertEqual(self.dev.calls[-1], ("PUT", "person/1", {"acceptFaceIds": [], "rejectFaceIds": [12]}))
         self.assertEqual(self.people()[0]["Alena"], ([1, 2], 0))
+
+    def test_refused_reject_is_remembered_here(self):
+        self.crowd()
+        self.dev.fail_reject = True
+        out = ms.run_op({"op": "person_review", "person": 1, "accept": [], "reject": [12]})
+        self.assertIn("warning", out)
+        for _ in range(2):
+            self.assertEqual(self.people()[0]["Alena"], ([1, 2], 0))
+            self.assertEqual((ms.guessed_faces(1), [f["f"] for f in ms.rejected_faces()]), ([], [12]))
+            ms.people_hidden._read.clear()      # jako po restartu, a zarizeni nabidku zopakuje
+            self.dev.face(12, [], 1, 0)
+            ms.sync()
+        self.dev.fail_reject = False
+        ms.run_op({"op": "person_name", "person": None, "name": "Alena", "accept": [12], "reject": []})
+        self.assertEqual((self.people()[0]["Alena"], ms.rejected_faces()), (([1, 2, 3], 0), []))
+
+    def test_unknown_group_goes_away_and_back(self):
+        self.crowd()
+        calls = len(self.dev.calls)
+        ms.people_hidden.group(ms, {"person": 3, "on": True})
+        lib = ms.view_library()
+        self.assertEqual((lib["groups"], [g["id"] for g in lib["unknown"]], len(self.dev.calls)), ([], [3], calls))
+        self.dev.person(9)                      # zarizeni skupinu posklada znovu pod jinym cislem
+        self.dev.face(31, [], 9)
+        self.dev.face(32, [], 9)
+        ms.sync()
+        self.assertEqual([g["id"] for g in ms.view_library()["unknown"]], [9])
+        ms.people_hidden.group(ms, {"person": 9, "on": False})
+        self.assertEqual([g["id"] for g in ms.view_library()["groups"]], [9])
+        self.assertRaises(ms.people_hidden.HiddenError, ms.people_hidden.group, ms, {"person": 1, "on": True})
+
+    def test_damaged_hidden_file_is_kept(self):
+        self.crowd()
+        with open(ms.people_hidden.FILE, "w") as f:
+            f.write("{")
+        self.assertEqual(self.people()[1], {3: [5, 6, 7]})
+        self.assertRaises(ms.people_hidden.HiddenError, ms.people_hidden.group, ms, {"person": 3, "on": True})
 
     def test_taken_name_is_refused(self):
         self.crowd()

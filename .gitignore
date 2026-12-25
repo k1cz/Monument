@@ -8,6 +8,7 @@ phone_link.pem
 phone-app/
 covers.json
 marks.json
+hidden.json
 cache/
 logs/
 __pycache__/

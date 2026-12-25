@@ -315,7 +315,10 @@ class Compressor:
 
     def forget(self, cid):
         with self.lock:
-            self.jobs.pop(cid, None)
+            job = self.jobs.pop(cid, None)
+            if job:     # po odebrani z fronty uz by se nedalo zjistit, jak prevod dopadl
+                studio_log.note("compress", "{}: removed from the queue in state {}, source {}, {} -> {} B, score {}".format(
+                    cid, job["state"], job.get("via"), job.get("size"), job.get("new_size"), job.get("score")))
             self.stopped.discard(cid)
             self.save()
         self.clean(cid)
@@ -437,6 +440,7 @@ class Compressor:
             if location(before):
                 add_location(out, location(before))
             new = os.path.getsize(out)
+            studio_log.note("compress", "{}: converted at quality {}, {} -> {} B".format(cid, job["quality"], size, new))
             if new > size * (1 - MIN_GAIN):
                 self.clean(cid)
                 return self.update(job, state=NOGAIN, new_size=new)
@@ -497,6 +501,7 @@ class Compressor:
         return score
 
     def download(self, cid, path, size, progress, stop):
+        begin, have, via = time.monotonic(), 0, None
         try:
             with open(path, "ab") as f:
                 have = f.seek(0, 2)
@@ -505,6 +510,7 @@ class Compressor:
                 if have < size:
                     with self.dev.open(cid, have, stop) as r:
                         self._source(QUEUED, r)
+                        via = getattr(r, "via", None)
                         f.seek(0, 2)
                         for part in iter(lambda: r.read(1 << 20), b""):
                             f.write(part)
@@ -518,6 +524,8 @@ class Compressor:
             raise Unavailable("Originál se nepodařilo stáhnout: {}".format(e)) from e
         if got != size:
             raise Unavailable("Stažený originál nemá správnou velikost")
+        studio_log.note("compress", "{}: original read, {} B from byte {}, source {}, {:.0f} s".format(
+            cid, got - have, have, via, time.monotonic() - begin))
 
     def send(self, job):
         """Nahraje potvrzene video, overi ho, prenese udaje a original da do kose."""

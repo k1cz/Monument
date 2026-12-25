@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky, na
-sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou
+sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu a znacky lidi na fotkach. Zmenit muze jen ty, ulozit do Monumentu novou
 opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za
 original jen po jednom a na vyslovny pokyn.
 
@@ -19,6 +19,7 @@ import ai_search
 import app_apk
 import ffmpeg_tool
 import highlights
+import people_marks
 import photo_repair
 import qr_code
 import tls_cert
@@ -37,6 +38,7 @@ ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz
 MOST_BODY = 4096
 MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_FILM = 1 << 18      # vsechny polozky, ze kterych se sestrih vybira
+MOST_MARKS = 1 << 20     # telo dotazu se znackami lidi
 MOST_VIDEOS = 100       # ke zmenseni jednim pokynem
 MOST_PIECE = 4 << 20    # kousek videa pro prehravac
 MOST_HITS = 1000
@@ -211,6 +213,14 @@ def _trips(link, p):
     if not isinstance(rows, list):
         raise LinkError("Chybí seznam")
     return {"device": mine, "trips": link.app.share_trips(rows)}
+
+
+def _marks(link, p):
+    """Znacky "na fotce je i": vezme ty z telefonu a vrati vsechny, novejsi plati."""
+    mine, rows = _same_device(link, p), p.get("marks")
+    if not isinstance(rows, list):
+        raise LinkError("Chybí seznam")
+    return {"device": mine, "marks": people_marks.share(link.app, rows)}
 
 
 # Proc oprava nejde, tak, aby to appka umela rict vlastnimi slovy; na ostatni staci "failed".
@@ -448,8 +458,9 @@ def _query(p):
 
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
-         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress}
-MOST = {"/link/trips": MOST_TRIPS, "/link/film": MOST_FILM}
+         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress,
+         "/link/marks": _marks}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM}
 
 
 def _cut(sock):

@@ -143,6 +143,8 @@ for line in sys.stdin:
         out = None
     elif name == "file":        # what the device really holds
         out = fake.files[args[0]].hex()
+    elif name == "calls":
+        out = len(fake.calls)
     elif name == "damage":      # the device kept something else than it was sent
         fake.files[args[0]] = b"\0" * len(fake.files[args[0]])
         out = None

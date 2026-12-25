@@ -108,6 +108,25 @@ class StudioTest {
     }
 
     @Test
+    fun `people added to photos are the same on both sides`() {
+        val studio = Studio(join())
+        var clock = 5000L
+        val marks = PersonMarks(JdbcDb()) { clock }
+        fun share() = marks.merge(studio.marks(marks.all(), "serial")!!)
+        marks.put(50, listOf(1, 2), true)
+        assertFalse(share())
+        fake.call("""{"marks": [[50, 1, 0, 6000], [51, 3, 1, 10]]}""")      // taken back on the computer, whose clock is ahead
+        assertTrue(share())
+        assertEquals(listOf(emptySet(), setOf(3L)), listOf(50L, 51L).map { marks.photos(it) - 2 })
+        marks.put(50, listOf(1), true)
+        assertFalse(share())
+        assertEquals("[[51, 3, 1, 10], [50, 2, 1, 5000], [50, 1, 1, 6001]]", fake.call("marks"))
+        assertFailsWith<OtherLibrary> { studio.marks(marks.all(), "other") }
+        fake.call("old")
+        assertEquals(null, studio.marks(emptyList(), "serial"))
+    }
+
+    @Test
     fun `trips do not mix with those of another device and an older Studio is recognized`() {
         val studio = Studio(join())
         fake.call("""{"device": "S9"}""")

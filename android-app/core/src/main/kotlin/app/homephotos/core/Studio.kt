@@ -141,7 +141,7 @@ class Studio(val pairing: StudioPairing) {
      * Gives Studio the names and photos chosen for trips here and gets all that both sides know. Null when that Studio is too old for it.
      * It is told which device they belong to, because elsewhere the numbers would mean other photos.
      */
-    fun trips(mine: List<TripChoice>, serial: String): List<TripChoice>? = try {
+    fun trips(mine: List<TripChoice>, serial: String): List<TripChoice>? = shared {
         val r = ask("trips") {
             put("device", mark(serial))
             put("trips", JsonArray(mine.sortedBy { it.at }.takeLast(MOST_TRIPS).map { c ->
@@ -160,6 +160,25 @@ class Studio(val pairing: StudioPairing) {
             val name = if (photo == null) o.text("name") ?: return@mapNotNull null else null
             if (ids.isEmpty()) null else TripChoice(photo, name, ids, o.long("at") ?: 0)
         }
+    }
+
+    /** The same for people the user added to photos. */
+    fun marks(mine: List<PersonMark>, serial: String): List<PersonMark>? = shared {
+        val r = ask("marks") {
+            put("device", mark(serial))
+            put("marks", JsonArray(mine.sortedBy { it.at }.takeLast(MOST_MARKS).map { m ->
+                numbers(listOf(m.person, m.photo, if (m.on) 1 else 0, m.at))
+            }))
+        }
+        check(r.text("device"), serial)
+        r.list("marks").mapNotNull { m ->
+            val (person, photo, on, at) = (m as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }?.takeIf { it.size == 4 } ?: return@mapNotNull null
+            PersonMark(person, photo, on == 1L, at)
+        }
+    }
+
+    private fun <T> shared(what: () -> T): T? = try {
+        what()
     } catch (e: DeviceException) {
         when (e.status) {
             404 -> null
@@ -413,6 +432,7 @@ class Studio(val pairing: StudioPairing) {
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 
         private const val MOST_SHOTS = 15000
+        private const val MOST_MARKS = 10000
         private const val MOST_VIDEOS = 100
 
         /** Studio reads a question only up to a size. From a large album every other or third photo is still plenty to choose from. */

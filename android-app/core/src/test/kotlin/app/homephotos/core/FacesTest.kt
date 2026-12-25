@@ -95,4 +95,30 @@ class FacesTest {
         assertEquals(listOf<Pair<String?, Boolean>>("Bořek" to true), names(1))
         assertEquals(listOf<Pair<String?, Boolean>>("Alena" to true), names(2))
     }
+
+    @Test
+    fun `people the device did not see are added by the user`() {
+        photo(1); photo(2); photo(3)
+        fake.call("person", 50, "Alena")
+        fake.call("person", 51, "Bořek")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("face", 901, listOf(2), 51, 1)
+        catalog.sync(device)
+        val library = Library(catalog, catalog.db)
+        fun photos(person: Long) = catalog.items(Shelf.OfPerson(person)).map { it.id }.sorted()
+        fun found(person: Long) = library.find(Filter(people = setOf(person))).items.map { it.id }.sorted()
+        library.mark(50, listOf(1, 3), true)
+        assertEquals(listOf(1L, 3L) to listOf(1L, 3L), photos(50) to found(50))
+        assertEquals(listOf(3L), catalog.marks.all().map { it.photo })      // the device sees her in the first one itself
+        assertEquals(2L, catalog.people().single { it.id == 50L }.count)
+        assertEquals(listOf(50L to "Alena") to listOf("Alena"), catalog.marked(3) to catalog.details(3)!!.people)
+        // the device is asked only about the photo where it sees the face
+        val asked = fake.call("calls").content
+        actions.removePerson(50, listOf(3))
+        assertEquals(asked, fake.call("calls").content)
+        assertEquals(listOf(1L) to listOf(1L), photos(50) to found(50))
+        library.mark(50, listOf(3), true)
+        val left = actions.mergePeople(51, 50)
+        assertEquals(listOf(1L, 2L, 3L), photos(left))
+    }
 }

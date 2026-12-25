@@ -176,7 +176,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.changed()
     }
 
-    /** Changes something that the device does not know about: names and photos of trips, which are shared with Studio. */
+    /** Changes something that the device does not know about: names and photos of trips and people added to photos, which are shared with Studio. */
     fun arrange(done: Int? = null, what: Library.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
         home.link.value?.library?.what() ?: return@launch
         home.changed()

@@ -2,14 +2,17 @@ package app.homephotos
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,21 +44,39 @@ class Updating(private val home: Home, private val scope: CoroutineScope, privat
 
     private val mine = home.context.run { PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)) }
 
-    /** Runs while the app is on the screen. A computer that does not answer is no trouble here, it is asked again later. */
+    /** When the computer was asked the last time. [silent] means that it did not answer then. */
+    data class Asked(val at: Long = 0, val silent: Boolean = false, val asking: Boolean = false)
+    private val _asked = MutableStateFlow(Asked())
+    val asked = _asked.asStateFlow()
+
+    /** Runs while the app is on the screen. A computer that does not answer is asked again soon, then less and less often. */
     suspend fun keep() {
+        var silent = 0
         while (true) {
             look()
-            delay(1_800_000)
+            silent = if (_asked.value.silent) silent + 1 else 0
+            delay(if (silent == 0) 1_800_000 else minOf(60_000L * silent, 600_000))
         }
     }
 
+    fun ask() = scope.launch { look() }
+
     suspend fun look() {
         val studio = home.studio.value
-        if (_state.value?.part != null) return
-        val offer = if (studio == null) null else try {
-            withContext(Dispatchers.IO) { studio.newestApp() }?.takeIf { it.code > mine }
-        } catch (_: DeviceException) {
+        if (_state.value?.part != null || _asked.value.asking) return
+        val before = _asked.value
+        _asked.value = before.copy(asking = true)
+        var now = before
+        val offer = try {
+            val newest = if (studio == null) null else withContext(Dispatchers.IO) { studio.newestApp() }
+            now = Asked(System.currentTimeMillis())
+            newest?.takeIf { it.code > mine }
+        } catch (e: DeviceException) {
+            if (!before.silent) home.journal.add("Update: the computer was asked, " + if (e.status > 0) "HTTP ${e.status}" else Journal.brief(e.cause ?: e))
+            now = Asked(System.currentTimeMillis(), silent = true)
             return
+        } finally {
+            _asked.value = now.copy(asking = false)
         }
         if (offer == null) withContext(Dispatchers.IO) { dir.deleteRecursively() }
         if (offer != _state.value?.offer) _state.value = offer?.let { Update(it) }
@@ -101,6 +122,21 @@ class Updating(private val home: Home, private val scope: CoroutineScope, privat
             if (_state.value?.trouble == R.string.update_changed) look()
         }
     }
+}
+
+/** Which version runs and whether the computer has a newer one. */
+@Composable
+fun VersionBlock(model: Model) = Block(R.string.about_app) {
+    val context = LocalContext.current
+    val asked by model.updating.asked.collectAsStateWithLifecycle()
+    Text(stringResource(R.string.version_runs, remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }))
+    val at = DateUtils.formatDateTime(context, asked.at, DateUtils.FORMAT_SHOW_TIME)
+    Text(when {
+        asked.asking || asked.at == 0L -> stringResource(R.string.version_asking)
+        asked.silent -> stringResource(R.string.version_silent, at)
+        else -> stringResource(R.string.version_newest, at)
+    }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ model.updating.ask() }, enabled = !asked.asking) { Text(stringResource(R.string.version_ask)) }
 }
 
 @Composable

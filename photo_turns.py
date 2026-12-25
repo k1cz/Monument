@@ -8,7 +8,7 @@ zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
 """
 import hashlib, http.client, json, os, subprocess, threading, time, urllib.error, urllib.request
 
-import ai_env, ai_search, original_read, photo_dates, studio_log
+import ai_env, ai_search, night, original_read, photo_dates, studio_log
 from photo_turns_page import JS
 
 FILE = os.path.join(ai_env.APP_DIR, "turns.json")       # git ho ignoruje
@@ -23,6 +23,7 @@ QUEUED, ERROR, DONE = "queued", "error", "done"
 PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); jinak stejne dlouho, jak trvala prace
 REST = 300                      # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3
+STOP_AFTER = 3          # po tolika fotkach za sebou, ktere se nepovedly, nocni rezim frontu zastavi
 REDRAW = (2, 3, 5, 10, 15)      # kdy se po ulozeni ptat, jestli uz zarizeni prekreslilo nahled
 # HEIC cte na tomhle pocitaci knihovna pi-heif (jen dekoder), Monument ho na JPEG v plne velikosti nevydal. Surova data
 # z DNG Studio na obrazek neprevede, takove fotky se vubec nenabizeji.
@@ -36,8 +37,17 @@ class TurnError(ValueError):
     pass
 
 
+class Unfit(TurnError):
+    """Nejde otocit zrovna tahle fotka, s ostatnimi to nesouvisi."""
+
+
 class Unavailable(Exception):
     """Zarizeni neodpovida, polozka se zkusi pozdeji."""
+
+
+def returning(job):
+    """Vraci se do puvodniho natoceni? To clovek prave chce videt, na noc to neceka."""
+    return "to" in job and job["to"] == job["from"]
 
 
 def model_path():
@@ -51,7 +61,7 @@ def heif_ready():
 class Turner:
     def __init__(self, app):
         self.app, self.lock, self.wake = app, threading.RLock(), threading.Event()
-        self.resting, self.now, self.asked = 0, None, set()
+        self.resting, self.now, self.asked, self.bad = 0, None, set(), 0
         self.scan = {"proc": None, "phase": None, "done": 0, "total": 0, "left": None, "waiting": False, "paused": False,
                      "error": None}
         self.heif = {"busy": False, "error": None}
@@ -173,7 +183,7 @@ class Turner:
             return {"installed": ai_env.ai_ready("onnxruntime"), "model": os.path.isfile(model_path()),
                     "scan": {k: self.scan[k] for k in ("phase", "done", "total", "left", "waiting", "paused", "error")},
                     "heif": dict(self.heif, ready=heif_ready(), n=sum(self.named(j["id"], HEIF) for j in by[ERROR])),
-                    "n": {s: len(v) for s, v in by.items()}, "now": now, "resting": self.resting > time.time(),
+                    "n": {s: len(v) for s, v in by.items()}, "now": now, "night": night.hint("turn"), "resting": self.resting > time.time(),
                     "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED]),
                     "errors": [{"id": j["id"], "error": j["error"]} for j in by[ERROR][:50]]}
 
@@ -243,8 +253,9 @@ class Turner:
                 if j["state"] == ERROR and self.named(j["id"], kinds) and not self.named(j["id"], RAW):
                     j.update(state=QUEUED, tries=0)
                     self.asked.add(j["id"])
-            self.resting = 0
+            self.resting = self.bad = 0
             self.save()
+        night.again("turn")
         self.wake.set()
 
     def cancel(self):
@@ -257,10 +268,11 @@ class Turner:
     def busy(self):
         """Hledani mezitim ceka, zarizeni ma delat jen jednu vec naraz."""
         with self.lock:
-            return self.now is not None or any(j["state"] == QUEUED for j in self.jobs.values())
+            return self.now is not None or night.working() or \
+                not night.holds("turn") and any(j["state"] == QUEUED for j in self.jobs.values())
 
     def allowed_now(self, job):
-        return self.app.may_start(job["id"] in self.asked)
+        return night.allows(self.app, "turn", job["id"] in self.asked, returning(job))
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
@@ -296,9 +308,11 @@ class Turner:
             if not job:
                 return False
             self.now = job["id"]
+        failed = None
         try:
             try:
                 self.step(job)
+                self.bad = 0
             except urllib.error.HTTPError as e:
                 e.close()
                 if e.code < 500:
@@ -307,16 +321,24 @@ class Turner:
         except (Unavailable, OSError, http.client.HTTPException) as e:
             tries = job.get("tries", 0) + 1
             if tries >= TRIES:
-                self.update(job, state=ERROR, error=str(e))
+                failed = str(e)
+                self.update(job, state=ERROR, error=failed)
             else:
                 self.update(job, tries=tries)
                 studio_log.note("queue", "Turning {}: {}. The queue rests for {} s".format(job["id"], e, REST))
                 self.resting = time.time() + REST
+        except Unfit as e:
+            self.update(job, state=ERROR, error=str(e))
         except Exception as e:
-            self.update(job, state=ERROR, error=str(e) or type(e).__name__)
+            failed = str(e) or type(e).__name__
+            self.update(job, state=ERROR, error=failed)
         finally:
             with self.lock:
                 self.now = None
+        if failed:
+            self.bad += 1
+            if self.bad >= STOP_AFTER:
+                night.halt("turn", failed)
         return True
 
     def first_part(self, cid, edited):
@@ -336,16 +358,16 @@ class Turner:
         with app.LOCK:
             c = dict(app.CAT.tables["content"].get(cid) or {})
         if not c.get("type") or c.get("deleted_at") or c.get("checksum") != job["sum"]:
-            raise TurnError("Fotka už v knihovně není")
+            raise Unfit("Fotka už v knihovně není")
         if job.get("to") != 0:          # vratit puvodni natoceni jde i bez prevodu
             if self.named(cid, RAW):
-                raise TurnError(NO_RAW)
+                raise Unfit(NO_RAW)
             if self.named(cid, HEIF) and not heif_ready():
-                raise TurnError(NEED_HEIF)
+                raise Unfit(NEED_HEIF)
         head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
         now = app.edit_rotation(header)
         if now is None or (c.get("edited") and not header):
-            raise TurnError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")
+            raise Unfit("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")
         if "to" not in job:             # cil se uklada pred zapisem, po preruseni se tak neotoci podruhe
             self.update(job, **{"from": now, "to": (now + job["add"]) % 360})
         os.makedirs(app.SAFE_DIR, exist_ok=True)
@@ -460,7 +482,7 @@ def turned(photo, deg, base, shown=None, now=0):
             raise TurnError("Fotku se nepodařilo otočit")
         size = json.loads(out)
         if size.get("differs"):
-            raise TurnError("Soubor je natočený jinak, než jak fotku ukazuje Monument. Radši ji nechávám být.")
+            raise Unfit("Soubor je natočený jinak, než jak fotku ukazuje Monument. Radši ji nechávám být.")
         with open(target, "rb") as f:
             return f.read(), (size["w"], size["h"])
     finally:

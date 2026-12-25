@@ -30,7 +30,7 @@ Object.assign(EN,{
 'Originál v Monumentu zůstává, ukládá se k němu jen otočená podoba. Dá se to kdykoli vrátit.':'The original stays on the Monument, only a turned version is stored with it. You can undo it at any time.',
 'Zobrazeno {0} z {1}, další se ukážou po potvrzení.':'Showing {0} of {1}, more appear after you confirm.',
 'Otočit jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be turned. Switch to yourself at the top of the menu.',
-'Soubor turns.json je poškozený, otáčení je vypnuté':'The file turns.json is damaged, turning is switched off','Tahle fotka už na otočení čeká':'This photo is already waiting to be turned',
+'Hledání počká, až skončí otáčení a ostatní noční úlohy.':'The search waits until turning and the other night tasks are done.','Soubor turns.json je poškozený, otáčení je vypnuté':'The file turns.json is damaged, turning is switched off','Tahle fotka už na otočení čeká':'This photo is already waiting to be turned',
 'Monument měl výpadek. Hledat půjde, až bude 10 minut bez potíží odpovídat.':'The Monument had an outage. You can search once it has been answering without trouble for 10 minutes.',
 'Hledání nečekaně skončilo':'The search ended unexpectedly','Model se nepodařilo stáhnout. Zkontroluj připojení k internetu.':'The model could not be downloaded. Check your internet connection.','Stažený model je poškozený, zkus to znovu.':'The downloaded model is damaged, try again.',
 'Zapsat do souborů':'Write into files','Zapsat do souborů ({0})':'Write into files ({0})','Zapsat do souborů: {0}?':'Write into files: {0}?','není JPEG':'not a JPEG',
@@ -112,13 +112,15 @@ function tnTop(){
   const settings=()=>button(t('Otevřít Nastavení'),()=>{location.hash='settings';});
   const part=(a,b)=>`<progress style="width:100%;margin-top:8px" max="${b||1}" value="${a}"></progress>`;
   if(!D.installed)card(intro+'<br><br>'+t('Hledání potřebuje místní AI. Nainstaluješ ji v Nastavení, Hledání podle obsahu.'),settings());
-  else if(S.phase)card(S.waiting?t('Monument neodpovídá, hledání chvíli počká.'):S.paused?t('Hledání počká, až se dootáčejí potvrzené fotky.'):S.phase==='model'?t('Stahuji model'):S.total?tf('Ověřuji podezřelé fotky: {0} z {1}',num(S.done),num(S.total))+(S.left?' · '+tf('zbývá asi {0}',S.left>5400?tf('{0} h',num(Math.round(S.left/3600))):tf('{0} min',num(Math.max(1,Math.round(S.left/60))))):'')+'<br><span class="muted">'+t('Nejpodezřelejší jsou první, potvrzovat můžeš už teď.')+'</span>'+part(S.done,S.total):t('Procházím popisy fotek'),button(t('Zastavit'),run({do:'scan_stop'})));
+  else if(S.phase)card(S.waiting?t('Monument neodpovídá, hledání chvíli počká.'):S.paused?t(D.night?'Hledání počká, až skončí otáčení a ostatní noční úlohy.':'Hledání počká, až se dootáčejí potvrzené fotky.'):S.phase==='model'?t('Stahuji model'):S.total?tf('Ověřuji podezřelé fotky: {0} z {1}',num(S.done),num(S.total))+(S.left?' · '+tf('zbývá asi {0}',S.left>5400?tf('{0} h',num(Math.round(S.left/3600))):tf('{0} min',num(Math.max(1,Math.round(S.left/60))))):'')+'<br><span class="muted">'+t('Nejpodezřelejší jsou první, potvrzovat můžeš už teď.')+'</span>'+part(S.done,S.total):t('Procházím popisy fotek'),button(t('Zastavit'),run({do:'scan_stop'})));
   else if(!D.seen&&!D.todo)card(intro+'<br><br>'+t('Nejdřív musí proběhnout Hledání podle obsahu (stačí část Co je na fotce). Spustíš ho v Nastavení.'),settings());
   else if(!D.model||D.todo||S.error)card((D.seen?tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos)):intro)+(D.model?'':'<br><br>'+t('Poprvé se stáhne model (80 MB). Všechno běží na tomhle počítači, fotky ho neopustí.'))+(S.error?`<br><br>${esc(t(S.error))}`:''),button(t(D.seen?'Hledat dál':'Hledat otočené fotky'),run({do:'scan_start'}),'acc'));
   else if(D.seen<D.photos)box.insertAdjacentHTML('beforeend',`<p class="muted">${tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos))} ${t('Zbytek přibude, až je projde Hledání podle obsahu.')}</p>`);
   if(D.n.queued){
     const why=D.resting?'Monument neodpovídal, za pár minut to zkusím znovu.':D.settling&&!D.now?'Začnu, až bude Monument 10 minut bez potíží odpovídat.':'Jde to schválně pomalu, aby to Monument nezatížilo. Stránku můžeš zavřít, Studio musí běžet.';
-    card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+' '+t(why),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)));
+    const night=!D.now&&window.nightBox?.('turn',D.night);
+    card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+(night?'':' '+t(why)),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)));
+    if(night)box.append(night);
   }
   const H=D.heif;
   if(H.busy)card(t('Stahuji doplněk pro fotky HEIC'));

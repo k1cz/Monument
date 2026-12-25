@@ -202,8 +202,17 @@ def _reply(status, data):
     raise BackupError(data.get("message") or "HTTP {}".format(status))
 
 
+MINE = set()            # co od spusteni nahralo Studio samo; ostatni nove polozky v katalogu prisly odjinud
+
+
 def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False):
     """Nahraje soubor a vrati (id obsahu, je_novy). send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json)."""
+    cid, fresh = _upload(path, size, when, send, progress, stop)
+    MINE.add(cid)
+    return cid, fresh
+
+
+def _upload(path, size, when, send, progress, stop):
     name = os.path.basename(path)
     ext = name.rsplit(".", 1)[-1].lower()
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}

@@ -28,6 +28,8 @@ import collage
 import copy_to_me
 import file_fix
 import highlights
+import night
+import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
 import original_read
@@ -120,6 +122,7 @@ class DeviceHealth:
 
     def __init__(self):
         self.lock, self.up, self.failing, self.outage = threading.Lock(), None, None, False
+        self.outages = 0
 
     def note(self, ok):
         with self.lock:
@@ -130,12 +133,18 @@ class DeviceHealth:
             if self.failing and now - self.failing > self.BLIP:
                 studio_log.note("device", "Monument answers again after {:.0f} s".format(now - self.failing))
                 self.up, self.outage = now, True
+                self.outages += 1
             self.up, self.failing = self.up or now, None
 
     def steady(self):
         """Sekundy od prvni odpovedi (po startu nebo po vypadku); 0, kdyz ted neodpovida."""
         with self.lock:
             return 0 if self.failing or self.up is None else time.monotonic() - self.up
+
+    def forget(self):
+        """Pocitac spal, takze o poslednich minutach zarizeni nikdo nic nevi."""
+        with self.lock:
+            self.up = self.failing = None
 
     def had_outage(self):
         """Neodpovida, nebo mela vypadek od spusteni Studia?"""
@@ -2857,7 +2866,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
-            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief()))
+            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief(), night=night.brief()))
         if p == "/api/catalog":
             if CAT is None:
                 return self._send(200, {"ready": False})
@@ -2973,7 +2982,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
-            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p)
+            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
+            or night.get(p)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -3083,7 +3093,8 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
-                or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload))
+                or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
+                or night.post(p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3400,6 +3411,7 @@ input::placeholder{color:#7f8798}
       <button id="syncBtn">Synchronizovat</button>
     </header>
     <div class="note" id="note" hidden></div>
+    <div class="note" id="nightNote" hidden></div>
     <div class="tools" id="tools">
       <input type="search" id="q" placeholder="Hledat: místo, 10/2021, osoba, název" aria-label="Hledat">
       <select id="fSort" aria-label="Řazení"><option value="new">Nejnovější první</option><option value="old">Nejstarší první</option></select>
@@ -5299,7 +5311,7 @@ async function poll(){
   try{
     const s=await api('/api/status'),n=$('#note');
     if(s.build!==BUILD)STALE=true;
-    window.updateSeen?.(s.update);
+    window.updateSeen?.(s.update);window.nightSeen?.(s.night);
     if(STALE&&freshen()||window.LOST&&mend())return;
     if(DOWN){DOWN=false;if(!$('#page').hidden&&!$('#page').innerText.trim())render();}
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
@@ -5368,6 +5380,7 @@ if(LANG==='en'){
 <script src="/turns.js" onerror="LOST=true"></script>
 <script src="/file_fix.js" onerror="LOST=true"></script>
 <script src="/updates.js" onerror="LOST=true"></script>
+<script src="/night.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
@@ -5455,6 +5468,7 @@ def main():
     file_fix.fixer(sys.modules[__name__]).start()
     phone_link.link(sys.modules[__name__]).start()
     updates.start(sys.modules[__name__])
+    night.start(sys.modules[__name__])
     if not restarted:       # stranka uz otevrena je a sama se nacte znovu
         try:
             webbrowser.open(url)

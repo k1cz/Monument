@@ -917,7 +917,7 @@ class StudioTest(unittest.TestCase):
         self.addCleanup(setattr, fake_monument, "image", real)
         fake_monument.image = lambda cid, size="tn": b"\xff\xd8" + size.encode() + str(cid).encode()
         ms.SAFE_DIR = os.path.join(self.tmp.name, "originals")
-        self.dev.photo(1, "2020-05-01 10:00:00", **kw)
+        self.dev.photo(1, "2020-05-01 10:00:00", **kw, filesize=7)
         ms.sync()
 
     def test_rotation_is_saved_and_reverted(self):

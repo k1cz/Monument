@@ -24,9 +24,12 @@ Object.assign(EN,{
 'Zobrazeno {0} z {1}, další se ukážou po potvrzení.':'Showing {0} of {1}, more appear after you confirm.','Návrhy se mezitím změnily, zkontroluj je znovu':'The suggestions have changed meanwhile, check them again',
 'Nové datum zná zatím jen Monument.':'Only the Monument knows the new date so far.','Zapsat opravy přímo do souborů':'Write the fixes into the files',
 'Návrh':'Suggestion','nebo':'or','Den a měsíc jsou v názvu nejisté, vyber správné datum.':'Day and month in the name are uncertain, pick the right date.','Podobná fotka má jiný den než název, zkontroluj datum.':'The similar photo is from another day than the name says, check the date.',
-'původně {0}':'was {0}','bez data':'no date','Monument má teď jiné datum':'The Monument has a different date now','Předchozí':'Previous','Další':'Next','bez náhledu':'no preview',
+'původně {0}':'was {0}','bez data':'no date','Monument má teď jiné datum':'The Monument has a different date now','Čeká na zápis do souboru':'Waiting to be written into the file','Předchozí':'Previous','Další':'Next','bez náhledu':'no preview',
 'Zadej datum':'Enter a date','Datum musí být od roku 1970 do dneška':'The date must be between 1970 and today','Tahle fotka už opravu nepotřebuje':'This photo no longer needs fixing',
 'Některá z fotek by dostala datum mimo rozsah, oprav ji zvlášť':'One of the photos would get a date out of range, fix it separately','Tahle změna už je vrácená':'This change is already undone',
+'Fotka je v Monumentu otočená nebo upravená a není to JPEG. Změna data by jí v Monumentu poškodila originál, proto zůstalo původní.':'The photo is rotated or edited on the Monument and is not a JPEG. Changing its date would damage its original on the Monument, so the date stayed as it was.',
+'Fotka je v Monumentu otočená nebo upravená, vrácení data by jí v Monumentu poškodilo originál. Můžeš jí dát jiné datum, zapíše se do souboru.':'The photo is rotated or edited on the Monument, undoing the date would damage its original there. You can give it another date, which goes into the file.',
+'U otočených nebo upravených fotek čeká datum na zápis do souboru: {0}.':'For rotated or edited photos the date is waiting to be written into the file: {0}.',
 'Soubor dates.json je poškozený, oprava data je vypnutá':'The file dates.json is damaged, fixing dates is turned off',
 });
 document.head.insertAdjacentHTML('beforeend',`<style>
@@ -235,8 +238,9 @@ function dDone(r){
   const text=[(r.done.length>1?tf('Datum opravené: {0}',items(r.done.length)):t('Datum je opravené'))+'.'];
   if(r.failed)text.push(tf('{0} se nepovedlo',items(r.failed))+'.');
   if(r.placed)text.push(t('Místo se doplní, až opravu zapíšeš do souboru.'));
+  if(r.held)text.push(tf('U otočených nebo upravených fotek čeká datum na zápis do souboru: {0}.',num(r.held)));
   if(r.stale)text.push(t('Monument změnu ještě zpracovává.'));
-  toast(text.join(' '),{link:r.placed?['Opravy do souborů','#filefix']:null,action:'Vrátit',run:()=>dUndo(r.done)});
+  toast(text.join(' '),{link:r.placed||r.held?['Opravy do souborů','#filefix']:null,action:'Vrátit',run:()=>dUndo(r.done)});
   return dNext(r.done);
 }
 function dFixed(list){
@@ -245,7 +249,7 @@ function dFixed(list){
   m.innerHTML=`<p class="muted" style="margin:0 0 12px">${t('Nové datum zná zatím jen Monument.')} <a href="#filefix">${t('Zapsat opravy přímo do souborů')}</a></p><div class="dgrid"></div>`;
   list.slice(0,300).forEach(f=>{
     const d=document.createElement('div');d.className='card';d.style.cssText='padding:0;margin:0;overflow:hidden';
-    d.innerHTML=`<img alt="" ${dSrcOf(f.id)}><span title="${esc(f.n||'')}">${dWhen(f.s)}<small>${esc(tf('původně {0}',dWhen(f.old)))}${f.wait?'<br>'+t('Monument má teď jiné datum'):''}</small></span>`;
+    d.innerHTML=`<img alt="" ${dSrcOf(f.id)}><span title="${esc(f.n||'')}">${dWhen(f.s)}<small>${esc(tf('původně {0}',dWhen(f.old)))}${f.held?'<br>'+t('Čeká na zápis do souboru'):f.wait?'<br>'+t('Monument má teď jiné datum'):''}</small></span>`;
     const b=button('Vrátit',()=>{b.disabled=true;dUndo([f.id]).then(()=>{b.disabled=false;});});b.style.cssText='margin:0 8px 8px;padding:3px 11px';d.append(b);m.lastChild.append(d);});
   dFill(()=>{});
 }

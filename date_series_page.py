@@ -189,14 +189,14 @@ function seriesDlg(ids,from={}){
   $('#srStep').onchange=e=>{X.step=+e.target.value;X.touched=true;const first=line().find(x=>X.pins.has(x.it.id));if(first)X.pins=new Map([[first.it.id,X.pins.get(first.it.id)]]);paint();};
   $('#srKeep input').onchange=e=>{X.keep=e.target.checked;X.touched=true;paint();};
   ok.onclick=async()=>{
-    const todo=plan().filter(x=>x.change).map(x=>({id:x.it.id,s:x.s})),done=[];let failed=0,stale=false,error=null;
+    const todo=plan().filter(x=>x.change).map(x=>({id:x.it.id,s:x.s})),done=[];let failed=0,held=0,stale=false,error=null;
     if(BUSY)return toast('Ještě dobíhá předchozí změna.');
     BUSY=X.busy=true;document.body.style.cursor='progress';dlg.querySelectorAll('input,select,#srOk').forEach(e=>{e.disabled=true;});
     try{
       for(let k=0;k<todo.length;k+=SER_PART){
         if(here())ok.textContent=tf('Opravuji {0} z {1}',num(Math.min(k+SER_PART,todo.length)),num(todo.length));
         const r=await api('/api/dates',{do:'set',items:todo.slice(k,k+SER_PART)});
-        done.push(...r.done);failed+=r.failed;stale=stale||r.stale;
+        done.push(...r.done);failed+=r.failed;held+=r.held;stale=stale||r.stale;
         if(r.failed)break;   // zarizeni odmita nebo neodpovida, dal ho nezatezovat
       }
     }catch(e){error=e;}
@@ -204,8 +204,8 @@ function seriesDlg(ids,from={}){
     BUSY=false;document.body.style.cursor='';if(here())dlg.close();from.done?.();
     if(!done.length)return fail(error||new Error(tf('{0} se nepovedlo',items(todo.length))));
     unselect(done);
-    const text=error?tf('Oprava skončila dřív, opraveno je {0} z {1}: {2}',num(done.length),num(todo.length),t(error.message)):tf('Datum opravené: {0}',items(done.length))+'.'+(done.length<todo.length?' '+tf('{0} se nepovedlo',items(todo.length-done.length))+'.':'')+(stale?' '+t('Monument změnu ještě zpracovává.'):'');
-    toast(text,{err:!!error||done.length<todo.length,action:'Vrátit',run:()=>api('/api/dates',{do:'undo',ids:done}).then(async r=>{await refresh();from.done?.();toast(t('Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});}).catch(fail)});
+    const text=error?tf('Oprava skončila dřív, opraveno je {0} z {1}: {2}',num(done.length),num(todo.length),t(error.message)):tf('Datum opravené: {0}',items(done.length))+'.'+(done.length<todo.length?' '+tf('{0} se nepovedlo',items(todo.length-done.length))+'.':'')+(held?' '+tf('U otočených nebo upravených fotek čeká datum na zápis do souboru: {0}.',num(held)):'')+(stale?' '+t('Monument změnu ještě zpracovává.'):'');
+    toast(text,{err:!!error||done.length<todo.length,link:held?['Opravy do souborů','#filefix']:null,action:'Vrátit',run:()=>api('/api/dates',{do:'undo',ids:done}).then(async r=>{await refresh();from.done?.();toast(t('Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});}).catch(fail)});
   };
   paint();
   api('/api/dates',{do:'hints',ids:list.map(i=>i.id)}).then(r=>{

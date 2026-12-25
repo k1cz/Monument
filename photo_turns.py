@@ -32,6 +32,10 @@ NEED_HEIF = "Pro otáčení fotek HEIC je potřeba stáhnout doplněk"
 NO_RAW = "Surová data (DNG) Studio neumí převést na obrázek, který Monument k otočení potřebuje"
 
 
+# po zmene data upravene fotky, viz photo_dates.held
+NOT_ORIGINAL = "Monument místo původní fotky vydává její upravenou kopii. Otočila by se podruhé, proto jsem s ní nic neudělal."
+
+
 class TurnError(ValueError):
     pass
 
@@ -343,6 +347,8 @@ class Turner:
             if self.named(cid, HEIF) and not heif_ready():
                 raise TurnError(NEED_HEIF)
         head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
+        if c.get("edited") and photo_dates.is_jpeg(c) and c.get("filesize") and total != c["filesize"]:
+            raise TurnError(NOT_ORIGINAL)
         now = app.edit_rotation(header)
         if now is None or (c.get("edited") and not header):
             raise TurnError("Fotka je upravená v mobilu (ořez, filtr). Otočením by se ta úprava ztratila, otoč ji v mobilu.")

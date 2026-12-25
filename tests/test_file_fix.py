@@ -207,7 +207,7 @@ class FileFixTest(unittest.TestCase):
         self.fixed(1, 2)
         m = self.write(1, 2)
         real = m.dev.transfer
-        m.dev.transfer = lambda old, new: ["albums", "people"] if old == 1 else real(old, new)
+        m.dev.transfer = lambda old, new, *a: ["albums", "people"] if old == 1 else real(old, new, *a)
         self.confirm(1, 2, accepted=True)
         self.assertEqual((m.jobs[1]["state"], m.jobs[1]["lost"], m.jobs[2]["state"]), (ff.REVIEW, ["albums", "people"], ff.DONE))
         self.confirm(1, accepted=True)
@@ -305,6 +305,53 @@ class FileFixTest(unittest.TestCase):
         self.assertEqual((m.status()["resting"], self.uploads()), (False, 1))
         self.assertIn("{} B instead of {} B".format(len(self.dev.files[1]), len(PLAIN)), notes[0])
         self.assertIn("64x64", notes[0])
+
+    def test_date_of_a_rotated_photo_waits_for_the_file(self):
+        """Po zmene data by zarizeni misto originalu vydavalo otocenou kopii, proto se v nem datum nemeni."""
+        raw = self.dev.files[5] = PLAIN + b"5"
+        self.dev.photo(5, "2000-01-01 00:10:00", filename="p5.jpg", filesize=len(raw), checksum=hashlib.sha1(raw).hexdigest())
+        self.turned(5, [{"type": "orientation", "options": {"rotation": 90}}])
+        ms.run_op({"op": "fav_add", "ids": [5]})
+        r = pd.set_dates(ms, {"items": [{"id": 5, "s": WHEN}]})
+        self.assertEqual((r["done"], r["held"], r["failed"], r["stale"]), ([5], 1, 0, False))
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content")])
+        self.assertEqual(pd.overview(ms)["items"], [])
+        self.assertTrue(pd.overview(ms)["fixed"][0]["held"])
+        self.assertEqual(ff.candidates(ms)[0]["s"], WHEN)
+        job = self.write(5).jobs[5]
+        self.assertEqual((job["state"], job["lost"], job["turn"]), (ff.REVIEW, [], 90), job)
+        self.assertEqual(self.dev.files[job["new_id"]], exif_write.stamp(raw, WHEN, None, 90))
+        self.assertEqual(ms.shot_time(self.row(job["new_id"])), WHEN)       # stare datum se na novou fotku neprenese
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content") and 5 in c[2]["cids"]])
+        self.assertEqual(self.confirm(5).jobs[5]["state"], ff.DONE)
+
+    def test_waiting_date_can_be_changed_and_undone_without_the_device(self):
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 90}}])
+        pd.set_dates(ms, {"items": [{"id": 1, "s": WHEN + 60}]})
+        job = self.write(1).jobs[1]
+        pd.set_dates(ms, {"items": [{"id": 1, "s": WHEN + 120}]})
+        self.assertEqual(self.confirm(1).jobs[1]["state"], cm.ERROR)        # nova fotka ma jeste predchozi datum
+        self.assertEqual(job["when"], WHEN + 60)
+        self.assertEqual(pd.undo(ms, {"ids": [1]}), {"done": [1], "failed": 0})
+        self.assertEqual(pd.overview(ms)["fixed"], [])
+        self.assertFalse([c for c in self.dev.calls if c[:2] == ("PUT", "content") and 1 in c[2]["cids"]])
+
+    def test_date_already_written_to_a_rotated_photo_is_not_taken_back(self):
+        self.fixed(1)
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 90}}])
+        with self.assertRaises(pd.DateError):
+            pd.undo(ms, {"ids": [1]})
+        self.assertFalse([c for c in self.dev.calls if c[0] != "GET"])
+
+    def test_rotated_photo_that_is_not_jpeg_keeps_its_date(self):
+        self.file(4, name="p4.heic", edited=1)
+        ms.sync()
+        with self.assertRaises(pd.DateError) as e:
+            pd.set_dates(ms, {"items": [{"id": 4, "s": WHEN + 60}]})
+        self.assertEqual(str(e.exception), pd.EDITED)
+        r = pd.set_dates(ms, {"items": [{"id": 4, "s": WHEN + 60}, {"id": 2, "s": WHEN + 60}]})
+        self.assertEqual((r["done"], r["failed"], r["held"]), ([2], 1, 0))
+        self.assertNotIn(4, pd.state()["fixed"])
 
     def test_wrong_size_in_the_catalog_does_not_matter_when_the_content_fits(self):
         self.dev.add("Content", [{"id": 1, "filesize": len(PLAIN) + 7}])

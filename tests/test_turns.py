@@ -37,7 +37,7 @@ class TurnsTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         for i in (1, 2, 3):
-            self.dev.photo(i, "2020-05-01 10:00:00")
+            self.dev.photo(i, "2020-05-01 10:00:00", filesize=len(ORIG))
         self.dev.photo(4, "2020-05-01 10:00:00", user_id=test_studio.OTHER)
         ms.sync()
         self.m = pt.turner(ms)
@@ -161,6 +161,17 @@ class TurnsTest(unittest.TestCase):
         self.assertEqual([c for c in self.dev.calls if c[0] != "GET"], [])
         self.m.undo([1])
         self.assertEqual(self.m.jobs, {})
+
+    def test_photo_whose_original_the_device_replaced_is_left_alone(self):
+        self.dev.add("Content", [{"id": 1, "edited": True, "filesize": len(ORIG) + 5}])
+        ms.sync()
+        self.dev.edits[1] = b"\xff\xd8x", json.dumps({"operations": [{"type": "orientation", "options": {"rotation": 90}}]}).encode()
+        self.m.confirm([{"id": 1, "deg": 90}], [])
+        self.m.work()
+        self.assertEqual(self.m.jobs[1]["error"], pt.NOT_ORIGINAL)
+        with self.assertRaises(ms.OpError):
+            ms.rotation_source(1)
+        self.assertEqual([c for c in self.dev.calls if c[0] != "GET"], [])
 
     def test_refuses_nonsense_and_foreign_photos(self):
         for turn, keep in (([{"id": 4, "deg": 90}], []), ([{"id": 1, "deg": 45}], []), ([], []), (None, [])):

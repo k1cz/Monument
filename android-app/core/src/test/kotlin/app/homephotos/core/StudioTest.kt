@@ -86,6 +86,39 @@ class StudioTest {
     }
 
     @Test
+    fun `names and photos of trips are the same on both sides`() {
+        val studio = Studio(join())
+        val choices = TripChoices(JdbcDb()) { 5000 }
+        fun share() = choices.merge(studio.trips(choices.all(), "serial")!!)
+        val rovinj = TripChoice(null, "Rovinj", listOf(1, 2, 3), 1000)
+        val photo = TripChoice(2, null, listOf(2), 1000)
+        fake.call("""{"trips": [{"name": "Rovinj", "ids": [1, 2, 3], "at": 1000}, {"photo": 2, "ids": [2], "at": 1000}]}""")
+        assertTrue(share())
+        assertEquals(setOf(rovinj, photo), choices.all().toSet())
+        assertFalse(share())
+
+        // renamed in the phone, and then in Studio
+        choices.merge(listOf(TripChoice(null, "Moře 🌊", listOf(1, 2, 3, 4), 2000)))
+        assertFalse(share())
+        assertTrue("Mo\\u0159e" in fake.call("trips") && "Rovinj" !in fake.call("trips"))
+        fake.call("""{"trips": [{"name": "", "ids": [1, 2, 3, 4], "at": 3000}]}""")
+        assertTrue(share())
+        assertEquals(listOf(photo, TripChoice(null, "", listOf(1, 2, 3, 4), 3000)), choices.all())
+        assertTrue("\"photo\": 2" in fake.call("trips"))
+    }
+
+    @Test
+    fun `trips do not mix with those of another device and an older Studio is recognized`() {
+        val studio = Studio(join())
+        fake.call("""{"device": "S9"}""")
+        assertFailsWith<OtherLibrary> { studio.trips(listOf(TripChoice(1, null, listOf(1), 1)), "serial") }
+        assertEquals("[]", fake.call("trips"))
+        fake.call("""{"device": "serial"}""")
+        fake.call("old")
+        assertEquals(null, studio.trips(emptyList(), "serial"))
+    }
+
+    @Test
     fun `computer is found again by its key`() {
         val p = join()
         assertEquals(p.computer.fingerprint, identify("127.0.0.1", fake.port, path = Studio.HELLO).fingerprint)

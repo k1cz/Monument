@@ -1,15 +1,17 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, old or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
 import json, os, sys, tempfile, types
 
 sys.path.insert(0, sys.argv[1])
+import monument_studio as ms
 import phone_link as pl
 
 folder = tempfile.mkdtemp()
 pl.FILE, pl.CERT = os.path.join(folder, "phones.json"), os.path.join(folder, "key.pem")
+ms.COVERS_FILE = os.path.join(folder, "covers.json")
 data = {"text": [], "said": [], "look": [], "describe": True}
 asked = []
 
@@ -31,7 +33,7 @@ pl.ai_search.find_text = lambda q: {"text": [{"id": i, "x": ""} for i in data["t
                                     "speech": [{"id": i, "x": "", "t": 1.0} for i in data["said"]]}
 pl.ai_search.find_look = look
 # nobody listens on the first address, like on a network card the phone cannot reach
-app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"])
+app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips)
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []
@@ -48,6 +50,10 @@ for line in sys.stdin:
             link.drop(phone["id"])
     elif line == "names":
         answer = json.dumps([p["name"] for p in link.phones])
+    elif line == "trips":
+        answer = json.dumps(ms.trip_choices())
+    elif line == "old":         # a version that did not share trips
+        del pl.POSTS["/link/trips"]
     elif line == "asked":
         answer = json.dumps(asked)
     elif line in ("on", "off"):
@@ -56,5 +62,7 @@ for line in sys.stdin:
         new = json.loads(line)
         if "device" in new:
             app.CONFIG["serial"] = new["device"]
+        if "trips" in new:      # chosen in Studio
+            write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
         data.update(new)
     print(answer, flush=True)

@@ -7,6 +7,7 @@ import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.homephotos.core.TripChoice
 import app.homephotos.core.End
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
@@ -135,6 +136,17 @@ class HomeTest {
         val stored = app.getSharedPreferences("vault", 0).getString("studio", null)!!
         assertFalse(p.key in stored || p.key in String(android.util.Base64.decode(stored, 0), Charsets.ISO_8859_1))
         assertEquals(p, Vault(app) { javax.crypto.spec.SecretKeySpec(ByteArray(32) { it.toByte() }, "AES") }.studio())
+        // names of trips come over and go back
+        val library = home.link.value!!.library
+        studio.call("""{"trips": [{"name": "Rovinj", "ids": [1], "at": 10}]}""")
+        assertTrue(home.shareTrips(home.studio.value!!))
+        assertEquals("Rovinj", library.tripChoices().single().name)
+        library.addTripChoices(listOf(TripChoice(null, "Moře", listOf(1), 20)))
+        fun checked() = runBlocking { asking.check().join() }.let { asking.health.value }
+        assertEquals(true to true, checked().run { describes to trips })
+        assertTrue("20" in studio.call("trips") && "Rovinj" !in studio.call("trips"))
+        studio.call("old")
+        assertFalse(checked().trips)
         home.forget()
         assertNull(home.studio.value)
         assertFalse(app.getSharedPreferences("vault", 0).contains("studio"))

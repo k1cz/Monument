@@ -53,7 +53,7 @@ two minutes. Do not photograph or share it.
 ### Connecting to Monument Studio
 Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
 there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
-which can only ask for a search and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+which can only ask for a search and share the names and main photos of trips (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
 from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
 the pictures still come from the device.
 

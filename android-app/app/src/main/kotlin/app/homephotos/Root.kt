@@ -79,6 +79,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     } else PairScreen(model)
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepTrips() } }
 
     val snack = remember { SnackbarHostState() }
     val resources = LocalResources.current

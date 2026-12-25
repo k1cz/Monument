@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, zatim na hledani podle obsahu.
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, a ma s nim spolecne
+nazvy a hlavni fotky vyletu. To je jedine, co muze telefon ve Studiu zmenit.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -26,12 +27,17 @@ MOST_AT_ONCE = 16       # spojeni najednou
 MOST_FROM_ONE = 4       # a z jedne adresy, aby jeden pocitac v siti nezabral vsechna
 ASK_LIFE = 15           # za jak dlouho musi byt dotaz cely precteny (s), i kdyz chodi po bajtech
 MOST_BODY = 4096
+MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_HITS = 1000
 HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
 
 
 class LinkError(ValueError):
-    pass
+    status = 400
+
+
+class OtherDevice(LinkError):
+    status = 409
 
 
 def _hash(key):
@@ -175,6 +181,16 @@ def _look(link, p):
     return {"hits": [h for h in hits if h[1] >= ai_search.LOOK_FLOOR][:MOST_HITS]}
 
 
+def _trips(link, p):
+    """Nazvy a fotky vyletu: vezme ty z telefonu a vrati vsechny. Cisla fotek z jineho Monumentu by tu znamenala jine fotky."""
+    mine, rows = link.serial(), p.get("trips")
+    if mine and p.get("device") != mine:
+        raise OtherDevice("Jiné zařízení")
+    if not isinstance(rows, list):
+        raise LinkError("Chybí seznam")
+    return {"device": mine, "trips": link.app.share_trips(rows)}
+
+
 def _query(p):
     q = p.get("q")
     if not isinstance(q, str) or not q.strip():
@@ -182,7 +198,7 @@ def _query(p):
     return q[:200]
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look}
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips}
 
 
 def _cut(sock):
@@ -264,11 +280,12 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        raw = self.rfile.read(min(max(n, 0), 1 << 16))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
+        most = MOST_TRIPS if self.path == "/link/trips" else MOST_BODY
+        raw = self.rfile.read(min(max(n, 0), max(most, 1 << 16)))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
         self.connection.asked.cancel()      # dotaz je cely, odpoved uz muze trvat
         if link.server is not self.server:                  # mezitim to nekdo vypnul
             return
-        if not 0 <= n <= MOST_BODY or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
+        if not 0 <= n <= most or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
             return self._send(400, {})
         try:
             p = json.loads(raw or b"{}")
@@ -291,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(401, {})
         except LinkError as e:
-            self._send(400, {"error": str(e)})
+            self._send(e.status, {"error": str(e)})
         except RuntimeError:                # hledani se nepodarilo spustit; proc, to rekne stranka Studia
             self._send(503, {})
         except OSError:

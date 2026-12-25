@@ -100,6 +100,40 @@ class PhoneLinkTest(unittest.TestCase):
         self.link.switch(False)
         self.assertIsNone(self.link.code)
 
+    def test_trips_are_shared_and_nothing_else_is_written(self):
+        covers = os.path.join(os.path.dirname(pl.FILE), "covers.json")
+        self.patch(ms, "COVERS_FILE", covers)
+        self.app.share_trips = ms.share_trips
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def share(rows, device=device, key=key):
+            return self.ask("/link/trips", {"device": device, "trips": rows}, key)
+        def stored():
+            with open(covers, encoding="utf-8") as f:
+                return f.read()
+        old = {"name": "Rovinj", "ids": [1, 2], "at": 10}
+        self.assertEqual(share([old]), (200, {"device": device, "trips": [old]}))
+        new, photo = {"name": "Moře", "ids": [1, 2, 3], "at": 20}, {"photo": 2, "ids": [2], "at": 5}
+        self.assertEqual(share([photo, new, old])[1]["trips"], [photo, new])       # starsi nazev je prekryty
+        self.assertEqual(share([])[1]["trips"], [photo, new])
+        for bad in (5, None, {}, {"name": "x", "ids": [], "at": 30}, {"name": "x", "ids": [1] * 21, "at": 30}, {"name": "x", "ids": ["1"], "at": 30},
+                    {"name": "x" * 101, "ids": [1], "at": 30}, {"name": "a\nb", "ids": [1], "at": 30}, {"name": "\ud83d", "ids": [1], "at": 30},
+                    {"name": "x", "photo": 1, "ids": [1], "at": 30}, {"photo": True, "ids": [1], "at": 30}, {"name": "x", "ids": [1], "at": 1e20},
+                    {"name": 5, "ids": [1], "at": 30}, {"name": "x", "ids": [1], "at": True}):
+            self.assertEqual(share([bad])[1]["trips"], [photo, new], bad)
+        self.assertEqual(share([dict(photo, at=6, extra="../x")])[1]["trips"], [dict(photo, at=6), new])
+        before = stored()
+        self.assertEqual(share([dict(new, at=99)], device="jiny")[0], 409)
+        self.assertEqual(share([dict(new, at=99)], key="spatny")[0], 401)
+        self.assertEqual(share("x")[0], 400)
+        self.assertEqual(stored(), before)
+        many = [{"name": "ž" * 100, "ids": list(range(10 ** 7 + n * 20, 10 ** 7 + n * 20 + 20)), "at": 1000 + n} for n in range(300)]
+        self.assertEqual(len(share(many)[1]["trips"]), 302)         # seznam je vetsi nez bezny dotaz
+        with open(covers, "w", encoding="utf-8") as f:
+            f.write("{")
+        self.assertNotEqual(share([new])[0], 200)
+        self.assertEqual(stored(), "{")     # poskozeny soubor zustava, jak je
+
     def test_phone_and_key_survive_a_restart(self):
         self.link.switch(True)
         key, mark = self.pair(), tls_cert.fingerprint(pl.CERT)

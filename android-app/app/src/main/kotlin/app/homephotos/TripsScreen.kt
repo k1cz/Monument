@@ -19,6 +19,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ fun TripsScreen(model: Model) = Column {
     val trips by read(model) { it.library.trips() }
     val device = model.home.link.collectAsStateWithLifecycle().value?.device
     val context = LocalContext.current
+    LaunchedEffect(Unit) { model.asking.shareNow() }
     Header(stringResource(R.string.trips), model::back)
     SyncStrip(model)
     if (trips?.isEmpty() == true) return@Column Empty(stringResource(R.string.no_trips))

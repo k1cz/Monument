@@ -59,11 +59,45 @@ class Studio(val pairing: StudioPairing) {
         put("lang", language)
     }.list("hits").mapNotNull { ((it as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.longOrNull }
 
+    /**
+     * Gives Studio the names and photos chosen for trips here and gets all that both sides know. Null when that Studio is too old for it.
+     * It is told which device they belong to, because elsewhere the numbers would mean other photos.
+     */
+    fun trips(mine: List<TripChoice>, serial: String): List<TripChoice>? = try {
+        val r = ask("trips") {
+            put("device", mark(serial))
+            put("trips", JsonArray(mine.sortedBy { it.at }.takeLast(MOST_TRIPS).map { c ->
+                buildJsonObject {
+                    if (c.photo != null) put("photo", c.photo) else put("name", c.name.orEmpty())
+                    put("ids", JsonArray(c.ids.map(::JsonPrimitive)))
+                    put("at", c.at)
+                }
+            }))
+        }
+        check(r.text("device"), serial)
+        r.list("trips").mapNotNull { c ->
+            val o = c as? JsonObject ?: return@mapNotNull null
+            val photo = o.long("photo")
+            val ids = o.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+            val name = if (photo == null) o.text("name") ?: return@mapNotNull null else null
+            if (ids.isEmpty()) null else TripChoice(photo, name, ids, o.long("at") ?: 0)
+        }
+    } catch (e: DeviceException) {
+        when (e.status) {
+            404 -> null
+            409 -> throw OtherLibrary()
+            else -> throw e
+        }
+    }
+
     private fun ask(what: String, body: JsonObjectBuilder.() -> Unit = {}): JsonObject =
         client.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it }
 
     companion object {
         const val HELLO = "link/hello"
+        private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
+
+        private fun mark(serial: String) = MessageDigest.getInstance("SHA-256").digest(serial.toByteArray()).hex()
 
         /** Uses up the one-time [code] from the screen of the computer. Only the computer with the key from the code gets it. */
         fun join(computer: Computer, code: String, phone: String, serial: String): StudioPairing {
@@ -80,7 +114,7 @@ class Studio(val pairing: StudioPairing) {
 
         private fun check(device: String?, serial: String) {
             if (device.isNullOrEmpty() || serial.isEmpty()) return      // one of the sides does not know, nothing to compare
-            if (device != MessageDigest.getInstance("SHA-256").digest(serial.toByteArray()).hex()) throw OtherLibrary()
+            if (device != mark(serial)) throw OtherLibrary()
         }
     }
 }

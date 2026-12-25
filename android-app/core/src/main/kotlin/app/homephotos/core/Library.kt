@@ -230,6 +230,9 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
 
     /** An empty name brings the automatic one back. */
     fun nameTrip(trip: Trip, name: String) = choices.name(trip, name)
+    /** Everything the user chose for trips, to be shared with Studio. */
+    fun tripChoices(): List<TripChoice> = choices.all()
+    fun addTripChoices(others: List<TripChoice>): Boolean = choices.merge(others)
     fun tripPhoto(trip: Trip, photo: Long) = choices.photo(trip, photo)
 
     fun find(filter: Filter): Found {

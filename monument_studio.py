@@ -888,6 +888,12 @@ def view_trips(cat, user=None):
 # Pro fotku i pro nazev plati nejnovejsi volba, ktera ma s vyletem aspon jednu spolecnou fotku; prazdny nazev = zase sam.
 # Volba tak prezije posun vyletu a dva seznamy (treba z telefonu) jde spojit pouhym slozenim dohromady.
 TRIP_MARKS = 20
+MOST_TRIP_CHOICES = 2000
+
+
+def _choice_order(r):
+    """Kdyz maji dve volby stejny cas, musi telefon i Studio vybrat stejnou."""
+    return r["at"], r.get("photo", 0), r.get("name", "")
 
 
 def trip_choices():
@@ -900,7 +906,7 @@ def trip_choices():
             if not (type(r["at"]) is int and all(type(i) is int for i in r["ids"]) and
                     (type(r["photo"]) is int if "photo" in r else isinstance(r["name"], str))):
                 raise ValueError
-        return sorted(rows, key=lambda r: r["at"])
+        return sorted(rows, key=_choice_order)
     except FileNotFoundError:
         return []
     except (ValueError, KeyError, TypeError) as e:      # poskozeny soubor neprepsat
@@ -950,6 +956,40 @@ def set_trip(p, key):
         known = set(ids)
         rows = [r for r in rows if key not in r or known.isdisjoint(r["ids"])]
         write_atomic(COVERS_FILE, json.dumps({"trips": rows + [{key: value, "ids": marks, "at": at}]}, ensure_ascii=False))
+
+
+def _phone_choice(r):
+    """Volba, jakou smi poslat telefon, nebo None. Nic jineho se do souboru nedostane."""
+    number = lambda v: type(v) is int and 0 < v < 1 << 53
+    if not isinstance(r, dict) or not number(r.get("at")) or not isinstance(r.get("ids"), list):
+        return None
+    if not 1 <= len(r["ids"]) <= TRIP_MARKS or not all(number(i) for i in r["ids"]):
+        return None
+    if number(r.get("photo")) and "name" not in r:
+        return {"photo": r["photo"], "ids": r["ids"], "at": r["at"]}
+    name = r.get("name")
+    if "photo" in r or not isinstance(name, str) or len(name) > 100 or any(ord(c) < 32 or 0xD800 <= ord(c) < 0xE000 for c in name):
+        return None
+    return {"name": name, "ids": r["ids"], "at": r["at"]}
+
+
+def share_trips(rows):
+    """Slozi volby z telefonu s temi zdejsimi a vrati vsechny. Prepsat jde jen nazev a fotku vyletu, a to jen novejsi volbou."""
+    with LOCK:
+        mine = trip_choices()
+        known = {json.dumps(r, sort_keys=True) for r in mine}
+        new = [r for r in map(_phone_choice, rows) if r and json.dumps(r, sort_keys=True) not in known]
+        if new:
+            out = []
+            for r in sorted(mine + new, key=_choice_order, reverse=True):     # od nejnovejsi; co je cele prekryte, uz nic nerika
+                key, ids = "photo" if "photo" in r else "name", set(r["ids"])
+                if not any(key in n and ids <= set(n["ids"]) for n in out):
+                    out.append(r)
+            out = out[:MOST_TRIP_CHOICES][::-1]
+            if out != mine:
+                write_atomic(COVERS_FILE, json.dumps({"trips": out}, ensure_ascii=False))
+            mine = out
+        return mine
 
 
 # ------- lide -------
@@ -3522,7 +3562,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search. Studio then answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu a má s ním společné názvy a hlavní fotky výletů, které může i měnit. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and shares the names and main photos of trips with it, which it can also change. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -5133,7 +5173,7 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu a má s ním společné názvy a hlavní fotky výletů, které může i měnit. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
     (s.phones.length?`<div class="kv" style="margin-top:14px">${s.phones.map(p=>`<div>${esc(p.name)}</div><div>${esc(p.seen?tf('naposledy {0}',day(p.seen)):tf('připojený {0}',day(p.added)))} <button data-drop="${esc(p.id)}">${t('Odpojit')}</button></div>`).join('')}</div>`:'');

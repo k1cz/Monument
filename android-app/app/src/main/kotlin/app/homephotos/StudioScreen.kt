@@ -38,11 +38,13 @@ import com.journeyapps.barcodescanner.ScanOptions
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where found photos come from: the catalog in the phone, or Studio by what is written, said or seen in them. */
 enum class Source(val title: Int) {
@@ -70,7 +72,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
     val state = _state.asStateFlow()
 
     /** Null until Studio says how it is. */
-    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null)
+    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null, /** Studio shares trips. */ val trips: Boolean = true)
     private val _health = MutableStateFlow(Health())
     val health = _health.asStateFlow()
 
@@ -109,7 +111,34 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
 
     private fun serial() = home.pairing?.who?.serial.orEmpty()
 
-    fun check() = work { Health(describes = home.studio.value?.describes(serial())) }
+    private fun ask(studio: Studio) = Health(describes = studio.describes(serial()), trips = home.shareTrips(studio))
+
+    fun check() = work { home.studio.value?.let(::ask) ?: Health() }
+
+    /** Runs while the app is on the screen. What was chosen meanwhile, or while the computer was off, gets there the next time. */
+    suspend fun keepTrips() {
+        var silent = 0
+        while (true) {
+            val studio = home.studio.value
+            if (studio != null) silent = withContext(Dispatchers.IO) {
+                if (home.networks().isEmpty()) return@withContext silent
+                try {
+                    home.shareTrips(studio)
+                    0
+                } catch (e: DeviceException) {
+                    if (silent == 0) trouble(e)     // written down once
+                    silent + 1
+                }
+            }
+            // a computer that is off is not asked every minute, but a change made here is tried at once
+            withTimeoutOrNull(minOf(60_000L * (silent + 1), 600_000L)) { hurry.receive() }
+        }
+    }
+
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+    fun shareNow() {
+        hurry.trySend(Unit)
+    }
 
     fun join(text: String) {
         val (computer, code) = fromStudioCode(text) ?: run {
@@ -129,7 +158,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
             }
             home.setStudio(p)
             _state.value = Asked()
-            Health(describes = Studio(p).describes(serial()))
+            ask(Studio(p))
         }
     }
 
@@ -142,7 +171,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
             return@work Health(trouble = StudioTrouble.SILENT)
         }
         home.setStudio(StudioPairing(p.computer.copy(hosts = (hosts + p.computer.hosts).distinct().take(4)), p.key))
-        Health(describes = home.studio.value?.describes(serial()))
+        home.studio.value?.let(::ask) ?: Health()
     }
 
     fun leave() {
@@ -177,6 +206,7 @@ fun StudioScreen(model: Model) = Column {
         if (health.working) CircularProgressIndicator(Modifier.size(28.dp))
         health.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
         health.describes?.let { Text(stringResource(if (it) R.string.studio_ready else R.string.studio_no_look), color = MaterialTheme.colorScheme.primary) }
+        if (health.describes != null && !health.trips) Text(stringResource(R.string.studio_old))
         if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (health.trouble == StudioTrouble.SILENT) OutlinedButton({ model.asking.findAgain() }, enabled = !health.working) { Text(stringResource(R.string.pair_find)) }
             else OutlinedButton({ model.asking.check() }, enabled = !health.working) { Text(stringResource(R.string.try_again)) }

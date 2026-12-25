@@ -11,6 +11,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   the thumbnails and the choice is remembered. **Albums**, **people**, **favorites**, **trash**; full screen with zoom, video
 - **Search** by place, person, thing in the photo, camera, file name or date (`2021`, `10/2021`, `24. 10. 2021`), and **filters** with
   the number of photos each option gives. **Memories** from around this day in earlier years. **Trips**, which can be kept as an album
+- **Search by content** with Monument Studio on a computer: text in photos, words said in videos and photos that match a description.
+  It is off until both sides are connected, and everything else works without it
 - **Map** of all photos or of what was found, on outlines of countries that are part of the app, so nothing is downloaded from the
   internet and nobody learns where the photos were taken. Near photos make a pile, tapping it comes closer. A position leaves the
   phone only when **Other map app** is tapped in the details of a photo
@@ -22,6 +24,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Clean-up** of own photos: the same ones, series, blurred ones, screenshots and large videos. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
 - **Suggested faces** of a person to confirm or refuse, and another photo for a person
+- **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
+  away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
+  place of a face is not known, only the names are shown
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -29,7 +34,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
 - Czech and English
 
-Copies from different times and everything that needs the PC stay in Monument Studio for now.
+Copies from different times and everything else that needs the PC stay in Monument Studio for now.
 Search, memories, trips and the map are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
 before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 
@@ -37,6 +42,13 @@ before 0.5 lacks places and things in photos, so the device's log is read once m
 In Monument Studio open **Settings → Connect a phone → Show code** and scan it in the app; or type the credentials by hand.
 The code holds the key to all your photos: it is drawn only after that click, is not stored or logged, and disappears after
 two minutes. Do not photograph or share it.
+
+### Connecting to Monument Studio
+Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
+there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
+which can only ask for a search and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
+the pictures still come from the device.
 
 ## How the backup keeps photos safe
 - The phone is only read. The app does not even ask for the permission to change or delete photos.

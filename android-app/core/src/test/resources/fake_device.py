@@ -85,6 +85,22 @@ for line in sys.stdin:
     elif name == "crop":        # edited in the device's own app
         fake.edits[args[0]] = b"\xff\xd8cropped", b'{"operations": [{"type": "transform", "options": {}}]}'
         out = None
+    elif name == "turned":      # turned and drawn already
+        edits = {"operations": [{"type": "orientation", "options": {"rotation": args[1], "flipHorizontally": False, "flipVertically": False}}]}
+        fake.edits[args[0]] = b"\xff\xd8turned", json.dumps(edits).encode()
+        fake.add("Content", [{"id": args[0], "edited": True}])
+        out = None
+    elif name == "place":       # where in the photo a face is
+        for k in [k for k, r in fake.facecontent.items() if r["face_id"] == args[0]]:
+            fake.put("FaceContent", fake.facecontent, k, **dict(zip(("posx", "posy", "width", "height"), args[1:])))
+        out = None
+    elif name == "moved":       # the device has looked for faces again
+        for k, r in list(fake.facecontent.items()):
+            if r["content_id"] == args[0]:
+                x, y, w, h = (r[c] for c in ("posx", "posy", "width", "height"))
+                x, y, w, h = {90: (10000 - y - h, x, h, w), 180: (10000 - x - w, 10000 - y - h, w, h), 270: (y, 10000 - x - w, h, w)}[args[1]]
+                fake.put("FaceContent", fake.facecontent, k, posx=x, posy=y, width=w, height=h)
+        out = None
     elif name == "rotation":    # how the photo is turned on the device
         out = json.loads(fake.edits[args[0]][1])["operations"][0]["options"]["rotation"] if args[0] in fake.edits else 0
     elif name == "uploads":

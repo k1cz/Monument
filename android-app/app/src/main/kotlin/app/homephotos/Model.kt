@@ -7,6 +7,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.homephotos.core.Actions
+import app.homephotos.core.Computer
 import app.homephotos.core.Credentials
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Filter
@@ -51,6 +52,7 @@ sealed interface Page {
     /** [focus] is where to look first, otherwise all the photos fit in. */
     data class Map(val filter: Filter = Filter(), val focus: Spot? = null) : Page
     data object AboutDevice : Page
+    data object Computer : Page
     data object Cleaning : Page
     data class Faces(val person: Long, val name: String) : Page
     data object Folders : Page
@@ -69,6 +71,14 @@ fun fromCode(text: String): Credentials? = try {
     else JSONObject(text.substringAfter(':')).run {
         Credentials(getString("host"), getInt("port"), getString("clid"), getString("auth"), getString("serial"))
     }
+} catch (_: JSONException) {
+    null
+}
+
+/** Reads the code that Studio shows for connecting the phone to itself: which computer, and the one-time password. */
+fun fromStudioCode(text: String): Pair<Computer, String>? = try {
+    if (!text.startsWith("homephotos-studio:")) null
+    else JSONObject(text.substringAfter(':')).run { computer("key") to getString("code") }
 } catch (_: JSONException) {
     null
 }
@@ -98,6 +108,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
     fun say(message: Int) = _messages.tryEmit(message)
+
+    val asking = Asking(home, viewModelScope)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
     val found = MutableStateFlow<List<String>?>(null)

@@ -206,8 +206,17 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
     fun items(shelf: Shelf): List<Item> = when (shelf) {
         is Shelf.Matching -> find(shelf.filter).items
         is Shelf.Memories -> memories(shelf.day)
+        is Shelf.Picked -> picked(shelf)
         is Shelf.OfTrip -> trips().find { it.id == shelf.id }?.items.orEmpty()
         else -> catalog.items(shelf)
+    }
+
+    private fun picked(shelf: Shelf.Picked): List<Item> {
+        if (shelf.ids.isEmpty()) return emptyList()
+        val fits = find(shelf.filter).items.filter { shelf.years.isEmpty() || it.date?.year in shelf.years }
+        if (!shelf.ranked) return shelf.ids.toHashSet().let { ids -> fits.filter { it.id in ids } }
+        val byId = fits.associateBy { it.id }
+        return shelf.ids.mapNotNull(byId::get).take(Shelf.Picked.MOST)
     }
 
     /** Photos taken on this day, the one before and the one after, in earlier years. */

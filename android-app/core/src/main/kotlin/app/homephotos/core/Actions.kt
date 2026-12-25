@@ -44,6 +44,13 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         if (yes.isEmpty()) catalog.personName(id)?.let { put("name", JsonPrimitive(it)) }
     }))
 
+    /** Says who the face is, in all photos where the device sees it. Somebody of that name gets it, otherwise a new person is made. */
+    fun nameFace(face: Long, name: String) {
+        val known = catalog.namesakes(-1, name).firstOrNull()
+        if (known != null) change("PUT", "person/${known.id}", JsonObject(mapOf("acceptFaceIds" to list(listOf(face)))))
+        else change("POST", "person", JsonObject(mapOf("name" to JsonPrimitive(name), "fid" to JsonPrimitive(face))))
+    }
+
     fun personPhoto(id: Long, photo: Long) {
         change("PUT", "person/$id", JsonObject(mapOf("profilePhotoContentId" to JsonPrimitive(photo))))
         catalog.redrawn(id)

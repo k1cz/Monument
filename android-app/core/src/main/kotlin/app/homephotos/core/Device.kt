@@ -82,7 +82,7 @@ internal class PinnedKey(private val pin: String?) : X509TrustManager {
     override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
 }
 
-private fun pinnedClient(trust: PinnedKey, connectSeconds: Long): OkHttpClient {
+internal fun pinnedClient(trust: PinnedKey, connectSeconds: Long): OkHttpClient {
     val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     return OkHttpClient.Builder()
         .sslSocketFactory(ssl.socketFactory, trust)
@@ -102,12 +102,14 @@ internal fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 data class FoundDevice(val fingerprint: String, val version: String?)
 
+private const val VERSION = "v2/device/version"
+
 /** Asks an address who it is, without sending any credentials. */
-fun identify(host: String, port: Int, timeoutSeconds: Long = 5): FoundDevice {
+fun identify(host: String, port: Int, timeoutSeconds: Long = 5, path: String = VERSION): FoundDevice {
     val trust = PinnedKey(null)
     val client = pinnedClient(trust, timeoutSeconds).newBuilder().callTimeout(timeoutSeconds * 2, TimeUnit.SECONDS).build()
     try {
-        val url = HttpUrl.Builder().scheme("https").host(host).port(port).addPathSegments("v2/device/version").build()
+        val url = HttpUrl.Builder().scheme("https").host(host).port(port).addPathSegments(path).build()
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
             val info = parse(r.peekBody(4096).string()) as? JsonObject
             if (!r.isSuccessful || info == null || ("version" !in info && "build" !in info)) {
@@ -127,7 +129,7 @@ fun identify(host: String, port: Int, timeoutSeconds: Long = 5): FoundDevice {
     }
 }
 
-private fun parse(text: String): JsonElement = try {
+internal fun parse(text: String): JsonElement = try {
     Json.parseToJsonElement(text)
 } catch (_: Exception) {
     JsonNull
@@ -137,7 +139,7 @@ private fun parse(text: String): JsonElement = try {
  * Looks through home networks (prefixes such as "192.168.1") for photo devices. Given the [fingerprint] of the paired one it
  * finds just that one, for example after the router gave it another address. No credentials are sent.
  */
-fun search(networks: Collection<String>, port: Int, fingerprint: String? = null): Map<String, FoundDevice> {
+fun search(networks: Collection<String>, port: Int, fingerprint: String? = null, path: String = VERSION): Map<String, FoundDevice> {
     val pool = Executors.newFixedThreadPool(48)
     try {
         return networks.flatMap { n -> (1..254).map { "$n.$it" } }.map { host ->
@@ -145,7 +147,7 @@ fun search(networks: Collection<String>, port: Int, fingerprint: String? = null)
                 try {
                     // most addresses are empty: a bare connection finds that out cheaply
                     Socket().use { it.connect(InetSocketAddress(host, port), 1000) }
-                    identify(host, port, 4)
+                    identify(host, port, 4, path)
                 } catch (_: IOException) {
                     null
                 }
@@ -259,6 +261,13 @@ class Device internal constructor(
         val h = r.headers
         Raw({ h[it] }, r.body.bytes())
     }
+
+    /** Only what the answer says about the picture, without the picture itself. */
+    internal fun header(path: String, name: String, range: String?): String? =
+        run(slow.newCall(Request.Builder().url(url(path)).apply { range?.let { header("Range", it) } }.build())) { r ->
+            if (!r.isSuccessful) throw DeviceException("HTTP ${r.code}", r.code)
+            r.header(name)
+        }
 
     fun json(method: String, path: String, body: JsonElement? = null): Reply {
         val r = send(method, path, body?.toString()?.toRequestBody(JSON))

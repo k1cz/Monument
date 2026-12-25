@@ -13,11 +13,14 @@ import app.homephotos.core.DeviceException
 import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
+import app.homephotos.core.Faces
 import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
 import app.homephotos.core.Cleanup
 import app.homephotos.core.Redate
+import app.homephotos.core.Studio
+import app.homephotos.core.StudioPairing
 import app.homephotos.core.Turner
 import app.homephotos.core.search
 import coil3.ImageLoader
@@ -60,6 +63,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String) {
     val backup = Backup(db, catalog, device)
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
+    val faces = Faces(device, catalog)
     val cleanup = Cleanup(device, catalog, db)
     val redate = Redate(device, catalog, db)
 }
@@ -79,6 +83,14 @@ class Home(val context: Application, private val vault: Vault) {
 
     val link = MutableStateFlow(vault.load()?.let(::connect))
     private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint), db, p.who.clid)
+
+    /** Monument Studio on a computer. The app works without it, only the search by content does not. */
+    val studio = MutableStateFlow(vault.studio()?.let(::Studio))
+
+    fun setStudio(p: StudioPairing?) {
+        vault.saveStudio(p)
+        studio.value = p?.let(::Studio)
+    }
 
     private val _changes = MutableStateFlow(0)
     /** Grows whenever the catalog or the backup changed and the screens should read again. */
@@ -147,6 +159,7 @@ class Home(val context: Application, private val vault: Vault) {
 
     private fun wipe() {
         vault.clear()
+        studio.value = null
         prefs.edit(commit = true) { clear() }
         db.query("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'c\\_%' ESCAPE '\\' OR name LIKE 'b\\_%' ESCAPE '\\' OR name='meta')") {
             it.text(0)!!

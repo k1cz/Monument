@@ -171,6 +171,9 @@ On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.t
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
+**Settings → Studio on the phone** lets the app ask Studio for content search. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches and nothing else, and
+the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)
 ```bash

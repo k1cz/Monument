@@ -60,6 +60,21 @@ class FakeServer(photos: Int = 0) : Closeable {
     }
 }
 
+/** Studio's entry for the phone with made-up search results, see fake_studio.py. */
+class FakeStudio : Closeable {
+    private val process = ProcessBuilder("python3", "${System.getProperty("repo")}/android-app/core/src/test/resources/fake_studio.py",
+        System.getProperty("repo")).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    private val output = process.inputStream.bufferedReader()
+    val port = output.readLine().toInt()
+
+    fun call(line: String): String {
+        process.outputStream.apply { write("$line\n".toByteArray()); flush() }
+        return output.readLine()
+    }
+
+    override fun close() = process.destroy()
+}
+
 /** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
 class FakeMedia : ContentProvider() {
     class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false) {

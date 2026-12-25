@@ -12,6 +12,7 @@ import android.view.inspector.WindowInspector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -36,6 +37,7 @@ import app.homephotos.core.End
 import app.homephotos.core.Filter
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.Studio
 import app.homephotos.core.Turned
 import coil3.SingletonImageLoader
 import java.io.ByteArrayOutputStream
@@ -252,6 +254,48 @@ class SearchTest : Screens() {
             rule.onNode(hasContentDescription("Podrobnosti")).performClick()
             wait("Fotoaparát")
             window("s-podrobnosti")
+        }
+    }
+}
+
+class StudioTest : Screens() {
+    @Test
+    fun `Studio finds photos by what is in them`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        val mine = app.home.link.value!!.library.items(Shelf.Library).map { it.id }
+        studio.call("""{"text": [${mine[40]}, 999999], "look": ${mine.slice(listOf(90, 7, 300, 55, 21, 130)).map { listOf(it, 5.0) }}}""")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Záloha")
+            wait("Zařízení")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Připojit Studio"))
+            tap("Připojit Studio")
+            wait("Naskenovat kód")
+            shot("studio-0", 20)
+            app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio v počítači"))
+            rule.onAllNodesWithText("Nastavení").onLast().performClick()
+            wait("Studio odpovídá")
+            shot("studio-1", 20)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            tap("Fotky")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Hledat")).performClick()
+            wait("Místo, člověk")
+            rule.onNode(hasSetTextAction()).performTextInput("pes na sněhu")
+            repeat(100) { rule.mainClock.advanceTimeBy(20); Thread.sleep(20); rule.waitForIdle() }
+            wait("Podle popisu")
+            wait("1 položka")           // the catalog has nothing, so what Studio found is shown at once; 999999 is not in the library
+            shot("studio-2", 60)
+            tap("Podle popisu")
+            wait("6 položek")
+            shot("studio-3", 60)
+            studio.call("off")
+            rule.onNode(hasSetTextAction()).performTextInput("x")
+            repeat(100) { rule.mainClock.advanceTimeBy(20); Thread.sleep(20); rule.waitForIdle() }
+            wait("Studio neodpovídá")
+            shot("studio-4", 20)
         }
     }
 }
@@ -478,6 +522,49 @@ class FacesTest : Screens() {
             wait("Ne, není")
             tap("Ne, není")
             rule.waitUntil(10_000) { guessed() == 3L to 2 }
+        }
+    }
+}
+
+class WhoTest : Screens() {
+    @Test
+    fun `names are on faces and can be changed there`() {
+        server.call("""["photo", [750], {"taken": "2025-07-12 18:30:00", "taken_at": 1752345000, "width": 96, "height": 128, "filename": "IMG_750.jpg"}]""")
+        server.call("""["alike", [750, 31, 0], {}]""")
+        server.call("""["person", [90, "Vendula"], {}]""")
+        listOf(listOf(900, 90, 1, 1500, 3000, 1300, 2400), listOf(901, 90, 0, 4300, 2500, 1300, 2400), listOf(902, 0, 0, 7000, 3500, 1400, 2600)).forEach { f ->
+            server.call("""["face", [${f[0]}, [750], ${f[1]}, ${f[2]}], {}]""")
+            server.call("""["place", [${f[0]}, ${f.drop(3).joinToString()}], {}]""")
+        }
+        start()
+        fun names() = app.home.link.value!!.faces.of(750)!!.faces.map { it.name to it.sure }
+        fun who() = rule.onNode(hasContentDescription("Kdo je na fotce")).performClick()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Lidé")
+            tap("Lidé")
+            wait("Vendula")
+            tap("Vendula")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            photo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Kdo je na fotce"), 10_000)
+            rule.onAllNodesWithText("Kdo je to?").assertCountEquals(0)
+            who()
+            wait("Vendula?")
+            wait("Kdo je to?")
+            shot("va-kdo-je-kdo", 60)
+            tap("Vendula?")
+            wait("jistý si není")
+            window("vb-odhad")
+            tap("Není to Vendula")
+            rule.waitUntil(10_000) { names() == listOf("Vendula" to true, null to false, null to false) }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("Kdo je to?").fetchSemanticsNodes().size == 2 }
+            tap("Vendula")
+            wait("Ukázat další fotky")
+            window("vc-jmeno")
+            tap("Není to Vendula")
+            wait("Jméno zmizí jen z téhle fotky")
+            tap("Odebrat")
+            rule.waitUntil(10_000) { names() == listOf(null to false, null to false) }
         }
     }
 }

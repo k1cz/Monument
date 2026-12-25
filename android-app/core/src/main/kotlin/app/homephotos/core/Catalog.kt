@@ -33,10 +33,20 @@ sealed interface Shelf {
     data class InAlbum(val id: Long) : Shelf
     data class OfPerson(val id: Long) : Shelf
 
-    // these three are worked out by Library
+    /** Ordered by time of taking, so months and days make sense. */
+    val dated get() = this != Trash && (this as? Picked)?.ranked != true
+
+    // these are worked out by Library
     data class Matching(val filter: Filter) : Shelf
     data class Memories(val day: LocalDate) : Shelf
     data class OfTrip(val id: Long) : Shelf
+
+    /** Photos somebody else found, narrowed by [filter] and [years]. With [ranked] they stay in the given order, at most [MOST] of them. */
+    data class Picked(val ids: List<Long>, val filter: Filter, val years: Set<Int> = emptySet(), val ranked: Boolean = false) : Shelf {
+        companion object {
+            const val MOST = 300
+        }
+    }
 }
 
 /**
@@ -44,7 +54,7 @@ sealed interface Shelf {
  * tables, so the copy is built by replaying the log. Every page is stored together with its number: an interrupted first
  * download goes on where it stopped.
  */
-class Catalog(private val db: Db, private val clid: String) {
+class Catalog(internal val db: Db, private val clid: String) {
     init {
         db.exec("CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value INTEGER)")
         for ((table, columns) in TABLES) {
@@ -213,7 +223,7 @@ class Catalog(private val db: Db, private val clid: String) {
             Shelf.Trash -> "c.deleted_at IS NOT NULL AND c.user_id=$mine" to null
             is Shelf.InAlbum -> "c.deleted_at IS NULL AND c.id IN (SELECT content_id FROM c_albumcontent WHERE album_id=?)" to shelf.id
             is Shelf.OfPerson -> "c.deleted_at IS NULL AND c.id IN ($OF_PERSON)" to shelf.id
-            is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip -> error("A question for Library")
+            is Shelf.Matching, is Shelf.Memories, is Shelf.OfTrip, is Shelf.Picked -> error("A question for Library")
         }
         val order = if (shelf == Shelf.Trash) "c.deleted_at DESC, c.id DESC" else "c.shot IS NULL, c.shot DESC, c.id DESC"
         return select(where, arg, order)
@@ -252,13 +262,13 @@ class Catalog(private val db: Db, private val clid: String) {
 
     /** Faces the device only thinks belong to the person, from the most frequent. */
     fun guesses(person: Long): List<Face> {
-        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double)
-        val rows = db.query("SELECT f.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height FROM c_face f JOIN c_facecontent fc ON fc.face_id=f.id " +
+        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)
+        val rows = db.query("SELECT f.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height, c.edited FROM c_face f JOIN c_facecontent fc ON fc.face_id=f.id " +
             "JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE f.person_id=? AND f.status=0", person) {
-            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0)
+            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0, (it.long(6) ?: 0) != 0L)
         }
         return rows.groupBy { it.face }.mapNotNull { (id, all) ->
-            val best = all.maxBy { it.width * it.height }
+            val best = all.maxWith(compareBy({ !it.edited }, { it.width * it.height }))     // in a turned photo the face may be elsewhere
             fun part(v: Double) = (v / 10_000).toFloat()
             item(best.photo)?.let { Face(id, it, part(best.x), part(best.y), part(best.width), part(best.height), all.distinctBy { r -> r.photo }.size) }
         }.sortedWith(compareBy({ -it.count }, { it.id }))

@@ -102,7 +102,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
 }
 
 @Composable
-private fun Ask(title: String, text: String, yes: String, onDismiss: () -> Unit, onYes: () -> Unit) = AlertDialog(onDismiss,
+fun Ask(title: String, text: String, yes: String, onDismiss: () -> Unit, onYes: () -> Unit) = AlertDialog(onDismiss,
     title = { Text(title) }, text = { Text(text) }, confirmButton = { TextButton({ onDismiss(); onYes() }) { Text(yes) } },
     dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 

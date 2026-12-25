@@ -18,6 +18,7 @@ import ai_env
 STUDIO_URL = ""
 AI_CACHE = ""               # nastavi start()
 ITEMS = None                # funkce, ktera vrati ([(id, je_video, verze)], [vsechna zname id])
+LOOK_FLOOR = 2.5            # o kolik odchylek nad prumerem knihovny musi shoda byt (totez v ai_search.js)
 LOOK_IDLE = 600             # po tolika sekundach bez dotazu model z pameti zmizi
 RETRY = 300                 # za jak dlouho zkusit indexovani znovu po chybe
 SETTLE = 600                # po startu Studia a po vypadku musi zarizeni tak dlouho v poradku odpovidat

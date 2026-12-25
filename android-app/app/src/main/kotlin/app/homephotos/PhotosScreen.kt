@@ -173,7 +173,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
         if (picked.isEmpty()) Header(if (shelf == Shelf.Library) place ?: title else title, onBack) {
             actions()
             if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
-            LookMenu(model, dated = shelf != Shelf.Trash)
+            LookMenu(model, dated = shelf.dated)
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
             if (shelf is Shelf.OfPerson) PersonMenu(model, shelf.id, title)
             if (shelf is Shelf.OfTrip) TripAlbum(model, shelf.id, title)
@@ -185,7 +185,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
         PullToRefreshBox(sync.running && items != null, { model.refresh() }, Modifier.weight(1f)) {
             val list = items ?: return@PullToRefreshBox
             if (list.isEmpty()) return@PullToRefreshBox Empty(stringResource(if (shelf == Shelf.Library) R.string.empty_library else empty))
-            Timeline(model, list, shelf != Shelf.Trash, state, arranged, { arranged = it }, picked, { picked = it }) { index ->
+            Timeline(model, list, shelf.dated, state, arranged, { arranged = it }, picked, { picked = it }) { index ->
                 model.pages += Page.Viewer(list, index, shelf)
             }
         }

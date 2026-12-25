@@ -353,7 +353,9 @@ class FakeMonument:
                     return self.reply(400, {"message": "Please wait"})
                 if m:
                     stored = fake.files.get(int(m[1])) if m[2] == "orig" else None
-                    raw, extra = (stored, []) if stored is not None else fake.picture(int(m[1]), m[2])
+                    raw, extra = fake.picture(int(m[1]), m[2])
+                    if stored is not None:
+                        raw = stored
                     if m[2] == "orig" and not m[3]:
                         fake.reads.append(self.headers.get("Range"))
                     kind = "image/png" if raw.startswith(b"\x89PNG") else "video/mp4" if raw[4:8] == b"ftyp" else "image/jpeg"

@@ -85,17 +85,18 @@ async function aiCard(){
   const c=$('#aiCard');if(!c||ROUTE.v!=='settings')return;
   const h=s=>s<5400?tf('{0} min',num(Math.max(1,Math.round(s/60)))):tf('{0} h',num(Math.round(s/3600)));
   const D=AI.done,left=Object.values(D).some(d=>d[0]<d[1]);
-  let html=`<h2>${t('Hledání podle obsahu')}</h2><p class="muted" style="margin:0 0 12px">${t('Najde fotky podle toho, co na nich je („pes na pláži“), podle textu na účtenkách a dokumentech a videa podle toho, co v nich zaznělo. Všechno běží na tomhle počítači, fotky ho neopustí.')}</p>`;
+  let night=null,html=`<h2>${t('Hledání podle obsahu')}</h2><p class="muted" style="margin:0 0 12px">${t('Najde fotky podle toho, co na nich je („pes na pláži“), podle textu na účtenkách a dokumentech a videa podle toho, co v nich zaznělo. Všechno běží na tomhle počítači, fotky ho neopustí.')}</p>`;
   if(!AI.installed)html+=`<p class="muted" style="margin:0 0 12px">${t(aiCard.inst?'Instalace běží v novém okně. Až skončí, objeví se tady tlačítko Začít.':'Je potřeba karta NVIDIA a asi 15 GB místa na disku. Stáhne se několik GB programů a modelů.')}</p><button class="acc" data-do="install">${t('Nainstalovat')}</button>`;
   else{
     const bar=(name,k)=>{const [a,b]=D[k]||[0,0];return `<div>${t(name)}</div><div><progress max="${b||1}" value="${b?a:1}" style="width:160px;vertical-align:middle;accent-color:var(--acc)"></progress> ${num(a)} / ${num(b)}</div>`;};
-    const say=AI.enabled&&left&&AI.waiting?t('Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.'):AI.enabled&&left&&!AI.running&&AI.settling?t('Začnu, až bude Monument 10 minut bez potíží odpovídat.'):AI.running?(AI.left?tf('Zpracovávám, zbývá asi {0}.',h(AI.left)):t('Zpracovávám…')):AI.error&&AI.enabled?tf('Za chvíli to zkusím znovu. {0}',t(AI.error)):!left?t('Hotovo, nové fotky se přidají samy.'):Object.values(D).some(d=>d[0])?t('Pozastaveno. Hledat jde v tom, co už je hotové.'):'';
+    night=AI.enabled&&left&&!AI.running&&window.nightBox?.('index',AI.night);
+    const say=night?'':AI.enabled&&left&&AI.waiting?t('Zařízení neodpovídá, nechávám ho v klidu a zkusím to později.'):AI.enabled&&left&&!AI.running&&AI.settling?t('Začnu, až bude Monument 10 minut bez potíží odpovídat.'):AI.running?(AI.left?tf('Zpracovávám, zbývá asi {0}.',h(AI.left)):t('Zpracovávám…')):AI.error&&AI.enabled?tf('Za chvíli to zkusím znovu. {0}',t(AI.error)):!left?t('Hotovo, nové fotky se přidají samy.'):Object.values(D).some(d=>d[0])?t('Pozastaveno. Hledat jde v tom, co už je hotové.'):'';
     html+=`<div class="kv">${bar('Co je na fotce','look')}${bar('Text na fotce','text')}${bar('Řeč ve videích','speech')}</div><p class="muted" style="margin:12px 0">${esc(say)}</p>`;
     if(AI.failed)html+=`<p class="muted" style="margin:0 0 12px">${tf('Nepodařilo se přečíst: {0}.',items(AI.failed))}</p>`;
-    if(AI.running||(AI.enabled&&left&&(AI.waiting||AI.settling)))html+=`<button data-do="pause">${t('Pozastavit')}</button>`;
+    if(AI.running||(AI.enabled&&left&&(AI.waiting||AI.settling||night)))html+=`<button data-do="pause">${t('Pozastavit')}</button>`;
     else if(left)html+=`<button class="acc" data-do="start">${t(Object.values(D).some(d=>d[0])?'Pokračovat':'Začít')}</button>`;
   }
-  c.innerHTML=html;
+  c.innerHTML=html;if(night){night.style.margin='12px 0 0';c.append(night);}
   const b=c.querySelector('[data-do]');
   if(b)b.onclick=()=>{b.disabled=true;if(b.dataset.do==='install')aiCard.inst=true;api('/api/ai',{do:b.dataset.do}).then(()=>setTimeout(aiCard,600),e=>{aiCard.inst=false;fail(e);aiCard();});};
   aiTimer=setTimeout(aiCard,4000);

@@ -14,6 +14,7 @@ import time
 import unicodedata
 
 import ai_env
+import night
 
 STUDIO_URL = ""
 AI_CACHE = ""               # nastavi start()
@@ -185,6 +186,15 @@ def settled():
     return HEALTH is None or HEALTH.steady() >= SETTLE
 
 
+def wanted():
+    """Zapnul clovek indexovani a je cim?"""
+    return bool(_state().get("enabled")) and ai_env.ai_ready()
+
+
+def running():
+    return bool(_index["proc"])
+
+
 def index_start():
     with _lock:
         if _index["proc"] or not ai_env.ai_ready() or _index["again"] == float("inf"):
@@ -203,6 +213,8 @@ def index_start():
             elif "end" in m:
                 end = m
         proc.wait()
+        # vypadek zarizeni neni chyba indexovani, na jeho konec se ceka zvlast
+        night.index_ended(None if end and end["end"] != "error" else (end or {}).get("error") or "Zpracování nečekaně skončilo")
         with _lock:
             _index["proc"] = None
             if end is None or end["end"] in ("error", "offline"):
@@ -286,7 +298,7 @@ def status():
     st = {"installed": ai_env.ai_ready(), "enabled": bool(_state().get("enabled")), "running": bool(_index["proc"]),
           "error": _index["error"], "done": {}, "left": None,
           "waiting": bool(_index["proc"] and _index.get("waiting")) or bool(HEALTH and HEALTH.failing),
-          "settling": not settled()}
+          "settling": not settled(), "night": night.hint("index")}
     if ITEMS and (st["installed"] or os.path.isfile(db_file())):
         try:
             st["done"], st["failed"] = counts()
@@ -303,7 +315,8 @@ def control(what):
     elif what == "start":
         _state(enabled=True)
         _index["again"] = 0
-        if HEALTH is None or not HEALTH.had_outage() or settled():
+        night.again("index")
+        if not night.holds("index") and (HEALTH is None or not HEALTH.had_outage() or settled()):
             index_start()           # jinak zacne _tick, az se zarizeni vzpamatuje
     elif what == "pause":
         _state(enabled=False)
@@ -321,7 +334,7 @@ def _tick():
                 if _look["proc"] and time.time() - _look["used"] > LOOK_IDLE:
                     _look["proc"].stdin.close()
                     _look["used"] = time.time()
-            if _index["proc"] or time.time() < _index["again"] or not settled() or not _state().get("enabled") or not ai_env.ai_ready():
+            if _index["proc"] or time.time() < _index["again"] or not settled() or night.holds("index") or not wanted():
                 continue
             if any(a < b for a, b in counts()[0].values()):
                 index_start()

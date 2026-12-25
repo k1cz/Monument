@@ -120,6 +120,14 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash
+- **Night mode** (off by default, *Settings > Night mode*) – photo rotation, *Fixes into files* and content search indexing run only
+  within the hours you set (23:00 to 6:00), one after another, so the day stays free. It runs only what you have confirmed or
+  switched on; confirming a fix or undoing a rotation still works at once, and **Start now** does not wait for the night. New
+  uploads to the Monument from elsewhere, such as a phone backup, get five quiet minutes each time; they are noticed from the
+  catalog, so up to a minute or so after the first photo arrives. A queue that keeps failing stops until you let it go on, and
+  after three outages the device is left alone until the next night. In the morning Studio shows what was done, what failed and
+  why, what is left and what held it up, including a sleeping computer. On Windows it can put off idle sleep while it works; it does
+  not wake a sleeping computer or change power settings. Settings and the summary are in the git‑ignored `night.json`
 - **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
   changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
   compares it. Date and coordinates carry over; albums, favorites, names of people and edits do not. The other user's items are

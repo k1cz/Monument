@@ -2,6 +2,7 @@ config.json
 backup.json
 dates.json
 turns.json
+night.json
 phones.json
 phone_link.pem
 phone-app/

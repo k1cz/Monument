@@ -15,7 +15,7 @@ rozpozna samo (24. 12. 2026 behem par minut, i kdyz uz byla puvodni v kosi), pro
 """
 import hashlib, os, shutil, time
 
-import exif_write, photo_dates, photo_turns, studio_log
+import exif_write, night, photo_dates, photo_turns, studio_log
 from copy_to_me import DONE, ERROR, QUEUED, REST, SHOWN, WAITING, CopyError, Copier, InTrash, Unavailable, _live
 from file_fix_page import JS
 from pc_backup import upload
@@ -103,6 +103,7 @@ class Fixer(Copier):
         self.wake.set()
 
     def retry(self):
+        night.again("fix")
         super().retry()
         self.resume()
 
@@ -146,11 +147,18 @@ class Fixer(Copier):
             if not job.get("since"):    # k nahrani nedoslo, vada je v te jedne fotce
                 return
             self.bad += 1
-            if self.bad >= STOP_AFTER:
+            stop = self.bad >= STOP_AFTER
+            if stop:
                 self.bad = STOP_AFTER - 1       # po prestavce staci jedna dalsi chyba a prijde delsi
                 studio_log.note("queue", "Fixes into files: several photos failed, the queue rests for {} s".format(self.rest))
                 self.resting, self.why = time.time() + self.rest, str(e)
                 self.rest = min(2 * self.rest, LONGEST_REST)
+        if stop:            # v noci se dal samo nezkousi; uz bez zamku, nocni rezim si bere zamky opacne
+            night.halt("fix", str(e))
+
+    def allowed_now(self, job):
+        # potvrzenou vymenu a uz nahranou fotku dokonci hned, na noc cekaji jen nove zapisy
+        return night.allows(self.app, "fix", job["id"] in self.asked, bool(job.get("confirmed") or job.get("new_id")))
 
     def reviewed(self, ids):
         jobs = [self.jobs.get(i) for i in ids]
@@ -202,7 +210,7 @@ class Fixer(Copier):
             jobs = sorted((j for j in self.jobs.values() if j["state"] == REVIEW), key=lambda j: j["at"])
             busy = {j["id"] for j in self.jobs.values() if j["state"] in (QUEUED, WAITING, REVIEW, EDITED)}
             out["n"][REVIEW], out["looking"] = len(jobs), bool(self.awaited(jobs))
-            out["until"], out["why"] = self.resting, self.why
+            out["until"], out["why"], out["night"] = self.resting, self.why, night.hint("fix")
             out["outage"] = self.app.HEALTH.had_outage()
             out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost", "plain")} | {"back": bool(j.get("turn")) and j["id"] in here}
                              for j in jobs[:SHOWN]]
@@ -409,7 +417,10 @@ def post(app, path, p):
         m.plain(dict(rows))
     elif act == "leave":
         m.leave(app._ids(p) if p.get("ids") else [])
-    elif act in ("retry", "cancel", "clear", "offer", "resume"):
+    elif act == "resume":
+        night.again("fix")
+        m.resume()
+    elif act in ("retry", "cancel", "clear", "offer"):
         getattr(m, act)()
     else:
         raise FixError("Neznámá akce")

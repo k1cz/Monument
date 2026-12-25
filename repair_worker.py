@@ -112,6 +112,38 @@ def revive(a):
     return np.stack([lut[:, c][a[..., c]] for c in range(3)], 2)
 
 
+def lighten(a):
+    """Zesvetli tmava mista a svetla necha byt. Jas se nasobi podle okoli, ne po jednotlivych bodech, takze zustane
+    kresba i ostre hrany (guided filter). Nic se nedokresluje."""
+    import numpy as np
+    from PIL import Image
+    small = Image.fromarray(a).convert("L")
+    k = max(1, max(small.size) / 800)
+    small = small.resize((max(1, round(small.width / k)), max(1, round(small.height / k))), Image.Resampling.BOX)
+    y = np.asarray(small, np.float32) / 255
+    r = max(2, max(y.shape) // 25)
+
+    def mean(v):        # prumer okoli po radcich a pak po sloupcich
+        for _ in range(2):
+            c = np.cumsum(np.pad(v, ((r + 1, r), (0, 0)), "edge"), 0, np.float64)
+            v = ((c[2 * r + 1:] - c[:-2 * r - 1]) / (2 * r + 1)).T
+        return v
+    m = mean(y)
+    var = mean(y * y) - m * m
+    p = var / (var + .004)
+    q = mean(m - p * m)
+    p = mean(p)
+    grow = lambda v: np.asarray(Image.fromarray(v.astype(np.float32)).resize((a.shape[1], a.shape[0]), Image.Resampling.BILINEAR))
+    p, q, out = grow(p), grow(q), np.empty_like(a)
+    for n in range(0, len(a), 512):         # po pruzich, at velka fotka nezabere gigabajty
+        part = a[n:n + 512].astype(np.float32)
+        b = np.clip(p[n:n + 512] * (part @ np.float32([.299, .587, .114])) / 255 + q[n:n + 512], 0, 1)
+        w = (1 - b) ** 1.5
+        gain = (w * b ** .4 + (1 - w) * b + .1) / (b + .1)      # skoro cerna zustane tmava
+        out[n:n + 512] = np.clip(part * gain[..., None], 0, 255).round()
+    return out
+
+
 # ======================= vypocet =======================
 def enlarge(model, src, scale, tile, progress):
     """Prozene obrazek modelem po dlazdicich; src i vysledek jsou uint8 pole HxWx3."""
@@ -193,8 +225,13 @@ def run(job):
     out = compute(job, np.asarray(im.convert("RGB")))
     if gray:
         out = np.repeat(np.asarray(Image.fromarray(out).convert("L"))[..., None], 3, 2)
+    plain = False
     if job.get("revive"):
-        out = revive(out)
+        vivid = revive(out)
+        plain = bool(np.abs(vivid[::4, ::4].astype(int) - out[::4, ::4]).mean() < 2)      # nebylo co ozivovat
+        out = vivid
+    if job.get("lighten"):
+        out = lighten(out)
     say(phase="finish", part=1)
     after = Image.fromarray(out)
     if im.mode == "L":
@@ -203,7 +240,7 @@ def run(job):
     im.save(path("before.jpg"), quality=95, subsampling=0, icc_profile=icc)
     after.save(path("after.jpg"), quality=92, icc_profile=icc)
     after.save(path("after.png"), compress_level=1)
-    say(phase="done", w=after.width, h=after.height)
+    say(phase="done", w=after.width, h=after.height, plain=plain)
 
 
 # ======================= ulozeni =======================

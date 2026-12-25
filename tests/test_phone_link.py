@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import hashlib, http.client, json, os, socket, ssl, sys, tempfile, threading, time, types, unittest, warnings
+import hashlib, http.client, json, os, re, socket, ssl, sys, tempfile, threading, time, types, unittest, warnings
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import monument_studio as ms            # noqa: E402
@@ -150,8 +150,8 @@ class PhoneLinkTest(unittest.TestCase):
         says("info", {"ready": True, "installer": True, "w": 10, "h": 5, "scales": [1, 2], "scale": 2})
         self.assertEqual(ask("info", id=5, device=device), (200, {"ready": True, "w": 10, "h": 5, "scales": [1, 2], "scale": 2}))
         says("start", {"job": "7"})
-        self.assertEqual(ask("start", id=5, device=device, mode="sharp", scale=2, revive=True, dir="C:/")[1], {"job": "7"})
-        self.assertEqual(calls[-1], ("start", {"id": 5, "mode": "sharp", "scale": 2, "revive": True}))
+        self.assertEqual(ask("start", id=5, device=device, mode="sharp", scale=2, revive=True, lighten=True, dir="C:/")[1], {"job": "7"})
+        self.assertEqual(calls[-1], ("start", {"id": 5, "mode": "sharp", "scale": 2, "revive": True, "lighten": True}))
         done = len(calls)
         self.assertEqual((ask("start", id=5, device="jiny")[0], ask("start", id="5", device=device)[0], ask("format")[0]), (409, 400, 400))
         self.assertEqual(ask("save", job="7", strength=101)[0], 400)
@@ -193,6 +193,80 @@ class PhoneLinkTest(unittest.TestCase):
                 source += f.read().split("JS = r")[0]
         for text in pl.REPAIR_TROUBLE:
             self.assertIn('"' + text + '"', source)
+        source = ""
+        for name in ("highlights.py", "monument_studio.py"):
+            with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:
+                source += f.read()
+        for text in pl.FILM_TROUBLE:
+            self.assertRegex(source, r'(FilmError|OpError)\("' + re.escape(text) + '"')
+
+    def test_film_is_made_only_the_way_the_page_does_it(self):
+        folder = os.path.dirname(pl.FILE)
+        path, big, calls = os.path.join(folder, "Rovinj.mp4"), os.urandom(3 << 20), []
+        with open(path, "wb") as f:
+            f.write(big)
+        films = [{"path": path, "name": "Rovinj", "cover": 5, "seconds": 31.6, "made": 9}, {"path": path + "x", "name": "Pryč", "cover": 1, "seconds": 1, "made": 1}]
+        job = {"id": "7", "phase": "render", "done": 1, "total": 4, "skipped": [[5, "C:/tajna"]], "finished": False, "cancel": False, "error": "", "path": ""}
+        studio = types.SimpleNamespace(job=job, films=lambda: films, music=lambda: "a.mp3")
+        def start(p):
+            calls.append(p)
+            if p["ids"] == [1]:
+                raise ms.OpError("Na sestřih je tu málo fotek")
+            return {"job": "8"}
+        self.app.__dict__.update(OpError=ms.OpError, get_films=lambda: studio, film_status=lambda: {"dir": "/videa"}, film_start=start,
+                                 film_plan=lambda p: calls.append(p) or {"picks": [{"id": 1, "v": 0, "text": ""}], "of": 9, "seconds": 5, "check": [1]})
+        self.patch(pl.ffmpeg_tool, "find", lambda: ("ffmpeg", "ffprobe"))
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def ask(do, **kw):
+            return self.ask("/link/film", dict(kw, do=do), key)
+        state = ask("state", device=device)[1]
+        self.assertNotIn(folder, json.dumps(state))        # cesty v pocitaci telefon nezajimaji
+        self.assertNotIn("tajna", json.dumps(state))
+        film = state["films"][0]
+        self.assertEqual([(f["name"], f["cover"], f["seconds"], f["size"]) for f in state["films"]], [("Rovinj", 5, 32, len(big))])
+        self.assertEqual((state["ready"], state["song"], state["job"]["skipped"], state["job"]["film"]), (True, "a.mp3", 1, None))
+        job.update(finished=True, path=path)
+        self.assertEqual(ask("state", device=device)[1]["job"]["film"], film["key"])
+        job["error"] = "C:/tajna"
+        self.assertEqual(ask("state", device=device)[1]["job"]["error"], "failed")
+
+        self.assertEqual(ask("plan", device=device, year=2023, seconds=60, clips=True, lang="cs", others=True)[1], {"picks": [{"id": 1, "v": 0, "text": ""}], "of": 9, "seconds": 5})
+        self.assertEqual(calls[-1], {"lang": "cs", "year": 2023, "others": False, "seconds": 60, "clips": True, "skip": []})
+        many = list(range(10 ** 7, 10 ** 7 + 20000))
+        self.assertEqual(ask("plan", device=device, ids=many, seconds=60)[0], 200)
+        self.assertEqual(calls[-1]["ids"], many)
+        self.assertEqual(ask("start", device=device, ids=[1, 2], title=" a\nb\ud83d", subtitle=5, texts=True, dir="C:/Windows", music=True)[1], {"job": "8"})
+        self.assertEqual(calls[-1], {"lang": "", "ids": [1, 2], "dir": folder, "music": True, "texts": True, "title": "ab", "subtitle": ""})
+        films.clear()
+        self.assertEqual(ask("start", device=device, ids=[1]), (200, {"failed": "few"}))
+        self.assertEqual(calls[-1]["dir"], "/videa")
+        done = len(calls)
+        for bad in (dict(do="plan", ids=[1], seconds=9999), dict(do="plan", ids=["1"], seconds=60), dict(do="plan", seconds=60), dict(do="start", year=2023), dict(do="open")):
+            self.assertEqual(ask(device=device, **bad)[0], 400, bad)
+        self.assertEqual(ask("start", device="jiny", ids=[1, 2])[0], 409)
+        self.assertEqual(self.ask("/link/film", {"do": "state", "device": device}, "spatny")[0], 401)
+        self.assertEqual(len(calls), done)
+        ask("stop", job="6")
+        self.assertFalse(job["cancel"])
+        ask("stop", job="7")
+        self.assertTrue(job["cancel"])
+
+        # stazeni, i od mista, kde se prerusilo
+        films.append({"path": path, "name": "Rovinj", "cover": 5, "seconds": 31.6, "made": 9})
+        def fetch(**kw):
+            c = ssl.create_default_context()
+            c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
+            h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=10)
+            self.addCleanup(h.close)
+            h.request("POST", "/link/film", json.dumps(dict(kw, do="file")), {"Authorization": "Bearer " + key})
+            r = h.getresponse()
+            return r.getheader("Content-Type"), r.read()
+        self.assertEqual(fetch(key=film["key"]), ("video/mp4", big))
+        self.assertEqual(fetch(key=film["key"], **{"from": len(big) - 5}), ("video/mp4", big[-5:]))
+        self.assertEqual(ask("file", key=film["key"], **{"from": len(big)})[0], 400)
+        for other in (path, "../phones.json", None):
+            self.assertEqual(ask("file", key=other), (200, {"failed": "gone"}))
 
     def test_phone_and_key_survive_a_restart(self):
         self.link.switch(True)

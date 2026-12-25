@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
@@ -74,6 +76,7 @@ import app.homephotos.core.Studio
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,8 +88,22 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Both pictures cover the same area. */
-class Compared(val before: Bitmap, val after: Bitmap)
+/** Both pictures cover the same area. [little] says that hardly anything changed when the whole photo is looked at. */
+class Compared(val before: Bitmap, val after: Bitmap) {
+    val little = run {
+        fun small(b: Bitmap): IntArray {
+            val s = b.scale(SIDE, SIDE)
+            return IntArray(SIDE * SIDE).also { s.getPixels(it, 0, SIDE, 0, 0, SIDE, SIDE) }
+        }
+        val a = small(before)
+        val b = small(after)
+        a.indices.sumOf { abs((a[it] shr 8 and 0xFF) - (b[it] shr 8 and 0xFF)) } < 3 * a.size
+    }
+
+    private companion object {
+        const val SIDE = 200
+    }
+}
 
 /** [phase] is what is being done right now, null when nothing is. */
 data class Repaired(val offer: RepairOffer? = null, val phase: Int? = null, val part: Float = 0f, val result: Compared? = null,
@@ -131,9 +148,9 @@ class Repair(private val home: Home, private val scope: CoroutineScope, private 
         _state.update { it.copy(offer = offer, trouble = if (!offer.ready) R.string.repair_no_ai else if (offer.scales.isEmpty()) R.string.repair_large else null) }
     }
 
-    fun start(photo: Item, sharp: Boolean, scale: Int, revive: Boolean) = run { studio ->
+    fun start(photo: Item, sharp: Boolean, scale: Int, revive: Boolean, lighten: Boolean) = run { studio ->
         _state.update { it.copy(phase = R.string.repair_load, part = 0f) }
-        val mark = ask { studio.repairStart(photo.id, serial(), sharp, scale, revive) }
+        val mark = ask { studio.repairStart(photo.id, serial(), sharp, scale, revive, lighten) }
         job = mark
         running = true
         var silent = 0
@@ -150,7 +167,7 @@ class Repair(private val home: Home, private val scope: CoroutineScope, private 
                 running = false
                 _state.update { it.copy(phase = R.string.repair_fetch, part = 0f) }
                 val result = ask { Compared(picture(studio, mark, false), picture(studio, mark, true)) }
-                _state.update { it.copy(result = result, note = if (s.edited) R.string.repair_edited else null) }
+                _state.update { it.copy(result = result, note = if (s.edited) R.string.repair_edited else if (s.plain) R.string.repair_plain else null) }
                 return@run
             }
             if (s != null) _state.update { it.copy(phase = PHASES[s.phase] ?: R.string.repair_load, part = s.part) }
@@ -228,6 +245,7 @@ fun RepairScreen(model: Model, item: Item) = Column(Modifier.fillMaxSize()) {
     val s by model.repair.state.collectAsStateWithLifecycle()
     var sharp by rememberSaveable { mutableStateOf(false) }
     var revive by rememberSaveable { mutableStateOf(false) }
+    var lighten by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<Int?>(null) }
     var strength by rememberSaveable { mutableIntStateOf(80) }
     DisposableEffect(item.id) {
@@ -257,7 +275,9 @@ fun RepairScreen(model: Model, item: Item) = Column(Modifier.fillMaxSize()) {
             return@Column
         }
         if (!idle || !offer.ready || offer.scales.isEmpty()) return@Column
-        if (s.result != null) {
+        s.result?.let { result ->
+            Text(stringResource(if (result.little) R.string.repair_little else R.string.repair_look), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.repair_strength, strength), style = MaterialTheme.typography.bodyMedium)
             Slider(strength.toFloat(), { strength = it.roundToInt() }, valueRange = 0f..100f)
             Button({ model.repair.save(strength) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.repair_save)) }
@@ -274,17 +294,25 @@ fun RepairScreen(model: Model, item: Item) = Column(Modifier.fillMaxSize()) {
                 FilterChip(n == scale, { chosen = n }, { Text(if (n == 1) stringResource(R.string.repair_size) else stringResource(R.string.repair_larger, n)) })
             }
         }
-        Row(Modifier.fillMaxWidth().toggleable(revive, role = Role.Switch) { revive = it }, verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.repair_revive), Modifier.weight(1f))
-            Switch(revive, null)
-        }
-        val go = { model.repair.start(item, sharp, scale, revive) }
+        if (offer.lighten) Choice(R.string.repair_lighten, lighten) { lighten = it }
+        Choice(R.string.repair_revive, revive) { revive = it }
+        val go = { model.repair.start(item, sharp, scale, revive, lighten && offer.lighten) }
         if (s.result == null) Button(go, Modifier.fillMaxWidth()) { Text(stringResource(R.string.repair_start)) }
         else OutlinedButton(go, Modifier.fillMaxWidth()) { Text(stringResource(R.string.repair_again)) }
     }
 }
 
-/** The original on the left of a line that can be moved, the restored photo on the right. Two fingers zoom both. */
+@Composable
+fun Choice(text: Int, on: Boolean, set: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(text), Modifier.weight(1f))
+        Switch(on, null)
+    }
+
+/**
+ * The original on the left of a line that can be moved, the restored photo on the right. Two fingers or a double tap zoom both, holding a
+ * finger on the photo shows the original everywhere.
+ */
 @Composable
 private fun Comparison(c: Compared, strength: Float) {
     val before = remember(c) { c.before.asImageBitmap() }
@@ -293,31 +321,37 @@ private fun Comparison(c: Compared, strength: Float) {
     var line by remember { mutableFloatStateOf(0.5f) }
     var zoom by remember(c) { mutableFloatStateOf(1f) }
     var shift by remember(c) { mutableStateOf(Offset.Zero) }
+    var held by remember(c) { mutableStateOf(false) }
     fun picture(z: Float): Size {
         val fit = minOf(size.width / after.width.toFloat(), size.height / after.height.toFloat()) * z
         return Size(after.width * fit, after.height * fit)
     }
+    fun move(center: Offset, pan: Offset, by: Float) {
+        val new = (zoom * by).coerceIn(1f, 8f)
+        val from = center - Offset(size.width / 2f, size.height / 2f)
+        val moved = (shift - from) * (new / zoom) + from + pan
+        val p = picture(new)
+        val x = ((p.width - size.width) / 2).coerceAtLeast(0f)
+        val y = ((p.height - size.height) / 2).coerceAtLeast(0f)
+        shift = Offset(moved.x.coerceIn(-x, x), moved.y.coerceIn(-y, y))
+        zoom = new
+    }
+    val about = stringResource(R.string.repair_look)
     Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it }) {
-        Canvas(Modifier.fillMaxSize().pointerInput(c) {
-            detectTransformGestures { center, pan, by, _ ->
-                val new = (zoom * by).coerceIn(1f, 8f)
-                val from = center - Offset(size.width / 2f, size.height / 2f)
-                val moved = (shift - from) * (new / zoom) + from + pan
-                val p = picture(new)
-                val x = ((p.width - size.width) / 2).coerceAtLeast(0f)
-                val y = ((p.height - size.height) / 2).coerceAtLeast(0f)
-                shift = Offset(moved.x.coerceIn(-x, x), moved.y.coerceIn(-y, y))
-                zoom = new
-            }
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = about }.pointerInput(c) {
+            detectTransformGestures { center, pan, by, _ -> move(center, pan, by) }
+        }.pointerInput(c) {
+            detectTapGestures(onDoubleTap = { move(it, Offset.Zero, if (zoom > 1f) 0f else 3f) }, onLongPress = { held = true },
+                onPress = { tryAwaitRelease(); held = false })
         }) {
             val p = picture(zoom)
             val at = IntOffset(((size.width - p.width) / 2 + shift.x).roundToInt(), ((size.height - p.height) / 2 + shift.y).roundToInt())
             val whole = IntSize(p.width.roundToInt(), p.height.roundToInt())
             drawImage(before, dstOffset = at, dstSize = whole, filterQuality = FilterQuality.Medium)
-            clipRect(left = line * size.width) { drawImage(after, dstOffset = at, dstSize = whole, alpha = strength, filterQuality = FilterQuality.Medium) }
+            if (!held) clipRect(left = line * size.width) { drawImage(after, dstOffset = at, dstSize = whole, alpha = strength, filterQuality = FilterQuality.Medium) }
         }
         Label(R.string.repair_before, Modifier.align(Alignment.TopStart))
-        Label(R.string.repair_after, Modifier.align(Alignment.TopEnd))
+        Label(if (held) R.string.repair_before else R.string.repair_after, Modifier.align(Alignment.TopEnd))
         val divider = stringResource(R.string.repair_divider)
         Box(Modifier.offset { IntOffset((line * size.width).roundToInt() - 24.dp.roundToPx(), 0) }.width(48.dp).fillMaxHeight()
             .draggable(rememberDraggableState { if (size.width > 0) line = (line + it / size.width).coerceIn(0f, 1f) }, Orientation.Horizontal)

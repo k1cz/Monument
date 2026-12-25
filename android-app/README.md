@@ -28,10 +28,15 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
   away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
   place of a face is not known, only the names are shown
-- **Restoring an old photo** on the computer with Monument Studio: less noise, a larger size, revived colors. The phone shows the original and
+- **Restoring an old photo** on the computer with Monument Studio: less noise, a larger size, brighter dark areas, revived colors. The phone shows the original and
   the result next to each other, and only then Studio saves a new copy to the device. The original stays
 - **Error log** (Backup, at the end): crashes, a stuck screen, failed and slow requests, backup runs, troubles with Studio. It stays in the
   phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)
+- **Highlights** of a trip, an album, a person, a year or selected photos, made on the computer by Monument Studio. The app shows the chosen photos,
+  lets you replace any of them and set the title and length, and shows the progress. The film stays on the computer; the phone downloads it to play,
+  save or send it
+- **Updates**: when Studio on the computer has a newer version of the app, the Backup tab offers it. The app checks that the file is whole,
+  Android checks its signature and asks before it installs it
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
   shapes, a frame, swapping photos. The result goes to the phone's gallery or to another app, the device gets nothing
 - **Animations (GIF)** of 2 to 30 selected photos in the order they were taken, with a choice of speed, shape and playing there and back.
@@ -41,6 +46,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
 - **Folders of the phone** with a mark on every photo (on the device, missing, waiting, failed, unsure), and picking single
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
+- **Photos not backed up yet** are on the timeline among the others with a mark on them, taken from the folders that are backed up. They
+  can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
 - Czech and English
 
 Copies from different times and everything else that needs the PC stay in Monument Studio for now.
@@ -60,7 +67,7 @@ from the code, sends the words to nobody else, and refuses a Studio that works w
 the pictures still come from the device.
 
 ## How the backup keeps photos safe
-- Photos in the phone are only read; the app adds nothing but the collages and animations you save. It does not even ask for the permission to change or delete photos.
+- Photos in the phone are only read; the app adds nothing but the collages, animations and films you save. It does not even ask for the permission to change or delete photos.
 - "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. The device identifies
   videos by name and size alone, so the start and the end of the video are compared as well, ten minutes after the upload at the
   earliest.

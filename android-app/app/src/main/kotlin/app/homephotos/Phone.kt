@@ -8,6 +8,7 @@ import android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -16,6 +17,10 @@ import app.homephotos.core.LocalFile
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 
 enum class Access { ALL, ONLY_SELECTED, NO_LOCATION, NONE }
 
@@ -43,13 +48,33 @@ class Phone(private val context: Context) {
     /** Files that are still being written or are in the phone's trash are left out by the system. */
     fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = COLLECTIONS.flatMap { c ->
         query(c, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED,
-            MediaColumns.MIME_TYPE, MediaColumns.DATE_TAKEN, MediaColumns.RELATIVE_PATH)) {
+            MediaColumns.MIME_TYPE, MediaColumns.DATE_TAKEN, MediaColumns.RELATIVE_PATH, MediaColumns.WIDTH, MediaColumns.HEIGHT,
+            MediaColumns.ORIENTATION, MediaColumns.DURATION)) {
             val uri = ContentUris.withAppendedId(c, it.getLong(0))
             if ((it.getString(6) !in folders && uri.toString() !in also) || it.getLong(2) == 0L) null
             else MediaFile(uri, it.getString(1) ?: "${it.getLong(0)}", it.getLong(2),
-                it.getLong(3), it.getString(4) ?: "image/jpeg", if (it.isNull(5) || it.getLong(5) <= 0) null else it.getLong(5) / 1000)
+                it.getLong(3), it.getString(4) ?: "image/jpeg", if (it.isNull(5) || it.getLong(5) <= 0) null else it.getLong(5) / 1000,
+                ratio(it.getLong(7), it.getLong(8), it.getLong(9)), it.getLong(10) / 1000)
         }.filterNotNull()
     }
+
+    /** Says that photos in the phone were added, changed or deleted. */
+    val changes: Flow<Unit> = callbackFlow {
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        COLLECTIONS.forEach { context.contentResolver.registerContentObserver(it, true, observer) }
+        awaitClose { context.contentResolver.unregisterContentObserver(observer) }
+    }.conflate()
+
+    /** The size is that of the picture in the file, which may lie on its side. */
+    private fun ratio(width: Long, height: Long, turned: Long) = when {
+        width <= 0 || height <= 0 -> 1f
+        turned % 180 == 0L -> width.toFloat() / height
+        else -> height.toFloat() / width
+    }.coerceIn(0.5f, 3f)
 
     private fun <T> query(collection: Uri, columns: Array<String>, read: (android.database.Cursor) -> T): List<T> =
         context.contentResolver.query(collection, columns, null, null, null)?.use { c ->
@@ -57,7 +82,8 @@ class Phone(private val context: Context) {
         }.orEmpty()
 
     private inner class MediaFile(private val uri: Uri, override val name: String, override val size: Long,
-                                  override val modified: Long, override val mime: String, override val takenAt: Long?) : LocalFile {
+                                  override val modified: Long, override val mime: String, override val takenAt: Long?,
+                                  override val ratio: Float, override val seconds: Long) : LocalFile {
         override val key = uri.toString()
 
         // The untouched file with its place. The plain address gives out a copy with the place wiped: a different file, which

@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -284,7 +285,7 @@ private fun PhoneTile(f: LocalFile, mark: Mark?, on: Boolean, enabled: Boolean, 
 
 /** On the device: green. Missing: yellow arrow. On its way: clock. Failed: red. Unsure: a grey question mark. */
 @Composable
-private fun Badge(mark: Mark) {
+fun Badge(mark: Mark, size: Dp = 22.dp) {
     val (icon, color) = when (mark.state) {
         State.SAFE -> R.drawable.ic_check to Color(0xFF4CC38A)
         State.MISSING, State.SKIPPED -> R.drawable.ic_backup to Color(0xFFF5B301)
@@ -293,8 +294,8 @@ private fun Badge(mark: Mark) {
         State.FAILED, State.REFUSED -> R.drawable.ic_close to Color(0xFFFF6B79)
         null -> null to Color(0xFFB8BECC)
     }
-    Box(Modifier.size(22.dp).background(Color(0xCC0E0F13), CircleShape), Alignment.Center) {
-        if (icon != null) Icon(painterResource(icon), null, Modifier.size(15.dp), color)
-        else Text("?", color = color, style = MaterialTheme.typography.labelMedium)
+    Box(Modifier.size(size).background(Color(0xCC0E0F13), CircleShape), Alignment.Center) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(size * 0.7f), color)
+        else Text("?", color = color, style = if (size < 20.dp) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
     }
 }

@@ -91,7 +91,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Restore old photos** (optional, needs the local AI install) – removes noise and grain, enlarges 2× or 4× and revives
   faded colors. A before/after slider with a zoom on every face shows what changed; the result is saved as a **new copy**
   with the original's date and place, the original is only read. The default method stays close to the source; the
-  "sharper" one draws in detail and can change faces. Scratches and tears are not repaired
+  "sharper" one draws in detail and can change faces. Scratches and tears are not repaired. It can also
+  brighten dark areas, such as faces against the light, without drawing anything in
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
 - **Highlights** – one click on a trip, album, person or a whole year makes a video: the app picks good photos and short
@@ -186,8 +187,8 @@ download; file names may be in it, so look through it before you post it publicl
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
-**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, and does nothing else, and
+**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored or a highlight video made on this computer and share the names and main photos of trips. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names and photos in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over, and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)

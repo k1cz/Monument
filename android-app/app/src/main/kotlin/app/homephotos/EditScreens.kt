@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Collage
 import app.homephotos.core.Dates
+import app.homephotos.core.FilmSource
 import app.homephotos.core.Item
 import app.homephotos.core.Person
 import app.homephotos.core.Shelf
@@ -63,6 +64,8 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
     val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
     val studio by model.home.studio.collectAsStateWithLifecycle()
+    val filmed = studio != null && items.size >= 2
+    val dates = span(items)
     val old = items.singleOrNull()?.takeIf { still && studio != null }
     var open by remember { mutableStateOf(false) }
     var by by remember { mutableStateOf<Int?>(null) }
@@ -72,12 +75,13 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         open = false
         if (photos.size > 1) by = degrees else { model.editor.turn(photos, degrees); done() }
     }
-    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet && old == null) return
+    if (mine.isEmpty() && album == null && person == null && trip == null && !sheet && old == null && !filmed) return
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
             if (sheet) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { open = false; model.pages += Page.Making(items); done() })
             if (moving) DropdownMenuItem({ Text(stringResource(R.string.gif_make)) }, { open = false; model.pages += Page.Moving(items); done() })
+            if (filmed) DropdownMenuItem({ Text(stringResource(R.string.film_make)) }, { open = false; model.pages += Page.Filming(FilmSource(items.map { it.id }), dates, ""); done() })
             if (photos.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })

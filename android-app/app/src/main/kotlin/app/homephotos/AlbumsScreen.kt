@@ -86,6 +86,7 @@ private fun Shortcuts(model: Model) {
         Covers(l.library.items(Shelf.Memories(LocalDate.now())).firstOrNull(), l.library.trips().firstOrNull()?.cover,
             l.catalog.items(Shelf.Favorites).firstOrNull(), l.library.points(Filter()).firstOrNull()?.item)
     }
+    val studio by model.home.studio.collectAsStateWithLifecycle()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Cover(model, Page.Memories, R.string.memories, R.drawable.ic_memories, covers?.memories)
@@ -97,6 +98,9 @@ private fun Shortcuts(model: Model) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tool(model, Page.Folders, R.string.phone_folders, R.drawable.ic_phone)
+            if (studio != null) Tool(model, Page.Films, R.string.films, R.drawable.ic_film)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tool(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup)
             Tool(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash)
         }
@@ -152,7 +156,7 @@ fun PeopleScreen(model: Model) = Column {
 }
 
 @Composable
-private fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
+fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
     val link = LocalContext.current.home.link.value ?: return@Column
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +55,7 @@ fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(
     darkColorScheme(
         primary = Color(0xFFF5B301), onPrimary = Color(0xFF1B1400),
         primaryContainer = Color(0xFF3A2E08), onPrimaryContainer = Color(0xFFFFDF92),
+        secondary = Color(0xFFF5B301), onSecondary = Color(0xFF1B1400), tertiary = Color(0xFF7FB2FF), onTertiary = Color(0xFF0B1826),
         secondaryContainer = Color(0xFF2E2A1C), onSecondaryContainer = Color(0xFFF5B301),
         background = Color(0xFF0E0F13), onBackground = Color(0xFFE7E9EE),
         surface = Color(0xFF0E0F13), onSurface = Color(0xFFE7E9EE), onSurfaceVariant = Color(0xFF9AA1B1),
@@ -81,6 +84,11 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepTrips() } }
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.onlyHere.keep() } }
+
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    LaunchedEffect(link, studio) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.updating.keep() } }
+    val update by model.updating.state.collectAsStateWithLifecycle()
 
     val snack = remember { SnackbarHostState() }
     val resources = LocalResources.current
@@ -107,6 +115,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             is Page.Faces -> FacesScreen(model, page)
             is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
             is Page.Moving -> saved.SaveableStateProvider("gif") { GifScreen(model, page) }
+            Page.Films -> saved.SaveableStateProvider("films") { FilmsScreen(model) }
+            is Page.Filming -> FilmScreen(model, page)
+            is Page.Watching -> WatchScreen(model, page.film)
             is Page.Repairing -> RepairScreen(model, page.item)
             Page.Computer -> StudioScreen(model)
             Page.Notes -> NotesScreen(model)
@@ -116,7 +127,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             null -> Scaffold(bottomBar = {
                 ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Tab.entries.forEach { t ->
-                        ShortNavigationBarItem(t == tab, { model.tab.value = t }, { Icon(painterResource(t.icon), null) },
+                        ShortNavigationBarItem(t == tab, { model.tab.value = t }, {
+                            BadgedBox({ if (t == Tab.BACKUP && update != null) Badge() }) { Icon(painterResource(t.icon), null) }
+                        },
                             label = { Text(stringResource(t.title), maxLines = 1) })
                     }
                 }

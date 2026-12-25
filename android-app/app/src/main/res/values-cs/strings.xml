@@ -218,6 +218,12 @@
     <string name="trip_automatic">Vrátit název %1$s</string>
     <string name="trip_photo">Dát jako hlavní fotku výletu</string>
     <string name="trip_photo_done">Výlet má novou hlavní fotku</string>
+    <string name="notes">Záznam chyb</string>
+    <string name="notes_text">Když se něco nepovede nebo zasekne, appka si to sem zapíše, jen v tomhle telefonu. Nejsou tu klíče, kódy, adresy ani jména lidí a souborů. Nic se neodešle, dokud to neuděláš ty.</string>
+    <string name="notes_empty">Žádná chyba zatím není zapsaná</string>
+    <string name="notes_save">Uložit jako soubor</string>
+    <string name="notes_saved">Záznam chyb je uložený</string>
+    <string name="notes_failed">Záznam chyb se nepodařilo uložit</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

@@ -9,9 +9,11 @@ import android.media.ExifInterface
 import app.homephotos.core.EditFailed
 import app.homephotos.core.Item
 import app.homephotos.core.Problem
+import app.homephotos.core.Redated
 import app.homephotos.core.Turned
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +87,7 @@ class Editor(private val home: Home, private val scope: CoroutineScope, private 
     /** What is being saved right now is finished. */
     fun stop() {
         stopped = true
+        dates.clear()
         _turning.update { emptyMap() }
     }
 
@@ -135,25 +138,49 @@ class Editor(private val home: Home, private val scope: CoroutineScope, private 
             what(link)
             null
         } catch (e: EditFailed) {
+            home.journal.add("Change of a photo failed: ${e.problem}")
             e.problem
         }
     }
 
+    /** Photos that wait for another date. Of several quick changes of one photo only the last is sent. */
+    private val dates = ConcurrentHashMap<Long, Long>()
+    private var dating: Job? = null
+
     /** Wall times for photos. */
-    fun redate(dates: Map<Long, Long>) = scope.launch {
-        turn.withLock {
-            stopped = false
-            _state.value = Editing(0, dates.size)
-            var wrong = 0
-            try {
-                val problem = work { link -> wrong = link.redate.set(dates, { stopped }) { n -> _state.value = Editing(n, dates.size) } }
-                if (problem != null) wrong = dates.size
-            } finally {
-                _state.value = null
+    fun redate(new: Map<Long, Long>) {
+        dates += new
+        if (dating?.isActive != true) dating = scope.launch { setDates() }
+    }
+
+    private suspend fun setDates() = turn.withLock {
+        stopped = false
+        var done = 0
+        var wrong = 0
+        try {
+            while (dates.isNotEmpty()) {
+                val now = dates.toMap()
+                dates.clear()
+                fun show(n: Int) {
+                    _state.value = Editing(done + n, done + now.size + dates.size)
+                }
+                show(0)
+                var result: Redated? = null
+                work { link -> result = link.redate.set(now, { stopped }, ::show) }
+                wrong += result?.wrong ?: now.size
+                done += now.size
+                home.changed()
+                if (result?.silent != false) {      // the others would only wait for the same silence
+                    wrong += dates.size
+                    done += dates.size
+                    dates.clear()
+                }
             }
-            home.changed()
-            say(if (wrong == 0) R.string.date_saved else R.string.date_failed)
+        } finally {
+            _state.value = null
         }
+        if (wrong > 0) home.journal.add("Dates: $wrong of $done not saved")
+        if (done > 0) say(if (wrong == 0) R.string.date_saved else R.string.date_failed)
     }
 }
 

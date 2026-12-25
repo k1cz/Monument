@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.test.core.app.ActivityScenario
+import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
 import app.homephotos.core.Shelf
@@ -732,6 +733,28 @@ class ScreensTest : Screens() {
             app.home.backUp()
             wait("Bezpečně na zařízení")
             shot("8-zaloha")
+        }
+    }
+}
+
+class NotesTest : Screens() {
+    @Test
+    fun `errors can be looked at in the app`() {
+        start()
+        app.home.journal.add("The app crashed\n${Journal.describe(IllegalStateException("bad state"))}")
+        app.home.journal.add("GET events: no answer, SocketTimeoutException, 120.0 s")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Záloha")
+            tap("Záloha")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Záznam chyb"))
+            shot("y-zaloha", 40)
+            tap("Záznam chyb")
+            wait("SocketTimeoutException")
+            shot("ya-zaznam", 40)
+            tap("Poslat")
+            rule.waitUntil(10_000) { rule.mainClock.advanceTimeBy(20); app.cacheDir.resolve("share").list()?.size == 1 }
+            tap("Vymazat")
+            wait("Žádná chyba")
         }
     }
 }

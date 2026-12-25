@@ -13,7 +13,11 @@ import app.homephotos.core.State
 import java.io.File
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -50,6 +54,44 @@ class HomeTest {
         assertEquals(setOf("a.jpg", "b.mp4"), items.map { it.name }.toSet())
         val stored = server.call("""["file", [${items.single { it.name == "a.jpg" }.id}], {}]""").trim('"')
         assertArrayEquals(photo, stored.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+    }
+
+    @Test
+    fun `quick changes of dates on a slow device end with the last one`() {
+        repeat(5) { server.call("""["photo", [${it + 1}, "2020-05-0${it + 1} 10:00:00"], {}]""") }
+        server.pair()
+        home.refresh()
+        server.call("""["set", [], {"lag": 0.7}]""")
+        val said = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val one = java.util.concurrent.Executors.newSingleThreadExecutor()      // like the main thread
+        val scope = CoroutineScope(one.asCoroutineDispatcher())
+        val editor = Editor(home, scope) { said += it }
+        val day = 86_400L
+        val noon = 1_600_000_000L
+        fun tap(what: () -> Unit) = one.submit(what).get()
+        fun finished() = runBlocking { withTimeout(20_000) { while (said.isEmpty() || editor.state.value != null) delay(20) } }
+        try {
+            repeat(30) { n -> tap { editor.redate(mapOf(1L + n % 5 to noon + n * day)) } }
+            finished()
+            val catalog = home.link.value!!.catalog
+            assertEquals((25L..29).map { noon + it * day }, (1L..5).map { catalog.taken(it) })
+            assertEquals(listOf(R.string.date_saved), said)
+
+            // silence ends it for all that wait, and the next change starts again
+            said.clear()
+            server.call("""["set", [], {"write_fails": true}]""")
+            repeat(5) { n -> tap { editor.redate(mapOf(1L + n to noon)) } }
+            finished()
+            assertEquals(listOf(R.string.date_failed), said)
+            assertTrue("PUT content: HTTP 502" in home.journal.text())
+            said.clear()
+            server.call("""["set", [], {"write_fails": false}]""")
+            tap { editor.redate(mapOf(1L to noon)) }
+            finished()
+            assertEquals(noon, catalog.taken(1))
+        } finally {
+            one.shutdownNow()
+        }
     }
 
     @Test

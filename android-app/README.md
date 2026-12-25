@@ -28,6 +28,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
   away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
   place of a face is not known, only the names are shown
+- **Error log** (Backup, at the end): crashes, a stuck screen, failed and slow requests, backup runs, troubles with Studio. It stays in the
+  phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
   shapes, a frame, swapping photos. The result goes to the phone's gallery or to another app, the device gets nothing
 - Selecting several photos: favorite, album, trash, restore. Sharing the original

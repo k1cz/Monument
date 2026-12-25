@@ -88,6 +88,7 @@ fun PairScreen(model: Model) {
             if (old != null) TextButton(model::back) { Text(stringResource(R.string.cancel)) }
             if (working) CircularProgressIndicator(Modifier.size(28.dp))
         }
+        NotesButton(model)
         Text(stringResource(R.string.pair_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

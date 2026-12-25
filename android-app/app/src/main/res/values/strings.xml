@@ -218,6 +218,12 @@
     <string name="trip_automatic">Back to %1$s</string>
     <string name="trip_photo">Use as the trip\'s main photo</string>
     <string name="trip_photo_done">The trip has a new main photo</string>
+    <string name="notes">Error log</string>
+    <string name="notes_text">When something fails or gets stuck, the app writes it down here, only in this phone. There are no keys, codes, addresses or names of people and files in it. Nothing is sent until you do it.</string>
+    <string name="notes_empty">No errors have been written down</string>
+    <string name="notes_save">Save as file</string>
+    <string name="notes_saved">The error log is saved</string>
+    <string name="notes_failed">The error log could not be saved</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

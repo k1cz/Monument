@@ -170,6 +170,9 @@ class Turner(private val device: Device, private val catalog: Catalog, private v
     }
 }
 
+/** [wrong] photos did not get their date. A [silent] device should not be asked for anything more now. */
+data class Redated(val wrong: Int, val silent: Boolean)
+
 /** Dates on the device, with a memory of what they were before. The files themselves stay as they are. */
 class Redate(private val device: Device, private val catalog: Catalog, private val db: Db, private val pause: (Long) -> Unit = Thread::sleep) {
     init {
@@ -177,9 +180,10 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
     }
 
     /**
-     * Writes wall times and returns how many of the photos did not get theirs. Photos of others are left out. [stop] is asked between requests.
+     * Writes wall times and says how many of the photos did not get theirs. Photos of others are left out. [stop] is asked between requests.
      */
-    fun set(dates: Map<Long, Long>, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}): Int {
+    fun set(dates: Map<Long, Long>, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}): Redated {
+        var silent = false
         val own = dates.filter { (id, at) -> at > NONE && catalog.byId(id)?.trashed == false }
         val before = own.keys.associateWith { catalog.taken(it) }
         var done = 0
@@ -189,7 +193,10 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
             try {
                 device.json("PUT", "content", JsonObject(mapOf("cids" to JsonArray(ids.map(::JsonPrimitive)), "taken_at" to JsonPrimitive(at))))
             } catch (e: DeviceException) {
-                if (e.status !in 400..499) break      // it does not answer, so it is left alone
+                if (e.status !in 400..499) {      // it does not answer, so it is left alone
+                    silent = true
+                    break
+                }
             }
             done += ids.size
             progress(done)
@@ -200,6 +207,7 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
             try {
                 catalog.sync(device)
             } catch (_: DeviceException) {
+                silent = true
                 break
             }
             if (right() == own.size) break
@@ -211,7 +219,7 @@ class Redate(private val device: Device, private val catalog: Catalog, private v
             if (first == at) db.exec("DELETE FROM b_dates WHERE id=?", id)
             else db.exec("INSERT OR REPLACE INTO b_dates VALUES(?,?,?)", id, first, at)
         }
-        return dates.size - right()
+        return Redated(dates.size - right(), silent)
     }
 
     /** What the date was before it was changed here, unless somebody else has changed it since. */

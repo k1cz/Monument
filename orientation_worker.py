@@ -134,16 +134,37 @@ def scan():
         say(done=n, total=len(look), left=left)
 
 
-def turn(source, target, deg):
+def same_way(im, look, now):
+    """Je fotka otocena o now natocena stejne jako nahled, ktery ukazuje zarizeni? Porovnaji se vsechna ctyri natoceni."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    def small(x):
+        return np.asarray(x.convert("L").resize((32, 32), Image.Resampling.BOX), dtype=np.float32)
+    with Image.open(look) as x:
+        want = small(ImageOps.exif_transpose(x))
+    pic = small(im)
+    off = {d: float(((np.rot90(pic, -d // 90) - want) ** 2).mean()) for d in (0, 90, 180, 270)}
+    return off[now] <= min(off.values()) + 20      # jednolita plocha vypada ve vsech natocenich skoro stejne
+
+
+def turn(source, target, deg, look=None, now=0):
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = None
+    try:
+        import pi_heif
+        pi_heif.register_heif_opener()
+    except ImportError:
+        pass
     with Image.open(source) as im:
-        if im.format not in ("JPEG", "MPO"):
-            raise ValueError("not a JPEG")
+        if im.format not in ("JPEG", "MPO", "HEIF", "PNG", "WEBP", "GIF", "BMP"):
+            raise ValueError("cannot turn {}".format(im.format))
         profile = im.info.get("icc_profile")
         im = ImageOps.exif_transpose(im)
         if im.mode not in ("RGB", "L", "CMYK"):
             im = im.convert("RGB")
+        if look and not same_way(im, look, now):
+            return say(differs=True)
         size = im.size
         turned = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
                                270: Image.Transpose.ROTATE_90}[deg])
@@ -154,7 +175,7 @@ def turn(source, target, deg):
 
 def main():
     if sys.argv[1] == "turn":
-        return turn(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        return turn(*sys.argv[2:4], int(sys.argv[4]), *sys.argv[5:6], *map(int, sys.argv[6:7]))
 
     def listen():
         wait_for_stdin()

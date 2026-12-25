@@ -191,20 +191,33 @@ class Fixer(Copier):
             self.save()
 
     def turned_here(self):
-        """Fotky otocene na strance Otocene fotky; jen u nich jde otoceni odsud vratit."""
+        """{id: o kolik} fotek otocenych na strance Otocene fotky; jen u nich jde otoceni odsud vratit."""
         try:
             jobs = photo_turns.turner(self.app).jobs
         except photo_turns.TurnError:
-            return set()
-        return {i for i, j in list(jobs.items()) if j["state"] == photo_turns.DONE}
+            return {}
+        return {i: (j["to"] - j["from"]) % 360 for i, j in list(jobs.items()) if j["state"] == photo_turns.DONE}
 
     def turn_back(self, ids):
         """Otoceni samo je spatne: nova fotka jde do kose a puvodni se v Monumentu vrati do puvodniho natoceni."""
-        if set(ids) - self.turned_here():
+        if set(ids) - set(self.turned_here()):
             raise FixError("Tuhle fotku otoč zpátky v jejím detailu")
         self.undo(ids)
         photo_turns.turner(self.app).undo(ids)
         self.leave(ids)         # nez na ni v otaceni prijde rada, aby se tu znovu nenabizela
+
+    def returnable(self, here, c):
+        """Kdyz se otocene fotce zmenilo datum primo v Monumentu, uz nevydava original a otoceni se na ni sahat nema."""
+        return c["id"] in here and (not c["date"] or photo_dates.held(self.row(c["id"])))
+
+    def straight_back(self, ids):
+        """Fotkam, ktere se jeste nezapsaly, vrati v Monumentu puvodni natoceni. Do souboru pak neni co psat, ze seznamu zmizi."""
+        here = self.turned_here()
+        todo = {c["id"]: c for c in self.status()["todo"]}
+        if not ids or any(i not in todo or not self.returnable(here, todo[i]) for i in ids):
+            raise FixError("Fotka už je v jiném stavu, obnov stránku")
+        photo_turns.turner(self.app).undo(ids)
+        self.leave([i for i in ids if not todo[i]["date"]])     # nez na ne prijde rada, aby se tu znovu nenabizely
 
     def status(self):
         here = self.turned_here()
@@ -221,7 +234,7 @@ class Fixer(Copier):
             left = {j["id"] for j in self.jobs.values() if j["state"] == LEFT and j["was"] == state_of(self.row(j["id"]))}
             out["n"][EDITED], out["n"][LEFT] = len(edited), len(left)
             out["edited"] = [{k: j.get(k) for k in ("id", "name", "turn", "nothing")} for j in edited[:SHOWN]]
-        out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy | left]
+        out["todo"] = [dict(c, turn=here.get(c["id"]), back=self.returnable(here, c)) for c in candidates(self.app) if c["id"] not in busy | left]
         return out
 
     # ---- lide ----
@@ -432,6 +445,8 @@ def post(app, path, p):
         m.undo(list(dict.fromkeys(app._ids(p))))
     elif act == "turn_back":
         m.turn_back(list(dict.fromkeys(app._ids(p))))
+    elif act == "straight_back":
+        m.straight_back(list(dict.fromkeys(app._ids(p))))
     elif act == "plain":
         rows = p.get("turns")
         if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and type(r[0]) is int for r in rows):

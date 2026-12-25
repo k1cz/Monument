@@ -440,6 +440,26 @@ class FileFixTest(unittest.TestCase):
         ff.post(ms, "/api/filefix", {"do": "turn_back", "ids": [2]})
         self.assertEqual((self.trashed(), t.jobs[2]["to"], t.jobs[2]["state"], self.todo()), ([[new]], 0, "queued", []))
 
+    def test_wrong_rotation_is_taken_back_before_writing(self):
+        for i in (3, 4, 5):
+            self.file(i, PLAIN + b"%d" % i, edited=1)
+        ms.sync()
+        t = ff.photo_turns.turner(ms)
+        for i in (3, 4):
+            t.jobs[i] = {"id": i, "from": 0, "to": 180, "add": 180, "sum": self.row(i)["checksum"], "state": "done", "at": 1}
+        self.fixed(4)                                   # datum uz je zmenene primo v Monumentu
+        m = ff.fixer(ms)
+        self.assertEqual({c["id"]: (c["turn"], c["back"]) for c in m.status()["todo"]}, {3: (180, True), 4: (180, False), 5: (None, False)})
+        for wrong in ([4], [5], [3, 4], [], [1]):
+            with self.assertRaises(ff.FixError):
+                m.straight_back(wrong)
+        self.assertEqual(t.jobs[3]["state"], "done")
+        out = ff.post(ms, "/api/filefix", {"do": "straight_back", "ids": [3]})
+        self.assertEqual((sorted(c["id"] for c in out["todo"]), t.jobs[3]["state"], t.jobs[3]["to"], t.jobs[4]["state"]), ([4, 5], "queued", 0, "done"))
+        pd.state()["fixed"][4]["held"] = True           # datum zna jen Studio, original je v poradku
+        m.straight_back([4])
+        self.assertEqual((t.jobs[4]["to"], self.todo()), (0, [4, 5]))       # datum se do souboru zapise i tak
+
     def test_queues_take_turns(self):
         order, turn = [], ms.InTurn()
 

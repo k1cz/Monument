@@ -158,7 +158,7 @@
     <string name="select">Select</string>
     <string name="guessed_faces">Suggested faces (%1$d)</string>
     <string name="faces_title">Is this %1$s?</string>
-    <string name="faces_text">The device thinks that these faces belong to %1$s. Select some and say whether it is right. The number says in how many photos the face is.</string>
+    <string name="faces_text">The device thinks that these faces belong to %1$s. Select some and say whether it is right. The number says in how many photos the face is. Hold one to see the whole photo.</string>
     <string name="faces_yes">Yes, it is</string>
     <string name="faces_no">No, it is not</string>
     <string name="no_faces">No faces are waiting</string>

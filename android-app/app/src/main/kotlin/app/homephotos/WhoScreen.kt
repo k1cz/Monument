@@ -124,7 +124,7 @@ fun FaceSheet(model: Model, item: Item, mark: Who, onDismiss: () -> Unit) {
                     }
                     Row(R.drawable.ic_remove, stringResource(R.string.who_not, name)) {
                         onDismiss()
-                        model.change(R.string.who_removed) { reviewFaces(person, emptyList(), listOf(mark.face)) }
+                        model.change(R.string.who_removed) { notPerson(person, mark.face, item.id) }
                     }
                 }
                 Row(R.drawable.ic_people, stringResource(R.string.who_other)) { naming = true }

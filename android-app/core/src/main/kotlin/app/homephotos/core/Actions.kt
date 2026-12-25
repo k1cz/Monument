@@ -37,12 +37,22 @@ class Actions(private val device: Device, private val catalog: Catalog) {
 
     fun renamePerson(id: Long, name: String) = change("PUT", "person/$id", JsonObject(mapOf("name" to JsonPrimitive(name))))
 
-    /** Says which of the guessed faces belong to the person and which do not. The device refuses a change with neither a name nor accepted faces. */
-    fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) = change("PUT", "person/$id", JsonObject(buildMap {
-        put("acceptFaceIds", list(yes))
-        put("rejectFaceIds", list(no))
-        if (yes.isEmpty()) catalog.personName(id)?.let { put("name", JsonPrimitive(it)) }
-    }))
+    /** Says which of the guessed faces belong to the person and which do not. */
+    fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) {
+        fun send(yes: Collection<Long>) = change("PUT", "person/$id", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no))))
+        if (yes.isNotEmpty()) return send(yes)
+        // The device refuses a change with nothing accepted, and the person's own name as taken. A face it already knows changes nothing.
+        try {
+            send(catalog.confirmed(id, no).take(1))
+        } catch (e: DeviceException) {
+            if (e.status != 400) throw e
+            send(emptyList())       // this is what the device's own app sends
+        }
+    }
+
+    /** The face in the photo is not theirs. With no other face surely of the person, only the whole photo can be taken from them. */
+    fun notPerson(id: Long, face: Long, photo: Long) =
+        if (catalog.confirmed(id, listOf(face)).isEmpty()) removePerson(id, listOf(photo)) else reviewFaces(id, emptyList(), listOf(face))
 
     /** Says who the face is, in all photos where the device sees it. Somebody of that name gets it, otherwise a new person is made. */
     fun nameFace(face: Long, name: String) {

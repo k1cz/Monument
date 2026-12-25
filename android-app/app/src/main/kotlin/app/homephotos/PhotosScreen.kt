@@ -117,7 +117,8 @@ fun thumbnail(context: coil3.PlatformContext, device: Device, id: Long, version:
 
 /** A picture from the device. One that failed is asked for again later: the device may just be resting. */
 @Composable
-fun Picture(request: ImageRequest, name: String?, modifier: Modifier, scale: ContentScale, cached: ImageRequest? = null) {
+fun Picture(request: ImageRequest, name: String?, modifier: Modifier, scale: ContentScale, cached: ImageRequest? = null,
+            onReady: (width: Int, height: Int) -> Unit = { _, _ -> }) {
     // A tile that only flies by while scrolling is shown from the phone or not at all, the device is not bothered by it.
     var stayed by remember(request) { mutableStateOf(cached == null) }
     var ready by remember(request) { mutableStateOf(false) }
@@ -137,7 +138,10 @@ fun Picture(request: ImageRequest, name: String?, modifier: Modifier, scale: Con
         attempt++
     }
     key(stayed && !ready || cached == null, attempt) {
-        AsyncImage(if (stayed || cached == null) request else cached, name, modifier, contentScale = scale, onSuccess = { ready = true },
+        AsyncImage(if (stayed || cached == null) request else cached, name, modifier, contentScale = scale, onSuccess = {
+            ready = true
+            it.result.image.run { onReady(width, height) }
+        },
             onError = { failed = stayed || cached == null })
     }
 }

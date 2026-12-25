@@ -158,7 +158,7 @@
     <string name="select">Vybrat</string>
     <string name="guessed_faces">Navržené obličeje (%1$d)</string>
     <string name="faces_title">Je to %1$s?</string>
-    <string name="faces_text">Monument si myslí, že k osobě %1$s patří tyhle obličeje. Vyber některé a řekni, jestli má pravdu. Číslo říká, na kolika fotkách obličej je.</string>
+    <string name="faces_text">Monument si myslí, že k osobě %1$s patří tyhle obličeje. Vyber některé a řekni, jestli má pravdu. Číslo říká, na kolika fotkách obličej je. Podržením otevřeš celou fotku.</string>
     <string name="faces_yes">Ano, je</string>
     <string name="faces_no">Ne, není</string>
     <string name="no_faces">Žádné obličeje nečekají</string>

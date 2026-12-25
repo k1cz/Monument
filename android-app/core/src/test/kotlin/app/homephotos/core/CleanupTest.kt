@@ -128,14 +128,22 @@ class CleanupTest {
         assertEquals(2, catalog.people().single().guessed)
         val faces = catalog.guesses(50)
         assertEquals(listOf(901L to 2, 902L to 1), faces.map { it.id to it.count })
-        assertEquals(listOf(.3f, .2f, .25f, .3f), faces[0].run { listOf(x, y, width, height) })
+        assertEquals(listOf(.3f, .2f, .25f, .3f), faces[0].box.run { listOf(x, y, width, height) })
         val actions = Actions(device, catalog)
         actions.reviewFaces(50, emptyList(), listOf(902))
+        assertEquals(1L to 1, catalog.people().single().let { it.count to it.guessed })     // nothing else has changed
         actions.reviewFaces(50, listOf(901), emptyList())
         assertEquals(emptyList(), catalog.guesses(50))
         assertEquals(3L to 0, catalog.people().single().let { it.count to it.guessed })
         val version = catalog.people().single().version
         actions.personPhoto(50, 3)
         assertTrue(catalog.people().single().version > version)
+
+        // Somebody of whom the device has only a guess: there is no sure face to send along.
+        fake.call("person", 51, "Bořek")
+        fake.call("face", 903, listOf(5), 51, 0)
+        catalog.sync(device)
+        actions.notPerson(51, 903, 5)
+        assertEquals(emptyList(), catalog.guesses(51))
     }
 }

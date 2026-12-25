@@ -194,7 +194,7 @@ fun PersonMenu(model: Model, id: Long, title: String) {
         rename = false
         val same = people!!.find { it.id != id && it.name.equals(name, ignoreCase = true) }
         if (same != null) merge = same to me
-        else {
+        else if (name != me.name) {     // the device refuses the name it already has
             model.change { renamePerson(id, name) }
             model.pages[model.pages.lastIndex] = Page.Photos(Shelf.OfPerson(id), name)
         }

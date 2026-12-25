@@ -1,0 +1,161 @@
+"""Cteni ze sitove slozky: misto Samby je mistni slozka, prihlaseni do Windows je nahrazene."""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import monument_studio as ms            # noqa: E402
+import original_read                    # noqa: E402
+import share_read as sr                 # noqa: E402
+import test_compress                    # noqa: E402
+import video_compress as vc             # noqa: E402
+
+NET = "\\\\nas\\Photos"
+
+
+class ShareVideoTest(unittest.TestCase):
+    video, state, setUpCompress, tearDown = (getattr(test_compress.CompressTest, k) for k in ("video", "state", "setUp", "tearDown"))
+    setUpDevice, tearDownDevice = test_compress.CompressTest.setUpDevice, test_compress.CompressTest.tearDownDevice
+    make, ids = test_compress.CompressTest.make, test_compress.CompressTest.ids
+
+    def setUp(self):
+        self.setUpCompress()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = d.name
+        for obj, k, v in ((original_read, "PAUSE", 0), (original_read, "WAITS", (0,)), (original_read, "PART", 2000), (sr, "PROBE", 500)):
+            p = mock.patch.object(obj, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(ms.CONFIG, {"share": {"on": True, "path": self.root}})
+        p.start()
+        self.addCleanup(p.stop)
+        self.raw = self.dev.files[1]
+        self.name = ms.CAT.tables["content"][1]["filename"]
+
+    def put(self, raw, *where):
+        folder = os.path.join(self.root, "Users", *where)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, self.name)
+        with open(path, "wb") as f:
+            f.write(raw)
+        return path
+
+    def before(self):
+        return {os.path.join(d, f): os.stat(os.path.join(d, f)).st_mtime_ns for d, _, fs in os.walk(self.root) for f in fs}
+
+    def test_video_is_read_from_the_folder_and_nothing_is_written(self):
+        self.put(bytes(len(self.raw)), "Alfa", "Aparat", "2024", "05")      # stejne jmeno i velikost, jiny obsah
+        self.put(self.raw, "Beta", "Mobil", "2023", "11")
+        files, seen = self.before(), []
+
+        def look():
+            with open(os.path.join(self.c.home(1), "source.mp4"), "rb") as f:
+                seen.append(f.read())
+        self.tool.during = look
+        self.dev.reads = []
+        self.make()
+        self.assertEqual((self.state(), self.c.jobs[1]["via"], seen[0]), (vc.READY, "share", self.raw))
+        self.assertEqual(len(self.dev.reads), 1)        # ze zarizeni jen maly kousek na porovnani
+        a, b = map(int, self.dev.reads[0][6:].split("-"))
+        self.assertEqual(b - a + 1, 500)
+        self.assertEqual(self.before(), files)
+
+    def test_missing_file_or_folder_falls_back_and_says_why(self):
+        os.makedirs(os.path.join(self.root, "Users"))
+        self.dev.reads = []
+        with ms.CompressDevice().open(1) as r:
+            self.assertEqual((r.via, r.why, r.read()), ("direct", "Soubor v síťové složce není", self.raw))
+        ms.CONFIG["share"]["path"] = os.path.join(self.root, "nic")
+        with ms.CompressDevice().open(1) as r:
+            self.assertIn("není dostupná", r.why)
+        ms.CONFIG["share"]["on"] = False
+        with ms.CompressDevice().open(1) as r:
+            self.assertEqual((r.via, r.why), ("direct", None))
+        ms.CONFIG["share"].update(on=True, path=self.root)
+        with mock.patch.object(sr, "FIND_LIMIT", 0.1), mock.patch.object(sr, "names", lambda p: threading.Event().wait(1) or []):
+            with ms.CompressDevice().open(1) as r:
+                self.assertEqual(r.why, "Síťová složka neodpovídá")
+
+    def test_folder_that_goes_silent_is_resumed_later(self):
+        self.put(self.raw, "Alfa", "Aparat", "2024", "05")
+        real, broken = sr.read_range, [True]
+
+        def read(path, start, size):
+            if start >= 4000 and size > 500 and broken[0]:
+                raise OSError("network name is no longer available")
+            return real(path, start, size)
+        with mock.patch.object(sr, "read_range", read):
+            self.make()
+            source = os.path.join(self.c.home(1), "source.mp4")
+            self.assertEqual((self.state(), os.path.getsize(source)), (vc.QUEUED, 4000))
+            self.assertTrue(self.c.status()["resting"])
+            broken[0], self.c.resting = False, 0
+            ms.HEALTH.note(True)
+            while self.c.work(vc.QUEUED, self.c.make):
+                pass
+        self.assertEqual((self.state(), self.c.jobs[1]["via"]), (vc.READY, "share"))
+
+    def test_page_never_gets_the_password(self):
+        with mock.patch.object(sr, "protect", lambda p: "zasifrovane"), mock.patch.object(sr.Share, "check", lambda s: False):
+            out = ms.share_save({"on": True, "path": "smb://nas/Photos/", "user": "ja", "password": "tajne"})
+            with open(ms.CONFIG_FILE, encoding="utf-8") as f:
+                saved = f.read()
+            self.assertEqual((out["path"], out["password"], out["user"]), (NET, True, "ja"))
+            self.assertEqual(json.loads(saved)["share"]["secret"], "zasifrovane")
+            self.assertNotIn("tajne", saved + str(out))
+            self.assertNotIn("zasifrovane", str(out) + str(sr.view(ms.CONFIG)) + str(ms.compress_status()))
+            ms.share_save({"on": True, "path": NET, "user": "ja"})                      # heslo zustava
+            self.assertEqual(ms.CONFIG["share"]["secret"], "zasifrovane")
+            for changed in ({"path": "\\\\jiny\\Photos", "user": "ja"}, {"path": NET, "user": "on"}):
+                with self.assertRaises(sr.ShareError):                                  # jinam se neposle
+                    ms.share_save(dict(changed, on=True))
+            ms.share_save({"on": True, "path": NET, "user": ""})
+            self.assertNotIn("secret", ms.CONFIG["share"])
+
+
+class SignInTest(unittest.TestCase):
+    def share(self, code, **kw):
+        calls = []
+        for k, v in (("sign_in", lambda *a: calls.append(a) or code), ("unprotect", lambda s: s[::-1])):
+            p = mock.patch.object(sr, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        return sr.Share(lambda: dict({"path": NET + "\\Users", "user": "ja", "secret": "olseh"}, **kw)), calls
+
+    def test_sign_in(self):
+        s, calls = self.share(0)
+        self.assertEqual((s.connect(), s.connect()), (False, False))
+        self.assertEqual(calls, [(NET, "ja", "heslo")])     # jednou a jen ke sdileni
+        self.assertTrue(self.share(sr.OTHER_LOGIN)[0].connect())
+        for code, text in ((1326, "nepřijal"), (53, "není dostupná")):
+            with self.assertRaisesRegex(sr.ShareError, text):
+                self.share(code)[0].connect()
+        s, calls = self.share(0, user="")
+        s.connect()
+        self.assertEqual(calls, [])                         # bez jmena plati prihlaseni Windows
+
+    def test_addresses(self):
+        for text in ("smb://nas/Photos/", "//nas/Photos", '"\\\\nas\\Photos\\"', NET):
+            self.assertEqual(sr.clean_path(text), NET)
+        self.assertEqual((sr.server(NET), sr.server("/mnt/x")), ("nas", None))
+
+    def test_silent_folder_can_be_stopped(self):
+        with self.assertRaises(InterruptedError):
+            sr.limited(lambda: time.sleep(2), 60, lambda: True)
+
+    @unittest.skipUnless(os.name == "nt", "jen Windows")
+    def test_password_round_trip(self):
+        secret = sr.protect("Příliš žluťoučký")
+        self.assertNotIn("Příliš", secret)
+        self.assertEqual(sr.unprotect(secret), "Příliš žluťoučký")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -264,6 +264,13 @@ it stopped. After an outage or a restart of the app, the
 compression queue, the "copy to me" queue and the PC backup wait until the device has been fine for 10 minutes; a job you start yourself
 begins at once unless there has been an outage since the app started.
 
+**Network folder:** in Settings, compression can be switched to read videos from the Monument's network folder (Samba) instead of
+downloading them. Studio only reads there, with the same small parts and pauses as above; results are uploaded as before. A file is used only if
+its name, size and a 64 kB sample match what the device returns; otherwise, or when the folder is not available, the video is downloaded
+directly, and the compression page says which way was used and why. Leave the user name empty to use the sign-in Windows already has. A password
+is kept in `config.json` encrypted for your Windows account (DPAPI) and is never shown in the page. Windows allows only one sign-in per server, so an
+existing one wins.
+
 **Video compression:** the converted file must match the original in length, resolution, sound, HDR and location, and decode
 from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
@@ -283,7 +290,7 @@ downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bi
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `video_compress.py` (video compression), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (reading from the network folder), `video_compress.py` (video compression), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

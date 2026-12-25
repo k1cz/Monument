@@ -33,6 +33,8 @@ import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
 import original_read
+import share_read
+from share_page import JS as SHARE_JS
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
@@ -2174,6 +2176,39 @@ def open_original(cid, start=0, end=None, stop=lambda: False):
         lambda: HEALTH.note(False))
 
 
+SHARE = share_read.Share(lambda: CONFIG.get("share") or {})
+
+
+def open_from_share(cid, start=0, stop=lambda: False):
+    """Original ze sitove slozky. Kdyz slozka nebo soubor neni k dispozici, vyhodi OSError."""
+    with LOCK:
+        c = dict(CAT.tables["content"].get(cid) or {}) if CAT else {}
+        user = CAT.tables["user"].get(c.get("user_id"), {}).get("name") if CAT else None
+        camera = CAT.tables["camera"].get(c.get("camera_id")) if CAT else None
+
+    def piece(a, size):
+        with open_original(cid, a, a + size - 1, stop) as r:
+            return r.read()
+    when = shot_time(c)
+    path = SHARE.find(c.get("filename"), c.get("filesize") or 0, user, camera and camera_name(camera),
+                      when is not None and time.gmtime(when).tm_year, piece, stop)
+    return SHARE.open(path, start, stop, lambda: HEALTH.note(False))
+
+
+def share_save(p):
+    """Ulozi nastaveni sitove slozky a zapnutou hned vyzkousi."""
+    with LOCK:
+        share_read.save(CONFIG, p)
+        write_atomic(CONFIG_FILE, json.dumps(CONFIG))
+    out = {"error": None, "other": False}
+    if CONFIG["share"]["on"]:
+        try:
+            out["other"] = SHARE.check()
+        except share_read.ShareError as e:
+            out["error"] = str(e)
+    return dict(share_read.view(CONFIG), **out)
+
+
 def get_thumb(cid, kind="tn", store=True, gone=None):
     """Nahled fotky (tn) nebo vyrez obliceje osoby (person). Kdyz zarizeni neodpovida, vyhodi DeviceDown."""
     cache = thumb_path(cid, kind)
@@ -2735,7 +2770,22 @@ class CompressDevice:
         return safe_name(row.get("filename"), row["id"])
 
     def open(self, cid, start=0, stop=lambda: False):
-        return open_original(cid, start, stop=stop)
+        """Original ze sitove slozky, je-li zapnuta, jinak ze zarizeni; via a why rikaji, odkud a proc."""
+        why = None
+        if (CONFIG.get("share") or {}).get("on"):
+            try:
+                r = open_from_share(cid, start, stop)
+                r.via, r.why = "share", None
+                return r
+            except InterruptedError:
+                raise
+            except OSError as e:
+                why = (str(e) if isinstance(e, share_read.ShareError) else
+                       "Síťová složka neodpovídá" if isinstance(e, TimeoutError) else "Síťovou složku se nepodařilo přečíst")
+                studio_log.note("share", "Video {}: {} {}".format(cid, type(e).__name__, why))
+        r = open_original(cid, start, stop=stop)
+        r.via, r.why = "direct", why
+        return r
 
     def is_gone(self, cid):
         return dev_request("v2/content/{}?size=tn&format=jpeg".format(cid))[0] == 404
@@ -2812,7 +2862,7 @@ def get_compress():
 
 def compress_status():
     have = ffmpeg_tool.find() is not None
-    return dict(get_compress().status(), ffmpeg=have, gpu=have and ffmpeg_tool.has_encoder("hevc_nvenc"),
+    return dict(get_compress().status(), share=bool((CONFIG.get("share") or {}).get("on")), ffmpeg=have, gpu=have and ffmpeg_tool.has_encoder("hevc_nvenc"),
                 can_install=ffmpeg_tool.can_install(), install=dict(FFMPEG_JOB))
 
 
@@ -3104,6 +3154,10 @@ class Handler(BaseHTTPRequestHandler):
             pid = int(q["person"])
             return self._send(200, {"faces": person_photos(lambda r, owner, ok: ok and owner == pid)
                                     if "photos" in q else guessed_faces(pid)})
+        if p == "/api/share":
+            return self._send(200, share_read.view(CONFIG))
+        if p == "/share.js":
+            return self._send(200, SHARE_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/api/compress":
             return self._send(200, compress_status())
         if p == "/api/compress_file":
@@ -3154,7 +3208,7 @@ class Handler(BaseHTTPRequestHandler):
                 with updates.working():
                     self._do_post(body)
         except (OpError, BackupError, ValueError, video_compress.CompressError, collage.CollageError,
-                highlights.FilmError, ffmpeg_tool.FfmpegError) as e:
+                highlights.FilmError, ffmpeg_tool.FfmpegError, share_read.ShareError) as e:
             self._failed(400, e)
         except Exception as e:
             self._failed(500, e)
@@ -3179,6 +3233,8 @@ class Handler(BaseHTTPRequestHandler):
                     CONFIG[k] = payload[k].strip() if isinstance(payload[k], str) else payload[k]
             write_atomic(CONFIG_FILE, json.dumps(CONFIG))
             return self._send(200, {"ok": True})
+        if p == "/api/share":
+            return self._send(200, share_save(payload))
         if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
             return self._send(200, {"rows": phone_code()})
         if p == "/api/update":
@@ -5332,10 +5388,10 @@ function compressDraw(){
   else if(!CMP.gpu)h+='<div class="card">Tenhle počítač nemá grafickou kartu NVIDIA, která umí převod videa, nebo potřebuje novější ovladač.</div>';
   const working=new Set(CMP.now.map(n=>n.id));
   for(const n of CMP.now){const j=CMP.jobs.find(j=>j.id===n.id);if(!j)continue;
-    h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
+    h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}${n.via?'<br>'+t(n.via==='share'?'Čtu ze síťové složky.':'Stahuji přímo z Monumentu.')+(n.why?' '+esc(t(n.why))+'.':''):''}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
   if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
   else if(CMP.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
-  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join(''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
+  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join('')+(j.via==='share'||j.via&&CMP.share?'<br>'+t(j.via==='share'?'Originál přečtený ze síťové složky':'Originál stažený přímo z Monumentu'):''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
     safe.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button></div>`:'');
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
   h+=card('Nepovedlo se',by('error').map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
@@ -5594,6 +5650,7 @@ if(LANG==='en'){
 <script src="/file_fix.js" onerror="LOST=true"></script>
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
+<script src="/share.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
@@ -5663,7 +5720,8 @@ def main():
         print("Port {} is busy - Monument Studio is probably already running. Close its window and start it again.\n({})"
               .format(UI_PORT, e))
         return 1
-    studio_log.start(lambda: [CONFIG[k] for k in ("auth", "clid", "serial", "host")],
+    studio_log.start(lambda: [CONFIG[k] for k in ("auth", "clid", "serial", "host")] +
+                     [(CONFIG.get("share") or {}).get(k) or "" for k in ("path", "user", "secret")],
                      "Monument Studio {}, Python {}, {}".format(BUILD, sys.version.split()[0], platform.platform()))
     print("=" * 60)
     print(" Monument Studio")

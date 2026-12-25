@@ -389,12 +389,23 @@ class Compressor:
 
     def _phase(self, state, phase, total=0):
         """Vrati funkci, ktera hlasi postup teto faze."""
-        self.now[state].update(phase=phase, part=0)
+        self.now[state].update(phase=phase, part=0, via=None, why=None)
 
         def progress(done):
             if total:
                 self.now[state]["part"] = min(1, done / total)
         return progress
+
+    def _source(self, state, reader):
+        """Poznamena, odkud se cte a pripadne proc ne ze sitove slozky."""
+        via = getattr(reader, "via", None)
+        with self.lock:
+            now = self.now.get(state)
+            if now is None:
+                return
+            now.update(via=via, why=getattr(reader, "why", None))
+            if state == QUEUED:
+                self.jobs[now["id"]]["via"] = via
 
     def _stopper(self, cid):
         return lambda: cid in self.stopped
@@ -496,6 +507,7 @@ class Compressor:
                     have = f.truncate(0)
                 if have < size:
                     with self.dev.open(cid, have, stop) as r:
+                        self._source(QUEUED, r)
                         f.seek(0, 2)
                         for part in iter(lambda: r.read(1 << 20), b""):
                             f.write(part)
@@ -584,6 +596,7 @@ class Compressor:
             h = hashlib.sha1()
             try:
                 with self.dev.open(new["id"], stop=stop) as r:
+                    self._source(SEND, r)
                     for part in iter(lambda: r.read(1 << 20), b""):
                         h.update(part)
                         got += len(part)

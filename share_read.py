@@ -205,21 +205,36 @@ class Share:
             raise ShareError("Síťovou složku se nepodařilo přečíst: {}".format(e.strerror or e)) from e
 
     def candidates(self, name, size, user, camera, year):
-        """Soubory toho jmena a velikosti; nejdriv tam, kde by podle katalogu mely byt."""
+        """Soubory toho jmena a velikosti; nejdriv tam, kde by podle katalogu mely byt.
+
+        Slozky mesicu se nevypisuji, jsou v nich stovky souboru a vypis trva vteriny; na soubor se pta rovnou cestou.
+        Rok z katalogu se zkusi u vsech fotoaparatu driv nez ostatni roky, jeden fotoaparat muze mit slozek vic.
+        """
         users = self.users_dir()
 
         def first(items, wanted):
             return sorted(items, key=lambda n: (n.lower() != (wanted or "").lower(), n))
         for u in first(names(users), user):
+            later = []
             for c in first(names(os.path.join(users, u)), camera):
-                for y in first(names(os.path.join(users, u, c)), str(year or "")):
-                    for m in names(os.path.join(users, u, c, y)):
-                        path = os.path.join(users, u, c, y, m, name)
-                        try:
-                            if os.path.getsize(path) == size:
-                                yield path
-                        except OSError:
-                            pass
+                for y in names(os.path.join(users, u, c)):
+                    folder = os.path.join(users, u, c, y)
+                    if year and y == str(year):
+                        yield from self.in_year(folder, name, size)
+                    else:
+                        later.append(folder)
+            for folder in later:
+                yield from self.in_year(folder, name, size)
+
+    @staticmethod
+    def in_year(folder, name, size):
+        for m in names(folder):
+            path = os.path.join(folder, m, name)
+            try:
+                if os.path.getsize(path) == size:
+                    yield path
+            except OSError:
+                pass
 
     def find(self, name, size, user, camera, year, piece, stop=lambda: False):
         """Cesta k originalu. piece(od, kolik) vrati kousek tehoz originalu primo ze zarizeni: jmeno a velikost

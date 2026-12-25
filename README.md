@@ -45,7 +45,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
   which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by
   year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you see; you adjust the
-  marks, nothing is deleted until you confirm. From different dates it takes only clear smaller copies of the same
+  marks, nothing is deleted until you confirm. **Compare** opens a group side by side in large pictures that zoom and
+  move together, with keep or trash on the keys 1 to 6. From different dates it takes only clear smaller copies of the same
   picture; if only the smaller one has a date, the larger can take it over first. Comparing runs in your browser on
   the device's thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet.
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp

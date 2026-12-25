@@ -200,6 +200,42 @@ class StudioTest {
     }
 
     @Test
+    fun `videos are made smaller and replaced one by one`() {
+        val studio = Studio(join())
+        val dir = java.nio.file.Files.createTempDirectory("shrink").toFile()
+        val (before, after, film) = listOf("before", "after", "film").map { n -> dir.resolve(n).apply { writeBytes(n.toByteArray() + ByteArray(5_000_000)) } }
+        fake.call("""{"pictures": ["$before", "$after"], "film": "$film"}""")
+        assertEquals(Shrinks(true, true, emptyList(), emptyList(), false), studio.shrinks("serial"))
+        studio.shrinkAdd(listOf(5, 6, 7), "normal", "serial")
+        assertEquals(listOf(ShrinkStep(5, "encode", 0.4f)), studio.shrinks("serial").now)
+        fake.call("""{"becomes": "ready"}""")
+        val five = studio.shrinks("serial").videos.first()
+        assertEquals(Shrunk(5, "VID_5.mp4", ShrinkState.READY, 9_000_000, 3_000_000, 95.4f, listOf("telemetry"), emptyList(), 1, null), five)
+        studio.shrinkPicture(5, 0, true, "serial", dir.resolve("x"))
+        assertTrue(after.readBytes().contentEquals(dir.resolve("x").readBytes()))
+        assertEquals("gone", assertFailsWith<ShrinkFailed> { studio.shrinkPicture(5, 1, true, "serial", dir.resolve("y")) }.why)
+        // the player asks for one piece after another
+        val first = studio.shrinkPiece(5, 0, "serial")
+        assertTrue(first.size in 1 until film.length())
+        assertTrue(film.readBytes().contentEquals(first + studio.shrinkPiece(5, first.size.toLong(), "serial")))
+
+        studio.shrinkReplace(5, "serial")
+        assertEquals("state", assertFailsWith<ShrinkFailed> { studio.shrinkReplace(5, "serial") }.why)
+        fake.call("""{"lose": true}""")
+        studio.shrinkReplace(6, "serial")
+        assertEquals(listOf("place"), studio.shrinks("serial").videos[1].run { check(state == ShrinkState.REVIEW); lost })
+        studio.shrinkUndo(6, "serial")
+        studio.shrinkDiscard(7, "serial")
+        assertEquals(listOf(5L to ShrinkState.DONE), studio.shrinks("serial").videos.map { it.id to it.state })
+        assertEquals("""[["add", 5, "normal"], ["add", 6, "normal"], ["add", 7, "normal"], ["replace", 5], ["replace", 5], ["replace", 6], ["undo", 6], ["discard", 7]]""",
+            fake.call("shrunk"))
+        assertFailsWith<OtherLibrary> { studio.shrinkReplace(5, "other") }
+        fake.call("old")
+        assertEquals("old", assertFailsWith<ShrinkFailed> { studio.shrinks("serial") }.why)
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun `a newer app is downloaded and checked`() {
         val studio = Studio(join())
         assertEquals(null, studio.newestApp())

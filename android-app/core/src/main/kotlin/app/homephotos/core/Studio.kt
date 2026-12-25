@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -68,6 +69,24 @@ data class Shot(val id: Long, val video: Boolean, val text: String)
 
 /** What Studio would put in the film, chosen from [of] photos. */
 data class FilmPlan(val shots: List<Shot>, val of: Int, val seconds: Int)
+
+/** The same for making videos smaller. */
+class ShrinkFailed(val why: String) : DeviceException("Shrink: $why", 200)
+
+enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
+
+/**
+ * A video that Studio makes smaller. [score] says how close the picture is to the original (100 is the same), [losses] is what the new file
+ * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare.
+ */
+data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
+                  val pictures: Int, val error: String?)
+
+/** What is being done with one of them right now. */
+data class ShrinkStep(val id: Long, val phase: String, val part: Float)
+
+/** [ready] is false when the computer has no ffmpeg, [able] when its graphics card cannot do it. [waits] says that the device is left alone for now. */
+data class Shrinks(val ready: Boolean, val able: Boolean, val videos: List<Shrunk>, val now: List<ShrinkStep>, val waits: Boolean)
 
 /** A version of this app; [code] is what Android compares. */
 data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
@@ -174,14 +193,18 @@ class Studio(val pairing: StudioPairing) {
     }
 
     /** Writes the picture before or after the repair to the file; both cover the same area. */
-    fun repairPicture(job: String, after: Boolean, to: File) = turn { client.post(pairing.computer, "link/repair", buildJsonObject {
+    fun repairPicture(job: String, after: Boolean, to: File) = picture("repair", ::RepairFailed, to) {
         put("do", "picture")
         put("job", job)
         put("kind", if (after) "after" else "before")
-    }, pairing.key, works, { works = it }) { r ->
-        if (r.body.contentType()?.type != "image") throw RepairFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
-        to.outputStream().use { r.body.byteStream().copyTo(it) }
-    } }
+    }
+
+    private fun picture(kind: String, failed: (String) -> DeviceException, to: File, question: JsonObjectBuilder.() -> Unit) = turn {
+        client.post(pairing.computer, "link/$kind", buildJsonObject(question), pairing.key, works, { works = it }) { r ->
+            if (r.body.contentType()?.type != "image") throw failed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
+            to.outputStream().use { r.body.byteStream().copyTo(it) }
+        }
+    }
 
     /** Studio saves a new copy to the device. False when the device has the same one already, so it can be tried again safely. */
     fun repairSave(job: String, strength: Int, language: String): Boolean = (repair("save", patient) {
@@ -235,6 +258,69 @@ class Studio(val pairing: StudioPairing) {
     fun film(film: Film, to: File, stop: () -> Boolean, progress: (Float) -> Unit) = fetch("film", film.size, to, stop, progress, ::FilmFailed) {
         put("do", "file")
         put("key", film.key)
+    }
+
+    // ---- making videos smaller; the original goes to the trash only after the user confirms that one video ----
+    fun shrinks(serial: String): Shrinks = shrink("state", serial).run {
+        fun JsonObject.words(key: String) = list(key).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        Shrinks(flag("ffmpeg"), flag("gpu"), list("jobs").mapNotNull { j ->
+            val o = j as? JsonObject ?: return@mapNotNull null
+            val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
+            Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
+                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"))
+        }, list("now").mapNotNull { n ->
+            val o = n as? JsonObject ?: return@mapNotNull null
+            ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
+        }, flag("resting") || flag("settling"))
+    }
+
+    /** Studio makes smaller copies on the computer. Nothing changes on the device. [quality] is high, normal or small. */
+    fun shrinkAdd(videos: List<Long>, quality: String, serial: String) {
+        videos.chunked(MOST_VIDEOS).forEach { shrink("add", serial) { put("ids", numbers(it)); put("quality", quality) } }
+    }
+
+    /** The user confirmed this one: Studio uploads the new version, checks it and then puts the original in the trash. */
+    fun shrinkReplace(video: Long, serial: String) = shrinkDo("replace", video, serial)
+
+    /** Puts the original in the trash although something could not be carried over. */
+    fun shrinkAccept(video: Long, serial: String) = shrinkDo("accept_loss", video, serial)
+
+    /** Keeps the original; the new version goes to the trash. */
+    fun shrinkUndo(video: Long, serial: String) = shrinkDo("undo", video, serial)
+    fun shrinkRetry(video: Long, serial: String) = shrinkDo("retry", video, serial)
+
+    /** Stops the work or forgets it. Nothing changes on the device. */
+    fun shrinkDiscard(video: Long, serial: String) = shrinkDo("discard", video, serial)
+
+    private fun shrinkDo(what: String, video: Long, serial: String) {
+        shrink(what, serial) { put("id", video) }
+    }
+
+    private fun shrink(what: String, serial: String, body: JsonObjectBuilder.() -> Unit = {}) = task("compress", what, ::ShrinkFailed, client) {
+        put("device", mark(serial))
+        body()
+    }
+
+    /** The same moment of the original and of the new version. */
+    fun shrinkPicture(video: Long, n: Int, after: Boolean, serial: String, to: File) = picture("compress", ::ShrinkFailed, to) {
+        put("do", "picture")
+        put("device", mark(serial))
+        put("id", video)
+        put("n", n)
+        put("after", after)
+    }
+
+    /** A piece of the new version from this place on, as long as Studio gives at once. */
+    fun shrinkPiece(video: Long, from: Long, serial: String): ByteArray = turn {
+        client.post(pairing.computer, "link/compress", buildJsonObject {
+            put("do", "file")
+            put("device", mark(serial))
+            put("id", video)
+            put("from", from)
+        }, pairing.key, works, { works = it }) { r ->
+            if (r.body.contentType()?.subtype == "json") throw ShrinkFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
+            r.body.bytes()
+        }
     }
 
     // ---- the app itself ----
@@ -327,6 +413,7 @@ class Studio(val pairing: StudioPairing) {
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 
         private const val MOST_SHOTS = 15000
+        private const val MOST_VIDEOS = 100
 
         /** Studio reads a question only up to a size. From a large album every other or third photo is still plenty to choose from. */
         private fun few(ids: List<Long>) = if (ids.size <= MOST_SHOTS) ids else ids.indices.step(ids.size / MOST_SHOTS + 1).map { ids[it] }

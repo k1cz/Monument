@@ -71,6 +71,9 @@ sealed interface Page {
     data object Films : Page
     data class Filming(val from: FilmSource, val title: String, val subtitle: String) : Page
     data class Watching(val film: Film) : Page
+    /** Videos made smaller by Studio. */
+    data object Shrinking : Page
+    data class Shrunk(val id: Long) : Page
     data object Cleaning : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
@@ -138,6 +141,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     val updating = Updating(home, viewModelScope, asking::trouble)
 
     val filming = Filming(home, viewModelScope, asking::trouble)
+
+    val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
     val found = MutableStateFlow<List<String>?>(null)

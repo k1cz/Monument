@@ -60,6 +60,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -305,17 +306,18 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
     if (faces != null) Names(faces, { scale }, { shift }, onFace)
 }
 
-@Composable
-private fun Video(device: Device, item: Item) = Player(item.local?.file?.key ?: device.preview(item.id, true).toString(), device.takeIf { item.local == null },
-    Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp))
-
-/** Plays a file of the phone, or a video from the [device]. */
 @OptIn(UnstableApi::class)
 @Composable
-fun Player(address: String, device: Device?, modifier: Modifier) {
+private fun Video(device: Device, item: Item) = Player(item.local?.file?.key ?: device.preview(item.id, true).toString(), device.takeIf { item.local == null }?.let { OkHttpDataSource.Factory(it.pictures) },
+    Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp))
+
+/** Plays a file of the phone, or what [from] reads. */
+@OptIn(UnstableApi::class)
+@Composable
+fun Player(address: String, from: DataSource.Factory?, modifier: Modifier) {
     val context = LocalContext.current
     val player = remember(address) {
-        val source = if (device == null) DefaultMediaSourceFactory(context) else DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))
+        val source = if (from == null) DefaultMediaSourceFactory(context) else DefaultMediaSourceFactory(from)
         ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply {
             setMediaItem(MediaItem.fromUri(address))
             playWhenReady = true

@@ -976,3 +976,67 @@ class FilmTest : Screens() {
         }
     }
 }
+
+class ShrinkTest : Screens() {
+    @Test
+    fun `a video is made smaller by Studio and replaced after it was compared`() = FakeStudio().use { studio ->
+        repeat(2) {
+            server.call("""["photo", [${731 + it}], {"taken": "2025-07-12 18:30:5$it", "taken_at": ${1752345050 + it}, "width": 1920, "height": 1080, "filesize": ${310_000_000 * (it + 1)}, "filename": "VID_${731 + it}.mp4", "type": 2, "duration": 75}]""")
+        }
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val (before, after) = listOf(90, 60).map { size ->
+            val picture = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+            Canvas(picture).run {
+                drawColor(Color.rgb(40, 90, 120))
+                val paint = Paint().apply { color = Color.rgb(240, 180, 60) }
+                repeat(8) { drawCircle(200f + it * 220, 540f + 60 * (it % 3), size.toFloat(), paint) }
+            }
+            File.createTempFile("frame", ".jpg").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+        }
+        studio.call("""{"pictures": ["$before", "$after"], "film": "$after"}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            rule.mainClock.advanceTimeBy(20)
+            what()
+        }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Alba")
+            wait("Úklid")
+            tap("Úklid")
+            wait("Rozmazané")
+            rule.onNode(hasText("Velká videa") and isSelectable()).performScrollTo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Vybrat VID_731.mp4"), 10_000)
+            rule.onNode(hasContentDescription("Vybrat VID_731.mp4")).performClick()
+            rule.onNode(hasContentDescription("Vybrat VID_732.mp4")).performClick()
+            wait("Zmenšit na počítači")
+            shot("ta-vyber", 20)
+            tap("Zmenšit na počítači")
+            wait("Zmenšit videa: 2")
+            window("tb-dotaz")
+            rule.mainClock.autoAdvance = false
+            tap("Zmenšit")
+            until { sees("Převádí se") && sees("Ve frontě") }
+            shot("tc-prubeh", 10)
+            studio.call("""{"becomes": "ready"}""")
+            until { sees("Čeká na tvoje potvrzení") }
+            shot("td-ceka", 10)
+            assertTrue(!sees("Nahradit originál"))      // not without a look at the video
+            tap("Porovnat")
+            until { sees("Zmenšené") }
+            shot("te-porovnani", 10)
+            tap("Nahradit originál")
+            until { sees("Nahradit originál videa") }
+            assertTrue("replace" !in studio.call("shrunk"))
+            window("tf-potvrzeni")
+            rule.onAllNodesWithText("Nahradit originál").onLast().performClick()
+            until { sees("Hotovo") }
+            shot("tg-hotovo", 10)
+            rule.mainClock.autoAdvance = true
+        }
+        val told = studio.call("shrunk")
+        assertTrue(told, Regex("\"replace\"").findAll(told).count() == 1)
+    }
+}

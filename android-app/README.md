@@ -35,6 +35,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Highlights** of a trip, an album, a person, a year or selected photos, made on the computer by Monument Studio. The app shows the chosen photos,
   lets you replace any of them and set the title and length, and shows the progress. The film stays on the computer; the phone downloads it to play,
   save or send it
+- **Making large videos smaller** on the computer by Monument Studio, picked in Clean-up or in the library. The app compares pictures of both versions, plays the
+  new one, and only after you confirm that one video does Studio upload it, verify it and put the original in the Monument's trash
 - **Updates**: when Studio on the computer has a newer version of the app, the Backup tab offers it. The app checks that the file is whole,
   Android checks its signature and asks before it installs it
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
@@ -62,7 +64,7 @@ two minutes. Do not photograph or share it.
 ### Connecting to Monument Studio
 Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
 there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
-which can only ask for a search, have a photo restored and saved as a copy, and share the names and main photos of trips (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+which can only ask for a search, have a photo restored and saved as a copy, have highlights and smaller videos made, replace one video at a time once you confirm it, and share the names and main photos of trips (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
 from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
 the pictures still come from the device.
 

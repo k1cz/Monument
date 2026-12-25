@@ -224,6 +224,16 @@
     <string name="notes_save">Save as file</string>
     <string name="notes_saved">The error log is saved</string>
     <string name="notes_failed">The error log could not be saved</string>
+    <string name="gif">Animation</string>
+    <string name="gif_make">Create a GIF</string>
+    <string name="gif_saved">The GIF is in the phone\'s gallery</string>
+    <string name="gif_failed">The GIF could not be made. Is the device available?</string>
+    <string name="gif_getting">Getting photos: %1$d of %2$d</string>
+    <string name="gif_as_photo">As the photo</string>
+    <string name="gif_slow">Slow</string>
+    <string name="gif_normal">Normal</string>
+    <string name="gif_fast">Fast</string>
+    <string name="gif_back">There and back</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

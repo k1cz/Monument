@@ -89,10 +89,13 @@ class CollagePlan(val photos: List<Item>, val places: List<app.homephotos.core.B
     }
 
     fun crop(i: Int, ratio: Float, place: RectF): app.homephotos.core.Box {
-        val (x, y) = middles[photos[i].id] ?: (0.5f to 0.45f)       // what matters is more often above the middle than below it
+        val (x, y) = middles[photos[i].id] ?: MIDDLE
         return Collage.crop(ratio, place.width() / place.height(), x, y)
     }
 }
+
+/** What matters is more often above the middle of a photo than below it. */
+val MIDDLE = 0.5f to 0.45f
 
 private const val LONGER_SIDE = 2560
 
@@ -106,28 +109,37 @@ suspend fun draw(context: Application, link: Link, plan: CollagePlan): Bitmap {
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     plan.photos.forEachIndexed { i, photo ->
         val place = plan.place(i, width.toFloat(), height.toFloat())
-        // the picture in the memory was made for the screen, this one may have to be larger and in a different kind of memory
-        val request = preview(context, link.device, photo).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).allowHardware(false)
-            .size(place.width().roundToInt(), place.height().roundToInt()).scale(Scale.FILL).build()
-        val picture = when (val result = SingletonImageLoader.get(context).execute(request)) {
-            is SuccessResult -> result.image.toBitmap()
-            is ErrorResult -> throw IOException(result.throwable)
-        }
-        val c = plan.crop(i, picture.width.toFloat() / picture.height, place)
-        fun at(part: Float, whole: Int) = (part * whole).roundToInt()
-        canvas.drawBitmap(picture, Rect(at(c.x, picture.width), at(c.y, picture.height), at(c.x + c.width, picture.width), at(c.y + c.height, picture.height)), place, paint)
+        val picture = picture(context, link, photo, place.width().roundToInt(), place.height().roundToInt())
+        canvas.drawBitmap(picture, picture.part(plan.crop(i, picture.width.toFloat() / picture.height, place)), place, paint)
     }
     return out
 }
 
-fun collageName() = "collage_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".jpg"
+/** The device's preview large enough to fill a place of this size. */
+suspend fun picture(context: Application, link: Link, photo: Item, width: Int, height: Int): Bitmap {
+    // the picture in the memory was made for the screen, this one may have to be larger and in a different kind of memory
+    val request = preview(context, link.device, photo).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).allowHardware(false)
+        .size(width, height).scale(Scale.FILL).build()
+    return when (val result = SingletonImageLoader.get(context).execute(request)) {
+        is SuccessResult -> result.image.toBitmap()
+        is ErrorResult -> throw IOException(result.throwable)
+    }
+}
+
+fun Bitmap.part(b: app.homephotos.core.Box): Rect {
+    fun at(part: Float, whole: Int) = (part * whole).roundToInt()
+    return Rect(at(b.x, width), at(b.y, height), at(b.x + b.width, width), at(b.y + b.height, height))
+}
+
+/** Name of a file made here just now. */
+fun madeName(what: String, type: String) = "${what}_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.$type"
 
 /** Adds a new picture to the phone's gallery. This is the only thing the app ever writes there. */
-fun saveToGallery(context: Application, name: String, write: (OutputStream) -> Unit) {
+fun saveToGallery(context: Application, name: String, type: String, write: (OutputStream) -> Unit) {
     val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val values = ContentValues().apply {
         put(MediaColumns.DISPLAY_NAME, name)
-        put(MediaColumns.MIME_TYPE, "image/jpeg")
+        put(MediaColumns.MIME_TYPE, type)
         put(MediaColumns.RELATIVE_PATH, "Pictures/" + context.getString(R.string.app_name))
         put(MediaColumns.IS_PENDING, 1)     // others do not see it until it is whole
     }

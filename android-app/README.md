@@ -32,6 +32,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)
 - **Collages** of 2 to 9 selected photos, made in the phone: several layouts that cut off as little as possible and keep to the faces, four
   shapes, a frame, swapping photos. The result goes to the phone's gallery or to another app, the device gets nothing
+- **Animations (GIF)** of 2 to 30 selected photos in the order they were taken, with a choice of speed, shape and playing there and back.
+  Made in the phone as well (`Gif.kt`)
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
@@ -56,7 +58,7 @@ from the code, sends the words to nobody else, and refuses a Studio that works w
 the pictures still come from the device.
 
 ## How the backup keeps photos safe
-- Photos in the phone are only read; the app adds nothing but the collages you save. It does not even ask for the permission to change or delete photos.
+- Photos in the phone are only read; the app adds nothing but the collages and animations you save. It does not even ask for the permission to change or delete photos.
 - "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. The device identifies
   videos by name and size alone, so the start and the end of the video are compared as well, ten minutes after the upload at the
   earliest.

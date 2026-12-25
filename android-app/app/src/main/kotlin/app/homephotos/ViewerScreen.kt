@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -62,6 +65,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import app.homephotos.core.Device
 import app.homephotos.core.Item
+import app.homephotos.core.Who
+import app.homephotos.core.Marks
 import app.homephotos.core.Shelf
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -79,6 +84,8 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     if (items.isEmpty()) return
     val pager = rememberPagerState(page.start) { items.size }
     var bars by remember { mutableStateOf(true) }
+    /** Who is who is shown only when asked for, then in the next photos as well. */
+    var who by remember { mutableStateOf(false) }
     var zoomed by remember { mutableStateOf(false) }
     val item = items[pager.currentPage.coerceAtMost(items.lastIndex)]
     fun gone() {
@@ -89,6 +96,9 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     // The photo may have been turned or got another date.
     val now by read(model, item.id) { it.catalog.item(item.id) }
     LaunchedEffect(now) { now?.let { n -> items = items.map { if (it.id == n.id) n else it } } }
+    val people by read(model, item.id) { l -> item.id.takeIf { l.faces.any(it) } }
+    val marks by read(model, item.id, now?.version, who) { l -> if (who) l.faces.of(item.id)?.let { item.id to it } else null }
+    var chosen by remember { mutableStateOf<Who?>(null) }
     val turning by model.editor.turning.collectAsStateWithLifecycle()
 
     LaunchedEffect(item.id) { model.viewed = item.id.takeIf { it != page.items[page.start].id } }
@@ -113,18 +123,22 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
             scaleY = small
         }, key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
             val here = items[n]
+            val faces = marks?.takeIf { who && bars && page.shelf != Shelf.Trash && it.first == here.id && here.id !in turning }?.second
             if (here.video) {
-                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, {}, {})
+                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, null, {}, {}, {})
             } else Zoomable(device, here, thumbnailOnly = false,
-                turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+                turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
         }
-        if (bars) Bars(model, page.shelf, item, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
+        val found = people == item.id && page.shelf != Shelf.Trash
+        if (bars) Bars(model, page.shelf, item, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
     }
+    chosen?.let { FaceSheet(model, item, it) { chosen = null } }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bars(model: Model, shelf: Shelf, item: Item, gone: () -> Unit, starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
+private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Marks?, onFace: (Who) -> Unit, onWho: (() -> Unit)?, gone: () -> Unit,
+                 starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var albums by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
@@ -132,10 +146,17 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, gone: () -> Unit, starr
     Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
         Action(R.drawable.ic_back, R.string.back) { model.back() }
         Text(item.shot?.let { dateTime(it) } ?: stringResource(R.string.no_date), Modifier.weight(1f), Color.White)
+        onWho?.let { Action(R.drawable.ic_people, if (who) R.string.who_hide else R.string.who, tint = if (who) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = it) }
         if (shelf != Shelf.Trash) MoreEdits(model, shelf, listOf(item)) {}
         Action(R.drawable.ic_info, R.string.details) { info = true }
     }
     Box(Modifier.weight(1f))
+    // faces whose place in an edited photo is not known
+    faces?.faces?.filter { it.box == null }?.takeIf { it.isNotEmpty() }?.let { list ->
+        Row(Modifier.fillMaxWidth().background(Color(0x99000000)).horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp)) {
+            list.forEach { m -> AssistChip({ onFace(m) }, { Text(m.shown()) }) }
+        }
+    }
     // A video has its controls at the bottom, so the buttons stay clear of them on an opaque strip.
     Row(Modifier.fillMaxWidth().background(if (item.video) Color.Black else Color(0x99000000)).navigationBarsPadding(), Arrangement.SpaceEvenly) {
         if (shelf == Shelf.Trash) {
@@ -206,7 +227,8 @@ private fun Line(label: Int, value: String) = Column {
 }
 
 @Composable
-private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned: Int, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, onFace: (Who) -> Unit, onTap: () -> Unit,
+                     onZoom: (Boolean) -> Unit) = Box(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
@@ -250,6 +272,7 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
             translationY = shift.y
         },
         ContentScale.Fit)
+    if (faces != null) Names(faces, { scale }, { shift }, onFace)
 }
 
 @OptIn(UnstableApi::class)

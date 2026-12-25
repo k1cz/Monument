@@ -260,6 +260,13 @@ class Device internal constructor(
         Raw({ h[it] }, r.body.bytes())
     }
 
+    /** Only what the answer says about the picture, without the picture itself. */
+    internal fun header(path: String, name: String, range: String?): String? =
+        run(slow.newCall(Request.Builder().url(url(path)).apply { range?.let { header("Range", it) } }.build())) { r ->
+            if (!r.isSuccessful) throw DeviceException("HTTP ${r.code}", r.code)
+            r.header(name)
+        }
+
     fun json(method: String, path: String, body: JsonElement? = null): Reply {
         val r = send(method, path, body?.toString()?.toRequestBody(JSON))
         if (r.status !in 200..299) throw DeviceException(r.message ?: "HTTP ${r.status}", r.status)

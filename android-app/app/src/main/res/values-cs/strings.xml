@@ -164,6 +164,20 @@
     <string name="no_faces">Žádné obličeje nečekají</string>
     <string name="person_photo">Dát jako fotku osoby</string>
     <string name="person_photo_done">Osoba má novou fotku</string>
+    <string name="who">Kdo je na fotce</string>
+    <string name="who_hide">Skrýt jména</string>
+    <string name="who_unknown">Kdo je to?</string>
+    <string name="who_guess">%1$s?</string>
+    <string name="who_guess_text">Monument si myslí, že je to %1$s, ale jistý si není.</string>
+    <string name="who_yes">Ano, je to %1$s</string>
+    <string name="who_not">Není to %1$s</string>
+    <string name="who_not_text">Jméno zmizí jen z téhle fotky.</string>
+    <string name="who_other">Je to někdo jiný</string>
+    <string name="who_photos">Ukázat další fotky</string>
+    <string name="who_find">Jméno známého nebo nového člověka</string>
+    <string name="who_new">Přidat: %1$s</string>
+    <string name="who_saved">Jméno je uložené</string>
+    <string name="who_removed">Jméno je odebrané</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>
@@ -291,6 +305,12 @@
         <item quantity="few">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
         <item quantity="other">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
         <item quantity="many">Jméno %2$s se odebere z %1$d fotek. Fotky zůstanou.</item>
+    </plurals>
+    <plurals name="who_elsewhere">
+        <item quantity="one">Stejný obličej vidí Monument ještě na %d fotce. Změna bude platit i tam.</item>
+        <item quantity="few">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
+        <item quantity="other">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
+        <item quantity="many">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d položka</item>

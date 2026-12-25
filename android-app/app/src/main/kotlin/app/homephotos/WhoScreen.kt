@@ -1,0 +1,154 @@
+package app.homephotos
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import app.homephotos.core.Item
+import app.homephotos.core.Who
+import app.homephotos.core.Marks
+import app.homephotos.core.Shelf
+import kotlin.math.roundToInt
+
+@Composable
+fun Who.shown(): String = name?.let { if (sure) it else stringResource(R.string.who_guess, it) } ?: stringResource(R.string.who_unknown)
+
+/** Frames around faces with the name under each. They stay on the faces when the photo is enlarged, the names keep their size. */
+@Composable
+fun Names(marks: Marks, scale: () -> Float, shift: () -> Offset, onFace: (Who) -> Unit) {
+    val shown = marks.faces.filter { it.box != null }
+    Layout({
+        shown.forEach { m ->
+            val color = if (m.name != null && m.sure) MaterialTheme.colorScheme.primary else Color.White
+            Box(Modifier.border(2.dp, color, RoundedCornerShape(8.dp)).clickable { onFace(m) })
+            Text(m.shown(), Modifier.background(Color(0xCC000000), RoundedCornerShape(6.dp)).clickable { onFace(m) }.padding(8.dp, 4.dp).widthIn(max = 160.dp),
+                color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+        }
+    }, Modifier.fillMaxSize()) { parts, limits ->
+        val w = limits.maxWidth.toFloat()
+        val h = limits.maxHeight.toFloat()
+        val wide = minOf(w, h * marks.ratio)
+        val high = wide / marks.ratio
+        val s = scale()
+        val by = shift()
+        fun x(part: Float) = w / 2 + (part - 0.5f) * wide * s + by.x
+        fun y(part: Float) = h / 2 + (part - 0.5f) * high * s + by.y
+        val placed = shown.mapIndexed { i, m ->
+            val b = m.box!!
+            val frame = parts[2 * i].measure(Constraints.fixed((b.width * wide * s).roundToInt().coerceAtLeast(1), (b.height * high * s).roundToInt().coerceAtLeast(1)))
+            Triple(frame, parts[2 * i + 1].measure(Constraints()), b)
+        }
+        layout(limits.maxWidth, limits.maxHeight) {
+            val taken = ArrayList<IntArray>()
+            for ((frame, name, b) in placed) {
+                val left = x(b.x).roundToInt()
+                val top = y(b.y).roundToInt()
+                frame.place(left, top)
+                val nx = left + (frame.width - name.width) / 2
+                var ny = top + frame.height + 4
+                // names of people standing close to each other go under one another
+                while (taken.any { nx < it[0] + it[2] && it[0] < nx + name.width && ny < it[1] + it[3] && it[1] < ny + name.height }) ny += name.height + 2
+                taken += intArrayOf(nx, ny, name.width, name.height)
+                name.place(nx, ny)
+            }
+        }
+    }
+}
+
+/** What can be done with a face: confirm the name, take it away, or say who it is. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FaceSheet(model: Model, item: Item, mark: Who, onDismiss: () -> Unit) {
+    var naming by remember { mutableStateOf(mark.name == null) }
+    var remove by remember { mutableStateOf(false) }
+    val name = mark.name.orEmpty()
+    val person = mark.person
+    val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+    @Composable
+    fun Row(icon: Int, text: String, onClick: () -> Unit) =
+        ListItem({ Text(text) }, Modifier.clickable(onClick = onClick), leadingContent = { Icon(painterResource(icon), null) }, colors = clear)
+    if (remove && person != null) return Ask(stringResource(R.string.who_not, name), stringResource(R.string.who_not_text), stringResource(R.string.remove), onDismiss) {
+        model.change(R.string.who_removed) { removePerson(person, listOf(item.id)) }
+    }
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 24.dp).imePadding()) {
+            Text(mark.shown(), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleMedium)
+            if (mark.name != null && !mark.sure) Text(stringResource(R.string.who_guess_text, name), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp),
+                MaterialTheme.colorScheme.onSurfaceVariant)
+            if (mark.elsewhere > 0 && (naming || !mark.sure)) Text(pluralStringResource(R.plurals.who_elsewhere, mark.elsewhere, mark.elsewhere),
+                Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (naming) People(model, mark) { who ->
+                onDismiss()
+                model.change(R.string.who_saved) { nameFace(mark.face, who) }
+            } else if (person != null) {
+                if (mark.sure) {
+                    Row(R.drawable.ic_photos, stringResource(R.string.who_photos)) { onDismiss(); model.pages += Page.Photos(Shelf.OfPerson(person), name) }
+                    Row(R.drawable.ic_remove, stringResource(R.string.who_not, name)) { remove = true }
+                } else {
+                    Row(R.drawable.ic_check, stringResource(R.string.who_yes, name)) {
+                        onDismiss()
+                        model.change(R.string.who_saved) { reviewFaces(person, listOf(mark.face), emptyList()) }
+                    }
+                    Row(R.drawable.ic_remove, stringResource(R.string.who_not, name)) {
+                        onDismiss()
+                        model.change(R.string.who_removed) { reviewFaces(person, emptyList(), listOf(mark.face)) }
+                    }
+                }
+                Row(R.drawable.ic_people, stringResource(R.string.who_other)) { naming = true }
+            }
+        }
+    }
+}
+
+/** Known people to pick from, narrowed by what is typed. A name nobody has yet makes a new person. */
+@Composable
+private fun People(model: Model, mark: Who, onPick: (String) -> Unit) {
+    val people by read(model) { it.catalog.people() }
+    var typed by remember { mutableStateOf("") }
+    val text = typed.trim()
+    val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+    OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(24.dp, 4.dp), singleLine = true, label = { Text(stringResource(R.string.who_find)) })
+    val list = people.orEmpty().filter { it.id != mark.person && it.name.contains(text, ignoreCase = true) }
+    LazyColumn {
+        if (text.isNotEmpty() && people.orEmpty().none { it.name.equals(text, ignoreCase = true) }) item {
+            ListItem({ Text(stringResource(R.string.who_new, text)) }, Modifier.clickable { onPick(text) },
+                leadingContent = { Icon(painterResource(R.drawable.ic_add), null) }, colors = clear)
+        }
+        items(list, key = { it.id }) { p ->
+            ListItem({ Text(p.name) }, Modifier.clickable { onPick(p.name) }, trailingContent = { Text("${p.count}") }, colors = clear)
+        }
+    }
+}

@@ -44,7 +44,7 @@ sealed interface Shelf {
  * tables, so the copy is built by replaying the log. Every page is stored together with its number: an interrupted first
  * download goes on where it stopped.
  */
-class Catalog(private val db: Db, private val clid: String) {
+class Catalog(internal val db: Db, private val clid: String) {
     init {
         db.exec("CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value INTEGER)")
         for ((table, columns) in TABLES) {
@@ -252,13 +252,13 @@ class Catalog(private val db: Db, private val clid: String) {
 
     /** Faces the device only thinks belong to the person, from the most frequent. */
     fun guesses(person: Long): List<Face> {
-        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double)
-        val rows = db.query("SELECT f.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height FROM c_face f JOIN c_facecontent fc ON fc.face_id=f.id " +
+        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)
+        val rows = db.query("SELECT f.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height, c.edited FROM c_face f JOIN c_facecontent fc ON fc.face_id=f.id " +
             "JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE f.person_id=? AND f.status=0", person) {
-            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0)
+            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0, (it.long(6) ?: 0) != 0L)
         }
         return rows.groupBy { it.face }.mapNotNull { (id, all) ->
-            val best = all.maxBy { it.width * it.height }
+            val best = all.maxWith(compareBy({ !it.edited }, { it.width * it.height }))     // in a turned photo the face may be elsewhere
             fun part(v: Double) = (v / 10_000).toFloat()
             item(best.photo)?.let { Face(id, it, part(best.x), part(best.y), part(best.width), part(best.height), all.distinctBy { r -> r.photo }.size) }
         }.sortedWith(compareBy({ -it.count }, { it.id }))

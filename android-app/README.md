@@ -22,6 +22,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Clean-up** of own photos: the same ones, series, blurred ones, screenshots and large videos. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
 - **Suggested faces** of a person to confirm or refuse, and another photo for a person
+- **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
+  away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
+  place of a face is not known, only the names are shown
 - Selecting several photos: favorite, album, trash, restore. Sharing the original
 - **Automatic backup** of chosen folders, soon after a photo is taken and once an hour, on unmetered networks unless allowed
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why

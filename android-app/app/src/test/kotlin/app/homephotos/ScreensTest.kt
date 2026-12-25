@@ -12,6 +12,7 @@ import android.view.inspector.WindowInspector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -478,6 +479,49 @@ class FacesTest : Screens() {
             wait("Ne, není")
             tap("Ne, není")
             rule.waitUntil(10_000) { guessed() == 3L to 2 }
+        }
+    }
+}
+
+class WhoTest : Screens() {
+    @Test
+    fun `names are on faces and can be changed there`() {
+        server.call("""["photo", [750], {"taken": "2025-07-12 18:30:00", "taken_at": 1752345000, "width": 96, "height": 128, "filename": "IMG_750.jpg"}]""")
+        server.call("""["alike", [750, 31, 0], {}]""")
+        server.call("""["person", [90, "Vendula"], {}]""")
+        listOf(listOf(900, 90, 1, 1500, 3000, 1300, 2400), listOf(901, 90, 0, 4300, 2500, 1300, 2400), listOf(902, 0, 0, 7000, 3500, 1400, 2600)).forEach { f ->
+            server.call("""["face", [${f[0]}, [750], ${f[1]}, ${f[2]}], {}]""")
+            server.call("""["place", [${f[0]}, ${f.drop(3).joinToString()}], {}]""")
+        }
+        start()
+        fun names() = app.home.link.value!!.faces.of(750)!!.faces.map { it.name to it.sure }
+        fun who() = rule.onNode(hasContentDescription("Kdo je na fotce")).performClick()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Lidé")
+            tap("Lidé")
+            wait("Vendula")
+            tap("Vendula")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            photo().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Kdo je na fotce"), 10_000)
+            rule.onAllNodesWithText("Kdo je to?").assertCountEquals(0)
+            who()
+            wait("Vendula?")
+            wait("Kdo je to?")
+            shot("va-kdo-je-kdo", 60)
+            tap("Vendula?")
+            wait("jistý si není")
+            window("vb-odhad")
+            tap("Není to Vendula")
+            rule.waitUntil(10_000) { names() == listOf("Vendula" to true, null to false, null to false) }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("Kdo je to?").fetchSemanticsNodes().size == 2 }
+            tap("Vendula")
+            wait("Ukázat další fotky")
+            window("vc-jmeno")
+            tap("Není to Vendula")
+            wait("Jméno zmizí jen z téhle fotky")
+            tap("Odebrat")
+            rule.waitUntil(10_000) { names() == listOf(null to false, null to false) }
         }
     }
 }

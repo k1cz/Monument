@@ -1,0 +1,98 @@
+package app.homephotos.core
+
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class FacesTest {
+    private val fake = FakeDevice()
+    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"))
+    private val catalog = Catalog(JdbcDb(), "1")
+    private val faces = Faces(device, catalog)
+    private val actions = Actions(device, catalog)
+
+    @AfterTest
+    fun close() = fake.close()
+
+    private fun box(b: Box?) = b?.run { listOf(x, y, width, height).map { Math.round(it * 100) } }
+    private fun Marks?.boxes() = this!!.faces.map { box(it.box) }
+
+    private fun photo(id: Int, width: Int = 4000, height: Int = 3000) =
+        fake.call("photo", id, "2020-05-01 10:00:00", kw = mapOf("width" to width, "height" to height))
+
+    /** The device draws the turned picture and swaps the size; the boxes stay unless [follow]. */
+    private fun turn(id: Int, degrees: Int, follow: Boolean = false) {
+        fake.call("turned", id, degrees)
+        if (degrees % 180 != 0) fake.call("add", "Content", listOf(mapOf("id" to id, "width" to 3000, "height" to 4000)))
+        if (follow) fake.call("moved", id, degrees)
+    }
+
+    @Test
+    fun `everybody in the photo is named, guessed or unknown`() {
+        photo(1); photo(2); photo(3)
+        fake.call("person", 50, "Alena")
+        fake.call("person", 51, "")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("face", 901, listOf(1, 2, 3), 50, 0)
+        fake.call("face", 902, listOf(1), 51, 0)
+        fake.call("face", 903, listOf(1), 0, 100)
+        catalog.sync(device)
+        val m = faces.of(1)!!
+        assertEquals(listOf("Alena" to true, "Alena" to false, null to false, null to false), m.faces.map { it.name to it.sure })
+        assertEquals(listOf(0, 2, 0, 0), m.faces.map { it.elsewhere })
+        assertEquals(List(4) { listOf(30, 20, 25, 30) }, m.boxes())
+        assertEquals(4f / 3, m.ratio)
+        assertNull(faces.of(9))
+        assertEquals(listOf(true, true, false), listOf(1L, 2L, 9L).map(faces::any))
+    }
+
+    @Test
+    fun `frames sit on faces in turned photos`() {
+        fake.call("jpegs")
+        (1..6).forEach { photo(it) }
+        fake.call("face", 900, (1..6).toList(), 0, 0)
+        turn(1, 90)
+        turn(2, 180)
+        turn(3, 270)
+        fake.call("crop", 5)
+        fake.call("add", "Content", listOf(mapOf("id" to 5, "edited" to true)))
+        catalog.sync(device)
+        assertEquals(listOf(listOf(50, 30, 30, 25)), faces.of(1).boxes())
+        assertEquals(listOf(listOf(45, 50, 25, 30)), faces.of(2).boxes())
+        assertEquals(listOf(listOf(20, 45, 30, 25)), faces.of(3).boxes())
+        assertEquals(listOf(null), faces.of(5).boxes())             // cropped, nobody knows where the face is now
+        assertEquals(listOf(listOf(30, 20, 25, 30)), faces.of(6).boxes())
+        // a device that does not answer: names without places
+        fake.set("fail_next" to 2)
+        assertEquals(listOf(null), faces.of(1).boxes())
+    }
+
+    @Test
+    fun `frames the device moved itself are not moved again`() {
+        (1..12).forEach { photo(it) }
+        (1..12).forEach { fake.call("face", 900 + it, listOf(it), 0, 0) }
+        (1..11).forEach { turn(it, 90, follow = true) }
+        turn(12, 180, follow = true)
+        catalog.sync(device)
+        assertEquals(listOf(listOf(50, 30, 30, 25)), faces.of(1).boxes())
+        assertEquals(listOf(listOf(45, 50, 25, 30)), faces.of(12).boxes())
+    }
+
+    @Test
+    fun `a face gets a new or a known name and loses a wrong one`() {
+        photo(1); photo(2)
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1, 2), 50, 1)
+        fake.call("face", 901, listOf(1), 0, 0)
+        fake.call("face", 902, listOf(1), 0, 100)
+        catalog.sync(device)
+        actions.nameFace(901, "alena")
+        actions.nameFace(902, "Bořek")
+        fun names(photo: Long) = faces.of(photo)!!.faces.map { it.name to it.sure }
+        assertEquals(listOf("Alena" to true, "Alena" to true, "Bořek" to true), names(1))
+        actions.removePerson(50, listOf(1))
+        assertEquals(listOf<Pair<String?, Boolean>>("Bořek" to true), names(1))
+        assertEquals(listOf<Pair<String?, Boolean>>("Alena" to true), names(2))
+    }
+}

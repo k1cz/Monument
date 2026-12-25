@@ -13,6 +13,7 @@ import app.homephotos.core.DeviceException
 import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
+import app.homephotos.core.Faces
 import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
@@ -60,6 +61,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String) {
     val backup = Backup(db, catalog, device)
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
+    val faces = Faces(device, catalog)
     val cleanup = Cleanup(device, catalog, db)
     val redate = Redate(device, catalog, db)
 }

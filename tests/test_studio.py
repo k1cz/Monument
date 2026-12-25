@@ -321,6 +321,7 @@ class StudioTest(unittest.TestCase):
 
     def cleanup(self, looks):
         ms.LOOKS.clear()
+        ms.NO_LOOKS.clear()
         ms.sync()
         ms.add_looks({str(k): v for k, v in looks.items()})
         self.addCleanup(ms._looks_timer.cancel)
@@ -459,6 +460,38 @@ class StudioTest(unittest.TestCase):
         self.dev.add("Content", [{"id": 1}], 11)                # zmeneny obrazek se musi porovnat znovu
         ms.sync()
         self.assertIn(1, ms.looks_todo())
+
+    def test_photo_that_cannot_be_compared_is_named_and_not_tried_again(self):
+        for i in (1, 2, 3):
+            self.dev.photo(i, "2020-05-0{} 10:00:00".format(i), stored_at=int(time.time()) if i == 3 else 1000)
+        self.cleanup({1: self.look(5)})
+        ms.no_looks("bad", [2, 3, 99], "none")                  # 3 je prave nahrana, nahled teprve vznika
+        out = ms.view_cleanup()
+        self.assertEqual((ms.looks_todo(), out["bad"], out["why"], out["photos"], out["seen"]), ([3], [2], {2: "none"}, 2, 1))
+        ms.save_looks()
+        ms.NO_LOOKS.clear()
+        ms.load_looks()
+        ms.no_looks("skip", [2])
+        self.assertEqual((ms.looks_todo(), ms.view_cleanup()["bad"]), ([3], []))
+        ms.no_looks("again", [2])
+        self.assertEqual(sorted(ms.looks_todo()), [2, 3])
+        ms.no_looks("bad", [2], "broken")
+        self.dev.add("Content", [{"id": 2}], 11)                # jiny obrazek se zkusi znovu sam
+        ms.sync()
+        self.assertEqual(sorted(ms.looks_todo()), [2, 3])
+        ms.no_looks("bad", [2], "broken")
+        ms.add_looks({"2": self.look(1)})
+        self.assertEqual(ms.NO_LOOKS, {})
+        self.assertRaises(ms.OpError, ms.no_looks, "bad", [2], "x")
+
+    def test_scan_tells_a_missing_thumbnail_from_a_silent_device(self):
+        for st, down in ((404, False), (500, False), (403, True), (503, True), (0, True)):
+            with mock.patch.object(ms, "dev_request", lambda *a, **k: (st, {}, b"")):
+                ms.REST = ms.DeviceRest()
+                if down:
+                    self.assertRaises(ms.DeviceDown, ms.get_thumb, 5, store=False)
+                else:
+                    self.assertIsNone(ms.get_thumb(5, store=False))
 
     # ---- nejlepsi ze serie ----
     def burst(self, faces, boxes=None, **kw):

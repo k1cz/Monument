@@ -248,6 +248,12 @@ class StudioTest {
         assertEquals(listOf(5L to ShrinkState.DONE), studio.shrinks("serial").videos.map { it.id to it.state })
         assertEquals("""[["add", 5, "normal"], ["add", 6, "normal"], ["add", 7, "normal"], ["replace", 5], ["replace", 5], ["replace", 6], ["undo", 6], ["discard", 7]]""",
             fake.call("shrunk"))
+        assertEquals(emptyMap(), studio.shrinks("serial").past)     // Studio that does not remember
+        fake.call("""{"past": {"5": {"tried": {"small": [9000, 3030, 95.4], "high": [9000, 8000, null]}}, "8": {"tried": {}, "replaced": "small"}, "x": 1}}""")
+        val past = studio.shrinks("serial").past
+        assertEquals(mapOf(5L to ShrinkPast(listOf(ShrinkTry("small", 9000, 3030, 95.4f), ShrinkTry("high", 9000, 8000, null)), null), 8L to ShrinkPast(emptyList(), "small")), past)
+        assertEquals(listOf(false, true, true, false), listOf(ShrinkPast.done("a.mp4", past[5]), ShrinkPast.done("a.mp4", past[8]),
+            ShrinkPast.done("A_komprese.MOV", null), ShrinkPast.done("komprese.mp4", null)))
         assertFailsWith<OtherLibrary> { studio.shrinkReplace(5, "other") }
         fake.call("old")
         assertEquals("old", assertFailsWith<ShrinkFailed> { studio.shrinks("serial") }.why)

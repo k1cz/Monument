@@ -1022,8 +1022,8 @@ class FilmTest : Screens() {
 class ShrinkTest : Screens() {
     @Test
     fun `a video is made smaller by Studio and replaced after it was compared`() = FakeStudio().use { studio ->
-        repeat(2) {
-            server.call("""["photo", [${731 + it}], {"taken": "2025-07-12 18:30:5$it", "taken_at": ${1752345050 + it}, "width": 1920, "height": 1080, "filesize": ${310_000_000 * (it + 1)}, "filename": "VID_${731 + it}.mp4", "type": 2, "duration": 75}]""")
+        repeat(4) {
+            server.call("""["photo", [${731 + it}], {"taken": "2025-07-12 18:30:5$it", "taken_at": ${1752345050 + it}, "width": 1920, "height": 1080, "filesize": ${310_000_000 * (it + 1)}, "filename": "VID_${731 + it}${if (it == 3) "_komprese" else ""}.mp4", "type": 2, "duration": 75}]""")
         }
         start()
         val (computer, code) = fromStudioCode(studio.call("code"))!!
@@ -1037,7 +1037,8 @@ class ShrinkTest : Screens() {
             }
             File.createTempFile("frame", ".jpg").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
         }
-        studio.call("""{"pictures": ["$before", "$after"], "film": "$after"}""")
+        studio.call("""{"pictures": ["$before", "$after"], "film": "$after", "past": {"731": {"tried": {"small": [310000000, 90000000, 88.2]}},
+            "733": {"tried": {"normal": [930000000, 310000000, 95.4]}, "replaced": "normal"}}}""".replace("\n", " "))
         fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             rule.mainClock.advanceTimeBy(20)
@@ -1051,6 +1052,12 @@ class ShrinkTest : Screens() {
             wait("Rozmazané")
             rule.onNode(hasText("Velká videa") and isSelectable()).performScrollTo().performClick()
             rule.waitUntilAtLeastOneExists(hasContentDescription("Vybrat VID_731.mp4"), 10_000)
+            wait("Zkoušeno: Nejmenší soubor −71\u00a0%")
+            tap("Zobrazit i zmenšená (2)")
+            wait("Vyvážená −67\u00a0%")
+            shot("t0-stitky", 20)
+            tap("Skrýt zmenšená (2)")
+            rule.waitUntilDoesNotExist(hasContentDescription("Vybrat VID_733.mp4"), 10_000)
             rule.onNode(hasContentDescription("Vybrat VID_731.mp4")).performClick()
             rule.onNode(hasContentDescription("Vybrat VID_732.mp4")).performClick()
             wait("Zmenšit na počítači")
@@ -1071,6 +1078,7 @@ class ShrinkTest : Screens() {
             shot("te-porovnani", 10)
             tap("Nahradit originál")
             until { sees("Nahradit originál videa") }
+            assertTrue(rule.onAllNodesWithText("Údaje z kamery (GPS trasa, senzory) se nepřenesou.", substring = true).fetchSemanticsNodes().size == 2)
             assertTrue("replace" !in studio.call("shrunk"))
             window("tf-potvrzeni")
             rule.onAllNodesWithText("Nahradit originál").onLast().performClick()

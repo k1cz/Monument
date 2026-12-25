@@ -336,6 +336,16 @@
     <string name="shrinking">Smaller videos</string>
     <string name="shrink_title">Make smaller: %1$d</string>
     <string name="shrink_text">The graphics card of the computer makes smaller versions. Nothing changes in the Monument yet. You compare the result and confirm the replacement of each video.</string>
+    <string name="shrink_try">%1$s −%2$d\u00a0%%</string>
+    <string name="shrink_done">Made smaller: %1$s</string>
+    <string name="shrink_was">Made smaller</string>
+    <string name="shrink_unknown">quality unknown</string>
+    <string name="shrink_tried">Tried: %1$s</string>
+    <string name="shrink_again">This quality was tried already, it saved %1$d %%.</string>
+    <string name="shrink_skipped">Videos that are smaller already are left out: %1$d.</string>
+    <string name="shrink_all_done">This was made smaller already.</string>
+    <string name="shrink_show">Show the smaller ones too (%1$d)</string>
+    <string name="shrink_hide">Hide the smaller ones (%1$d)</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>

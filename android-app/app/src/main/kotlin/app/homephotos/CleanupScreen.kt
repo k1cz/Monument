@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import app.homephotos.core.Cleanup
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
 import app.homephotos.core.Shelf
+import app.homephotos.core.ShrinkPast
 import app.homephotos.core.Suggestions
 import coil3.SingletonImageLoader
 import java.time.LocalDateTime
@@ -139,7 +141,15 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val years by read(model) { it.cleanup.years() }
     val comparing by model.comparing.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val groups = remember(found, kind) { found?.of(kind).orEmpty() }
+    val past = model.shrinking.state.collectAsStateWithLifecycle().value.all?.past.orEmpty()
+    var small by rememberSaveable { mutableStateOf(false) }
+    fun done(i: Item) = ShrinkPast.done(i.name, past[i.id])
+    if (kind == Sort.VIDEOS && studio != null) LaunchedEffect(studio) { model.shrinking.remember() }
+    val smaller = remember(found, kind, past) { if (kind == Sort.VIDEOS) found?.videos.orEmpty().count(::done) else 0 }
+    val groups = remember(found, kind, past, small) {
+        val all = found?.of(kind).orEmpty()
+        if (kind != Sort.VIDEOS || small) all else all.map { g -> Group(g.items.filterNot(::done), g.worse, g.same) }.filter { it.items.isNotEmpty() }
+    }
     val shown = remember(groups, picked) { groups.flatMap { it.items }.map { it.id }.toSet().let { all -> picked.filter { it in all } }.toSet() }
     fun size(ids: Collection<Long>) = Formatter.formatShortFileSize(context, ids.sumOf { found?.sizes?.get(it) ?: 0 })
 
@@ -153,6 +163,9 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         if (kind.compares && (comparing != null || f.compared < f.comparable)) item { Progress(model, f, comparing, year) }
         if (kind == Sort.VIDEOS && studio != null) item {
             TextButton({ model.pages += Page.Shrinking }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.shrinking)) }
+        }
+        if (smaller > 0) item {
+            TextButton({ small = !small }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (small) R.string.shrink_hide else R.string.shrink_show, smaller)) }
         }
         if (groups.isEmpty()) item {
             Text(stringResource(if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
@@ -175,7 +188,8 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             items(g.items.chunked(COLUMNS), key = { "r${it[0].id}.$id" }) { row ->
                 Row(Modifier.padding(horizontal = 1.dp)) {
                     row.forEach { i ->
-                        Candidate(model, i, size(listOf(i.id)), keep = i.id == id && g.worse.isNotEmpty(), on = i.id in shown, Modifier.weight(1f),
+                        Candidate(model, i, size(listOf(i.id)), keep = i.id == id && g.worse.isNotEmpty(), on = i.id in shown,
+                            if (kind == Sort.VIDEOS) shrinkPast(i.name, past[i.id], false) else null, done(i), Modifier.weight(1f),
                             { model.pages += Page.Viewer(g.items, g.items.indexOf(i), Shelf.Library) }) {
                             picked = if (i.id in picked) picked - i.id else picked + i.id
                         }
@@ -192,7 +206,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             Text("${shown.size} · " + stringResource(R.string.to_trash_size, size(shown)))
         }
     }
-    if (shrink) ShrinkDialog(model, shown.toList(), { shrink = false }) { picked = emptyList() }
+    if (shrink) ShrinkDialog(model, groups.flatMap { it.items }.filter { it.id in shown }, { shrink = false }) { picked = emptyList() }
     if (ask) TrashDialog(shown.size, 0, { ask = false },
         stringResource(R.string.clean_all_gone).takeIf { kind == Sort.COPIES || kind == Sort.SERIES }?.takeIf { groups.any { g -> g.items.all { it.id in shown } } }) {
         ask = false
@@ -231,7 +245,7 @@ private fun Progress(model: Model, f: Suggestions, now: Editing?, year: Int?) = 
 
 /** A tap shows the photo large, the circle in the corner selects it. */
 @Composable
-private fun Candidate(model: Model, item: Item, size: String, keep: Boolean, on: Boolean, modifier: Modifier, onOpen: () -> Unit, onFlip: () -> Unit) {
+private fun Candidate(model: Model, item: Item, size: String, keep: Boolean, on: Boolean, past: String?, small: Boolean, modifier: Modifier, onOpen: () -> Unit, onFlip: () -> Unit) {
     val context = LocalContext.current
     val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
     val select = stringResource(R.string.select) + " " + item.name
@@ -243,6 +257,13 @@ private fun Candidate(model: Model, item: Item, size: String, keep: Boolean, on:
         Text(if (item.video) duration(item.seconds) + " · " + size else size, Modifier.align(Alignment.BottomEnd).then(label), Color.White, style = MaterialTheme.typography.labelSmall)
         if (keep) Text(stringResource(R.string.keep), Modifier.align(Alignment.BottomStart).padding(4.dp)
             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)).padding(4.dp, 1.dp), MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall)
+        // the circle for selecting is in the other corner
+        past?.let {
+            val colors = MaterialTheme.colorScheme
+            Text(it, Modifier.align(Alignment.TopEnd).padding(start = 40.dp, top = 4.dp, end = 4.dp)
+                .background(if (small) colors.primary else Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp),
+                if (small) colors.onPrimary else Color.White, style = MaterialTheme.typography.labelSmall)
+        }
         Box(Modifier.size(44.dp).clickable(onClick = onFlip).semantics { contentDescription = select; selected = on }.padding(8.dp)) {
             if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp), MaterialTheme.colorScheme.onPrimary)
             else Box(Modifier.size(24.dp).background(Color(0x66000000), CircleShape).padding(2.dp)) { Box(Modifier.fillMaxSize().background(Color(0x66FFFFFF), CircleShape)) }

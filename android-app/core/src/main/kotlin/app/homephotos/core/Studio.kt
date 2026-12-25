@@ -85,8 +85,24 @@ data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val si
 /** What is being done with one of them right now. */
 data class ShrinkStep(val id: Long, val phase: String, val part: Float)
 
-/** [ready] is false when the computer has no ffmpeg, [able] when its graphics card cannot do it. [waits] says that the device is left alone for now. */
-data class Shrinks(val ready: Boolean, val able: Boolean, val videos: List<Shrunk>, val now: List<ShrinkStep>, val waits: Boolean)
+/** What came out when a video was made smaller once. */
+data class ShrinkTry(val quality: String, val size: Long, val newSize: Long, val score: Float?)
+
+/** What Studio remembers of a video for good. [replaced] is the quality of a video that has taken the place of its original. */
+data class ShrinkPast(val tried: List<ShrinkTry>, val replaced: String?) {
+    companion object {
+        private val made = Regex("""_komprese\.\w+$""", RegexOption.IGNORE_CASE)
+
+        /** Is this video the result of making another one smaller? Those from before Studio kept a memory are known by their names only. */
+        fun done(name: String, past: ShrinkPast?) = past?.replaced != null || made.containsMatchIn(name)
+    }
+}
+
+/**
+ * [ready] is false when the computer has no ffmpeg, [able] when its graphics card cannot do it. [waits] says that the device is left alone for now.
+ * [past] is empty with a Studio that does not remember.
+ */
+data class Shrinks(val ready: Boolean, val able: Boolean, val videos: List<Shrunk>, val now: List<ShrinkStep>, val waits: Boolean, val past: Map<Long, ShrinkPast> = emptyMap())
 
 /** A version of this app; [code] is what Android compares. */
 data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
@@ -290,7 +306,15 @@ class Studio(val pairing: StudioPairing) {
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null
             ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
-        }, flag("resting") || flag("settling"))
+        }, flag("resting") || flag("settling"), (get("past") as? JsonObject).orEmpty().mapNotNull { (id, p) ->
+            val o = p as? JsonObject ?: return@mapNotNull null
+            val tried = (o["tried"] as? JsonObject).orEmpty().mapNotNull { (quality, r) ->
+                val n = (r as? JsonArray)?.map { (it as? JsonPrimitive)?.floatOrNull }?.takeIf { it.size >= 2 } ?: return@mapNotNull null
+                fun size(i: Int) = (r[i] as? JsonPrimitive)?.longOrNull
+                ShrinkTry(quality, size(0) ?: return@mapNotNull null, size(1) ?: return@mapNotNull null, n.getOrNull(2))
+            }
+            (id.toLongOrNull() ?: return@mapNotNull null) to ShrinkPast(tried, o.text("replaced"))
+        }.toMap())
     }
 
     /** Studio makes smaller copies on the computer. Nothing changes on the device. [quality] is high, normal or small. */

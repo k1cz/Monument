@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import os
+import struct
 import sys
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +39,9 @@ class FileFixTest(unittest.TestCase):
         self.addCleanup(setattr, pd, "FILE", pd.FILE)
         self.addCleanup(setattr, pd, "STATE", None)
         self.addCleanup(setattr, ff, "FIXER", None)
+        for k, v in (("FILE", os.path.join(ms.CACHE_DIR, "turns.json")), ("TURNER", None)):
+            self.addCleanup(setattr, ff.photo_turns, k, getattr(ff.photo_turns, k))
+            setattr(ff.photo_turns, k, v)
         pd.FILE, pd.STATE, ff.FIXER = os.path.join(ms.CACHE_DIR, "dates.json"), None, None
         self.addCleanup(setattr, ms, "BACKUP", ms.BACKUP)
         self.addCleanup(setattr, ms, "BACKUP_FILE", ms.BACKUP_FILE)
@@ -248,7 +253,37 @@ class FileFixTest(unittest.TestCase):
         self.confirm(1)
         self.assertEqual((m.jobs[1]["state"], self.trashed()), (cm.ERROR, []))
 
-    def test_queue_stops_after_a_deleted_version(self):
+    def uploads(self):
+        return len([c for c in self.dev.calls if c[0] == "UPLOAD"])
+
+    def picky(self):
+        """Zarizeni, ktere jako to skutecne smaze fotku se stejnym obrazem, jaky uz ma, i kdyz je v kosi."""
+        seen, release = set(), self.dev.release
+
+        def look(raw):
+            size = next(raw[a + 5:a + 9] for k, a, b in exif_write._segments(raw) if k == 0xC0)
+            return exif_write.picture(raw), size, raw.count(b"\x01\x12\x00\x03")
+
+        def picky(drop=False):
+            for cid, (_, raw) in list(self.dev.held.items()):
+                pic = look(raw)
+                release(drop=pic in seen)
+                seen.add(pic)
+        self.dev.release = picky
+        seen |= {look(raw) for raw in self.dev.files.values()}
+
+    def test_one_failure_does_not_stop_the_queue(self):
+        for i in range(3, 6):
+            self.file(i, PLAIN + bytes([i]))
+        ms.sync()
+        self.fixed(1, 2, 3, 4, 5)
+        store = self.dev.store
+        self.dev.store = lambda name, raw, *a, **kw: store(name, raw[:-1] + b"!" if "p2" in name else raw, *a, **kw)
+        m = self.write(1, 2, 3, 4, 5)
+        self.assertEqual([j["state"] for j in m.jobs.values()], [ff.REVIEW, cm.ERROR] + [ff.REVIEW] * 3)
+        self.assertFalse(m.status()["resting"])
+
+    def test_queue_pauses_after_several_failures_and_goes_on(self):
         for i in range(3, 7):
             self.file(i, PLAIN + bytes([i]))
         ms.sync()
@@ -256,13 +291,77 @@ class FileFixTest(unittest.TestCase):
         release = self.dev.release
         self.dev.release = lambda drop=False: release(drop=True)
         m = self.write(1, 2, 3, 4, 5, 6)
-        self.assertEqual([j["state"] for j in m.jobs.values()], [cm.ERROR])
-        self.assertEqual((m.status()["halted"], len([c for c in self.dev.calls if c[0] == "UPLOAD"]), self.trashed()), (5, 1, []))
-        self.assertEqual(len(self.todo()), 6)
+        s = m.status()
+        self.assertEqual((s["n"][cm.ERROR], s["n"][cm.QUEUED], s["resting"], s["why"]), (3, 3, True, m.dropped))
+        self.assertEqual(self.trashed(), [])
+        m.resting = 0
+        self.run_all()
+        s = m.status()
+        self.assertEqual((s["n"][cm.ERROR], s["n"][cm.QUEUED], s["until"] - ff.time.time() > cm.REST), (4, 2, True))
         self.dev.release = release
+        ff.post(ms, "/api/filefix", {"do": "resume"})
+        self.run_all()
+        self.assertEqual((m.status()["n"][cm.QUEUED], m.status()["resting"], m.rest), (0, False, cm.REST))
         m.retry()
         self.run_all()
-        self.assertEqual(({j["state"] for j in m.jobs.values()}, m.status()["halted"]), ({ff.REVIEW}, 0))
+        self.assertEqual({j["state"] for j in m.jobs.values()}, {ff.REVIEW})
+
+    def test_same_picture_is_sent_again_one_row_shorter(self):
+        self.fixed(1)
+        self.picky()
+        m = self.write(1)
+        self.assertEqual((m.jobs[1]["state"], self.uploads()), (ff.REVIEW, 1))
+        m.undo([1])
+        m = self.write(1)       # stejny soubor uz je v kosi
+        self.assertEqual((m.jobs[1]["state"], m.jobs[1]["cut"]), (ff.REVIEW, 1), m.jobs[1])
+        self.assertEqual(exif_write.picture(self.dev.files[m.jobs[1]["new_id"]]), exif_write.picture(PLAIN))
+
+    def test_dropped_picture_is_sent_again_one_row_shorter(self):
+        self.fixed(1, 2)
+        self.dev.files[9] = exif_write.trim(PLAIN)
+        self.picky()
+        m = self.write(1)
+        self.assertEqual((m.jobs[1]["state"], m.jobs[1]["cut"], self.uploads()), (ff.REVIEW, 1, 2), m.jobs[1])
+
+    def test_outage_is_never_blamed_on_a_photo(self):
+        self.fixed(1)
+        ff.fixer(ms).add([1])
+        m, sync = ff.fixer(ms), ms.sync
+        self.addCleanup(setattr, ms, "sync", sync)
+
+        def down():
+            raise RuntimeError("ticho")
+        ms.sync = down
+        for _ in range(5):
+            m.resting = 0
+            m.work()
+        self.assertEqual((m.jobs[1]["state"], m.status()["resting"], "ticho" in m.status()["why"]), (cm.QUEUED, True, True))
+
+    def test_wrong_rotation_can_be_taken_back(self):
+        self.turned(2, [{"type": "orientation", "options": {"rotation": 90}}])
+        m = self.write(2)
+        self.assertFalse(m.status()["review"][0]["back"])
+        with self.assertRaises(ff.FixError):
+            m.turn_back([2])
+        t = ff.photo_turns.turner(ms)
+        t.jobs[2] = {"id": 2, "from": 0, "to": 90, "add": 90, "sum": self.row(2)["checksum"], "state": "done", "at": 1}
+        self.assertTrue(m.status()["review"][0]["back"])
+        new = m.jobs[2]["new_id"]
+        ff.post(ms, "/api/filefix", {"do": "turn_back", "ids": [2]})
+        self.assertEqual((self.trashed(), t.jobs[2]["to"], t.jobs[2]["state"], self.todo()), ([[new]], 0, "queued", []))
+
+    def test_queues_take_turns(self):
+        order, turn = [], ms.InTurn()
+
+        def work(name):
+            for _ in range(3):
+                with turn:
+                    order.append(name)
+                    ff.time.sleep(.02)
+        ts = [threading.Thread(target=work, args=(n,)) for n in "ab"]
+        [t.start() for t in ts]
+        [t.join(5) for t in ts]
+        self.assertEqual("".join(order), "ababab")
 
     def test_photo_that_cannot_be_written_does_not_stop_the_others(self):
         self.file(3, b"neni to JPEG")
@@ -418,6 +517,35 @@ class OrientationTest(unittest.TestCase):
                         self.assertEqual(exif_write.picture(raw), exif_write.picture(new))
                         box = (0, 0, b.width - 2, b.height - 2)     # u okraje se barva dopocitava ze sousedu
                         self.assertEqual(a.crop(box).tobytes(), b.crop(box).tobytes(), (mode, sub, prog, size))
+
+    def test_full_exif_is_rewritten_in_place(self):
+        """Mobily davaji do EXIF velky nahled, takze se za nej uz nic nevejde."""
+        for order in ("<", ">"):
+            text = b"2000:01:01 00:00:00\0"
+            row = lambda tag, kind, n, value: struct.pack(order + "HHI", tag, kind, n) + value
+            num = lambda v: struct.pack(order + "I", v)
+            main = [row(0x0112, 3, 1, struct.pack(order + "HH", 6, 0)), row(0x0132, 2, 20, num(200)), row(0x8769, 4, 1, num(100))]
+            sub = [row(0x9003, 2, 20, num(220)), row(0x9004, 2, 20, num(240)), row(0x9011, 2, 7, num(260)), row(0x927C, 7, 4, b"MAKE")]
+            tiff = bytearray(65533 - 6 - 40)
+            tiff[:8] = (b"II*\0" if order == "<" else b"MM\0*") + num(8)
+            tiff[8:8 + 42] = struct.pack(order + "H", 3) + b"".join(main) + num(300)
+            tiff[100:100 + 54] = struct.pack(order + "H", 4) + b"".join(sub) + num(0)
+            tiff[200:260] = text * 3
+            tiff[300:306] = struct.pack(order + "H", 0) + num(0)
+            tiff[400:] = b"n" * (len(tiff) - 400)      # nahled
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 16)).save(buf, "JPEG")
+            plain = buf.getvalue()
+            raw = plain[:2] + b"\xff\xe1" + struct.pack(">H", len(tiff) + 8) + b"Exif\0\0" + bytes(tiff) + plain[2:]
+            for when, turn in ((None, 90), (WHEN, 0), (WHEN, 180)):
+                out = exif_write.stamp(raw, when, None, turn)
+                self.assertEqual((len(out), exif_write.picture(out)), (len(raw), exif_write.picture(raw)))
+                exif = Image.open(io.BytesIO(out)).getexif()
+                ifd = exif.get_ifd(0x8769)
+                self.assertEqual(exif[0x0112], {90: 3, 0: 6, 180: 8}[turn])
+                self.assertEqual({exif[0x0132], ifd[0x9003], ifd[0x9004]}, {"2018:07:14 15:20:01" if when else "2000:01:01 00:00:00"})
+                self.assertEqual((0x9011 in ifd, ifd[0x927C]), (when is None, b"MAKE"))
+                self.assertEqual(out[out.index(b"n" * 50):][:60000], b"n" * 60000)
 
     def test_time_zone_stays_when_the_date_does(self):
         exif = Image.Exif()

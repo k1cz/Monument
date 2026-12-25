@@ -62,7 +62,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   written into EXIF when a JPEG is exported (other formats only get the right file time). Original values are kept in
   the git‑ignored `dates.json`; a wrong date can be put back, but the device probably cannot store an empty one
 - **Fix the date of a series** – select the photos in the Library and choose *Fix date*. Set the date of one photo and the
-  others line up around it: by file name, in the stored order, or keeping their gaps. Undo works as in Fix dates
+  others line up around it: by file name, in the stored order, or keeping their gaps. You can set several photos,
+  such as the first and the last one, and the rest is spread between them, also past midnight. Other photos of the same night
+  are shown next to it, so a time can be taken over from a different camera with one click. Undo works as in Fix dates
 - **Fixes into files** – writes the corrected date, the location taken over with it and the rotation into the photo file
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to

@@ -28,8 +28,16 @@ class CopyError(ValueError):
     pass
 
 
+class InTrash(CopyError):
+    """Nahrany soubor uz na zarizeni je, ale v kosi."""
+
+
 class Unavailable(Exception):
     """Zarizeni neodpovida, prace se odlozi."""
+
+
+class Offline(Unavailable):
+    """Neodpovida vubec, polozka za to nemuze."""
 
 
 # ======================= co se bude dit =======================
@@ -87,6 +95,7 @@ class Copier:
         self.file = os.path.join(folder, "jobs.json")
         self.lock, self.wake = threading.RLock(), threading.Event()
         self.jobs, self.now, self.resting = {}, None, 0
+        self.why = None         # proc se ceka
         self.asked = set()      # id, ktera uzivatel zadal od spusteni Studia; ostatni jen pokracuji sama
         try:
             with open(self.file, encoding="utf-8") as f:
@@ -198,6 +207,13 @@ class Copier:
         if time.time() < self.resting:
             return False
         with self.lock:
+            if not self._next():
+                return False
+        with self.app.DEVICE_TURN:
+            return self.work_one()
+
+    def work_one(self):
+        with self.lock:
             job = self._next()
             if not job:
                 return False
@@ -205,13 +221,13 @@ class Copier:
         try:
             self.step(job)
         except (Unavailable, BackupError) as e:
-            tries = job.get("tries", 0) + 1
+            tries = job.get("tries", 0) + (not isinstance(e, Offline))
             if tries >= TRIES:
                 self.fail(job, e)
             else:
                 self.update(job, tries=tries)
                 studio_log.note("queue", "{} {}: {}. The queue rests for {} s".format(type(self).__name__, job["id"], e, REST))
-                self.resting = time.time() + REST
+                self.resting, self.why = time.time() + REST, str(e)
         except Exception as e:
             self.fail(job, e)
         finally:
@@ -236,7 +252,7 @@ class Copier:
         try:
             self.app.sync()
         except Exception as e:
-            raise Unavailable("Zařízení neodpovídá: {}".format(e)) from e
+            raise Offline("Zařízení neodpovídá: {}".format(e)) from e
 
     def put(self, body):
         """Zapis udaje, vrati, jestli ho zarizeni prijalo."""
@@ -313,6 +329,9 @@ class Copier:
             raise CopyError("Monument kopii nepřijal jako samostatný soubor")
         self.update(job, new_id=new_id, existing=not fresh, since=time.time(), verified=False)
 
+    def limit(self, job):
+        return self.drops
+
     def arrived(self, job):
         """Radek kopie, nebo None, kdyz ji zarizeni jeste zpracovava."""
         self.phase("wait")
@@ -326,13 +345,13 @@ class Copier:
                 if new.get("user_id") != me:
                     raise CopyError("Monument kopii nepřiřadil tobě")
                 if new.get("deleted_at"):
-                    raise CopyError("Stejný soubor máš v koši, nejdřív ho tam obnov nebo smaž")
+                    raise InTrash("Stejný soubor máš v koši, nejdřív ho tam obnov nebo smaž")
                 return new
         path = "v2/content/{}?size=tn&format=jpeg".format(job["new_id"])
         if self.app.backup_send(path, {}, None)[0] == 404:
             drops = job.get("drops", 0) + 1
             self.update(job, new_id=None, drops=drops, state=QUEUED)
-            if drops >= self.drops:
+            if drops >= self.limit(job):
                 raise CopyError(self.dropped)
         elif time.time() - (job.get("since") or 0) > PROCESSING_LIMIT:
             raise CopyError("Monument kopii ani po hodině nezařadil do knihovny")

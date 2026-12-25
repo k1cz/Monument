@@ -284,6 +284,13 @@ class Turner:
         if time.time() < self.resting:
             return False
         with self.lock:
+            if not any(j["state"] == QUEUED and self.allowed_now(j) for j in self.jobs.values()):
+                return False
+        with self.app.DEVICE_TURN:
+            return self.turn_one()
+
+    def turn_one(self):
+        with self.lock:
             job = next((j for j in sorted(self.jobs.values(), key=lambda j: j["at"])
                         if j["state"] == QUEUED and self.allowed_now(j)), None)
             if not job:

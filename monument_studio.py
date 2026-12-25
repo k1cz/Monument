@@ -138,6 +138,27 @@ class DeviceHealth:
 HEALTH = DeviceHealth()
 
 
+class InTurn:
+    """Dlouhe fronty (otaceni, opravy do souboru, kopie) se na zarizeni stridaji po jedne polozce, v poradi, jak prisly."""
+
+    def __init__(self):
+        self.cond, self.last, self.serving = threading.Condition(), 0, 0
+
+    def __enter__(self):
+        with self.cond:
+            mine = self.last
+            self.last += 1
+            self.cond.wait_for(lambda: self.serving == mine)
+
+    def __exit__(self, *_):
+        with self.cond:
+            self.serving += 1
+            self.cond.notify_all()
+
+
+DEVICE_TURN = InTurn()
+
+
 def may_start(asked):
     """Smi dlouha prace zatizit zarizeni? Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je
     zarizeni chvili v poradku. Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek."""

@@ -65,7 +65,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to
   the trash only after you compare both and confirm; anything that did not carry over is listed first.
   The device deletes an upload whose picture it already holds, even one in the trash, so a photo that is not rotated loses
-  its last row (or column) of pixels in the header. The queue stops as soon as the device deletes a version.
+  its last row (or column) of pixels in the header. If the device deletes it anyway, it is sent
+  again one row shorter. One failed photo does not stop the queue; after several in a row it pauses, says why and goes on
+  by itself.
   A crop or a filter made on the phone cannot be written into the file; such photos have their own group and can be saved
   whole, without that edit. Photos you leave as they are stop being offered.
   The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one

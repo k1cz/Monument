@@ -42,7 +42,8 @@ def _degrees(order, value):
     return struct.pack(order + "6I", unit // 36000000, 1, unit // 600000 % 60, 1, unit % 600000, 10000)
 
 
-def _new_tiff(tiff, when, pos, turn):
+def _new_tiff(tiff, when, pos, turn, tight=False):
+    """tight = co jde, prepise se na puvodnim miste; pro EXIF, za ktery se uz nic nevejde (mobily tam davaji velky nahled)."""
     order = {b"II*\0": "<", b"MM\0*": ">"}.get(tiff[:4])
     if not order:
         raise ValueError("poskozeny EXIF")
@@ -60,16 +61,31 @@ def _new_tiff(tiff, when, pos, turn):
         value = data.ljust(4, b"\0") if len(data) <= 4 else struct.pack(order + "I", put(data))
         return struct.pack(order + "HHI", tag, kind, count) + value
 
-    def put_ifd(rows, after=0):
-        return put(struct.pack(order + "H", len(rows)) + b"".join(rows[t] for t in sorted(rows)) +
-                   struct.pack(order + "I", after))
+    def text_entry(tag, data, was):
+        row = was.get(tag)
+        if tight and row and struct.unpack(order + "HI", row[2:8]) == (2, len(data)):
+            at = struct.unpack(order + "I", row[8:])[0]
+            if at + len(data) <= len(tiff):
+                out[at:at + len(data)] = data
+                return row
+        return entry(tag, 2, len(data), data)
+
+    def put_ifd(rows, after=0, at=0, room=0):
+        """at, room = kde lezi puvodni IFD a kolik ma radku"""
+        data = struct.pack(order + "H", len(rows)) + b"".join(rows[t] for t in sorted(rows)) + struct.pack(order + "I", after)
+        if tight and at and len(rows) <= room:
+            out[at:at + len(data)] = data
+            return at
+        return put(data)
 
     def link(tag, at):
         return struct.pack(order + "HHII", tag, 4, 1, at)
 
     first = struct.unpack_from(order + "I", tiff, 4)[0]
     main, after = _ifd(tiff, order, first) if first else ({}, 0)
-    sub = _ifd(tiff, order, struct.unpack(order + "I", main[0x8769][8:])[0])[0] if 0x8769 in main else {}
+    second = struct.unpack(order + "I", main[0x8769][8:])[0] if 0x8769 in main else 0
+    sub = _ifd(tiff, order, second)[0] if second else {}
+    room = len(main), len(sub)
     if turn:
         was = struct.unpack(order + "H", main[0x0112][8:10])[0] if 0x0112 in main else 1
         for _ in range(turn // 90 % 4):
@@ -78,18 +94,19 @@ def _new_tiff(tiff, when, pos, turn):
     if when is not None:
         sub = {t: r for t, r in sub.items() if t not in DROP}
         text = time.strftime("%Y:%m:%d %H:%M:%S", time.gmtime(when)).encode("ascii") + b"\0"
-        main[0x0132] = entry(0x0132, 2, 20, text)
+        main[0x0132] = text_entry(0x0132, text, main)
         for tag in (0x9003, 0x9004):
-            sub[tag] = entry(tag, 2, 20, text)
-    sub.setdefault(0x9000, struct.pack(order + "HHI", 0x9000, 7, 4) + b"0230")
-    main[0x8769] = link(0x8769, put_ifd(sub))
+            sub[tag] = text_entry(tag, text, sub)
+    if not tight:
+        sub.setdefault(0x9000, struct.pack(order + "HHI", 0x9000, 7, 4) + b"0230")
+    main[0x8769] = link(0x8769, put_ifd(sub, 0, second, room[1]))
     if pos and 0x8825 not in main:
         lat, lon = pos
         main[0x8825] = link(0x8825, put_ifd({
             0: struct.pack(order + "HHI", 0, 1, 4) + b"\2\3\0\0",
             1: entry(1, 2, 2, b"N\0" if lat >= 0 else b"S\0"), 2: entry(2, 5, 3, _degrees(order, lat)),
             3: entry(3, 2, 2, b"E\0" if lon >= 0 else b"W\0"), 4: entry(4, 5, 3, _degrees(order, lon))}))
-    struct.pack_into(order + "I", out, 4, put_ifd(main, after))
+    struct.pack_into(order + "I", out, 4, put_ifd(main, after, first, room[0]))
     return bytes(out)
 
 
@@ -130,6 +147,8 @@ def stamp(raw, when, pos=None, turn=0):
         tiff = b"MM\0*\0\0\0\0"
     try:
         body = b"Exif\0\0" + _new_tiff(tiff, when, pos, turn)
+        if len(body) > 65533:
+            body = b"Exif\0\0" + _new_tiff(tiff, when, pos, turn, True)
     except struct.error as e:
         raise ValueError("poskozeny EXIF") from e
     if len(body) > 65533:

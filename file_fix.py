@@ -10,12 +10,13 @@ Oprava data a otoceni meni na zarizeni jen katalog, ulozeny original zustava. Pr
      presto smaze (stejna uz tam je, treba z drivejsiho pokusu), posle se znovu o radek kratsi.
   2. nahraje se pod novym nazvem, stahne zpatky a porovna, prenesou se alba a oblibene
   3. ceka se na cloveka; teprve po jeho potvrzeni jde puvodni fotka do kose
+Stejnou cestou se fotka JPEG rovnou otoci (spin), v Monumentu se pak vubec neupravuje.
 Co se neprenese, to se ukaze a puvodni fotka zustane, dokud to clovek zvlast nepotvrdi. Lidi zarizeni na nove fotce
 rozpozna samo (24. 12. 2026 behem par minut, i kdyz uz byla puvodni v kosi), proto se na ne jen obcas podiva.
 """
 import hashlib, os, shutil, time
 
-import exif_write, night, photo_dates, photo_turns, studio_log
+import exif_write, night, people_marks, photo_dates, photo_turns, studio_log
 from copy_to_me import DONE, ERROR, QUEUED, REST, SHOWN, WAITING, CopyError, Copier, InTrash, Unavailable, _live
 from file_fix_page import JS
 from pc_backup import upload
@@ -42,6 +43,9 @@ WHY = {"neni JPEG": "Soubor není JPEG, i když se tak jmenuje",
        "EXIF je moc velky": "Údaje EXIF v souboru jsou plné, oprava se do nich nevejde",
        "rozmer JPEG nejde zmensit": "Z fotky nejde ubrat řádek bodů bez přepočítání obrazu, Monument by ji smazal jako stejnou"}
 
+
+TAKEN = "Fotka se právě otáčí nebo čeká na potvrzení v Opravách do souborů"
+SHOT = ("aperture", "exposure_time", "focal_length", "iso")     # tyhle udaje cte zarizeni ze souboru
 
 OTHER = "Monument místo původní fotky vydává jiný soubor, než má v seznamu. Pro jistotu jsem do něj nic nezapsal."
 
@@ -76,6 +80,7 @@ class Fixer(Copier):
         super().__init__(app, folder)
         self.bad, self.rest = 0, REST       # chyby za sebou; jak dlouha bude pristi prestavka
         self.looked = 0                     # kdy se naposledy zjistovali lide
+        self.sent = False                   # nahrala se prave otocena fotka?
         self.dev = app.CompressDevice()
         for j in self.jobs.values():
             if j["state"] == ERROR and j.get("error") == OLD_REFUSAL:
@@ -96,6 +101,83 @@ class Fixer(Copier):
             if not n:
                 raise FixError("Ve výběru není žádná fotka s opravou k zapsání")
             self.resume()
+
+    # ---- otoceni rovnou do noveho souboru ----
+    def spin(self, turns, hand=False):
+        """turns = {id: o kolik stupnu po smeru hodin otocit proti tomu, jak fotka v Monumentu lezi ted}.
+
+        hand = clovek otocil jednu fotku v detailu a ceka na ni, na nocni rezim se neodklada.
+        """
+        app = self.app
+        with app.LOCK:
+            own = {c["id"]: c for c in app.own_items(app.CAT) if c["type"] == 1 and photo_dates.is_jpeg(c)}
+        old_way = {i for i, j in list(photo_turns.turner(app).jobs.items()) if j["state"] == photo_turns.QUEUED}
+        fixes = {c["id"] for c in candidates(app)}
+        with self.lock:
+            if not turns or any(i not in own or d not in (90, 180, 270) for i, d in turns.items()):
+                raise FixError("Otočit jde jen vlastní fotka JPEG z knihovny")
+            if old_way & set(turns) or any(self.begun(self.jobs.get(i)) for i in turns):
+                raise FixError(TAKEN)
+            for i, d in turns.items():
+                old = self.jobs.get(i)
+                if old and old["state"] in (QUEUED, EDITED):
+                    self.respin(old, (old.get("spin", 0) + d) % 360, i in fixes)
+                    old.update(state=QUEUED, hand=hand)
+                else:
+                    self.jobs[i] = {"id": i, "name": own[i].get("filename") or "", "size": 0, "state": QUEUED, "at": time.time(),
+                                    "spin": d, "hand": hand}
+            self.resume()
+
+    def begun(self, job):
+        return bool(job) and (job["state"] in (WAITING, REVIEW) or
+                              job["state"] == QUEUED and bool(job.get("new_id") or self.now and self.now["id"] == job["id"]))
+
+    def respin(self, job, deg, fix):
+        """Zmeni otoceni cekajici fotky. Kdyz na ni bez nej neni co opravit (fix), z fronty zmizi."""
+        if deg:
+            job["spin"] = deg
+        elif fix:
+            job.pop("spin", None)
+        else:
+            self.jobs.pop(job["id"], None)
+
+    def unspin(self, ids):
+        """Otoceni, se kterym se jeste nezacalo, zase zrusi."""
+        fixes = {c["id"] for c in candidates(self.app)}
+        with self.lock:
+            for i in ids:
+                j = self.jobs.get(i)
+                if j and j.get("spin") and j["state"] in (QUEUED, ERROR, EDITED) and not self.begun(j):
+                    self.respin(j, 0, i in fixes)
+            self.save()
+
+    def spinning(self):
+        """{id: o kolik} fotek, ktere se otaceji do noveho souboru a puvodni jeste neni v kosi."""
+        with self.lock:
+            return {i: j["spin"] for i, j in self.jobs.items() if j.get("spin") and j["state"] not in (DONE, LEFT)}
+
+    def refuse(self, ids):
+        """Nove otoceni je spatne: nova fotka jde do kose, puvodni zustane a Otocene fotky ji uz nenabidnou."""
+        with self.lock:
+            sums = {j["id"]: self.row(j["id"]).get("checksum") for j in self.reviewed(ids) if j.get("spin")}
+        if len(sums) != len(ids):
+            raise FixError("Fotka už je v jiném stavu, obnov stránku")
+        self.undo(ids)
+        self.settled(sums)
+
+    def settled(self, sums):
+        try:
+            photo_turns.turner(self.app).settled(sums)
+        except photo_turns.TurnError as e:      # poskozeny turns.json opravu nezastavi
+            studio_log.note("queue", "Fixes into files: {}".format(e))
+
+    def breathe(self, worked):
+        """Otocene fotky jedou tempem, ktere si clovek vybral v Nastaveni."""
+        if not self.sent:
+            return
+        self.sent, t, end = False, photo_turns.turner(self.app), time.monotonic()
+        while time.monotonic() - end < t.pause(worked):
+            time.sleep(0.5)
 
     def resume(self):
         """Clovek nechce cekat, az prestavka skonci."""
@@ -161,7 +243,7 @@ class Fixer(Copier):
 
     def allowed_now(self, job):
         # potvrzenou vymenu a uz nahranou fotku dokonci hned, na noc cekaji jen nove zapisy
-        return night.allows(self.app, "fix", job["id"] in self.asked, bool(job.get("confirmed") or job.get("new_id")))
+        return night.allows(self.app, "fix", job["id"] in self.asked, bool(job.get("confirmed") or job.get("new_id") or job.get("hand")))
 
     def reviewed(self, ids):
         jobs = [self.jobs.get(i) for i in ids]
@@ -191,20 +273,33 @@ class Fixer(Copier):
             self.save()
 
     def turned_here(self):
-        """Fotky otocene na strance Otocene fotky; jen u nich jde otoceni odsud vratit."""
+        """{id: o kolik} fotek otocenych na strance Otocene fotky; jen u nich jde otoceni odsud vratit."""
         try:
             jobs = photo_turns.turner(self.app).jobs
         except photo_turns.TurnError:
-            return set()
-        return {i for i, j in list(jobs.items()) if j["state"] == photo_turns.DONE}
+            return {}
+        return {i: (j["to"] - j["from"]) % 360 for i, j in list(jobs.items()) if j["state"] == photo_turns.DONE}
 
     def turn_back(self, ids):
         """Otoceni samo je spatne: nova fotka jde do kose a puvodni se v Monumentu vrati do puvodniho natoceni."""
-        if set(ids) - self.turned_here():
+        if set(ids) - set(self.turned_here()):
             raise FixError("Tuhle fotku otoč zpátky v jejím detailu")
         self.undo(ids)
         photo_turns.turner(self.app).undo(ids)
         self.leave(ids)         # nez na ni v otaceni prijde rada, aby se tu znovu nenabizela
+
+    def returnable(self, here, c):
+        """Kdyz se otocene fotce zmenilo datum primo v Monumentu, uz nevydava original a otoceni se na ni sahat nema."""
+        return c["id"] in here and (not c["date"] or photo_dates.held(self.row(c["id"])))
+
+    def straight_back(self, ids):
+        """Fotkam, ktere se jeste nezapsaly, vrati v Monumentu puvodni natoceni. Do souboru pak neni co psat, ze seznamu zmizi."""
+        here = self.turned_here()
+        todo = {c["id"]: c for c in self.status()["todo"]}
+        if not ids or any(i not in todo or not self.returnable(here, todo[i]) for i in ids):
+            raise FixError("Fotka už je v jiném stavu, obnov stránku")
+        photo_turns.turner(self.app).undo(ids)
+        self.leave([i for i in ids if not todo[i]["date"]])     # nez na ne prijde rada, aby se tu znovu nenabizely
 
     def status(self):
         here = self.turned_here()
@@ -215,13 +310,14 @@ class Fixer(Copier):
             out["n"][REVIEW], out["looking"] = len(jobs), bool(self.awaited(jobs))
             out["until"], out["why"], out["night"] = self.resting, self.why, night.hint("fix")
             out["outage"] = self.app.HEALTH.had_outage()
-            out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost", "plain")} | {"back": bool(j.get("turn")) and j["id"] in here}
+            out["review"] = [{k: j.get(k) for k in ("id", "new_id", "name", "when", "turn", "place", "lost", "plain", "spin")} | {"back": bool(j.get("turn")) and not j.get("spin") and j["id"] in here}
                              for j in jobs[:SHOWN]]
             edited = sorted((j for j in self.jobs.values() if j["state"] == EDITED), key=lambda j: j["at"])
             left = {j["id"] for j in self.jobs.values() if j["state"] == LEFT and j["was"] == state_of(self.row(j["id"]))}
             out["n"][EDITED], out["n"][LEFT] = len(edited), len(left)
             out["edited"] = [{k: j.get(k) for k in ("id", "name", "turn", "nothing")} for j in edited[:SHOWN]]
-        out["todo"] = [c for c in candidates(self.app) if c["id"] not in busy | left]
+            out["spins"] = self.spinning()
+        out["todo"] = [dict(c, turn=here.get(c["id"]), back=self.returnable(here, c)) for c in candidates(self.app) if c["id"] not in busy | left]
         return out
 
     # ---- lide ----
@@ -293,8 +389,15 @@ class Fixer(Copier):
         except (RuntimeError, OSError) as e:
             raise Unavailable("Zařízení neodpovídá: {}".format(e)) from e
         new = self.row(job["new_id"])
-        if row.get("location_id") and not new.get("location_id") and not self.app.gps(new) and "place" not in lost:
+        a, b = self.app.gps(row), self.app.gps(new)
+        if "place" not in lost and (row.get("location_id") and not new.get("location_id") and not b or
+                                    a and b and max(abs(a[0] - b[0]), abs(a[1] - b[1])) > 0.01):
             lost.append("place")
+        if any(row.get(k) and row[k] != new.get(k) for k in SHOT):
+            lost.append("shot")
+        if job.get("spin") or job.get("turn"):          # jak ma lezet, uz clovek rozhodl
+            self.settled({new["id"]: new.get("checksum")})
+        photo_dates.keep_too(self.app, row, new)
         self.update(job, lost=lost)
 
     def finish(self, job):
@@ -316,6 +419,14 @@ class Fixer(Copier):
             raise FixError("Nová verze v knihovně není v pořádku, původní fotka zůstala")
         self.dev.remember(old)      # aby ji zaloha z PC po vysypani kose nenahrala znovu
         self.dev.op({"op": "trash", "ids": [job["id"]]})
+        # koho Monument na nove fotce nenasel, toho si u ni Studio pamatuje samo
+        there = self.dev.people([job["id"], job["new_id"]])
+        for go in (lambda: people_marks.put(self.app, [(p, job["new_id"]) for p in there[job["id"]] - there[job["new_id"]]], True),
+                   lambda: self.app.replace_in_trips(job["id"], job["new_id"])):
+            try:
+                go()
+            except ValueError as e:     # poskozeny marks.json nebo covers.json; fotka uz je vymenena
+                studio_log.note("queue", "Fixes into files {}: {}".format(job["id"], e))
 
     def copy(self, job, row):
         """Pripravi opraveny soubor a nahraje ho."""
@@ -327,7 +438,7 @@ class Fixer(Copier):
         stem, ext = os.path.splitext(app.safe_name(row.get("filename"), cid))
         path = os.path.join(self.home(cid), stem + SUFFIX + ext)
         with open(path, "wb") as f:
-            got, sha1 = self.read(cid, self.phase("download", size), f)
+            got, sha1 = self.read(cid, self.timed(self.phase("download", size), job), f)
         # Nedotazeny soubor ohlasi uz cteni po castech. Co dorazilo cele, posoudi otisk: kdyz nesedi, zarizeni vydava neco
         # jineho nez ulozeny original. Opakovani nepomuze a ostatni fotky na to necekaji.
         if (row.get("checksum") or "").lower() != sha1:
@@ -338,16 +449,17 @@ class Fixer(Copier):
                 raise FixError(OTHER)
         fix = photo_dates.record(row)
         when, pos = (photo_dates.true_time(app, row), fix.get("pos")) if fix else (None, None)
-        turn = self.turn(job, row)
-        if when is None and not turn and job.get("plain"):
+        spin = job.get("spin", 0)
+        turn = (self.turn(job, row) + spin) % 360
+        if when is None and not turn and not spin and job.get("plain"):
             self.update(job, plain=False, nothing=True)
             raise PhoneEdit()
-        if when is None and not turn:
+        if when is None and not turn and not spin:
             raise FixError("Na téhle fotce už není co opravit")
         with open(path, "rb") as f:
             raw = f.read()
         try:
-            new = exif_write.stamp(raw, when, pos, turn)
+            new = exif_write.stamp(raw, when, pos or app.gps(row), turn)       # polohu dopise, jen kdyz v souboru zadna neni
             for _ in range(job.get("cut", 0) + (not turn)):
                 new = exif_write.trim(new)
             same = exif_write.picture(raw) == exif_write.picture(new)
@@ -365,6 +477,19 @@ class Fixer(Copier):
         if type(new_id) is not int or new_id == cid:
             raise FixError("Monument novou verzi nepřijal jako samostatný soubor")
         self.update(job, new_id=new_id, existing=not fresh, since=time.time(), verified=False)
+        self.sent = bool(spin)
+
+    def timed(self, progress, job):
+        """U otacenych fotek zmeri prvni cteni, podle nej se pozna, ze Monument nestiha."""
+        begin, t = time.monotonic(), photo_turns.turner(self.app) if job.get("spin") else None
+
+        def step(done):
+            nonlocal t
+            if t:
+                t.answered(time.monotonic() - begin)
+                t = None
+            progress(done)
+        return step
 
     def saved(self, row, path):
         """Kdyz original nevyda zarizeni, muze byt jeho zaloha v cache/originals (nazev jako pri otaceni). Musi sedet otisk."""
@@ -432,6 +557,15 @@ def post(app, path, p):
         m.undo(list(dict.fromkeys(app._ids(p))))
     elif act == "turn_back":
         m.turn_back(list(dict.fromkeys(app._ids(p))))
+    elif act == "spin":
+        rows = p.get("turns")
+        if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and all(type(v) is int for v in r) for r in rows):
+            raise FixError("Nejsou vybrané žádné položky")
+        m.spin(dict(rows), p.get("hand") is True)
+    elif act == "refuse":
+        m.refuse(list(dict.fromkeys(app._ids(p))))
+    elif act == "straight_back":
+        m.straight_back(list(dict.fromkeys(app._ids(p))))
     elif act == "plain":
         rows = p.get("turns")
         if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and type(r[0]) is int for r in rows):

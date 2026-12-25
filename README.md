@@ -83,15 +83,19 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   A crop or a filter made on the phone cannot be written into the file; such photos have their own group and can be saved
   whole, without that edit. Photos you leave as they are stop being offered.
   The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one
-  button confirms all photos, including those where people are still missing
+  button confirms all photos, including those where people are still missing. Studio itself remembers whoever the device
+  did not find on the new photo
 - **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
-- **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). The rotation is saved on the device the
-  way the Android app saves an edit, so other clients see it too; the original file is kept and rotating back restores it
+- **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). A JPEG goes straight
+  into a new file in one step through **Fixes into files**: downloaded, rotated without re-encoding, uploaded, and the
+  original goes to the trash after you compare both. Other formats are saved on the device the way the Android app saves
+  an edit; the original file is kept and rotating back restores it
 - **Rotated photos** (optional, needs the content search index) – finds your photos that lie on their side or are upside
   down. Each is shown as it lies now and as it will look after turning. Clear cases are preselected; click off what
   should stay, fix the direction with the arrow and confirm a whole page at once. Upside-down and ambiguous ones are
   listed separately with nothing preselected. The search waits while confirmed photos are being turned. Confirmed
-  photos are turned one by one in a queue that survives a restart, and each can be undone. The rest between photos is chosen in
+  JPEGs go straight into new files (see Rotate); a wrong rotation can be refused before the original leaves. Other formats
+  are turned on the device one by one in a queue that survives a restart, and each can be undone. The rest between photos is chosen in
   *Settings > Speed of turning photos* (calm by default); when the device answers slowly or not at all, the queue goes
   back to the calm pace by itself. On 1,000 public
   photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm.

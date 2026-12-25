@@ -200,6 +200,21 @@ class TurnsTest(unittest.TestCase):
             ms.rotation_source(1)
         self.assertEqual([c for c in self.dev.calls if c[0] != "GET"], [])
 
+    def test_jpeg_goes_straight_into_a_new_file_other_formats_here(self):
+        self.addCleanup(setattr, ms.file_fix, "FIXER", None)
+        ms.file_fix.FIXER = None
+        with mock.patch.object(ms, "CACHE_DIR", self.tmp.name):
+            self.dev.photo(5, "2020-05-01 10:00:00", filename="p5.heic")
+            ms.sync()
+            self.judged(p1=(90, .99), p2=(90, .99), p5=(90, .99))
+            out = pt.post(ms, "/api/turns", {"do": "confirm", "turn": [{"id": 1, "deg": 90}, {"id": 5, "deg": 90}], "keep": [3]})
+            self.assertEqual((list(self.m.jobs), out["files"], ms.file_fix.fixer(ms).spinning()), ([5], {"queued": 1, "review": 0}, {1: 90}))
+            self.assertEqual(self.offers(), [(2, 90)])
+            self.m.cancel()
+            self.assertTrue(self.m.busy())              # hledani ceka i na druhou frontu
+            pt.post(ms, "/api/turns", {"do": "undo", "ids": [1, 3]})
+            self.assertEqual((ms.file_fix.fixer(ms).jobs, self.m.ok, self.m.busy()), ({}, {}, False))
+
     def test_refuses_nonsense_and_foreign_photos(self):
         for turn, keep in (([{"id": 4, "deg": 90}], []), ([{"id": 1, "deg": 45}], []), ([], []), (None, [])):
             self.assertRaises(pt.TurnError, self.m.confirm, turn, keep)

@@ -3436,7 +3436,7 @@ const EN={
 'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search. Studio then answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
-'V appce otevři Záloha, Připojit Studio a namiř na obrazovku.':'In the app, open Backup, Connect Studio and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
+'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
 'Odpojit telefon?':'Disconnect the phone?','Pro další použití ho bude potřeba znovu připojit kódem.':'It will have to be connected with a code again.','Nejdřív připojení telefonu zapni':'Turn on phone access first','Tento počítač není v žádné místní síti':'This computer is not in any local network',
 'Telefonů už je připojených moc, nějaký nejdřív odpoj':'Too many phones are connected, disconnect one first','Soubor phones.json je poškozený, připojení telefonu je vypnuté':'The file phones.json is damaged, phone access is off',
 'Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.':'The Android app scans a code from this screen, so you do not have to type anything.',
@@ -5033,7 +5033,7 @@ async function phonesCard(){
     ask('Povolit telefonu přístup?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.','Povolit',()=>act({do:'switch',on:true}));
   };
   const code=c.querySelector('[data-pl=code]');
-  if(code)code.onclick=()=>phoneCode('/api/phones_code','V appce otevři Záloha, Připojit Studio a namiř na obrazovku.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.');
+  if(code)code.onclick=()=>phoneCode('/api/phones_code','V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.');
   c.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>ask('Odpojit telefon?','Pro další použití ho bude potřeba znovu připojit kódem.','Odpojit',()=>act({do:'drop',id:b.dataset.drop})));
   plTimer=setTimeout(phonesCard,5000);
 }

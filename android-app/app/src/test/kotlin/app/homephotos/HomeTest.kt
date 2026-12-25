@@ -100,6 +100,12 @@ class HomeTest {
     }
 
     @Test
+    fun `scanner turns with the phone`() {
+        val screen = android.content.ComponentName(app, com.journeyapps.barcodescanner.CaptureActivity::class.java)
+        assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER, app.packageManager.getActivityInfo(screen, 0).screenOrientation)
+    }
+
+    @Test
     fun `numbers are bound as numbers`() {
         val db = AndroidDb(app)
         db.exec("CREATE TABLE t(untyped)")

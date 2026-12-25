@@ -158,7 +158,7 @@
     <string name="select">Vybrat</string>
     <string name="guessed_faces">Navržené obličeje (%1$d)</string>
     <string name="faces_title">Je to %1$s?</string>
-    <string name="faces_text">Monument si myslí, že k osobě %1$s patří tyhle obličeje. Vyber některé a řekni, jestli má pravdu. Číslo říká, na kolika fotkách obličej je.</string>
+    <string name="faces_text">Monument si myslí, že k osobě %1$s patří tyhle obličeje. Vyber některé a řekni, jestli má pravdu. Číslo říká, na kolika fotkách obličej je. Podržením otevřeš celou fotku.</string>
     <string name="faces_yes">Ano, je</string>
     <string name="faces_no">Ne, není</string>
     <string name="no_faces">Žádné obličeje nečekají</string>
@@ -197,6 +197,11 @@
     <string name="source_text">Text na fotkách</string>
     <string name="source_said">Řečeno ve videu</string>
     <string name="source_look">Podle popisu</string>
+    <string name="trip_rename">Přejmenovat výlet</string>
+    <string name="trip_name">Název výletu</string>
+    <string name="trip_automatic">Vrátit název %1$s</string>
+    <string name="trip_photo">Dát jako hlavní fotku výletu</string>
+    <string name="trip_photo_done">Výlet má novou hlavní fotku</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

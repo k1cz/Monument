@@ -158,7 +158,7 @@
     <string name="select">Select</string>
     <string name="guessed_faces">Suggested faces (%1$d)</string>
     <string name="faces_title">Is this %1$s?</string>
-    <string name="faces_text">The device thinks that these faces belong to %1$s. Select some and say whether it is right. The number says in how many photos the face is.</string>
+    <string name="faces_text">The device thinks that these faces belong to %1$s. Select some and say whether it is right. The number says in how many photos the face is. Hold one to see the whole photo.</string>
     <string name="faces_yes">Yes, it is</string>
     <string name="faces_no">No, it is not</string>
     <string name="no_faces">No faces are waiting</string>
@@ -197,6 +197,11 @@
     <string name="source_text">Text in photos</string>
     <string name="source_said">Said in videos</string>
     <string name="source_look">By description</string>
+    <string name="trip_rename">Rename trip</string>
+    <string name="trip_name">Trip name</string>
+    <string name="trip_automatic">Back to %1$s</string>
+    <string name="trip_photo">Use as the trip\'s main photo</string>
+    <string name="trip_photo_done">The trip has a new main photo</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>

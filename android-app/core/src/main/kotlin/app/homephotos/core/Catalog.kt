@@ -19,8 +19,11 @@ data class Album(val id: Long, val name: String, val count: Long, val cover: Lon
 data class User(val name: String, val count: Long, val mine: Boolean)
 /** [version] changes with the photo that stands for the person, [guessed] is the number of faces waiting for a yes or no. */
 data class Person(val id: Long, val name: String, val count: Long, val version: Long = 0, val guessed: Int = 0)
-/** Similar faces the device put together, with one photo as a sample. The box is in parts of its width and height. */
-class Face(val id: Long, val sample: Item, val x: Float, val y: Float, val width: Float, val height: Float, val count: Int)
+/**
+ * Similar faces the device put together, with one photo as a sample. The box is in parts of its width and height. When the only photos
+ * with the face are [edited], the box may be somewhere else now, [Faces] knows where.
+ */
+class Face(val id: Long, val sample: Item, val box: Box, val count: Int, val edited: Boolean)
 data class Details(val name: String, val size: Long, val width: Long, val height: Long, val shot: Long?, val stored: Long?,
                    val owner: String?, val camera: String?, val albums: List<String>, val people: List<String>, val aperture: Double?, val exposure: Double?,
                    val focal: Double?, val iso: Long?)
@@ -270,7 +273,7 @@ class Catalog(internal val db: Db, private val clid: String) {
         return rows.groupBy { it.face }.mapNotNull { (id, all) ->
             val best = all.maxWith(compareBy({ !it.edited }, { it.width * it.height }))     // in a turned photo the face may be elsewhere
             fun part(v: Double) = (v / 10_000).toFloat()
-            item(best.photo)?.let { Face(id, it, part(best.x), part(best.y), part(best.width), part(best.height), all.distinctBy { r -> r.photo }.size) }
+            item(best.photo)?.let { Face(id, it, Box(part(best.x), part(best.y), part(best.width), part(best.height)), all.distinctBy { r -> r.photo }.size, best.edited) }
         }.sortedWith(compareBy({ -it.count }, { it.id }))
     }
 
@@ -283,6 +286,10 @@ class Catalog(internal val db: Db, private val clid: String) {
     internal fun personName(id: Long): String? = db.query("SELECT name FROM c_person WHERE id=?", id) { it.text(0).orEmpty() }.firstOrNull()
 
     /** Faces the device gives to these people, confirmed or only guessed. */
+    /** Faces surely of the person, without those in [except]. */
+    internal fun confirmed(person: Long, except: Collection<Long>): List<Long> =
+        db.query("SELECT id FROM c_face WHERE person_id=? AND status=1 ORDER BY id", person) { it.long(0)!! }.filter { it !in except }
+
     internal fun faces(people: Collection<Long>): List<Long> = people.flatMap { p ->
         db.query("SELECT id FROM c_face WHERE person_id=? AND status IN (0,1) ORDER BY id", p) { it.long(0)!! }
     }

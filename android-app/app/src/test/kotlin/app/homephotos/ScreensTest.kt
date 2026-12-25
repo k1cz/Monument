@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.ExifInterface
@@ -248,7 +249,34 @@ class SearchTest : Screens() {
             wait("Rovinj")
             shot("r-vylety")
             tap("Rovinj, Chorvatsko")
-            rule.waitUntilAtLeastOneExists(hasContentDescription("Vytvořit album"), 10_000)
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Přejmenovat výlet")
+            assertEquals(0, rule.onAllNodesWithText("Vrátit název", substring = true).fetchSemanticsNodes().size)
+            // the dialog with the name cannot be typed into here, a text field in it never gets idle
+            app.home.link.value!!.library.run { nameTrip(trips().first { it.place?.town == "Rovinj" }, "Moře s dětmi") }
+            app.home.changed()
+            wait("Vrátit název Rovinj, Chorvatsko")
+            window("ra-vylet")
+            tap("Vrátit název Rovinj, Chorvatsko")
+            rule.waitUntil(10_000) { app.home.link.value!!.library.trips().none { it.name != null } }
+            app.home.link.value!!.library.run { nameTrip(trips().first { it.place?.town == "Rovinj" }, "Moře s dětmi") }
+            app.home.changed()
+            rule.waitForIdle()
+            rule.onAllNodes(hasContentDescription("IMG_", substring = true))[3].performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Dát jako hlavní fotku výletu")
+            tap("Dát jako hlavní fotku výletu")
+            fun trip() = app.home.link.value!!.library.trips().single { it.name == "Moře s dětmi" }
+            rule.waitUntil(10_000) { trip().cover.id == trip().items[3].id }
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Další"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Moře s dětmi")
+            shot("rb-vylety", 60)
+            tap("Moře s dětmi")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
             photo().performClick()
             rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
             rule.onNode(hasContentDescription("Podrobnosti")).performClick()
@@ -497,7 +525,15 @@ class FacesTest : Screens() {
     fun `suggested faces are confirmed and refused`() {
         server.call("""["person", [90, "Vendula"], {}]""")
         server.call("""["face", [900, [502], 90, 1], {}]""")
-        repeat(5) { server.call("""["face", [${901 + it}, [${511 + it * 3}], 90, 0], {}]""") }
+        // far from the middle, in photos lying and standing, one of them small and one in a photo turned to the right after the face was found
+        val places = listOf("300, 500, 1500, 2600", "8000, 6500, 1700, 2000", "7500, 200, 500, 700", "400, 7000, 2000, 2300", "1000, 500, 1500, 1400")
+        places.forEachIndexed { n, place ->
+            val photo = if (n == 4) 415 else 511 + n * 3
+            server.call("""["face", [${901 + n}, [$photo], 90, 0], {}]""")
+            server.call("""["place", [${901 + n}, $place], {}]""")
+            server.call("""["mark", [$photo, ${if (n == 4) "8100, 1000, 1400, 1500" else place}], {}]""")
+        }
+        server.call("""["turned", [415, 90], {}]""")
         start()
         fun guessed() = app.home.link.value!!.catalog.people().first { it.id == 90L }.run { count to guessed }
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -512,9 +548,22 @@ class FacesTest : Screens() {
             wait("Je to Vendula?")
             val faces = hasContentDescription("1 položka")
             rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 5 }
+            shot("uf-obliceje")
+            val screen = rule.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+            rule.onAllNodes(faces).fetchSemanticsNodes().forEachIndexed { n, tile ->
+                // the face is around the middle of its tile, or at least in it when it is at the edge of the photo
+                val b = tile.boundsInRoot
+                val pixels = (1..19).flatMap { i -> (1..19).map { j -> i to j } }
+                    .filter { (i, j) -> screen.getPixel((b.left + b.width * i / 20).toInt(), (b.top + b.height * j / 20).toInt()).let { AndroidColor.red(it) > 200 && AndroidColor.green(it) < 110 && AndroidColor.blue(it) > 200 } }
+                assertTrue("face $n: ${pixels.size}", pixels.size > 60)
+            }
+            rule.onAllNodes(faces)[2].performTouchInput { longClick() }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 5 }
             rule.onAllNodes(faces)[0].performClick()
             rule.onAllNodes(faces)[1].performClick()
-            shot("uf-obliceje")
+            wait("Ano, je")
             tap("Ano, je")
             rule.waitUntil(10_000) { guessed() == 3L to 3 }
             rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 3 }

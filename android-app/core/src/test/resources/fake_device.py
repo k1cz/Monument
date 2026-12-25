@@ -16,6 +16,7 @@ from fake_monument import PLACES, FakeMonument, demo  # noqa: E402
 
 SHAPES = ((128, 96), (96, 128), (128, 72), (128, 96), (96, 96))
 
+marked = {}     # photos with a bright box where a face is, in ten-thousandths
 alike = {}      # photos of one moment: which one they look like and how much the camera moved
 
 
@@ -26,11 +27,14 @@ def scenery(cid, size="tn"):
     sky, low, hill = ([(cid * k + n) % 156 + 80 for k in (31, 57, 83)] for n in (0, 40, 90))
     ridge = [h * (0.55 + 0.12 * math.sin(x / 17 + cid) + 0.06 * math.sin(x / 5 + cid * 3)) for x in range(moved, w + moved)]
     sun = (cid * 29 % w - moved, h * 0.25, 7 + cid % 5)
+    left, top, width, height = marked.get(cid, (0, 0, 0, 0))
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
-            if y > ridge[x]:
+            if left <= (x + .5) / w * 1e4 < left + width and top <= (y + .5) / h * 1e4 < top + height:
+                raw += b"\xff\0\xff"
+            elif y > ridge[x]:
                 raw += bytes(int(c * (0.7 - 0.45 * (y - ridge[x]) / h)) for c in hill)
             elif math.hypot(x - sun[0], y - sun[1]) < sun[2]:
                 raw += b"\xff\xf2\xc8"
@@ -60,6 +64,16 @@ if len(sys.argv) > 3:
                         row.update(location_id=place + 1, geo_lat=PLACES[place][2] + back % 7 / 900, geo_lon=PLACES[place][3] + back % 5 / 900)
 else:
     fake = FakeMonument()
+
+
+def write_person(method, path, body, write=fake.write_person):
+    """The real device takes no name that somebody has, not even from the person who has it."""
+    if isinstance(body, dict) and body.get("name") in [p["name"] for p in fake.persons.values()]:
+        return 400
+    return write(method, path, body)
+
+
+fake.write_person = write_person
 server = fake.serve()
 if "tls" in sys.argv[2:3]:      # a certificate signed by itself, like on the real device
     with tempfile.TemporaryDirectory() as d:
@@ -79,6 +93,9 @@ for line in sys.stdin:
     elif name == "jpegs":       # originals that look like JPEG files
         fake_monument.image = lambda cid, size="tn": b"\xff\xd8" + "{} {}".format(cid, size).encode()
         out = None
+    elif name == "mark":
+        marked[args[0]] = args[1:]
+        out = None
     elif name == "alike":
         alike[args[0]] = args[1:]
         out = None
@@ -87,7 +104,7 @@ for line in sys.stdin:
         out = None
     elif name == "turned":      # turned and drawn already
         edits = {"operations": [{"type": "orientation", "options": {"rotation": args[1], "flipHorizontally": False, "flipVertically": False}}]}
-        fake.edits[args[0]] = b"\xff\xd8turned", json.dumps(edits).encode()
+        fake.edits[args[0]] = scenery(args[0]) if len(sys.argv) > 3 else b"\xff\xd8turned", json.dumps(edits).encode()
         fake.add("Content", [{"id": args[0], "edited": True}])
         out = None
     elif name == "place":       # where in the photo a face is

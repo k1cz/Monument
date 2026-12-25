@@ -141,14 +141,14 @@ class HomeTest {
         // names of trips come over and go back
         val library = home.link.value!!.library
         studio.call("""{"trips": [{"name": "Rovinj", "ids": [1], "at": 10}]}""")
-        assertTrue(home.shareTrips(home.studio.value!!))
+        assertTrue(home.share(home.studio.value!!))
         assertEquals("Rovinj", library.tripChoices().single().name)
         library.addTripChoices(listOf(TripChoice(null, "Moře", listOf(1), 20)))
         fun checked() = runBlocking { asking.check().join() }.let { asking.health.value }
-        assertEquals(true to true, checked().run { describes to trips })
+        assertEquals(true to true, checked().run { describes to shares })
         assertTrue("20" in studio.call("trips") && "Rovinj" !in studio.call("trips"))
         studio.call("old")
-        assertFalse(checked().trips)
+        assertFalse(checked().shares)
         home.forget()
         assertNull(home.studio.value)
         assertFalse(app.getSharedPreferences("vault", 0).contains("studio"))

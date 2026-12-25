@@ -102,11 +102,14 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         studio.value = p?.let(::Studio)
     }
 
-    /** Names and photos of trips are the same here and in Studio, the newer choice wins. False when Studio is too old for that. Blocks. */
-    fun shareTrips(with: Studio): Boolean {
+    /** Names and photos of trips and people added to photos are the same here and in Studio, the newer choice wins. False when Studio is too old for that. Blocks. */
+    fun share(with: Studio): Boolean {
         val l = link.value ?: return true
-        val all = with.trips(l.library.tripChoices(), pairing?.who?.serial.orEmpty()) ?: return false
-        if (link.value === l && l.library.addTripChoices(all)) changed()
+        val serial = pairing?.who?.serial.orEmpty()
+        val trips = with.trips(l.library.tripChoices(), serial) ?: return false
+        if (link.value === l && l.library.addTripChoices(trips)) changed()
+        val marks = with.marks(l.catalog.marks.all(), serial) ?: return false
+        if (link.value === l && l.catalog.marks.merge(marks)) changed()
         return true
     }
 

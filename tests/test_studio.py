@@ -39,6 +39,7 @@ class StudioTest(unittest.TestCase):
         os.makedirs(ms.THUMB_DIR)
         ms.CATALOG_FILE = os.path.join(self.tmp.name, "catalog.json")
         ms.COVERS_FILE = os.path.join(self.tmp.name, "covers.json")
+        ms.people_marks.FILE = os.path.join(self.tmp.name, "marks.json")
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
@@ -359,22 +360,67 @@ class StudioTest(unittest.TestCase):
         return g
 
     def test_cleanup_smaller_copy_from_another_time(self):
-        self.assertEqual(self.far_pair()["small"], [2])
+        self.assertEqual(self.far_pair()["small"], {2: 1})
         for small in (dict(width=1700, height=1272), dict(width=640, height=470), dict(filesize=700000)):
-            self.assertEqual(self.far_pair(small=small)["small"], [], small)
-        self.assertEqual(self.far_pair(big=dict(filename="a_opraveno.jpg"))["small"], [])   # zvetsena oprava
+            self.assertEqual(self.far_pair(small=small)["small"], {}, small)
+        self.assertEqual(self.far_pair(big=dict(filename="a_opraveno.jpg"))["small"], {})   # zvetsena oprava
         for look in (self.look(0, rgb="888080"), self.look(0, contrast=44)):                # upravene barvy
-            self.assertEqual(self.far_pair(look=look)["small"], [])
+            self.assertEqual(self.far_pair(look=look)["small"], {})
 
     def test_cleanup_smaller_copy_with_the_only_good_date(self):
         old = "2004-05-17 10:00:00"
         for bad in ("", "2000-01-01 00:03:00"):
             g = self.far_pair(taken=(bad, old))
-            self.assertEqual((g["ids"], g["small"], g["date"]), ([1, 2], [], 2))
+            self.assertEqual((g["ids"], g["small"], g["date"], g["only"]), ([1, 2], {}, 2, {2: ["date"]}))
         g = self.far_pair(taken=(old, ""))
-        self.assertEqual((g["small"], "date" in g), ([2], False))
+        self.assertEqual((g["small"], "date" in g), ({2: 1}, False))
         g = self.far_pair(taken=("", ""))
-        self.assertEqual((g["small"], "date" in g), ([2], False))
+        self.assertEqual((g["small"], "date" in g), ({2: 1}, False))
+
+    def test_cleanup_smaller_copy_of_the_same_name(self):
+        name = dict(filename="P1010002.JPG")
+        near = dict(width=1700, height=1272, filename="p1010002.jpg")       # vic nez polovina bodu
+        self.assertEqual(self.far_pair(big=name, small=near)["small"], {2: 1})
+        self.assertEqual(self.far_pair(big=name, small=dict(near, filesize=700000))["small"], {2: 1})
+        self.assertEqual(self.far_pair(big=name, small=dict(near, filename="P1010003.JPG"))["small"], {})
+        self.assertEqual(self.far_pair(big=name, small=dict(near, width=2288, height=1712))["small"], {})
+        for look in (self.look(0, rgb="888080"), self.look(0, contrast=44)):
+            self.assertEqual(self.far_pair(big=name, small=near, look=look)["small"], {})
+        # stejny nazev z jineho roku, ale jina fotka
+        self.assertEqual(self.cleanup({1: self.look(0), 2: self.look(0b11111)})["copies"], [])
+
+    def test_cleanup_dark_photos_pair_only_by_name(self):
+        for n, (a, b) in enumerate((("P1010054.JPG", "p1010054.jpg"), ("a.jpg", "b.jpg"))):
+            self.dev.photo(1, "2005-11-19 01:46:29", width=1600, height=1200, filename=a)
+            self.dev.photo(2, "2008-01-01 10:00:00", width=1200, height=900, filename=b)
+            out = self.cleanup({1: self.look(0, contrast=12), 2: self.look(1, contrast=12)})["copies"]
+            self.assertEqual([g["small"] for g in out], [] if n else [{2: 1}])
+
+    def test_cleanup_smaller_copy_with_something_of_its_own(self):
+        g = self.far_pair(small=dict(geo_lat=50.1, geo_lon=14.4))
+        self.assertEqual((g["small"], g["extra"], g["only"]), ({}, [], {2: ["place"]}))
+        self.dev.photo(1, "2004-05-17 10:00:00", width=2288, height=1712, geo_lat=50.1, geo_lon=14.4, filesize=600000)
+        self.dev.person(7, "Jana")
+        self.dev.face(70, [2], 7, 0)                            # jen odhad zarizeni nic neznamena
+        ms.sync()
+        self.assertNotIn("only", ms.view_cleanup()["copies"][0])
+        self.dev.assign(70, 7, 1)
+        ms.sync()
+        self.assertEqual(ms.view_cleanup()["copies"][0]["only"], {2: ["face"]})
+        self.dev.face(71, [1], 7, 1)
+        ms.sync()
+        self.assertEqual(ms.view_cleanup()["copies"][0]["small"], {2: 1})
+
+    def test_cleanup_never_gives_up_the_larger_original(self):
+        for sec in ("00", "09"):                                # ze stejne chvile i z jineho data
+            when = "2020-05-01 10:00:00", ("2020-05-01 10:00:" if sec == "00" else "2021-05-01 10:00:") + sec
+            self.dev.photo(1, when[0], width=1600, height=1200, filesize=900)
+            self.dev.photo(2, when[1], width=640, height=480, filesize=100)
+            ms.sync()
+            if sec == "00":
+                ms.run_op({"op": "fav_add", "ids": [2]})
+            g, = self.cleanup({1: self.look(0), 2: self.look(0, sharp=2)})["copies"]
+            self.assertEqual((g["ids"], g["extra"]), ([2, 1], []))
 
     def test_cleanup_plain_patterns_are_not_copies(self):
         self.dev.photo(1, "2020-05-01 10:00:00")
@@ -644,6 +690,43 @@ class StudioTest(unittest.TestCase):
                   {"op": "person_name", "name": " ", "accept": [41]}):
             self.assertRaises(ms.OpError, ms.run_op, p)
         self.assertEqual(len(self.dev.calls), calls)
+
+    def test_people_the_device_did_not_see(self):
+        self.crowd()
+        pm, calls = ms.people_marks, len(self.dev.calls)
+        def mark(on=True, person=1, ids=(8,)):
+            return pm.mark(ms, {"person": person, "ids": list(ids), "on": on})
+        before = self.people()[0]["Alena"][0]
+        self.assertEqual(mark(ids=[1, 8]), 1)       # na 1 ji zarizeni vidi samo
+        self.assertEqual(self.people()[0]["Alena"][0], sorted(before + [8]))
+        self.assertEqual(ms.item_detail(8)["marks"], [{"pid": 1, "name": "Alena"}])
+        self.assertEqual((mark(), mark(False), mark(False), mark()), (0, 1, 0, 1))
+        for bad in ({"person": 99, "ids": [8], "on": True}, {"person": 3, "ids": [8], "on": True}, {"person": 1, "ids": [], "on": True}, {"person": 1, "ids": ["8"], "on": True}):
+            self.assertRaises(pm.MarkError, pm.mark, ms, bad)
+        self.assertEqual(len(self.dev.calls), calls)
+        # odebrani: zarizeni se ptame jen na fotku, na ktere obliceje zna
+        ms.run_op({"op": "person_remove", "person": 1, "ids": [8]})
+        self.assertEqual(len(self.dev.calls), calls)
+        mark()
+        ms.run_op({"op": "person_remove", "person": 1, "ids": [1, 8]})
+        self.assertEqual(self.dev.calls[-1], ("DELETE", "person/1/content", [1]))
+        self.assertEqual(self.people()[0]["Alena"][0], [2])
+        # slouceni a nahrazena fotka
+        mark()
+        self.dev.merge_keeps = max
+        ms.run_op({"op": "person_merge", "ids": [1, 2]})
+        self.assertIn(8, self.people()[0]["Alena"][0])
+        self.assertEqual(pm.shown(ms), {(2, 8)})
+        pm.copy(ms, 8, 7)
+        self.assertEqual(pm.shown(ms), {(2, 7), (2, 8)})
+        # poskozeny soubor nic nerozbije a zustane, jak je
+        with open(pm.FILE, "w") as f:
+            f.write('{"marks": [[1, 2]]}')
+        ms.set_catalog(ms.CAT)
+        self.assertNotIn(8, self.people()[0]["Alena"][0])
+        self.assertRaises(pm.MarkError, mark, True, 2)
+        with open(pm.FILE) as f:
+            self.assertEqual(f.read(), '{"marks": [[1, 2]]}')
 
     # ---- mista, stitky, vylety ----
     def places(self):

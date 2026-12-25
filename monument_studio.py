@@ -38,6 +38,7 @@ from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
+import people_marks
 import photo_dates
 import photo_repair
 import phone_link
@@ -809,6 +810,9 @@ def view_library(cat):
     for r, pid, ok in face_links(cat):
         if pid and r.get("content_id") in order:
             (sure if ok else maybe).setdefault(pid, set()).add(r["content_id"])
+    for pid, cid in people_marks.shown(sys.modules[__name__]):
+        if cid in order and T["person"].get(pid, {}).get("name"):
+            sure.setdefault(pid, set()).add(cid)
     people, groups = [], []     # pojmenovani lide a skupiny obliceju, ktere jeste nikdo nepojmenoval
     for p in T["person"].values():
         a, b = sure.get(p["id"], set()), maybe.get(p["id"], set())
@@ -1111,6 +1115,7 @@ def view_library_json(cat):
 LOOK_BITS = 128
 COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych fotek a u serie
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
+NAME_CONTRAST = 8                   # pri stejnem nazvu staci mensi kontrast (tmave fotky z koncertu)
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
 BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
 CLEANUP = {"key": None, "data": None, "faces": {}}
@@ -1233,13 +1238,16 @@ def similar_groups(looks, bits, tint):
     return groups
 
 
-def join_far_copies(looks, groups):
-    """Spoji temer stejne fotky z ruzne doby (preposlane a zmensene kopie s jinym nebo zadnym datem)."""
+def join_far_copies(looks, groups, names):
+    """Spoji temer stejne fotky z ruzne doby (preposlane a zmensene kopie s jinym nebo zadnym datem).
+    names = {id: nazev bez pripony}"""
     of = {k.id: g for g in groups for k in g}
     for k in looks:
         of.setdefault(k.id, [k])
     bands = {}
     for k in looks:
+        if NAME_CONTRAST <= k.contrast < FAR_CONTRAST and names.get(k.id):
+            bands.setdefault(names[k.id], []).append(k)
         if k.contrast >= FAR_CONTRAST:
             # pri nejvys 4 odlisnych bitech z 8 dilu aspon 4 sedi presne, staci tedy hledat podle dilu
             for n in range(LOOK_BITS // 16):
@@ -1256,21 +1264,30 @@ def join_far_copies(looks, groups):
     return list({id(g): g for g in of.values()}.values())
 
 
-# Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Zmereno na 150
-# verejnych fotkach: zmenseni a silna komprese posune prumernou barvu do 2,2 a kontrast do 2 %, orez o 4 % aspon 5 bitu.
+# Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Pri stejnem nazvu
+# staci jakekoli mensi rozliseni; samotny nazev nic nedokazuje, fotaky cisla opakuji (P1010002 z ruznych let). Ve skutecne
+# knihovne se ruzne fotky se stejnym nazvem lisi aspon o 40 bitu, zmenseniny nejvys o 4. Zmereno i na 150 verejnych fotkach: zmenseni a silna komprese posune prumernou barvu do 2,2 a kontrast do 2 %, orez o 4 % aspon 5 bitu.
 COPY_TINT, COPY_CONTRAST = 4, 0.03
 _REPAIRED = re.compile(r"_(opraveno|restored)\b", re.I)     # zvetsena oprava (photo_repair) neni lepsi nez jeji predloha
+
+
+def stem(c):
+    """Nazev bez pripony; zmensenina z HEIC byva JPG."""
+    return os.path.splitext(unicodedata.normalize("NFC", c.get("filename") or ""))[0].strip().lower()
 
 
 def is_reduced(big, small, a, b):
     """big, small = radky katalogu, a, b = jejich _Look."""
     w, h, x, y = (c.get(k) or 0 for c in (big, small) for k in ("width", "height"))
-    if not (w and h and x and y) or x * y * 2 > w * h or not (small.get("filesize") or 0) < (big.get("filesize") or 0):
+    if not (w and h and x and y) or x >= w or y >= h:
+        return False
+    named = stem(big) != "" and stem(big) == stem(small)
+    if not named and (x * y * 2 > w * h or not (small.get("filesize") or 0) < (big.get("filesize") or 0)):
         return False
     if min(abs(x - y * w / h), abs(y - x * h / w)) > 1.5 or _REPAIRED.search(big.get("filename") or ""):
         return False
-    return min(a.contrast, b.contrast) >= FAR_CONTRAST and abs(a.contrast - b.contrast) <= COPY_CONTRAST * a.contrast and \
-        a.differs(b, COPY_TINT) <= FAR_BITS
+    return min(a.contrast, b.contrast) >= (NAME_CONTRAST if named else FAR_CONTRAST) and \
+        abs(a.contrast - b.contrast) <= COPY_CONTRAST * a.contrast and a.differs(b, COPY_TINT) <= FAR_BITS
 
 
 # ------- nejlepsi ze serie -------
@@ -1405,12 +1422,16 @@ def view_cleanup():
             for r in CAT.tables["facecontent"].values():
                 if r.get("content_id") in looks and r.get("width") and r.get("height"):
                     boxes.setdefault(r["content_id"], []).append([v / 10000 for v in face_box(r)["box"]])
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine)
+            people = {}
+            for r, pid, sure in face_links(CAT):
+                if pid and sure:
+                    people.setdefault(r.get("content_id"), set()).add(pid)
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes, fine):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine, people):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -1428,6 +1449,25 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
     def pixels(i):
         return (own[i].get("width") or 0) * (own[i].get("height") or 0)
 
+    def reduced(ids):
+        """{zmensenina: jeji nejvetsi predloha}; predloha sama zmenseninou neni, takze ve skupine zustane."""
+        out, roots = {}, []
+        for i in sorted((i for i in ids if i in look_of), key=lambda i: (-pixels(i), i)):
+            big = next((j for j in roots if is_reduced(own[j], own[i], look_of[j], look_of[i])), None)
+            if big:
+                out[i] = big
+            else:
+                roots.append(i)
+        return out
+
+    def only_small(big, small):
+        """Co by se smazanim zmenseniny ztratilo, protoze to jeji predloha nema."""
+        a, b = own[big], own[small]
+        lost = {"date": dated(small) and not dated(big),
+                "place": bool(gps(b) or b.get("location_id")) and not (gps(a) or a.get("location_id")),
+                "face": bool(people.get(small, set()) - people.get(big, set()))}
+        return [k for k, v in lost.items() if v]
+
     def group(ids):
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
@@ -1441,19 +1481,24 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
                 judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
         # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
         # pak vetsi a ostrejsi
-        big = max(map(pixels, ids))
-        ids = sorted(ids, key=lambda i: (i not in kept, pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+        big, over = max(map(pixels, ids)), {} if same else reduced(ids)
+        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
                                          -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        only = {i: lost for i, lost in ((i, only_small(b, i)) for i, b in over.items()) if lost}
+        if only:
+            out["only"] = only
+        # zmensenina, ktera zustane, nesmi pripravit o misto svou predlohu
+        stay = set(only).union(b for i, b in over.items() if i in kept or i in only)
+        out["extra"] = [i for i in out["extra"] if i not in stay]
         if any(any(j[2]) for j in judged.values()):
             out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
         if not sure and ids[0] in look_of:
             # z ruzne doby se predvybiraji jen jiste zmensene kopie; kdyz ma dobre datum jen ta mensi, napred se prevezme
-            small = [i for i in out["extra"] if i in look_of and is_reduced(own[ids[0]], own[i], look_of[ids[0]], look_of[i])]
-            better = [] if dated(ids[0]) else [i for i in small if dated(i)]
+            better = [i for i, lost in only.items() if "date" in lost and over[i] == ids[0]]
             if better:
                 out["date"] = max(better, key=lambda i: (pixels(i), i))
-            out["small"] = [i for i in small if i not in better]
+            out["small"] = {i: over[i] for i in out["extra"] if i in over}
         # podle ceho je navrh: posouzene obliceje, nebo zatim jen velikost a ostrost cele fotky
         if judged or any(i in look_at for i in ids):
             out["faces"] = bool(judged)
@@ -1464,7 +1509,8 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
         if c.get("checksum"):
             exact.setdefault(c["checksum"], []).append(i)
     exact = [ids for ids in exact.values() if len(ids) > 1]
-    near = [[k.id for k in g] for g in join_far_copies(photos, similar_groups(photos, COPY_BITS, 16))]
+    near = [[k.id for k in g] for g in join_far_copies(photos, similar_groups(photos, COPY_BITS, 16),
+                                                     {k.id: stem(own[k.id]) for k in photos})]
     of = {i: g for g in near for i in g}
     for ids in exact:           # shodne soubory patri k sobe, i kdyz jeste nemaji otisk
         whole = list(dict.fromkeys(i for j in ids for i in of.get(j, [j])))
@@ -1580,6 +1626,9 @@ def item_detail(cid):
         faces = [dict(face_box(r), f=r.get("face_id"), pid=pid, ok=ok, name=T["person"].get(pid, {}).get("name") or None)
                  for r, pid, ok in face_links(CAT) if r.get("content_id") == cid]
         faces.sort(key=lambda f: (f["name"] is None, f["box"][0]))
+        surely = {f["pid"] for f in faces if f["ok"]}
+        marks = [{"pid": pid, "name": T["person"][pid]["name"]} for pid, i in people_marks.shown(sys.modules[__name__])
+                 if i == cid and pid not in surely and T["person"].get(pid, {}).get("name")]
         return {
             "id": cid, "name": c.get("filename"), "size": c.get("filesize"), "w": c.get("width"), "h": c.get("height"),
             "s": shot_time(c), "guessed": (c.get("taken_at") or 0) <= 86400, "stored": c.get("stored_at"),
@@ -1591,7 +1640,7 @@ def item_detail(cid):
             "albums": [{"id": a["id"], "name": a["name"]} for a in view_library()["albums"] if cid in a["ids"]],
             "tags": sorted({tag_name(T["tag"][r["tag_id"]]) for r in T["tagcontent"].values()
                             if r.get("content_id") == cid and r.get("tag_id") in T["tag"]}),
-            "faces": faces,
+            "faces": faces, "marks": sorted(marks, key=lambda m: m["name"].lower()),
         }
 
 
@@ -1721,11 +1770,28 @@ def dev_message(data):
     return data.get("message") or (ui.get("message") if isinstance(ui, dict) else None)
 
 
+def _unmark(p):
+    """Fotky, ktere k cloveku patri jen nasi znackou, zarizeni nezna. Vrati zbytek a to, jestli uz nic nezbylo."""
+    pid, ids = _id(p, "person"), _ids(p)
+    with LOCK:
+        marked = {c for q, c in people_marks.shown(sys.modules[__name__]) if q == pid} & set(ids)
+        if not marked:
+            return p, False
+        people_marks.put(sys.modules[__name__], [(pid, c) for c in marked], False)
+        faces = {r.get("content_id") for r, q, _ in face_links(CAT) if q == pid}
+    rest = [i for i in ids if i in faces or i not in marked]
+    return dict(p, ids=rest), not rest
+
+
 def run_op(p):
     if p.get("op") not in OPS:
         raise OpError("Neznámá akce")
     if p["op"] != "restart" and (CAT is None or NEEDS_FULL):
         raise OpError("Počkej, až se dokončí stažení katalogu")
+    if p["op"] == "person_remove":
+        p, done = _unmark(p)
+        if done:
+            return {"ok": True}
     steps = OPS[p["op"]](p)
     if isinstance(steps, tuple):
         steps = [steps]
@@ -1763,6 +1829,14 @@ def run_op(p):
             break
     else:
         out["stale"] = True
+    for pids in (s[2]["pids"] for s in steps if s[1] == "v2/person/merge"):     # i pojmenovani skupiny jmenem, ktere uz existuje
+        with LOCK:
+            left = [i for i in pids if i in CAT.tables["person"]]
+        try:
+            if len(left) == 1:
+                people_marks.move(sys.modules[__name__], pids, left[0])
+        except people_marks.MarkError as e:
+            out["warning"] = str(e)
     if p["op"] == "person_merge":
         # Kterou z osob zarizeni nechalo, neni zdokumentovane: pripadne vrat vybrane jmeno
         with LOCK:
@@ -2382,6 +2456,9 @@ def film_shots(p):
                 faces[r["content_id"]] += 1
                 if pid in names:
                     known.setdefault(r["content_id"], set()).add(pid)
+        for pid, cid in people_marks.shown(sys.modules[__name__]):
+            if cid in want and pid in names:
+                known.setdefault(cid, set()).add(pid)
         albums = {i for a in lib["albums"] for i in a["ids"]}
         out = []
         for i in items:
@@ -2617,6 +2694,10 @@ class CompressDevice:
 
     def transfer(self, old, new):
         """Prenese datum, alba a oblibene na novou polozku. Vrati seznam toho, co se neprenslo."""
+        try:
+            people_marks.copy(sys.modules[__name__], old, new)
+        except people_marks.MarkError as e:
+            print("Compression:", e)
         albums, covers, fav, people = self.links(old)
         has = self.links(new)
         a, b = self.row(old), self.row(new)
@@ -3036,6 +3117,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/mark":
+            return self._send(200, {"ok": True, "n": people_marks.mark(sys.modules[__name__], payload)})
         if p == "/api/trip_cover":
             set_trip(payload, "photo")
             return self._send(200, {"ok": True})
@@ -3322,6 +3405,8 @@ a{color:var(--link)}
 .crop img{position:absolute;max-width:none}
 .vfaces{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .vfaces button{width:76px;padding:0;background:none;border:0;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.vmarks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.vmarks span{display:inline-flex;align-items:center;gap:4px;padding-left:10px;border-radius:16px;background:#fff2}
+.vmarks span button{background:none;border:0;padding:4px 9px}
 .vfaces .crop{width:56px;height:56px;border-radius:50%;margin:0 auto 4px}
 /* prohlizec: ikony, otaceni */
 #title{min-width:min(9em,30vw)}
@@ -3533,7 +3618,8 @@ const EN={
 'Nastavit jako fotku osoby':'Set as profile photo','Fotka osoby je změněná':'Profile photo changed','Změnit fotku':'Change photo',
 'Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.':'Click the photo that should represent this person. Photos where they are alone come first.','Žádná fotka s touhle osobou tu není.':'There is no photo of this person here.',
 'Klikni na fotku, která má výlet zastupovat.':'Click the photo that should represent this trip.','Fotka':'Photo','Nahoře jsou oblíbené.':'Favorites come first.','Fotka výletu je změněná':'Trip photo changed',
-'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, výlety nejde upravit':'The file covers.json is damaged, trips cannot be changed',
+'Na fotce je i…':'Also in the photo…','Na fotkách je i…':'Also in the photos…','Přidat':'Add','Pro lidi, jejichž obličej Monument nenašel. Uvidíš je ve Studiu a v appce Domácí fotky, v oficiální appce ne.':'For people whose face the Monument did not find. You see them in Studio and in the Home Photos app, not in the official app.','Tohle jméno mezi lidmi není. Nového člověka jde založit jen z obličeje.':'This name is not among people. A new person can only be made from a face.','Tenhle člověk už mezi lidmi není':'This person is no longer among people','Soubor marks.json je poškozený, lidi teď nejde přidat':'The file marks.json is damaged, people cannot be added now',
+ 'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, výlety nejde upravit':'The file covers.json is damaged, trips cannot be changed',
 'Tenhle výlet už tu není, načti stránku znovu':'This trip is no longer here, reload the page','Přejmenovat výlet':'Rename trip','Název výletu':'Trip name','Výlet je přejmenovaný':'Trip renamed','Vrátit původní název':'Restore the original name','Výlet má zase původní název':'The trip has its original name again',
 'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
 'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
@@ -3589,7 +3675,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -3609,7 +3695,7 @@ const EN={
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.':'Nothing here. Try another period or kind of groups.',
 'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. From different dates it takes only clear smaller copies. Skips favorites and album photos. Deletes nothing.',
-'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
+'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','místo jen tady':'only this one has a place','potvrzený obličej jen tady':'confirmed face only here','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
 'Větší fotka nemá správné datum. Dostane ho z menší kopie, a když jí chybí místo, tak i to.':'The larger photo has no correct date. It gets the one from the smaller copy, and the place too if it has none.',
 'datum má jen menší kopie, napřed ho převezmi: {0}':'only the smaller copy has a date, take it over first: {0}',
 'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.':'Marks everything you see now except favorites and album photos. Deletes nothing.',
@@ -4293,6 +4379,7 @@ function selChanged(){
       bar.append(button(p.name?tf('Není to {0}',p.name):'Tenhle člověk to není',()=>ask('Odebrat fotky od člověka?',tf('{0} už nebude patřit k {1}. Fotky v knihovně zůstanou. Zpátky je jde přidat jen po jedné.',items(ids.length),p.name||t('téhle skupině')),'Odebrat',()=>op({op:'person_remove',person:p.id,ids},'Odebráno od člověka').then(clearSel,quiet),true)));
       if(p.name&&ids.length===1)bar.append(button('Nastavit jako fotku osoby',()=>op({op:'person_cover',person:p.id,id:ids[0]},'Fotka osoby je změněná').then(clearSel,quiet)));
     }
+    bar.append(button(ids.length>1?'Na fotkách je i…':'Na fotce je i…',()=>markDlg(ids)));
     if(ROUTE.v==='trip'&&ids.length===1&&!BYID.get(ids[0])?.v){
       const tp=TRIPS?.find(x=>x.id===ROUTE.id);
       if(tp&&tp.cover!==ids[0])bar.append(button('Nastavit jako fotku výletu',()=>setTripCover(tp,ids[0])));
@@ -4371,7 +4458,7 @@ const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
 const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
-const cleanFar=g=>new Set(g.small||[]);
+const cleanFar=g=>new Set(Object.keys(g.small||{}).filter(i=>BYID.has(g.small[i])).map(Number)); // predloha musi v knihovne porad byt
 const cleanTime=s=>s==null?t('Bez data'):new Date(s*1000).toLocaleString(LOC,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
 /* Vetsi fotka datum nema nebo ma nesmyslne: prevezme ho z mensi kopie, jinak by se smazanim ztratilo. */
 async function cleanDate(g,b){
@@ -4411,7 +4498,7 @@ function cleanFilt(list){
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(!list.length)return;
   const s=document.createElement('span');s.className='muted';s.textContent=mb(cleanBytes(list.map(i=>i.id)));
-  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!x.small?.length&&!x.date):0,date=copies?n(x=>x.date):0;
+  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!cleanFar(x).size&&!x.date):0,date=copies?n(x=>x.date):0;
     s.textContent=[tf('Skupin: {0}',num(ks.length)),mb(cleanBytes(list.map(i=>i.id))),tf('návrh podle obličejů: {0}',num(n(x=>x.faces===true))),
       wait?tf('obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}',num(wait)):'',date?tf('datum má jen menší kopie, napřed ho převezmi: {0}',num(date)):'',far?tf('z různé doby, vyber ručně: {0}',num(far)):''].filter(Boolean).join(' · ');}
   box.append(s);
@@ -4446,15 +4533,16 @@ function cleanCell(d,it){
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
   if(g&&!g.sure&&cleanTab()==='copies')d.insertAdjacentHTML('beforeend',`<span class="flaw when">${[cleanTime(it.s)].concat(cleanNotes(g,it)).join('<br>')}</span>`);
-  const m=cleanFlaw(g?.marks?.[it.id]);
+  const m=[cleanFlaw(g?.marks?.[it.id])].concat(g?.sure?cleanNotes(g,it):[]).filter(Boolean).join(', ');
   if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${m}</span>`);
 }
 /* proc je fotka horsi: obliceje, a u fotek z ruzne doby datum a zmenseni */
 const cleanFlaw=m=>m?['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', '):'';
 function cleanNotes(g,it){
-  if(g.sure||cleanTab()!=='copies')return [];
-  const main=BYID.get(g.ids[0]),only=g.date===it.id,small=cleanFar(g).has(it.id),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
-  return [only?t('datum jen tady'):old&&small?t('starší datum'):'',small||only?t('zmenšená kopie'):''].filter(Boolean);
+  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady'}[k]));
+  if(g.sure||cleanTab()!=='copies')return only;
+  const small=cleanFar(g).has(it.id),main=BYID.get(g.small?.[it.id]||g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
+  return [...only,old&&small?t('starší datum'):'',small||only.length?t('zmenšená kopie'):''].filter(Boolean);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -4709,6 +4797,19 @@ function nameDlg(pid,faces,review){
     if(!accept.length)return toast('Nech vybraný aspoň jeden obličej.');
     saveName(pid,name,accept,reject);};
 }
+/* lide, jejichz oblicej zarizeni nenaslo; seznam je jen ve Studiu a v appce */
+async function mark(person,ids,on,done){
+  try{await api('/api/mark',{person,ids,on});await refresh();toast(t(done)+'.');}catch(e){fail(e);throw e;}
+  if(!$('#viewer').hidden&&PREF.info)info(VID);
+}
+function markDlg(ids){
+  openDlg(`<form><h2>${t(ids.length>1?'Na fotkách je i…':'Na fotce je i…')}</h2><p style="margin-top:0">Pro lidi, jejichž obličej Monument nenašel. Uvidíš je ve Studiu a v appce Domácí fotky, v oficiální appce ne.</p>${nameInput()}<p id="nHint" style="margin:10px 0 0"></p>
+    <div class="btns"><button type="button" data-close>Zrušit</button><button class="acc">Přidat</button></div></form>`);
+  $('#nName').focus();$('#nName').oninput=()=>{$('#nHint').textContent='';};
+  dlg.querySelector('form').onsubmit=e=>{e.preventDefault();const p=knownName();
+    if(!p){$('#nHint').textContent=t('Tohle jméno mezi lidmi není. Nového člověka jde založit jen z obličeje.');return;}
+    dlg.close();mark(p.id,ids,true,tf('Přidáno k {0}',p.name)).then(()=>unselect(ids),quiet);};
+}
 function dropPerson(p){if(!p)return;
   ask(p.name?tf('Zrušit osobu {0}?',p.name):'Smazat skupinu obličejů?',tf('Zařízení zapomene, kdo je na {0}. Vrátit to nejde. Fotky v knihovně zůstanou.',items(p.ids.length)),p.name?'Zrušit osobu':'Smazat skupinu',()=>op({op:'person_delete',ids:[p.id]},p.name?'Osoba je zrušená':'Skupina je smazaná').then(()=>{if(ROUTE.v==='person')location.hash='people';},quiet),true);}
 function personActions(p){
@@ -4761,11 +4862,13 @@ async function info(id){
       ['Datum',d.s==null?t('Neznámé'):esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?t(' (podle názvu souboru)'):'')],
       ['Místo',esc(d.place)+(d.lat?`<br><a href="#map" data-map>Ukázat na mapě</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:'')],
       ['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
-      ['Lidé',d.faces.length?'<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div>':''],
+      ['Lidé','<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div><div class="vmarks">'+d.marks.map(m=>`<span><a href="#person/${m.pid}">${esc(m.name)}</a><button data-unmark="${m.pid}" aria-label="${esc(tf('Není to {0}',m.name))}" title="${esc(tf('Není to {0}',m.name))}">×</button></span>`).join('')+(ROUTE.v==='trash'?'':`<button data-mark>${t('Na fotce je i…')}</button>`)+'</div>'],
       ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')]];
     box.innerHTML='<dl style="margin:0">'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
     placeCrops(box);
     box.querySelectorAll('a[href^="#"]').forEach(a=>a.onclick=()=>{if(a.dataset.map!=null)MAPGO=BYID.get(id);closeViewer();if(MAPGO&&ROUTE.v==='map')mapShow();});
+    if(box.querySelector('[data-mark]'))box.querySelector('[data-mark]').onclick=()=>markDlg([id]);
+    box.querySelectorAll('[data-unmark]').forEach(b=>b.onclick=()=>mark(+b.dataset.unmark,[id],false,'Odebráno od člověka').catch(quiet));
     box.querySelectorAll('[data-face]').forEach(b=>b.onclick=()=>{
       const f=d.faces[+b.dataset.face];
       if(f.name){closeViewer();location.hash='person/'+f.pid;}
@@ -5200,7 +5303,7 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
     (s.app?`<p class="muted" style="margin:12px 0 0">${esc(tf('Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.',s.app))}</p>`:'')+

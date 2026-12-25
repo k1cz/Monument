@@ -96,7 +96,7 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
         }
         val people = catalog.people().associate { it.id to it.name }
         val faces = arrayOfNulls<MutableSet<Long>>(items.size)
-        db.query("SELECT fc.content_id, f.person_id FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id WHERE f.status=1") {
+        db.query("SELECT photo, person FROM $WHO") {
             (it.long(0) ?: -1) to (it.long(1) ?: -1)
         }.forEach { (c, p) ->
             val i = at[c] ?: return@forEach
@@ -234,6 +234,10 @@ class Library(private val catalog: Catalog, private val db: Db, private val loca
     fun tripChoices(): List<TripChoice> = choices.all()
     fun addTripChoices(others: List<TripChoice>): Boolean = choices.merge(others)
     fun tripPhoto(trip: Trip, photo: Long) = choices.photo(trip, photo)
+
+    /** Says that the person is in these photos, or takes that back. The device does not know about it. */
+    fun mark(person: Long, photos: Collection<Long>, on: Boolean) =
+        catalog.marks.put(person, if (on) photos - catalog.items(Shelf.OfPerson(person)).map { it.id }.toSet() else photos, on)
 
     fun find(filter: Filter): Found {
         val x = index()

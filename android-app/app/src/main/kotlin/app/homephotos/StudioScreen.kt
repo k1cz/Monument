@@ -72,7 +72,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
     val state = _state.asStateFlow()
 
     /** Null until Studio says how it is. */
-    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null, /** Studio shares trips. */ val trips: Boolean = true)
+    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null, /** Studio shares all that it could. */ val shares: Boolean = true)
     private val _health = MutableStateFlow(Health())
     val health = _health.asStateFlow()
 
@@ -111,19 +111,19 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
 
     private fun serial() = home.pairing?.who?.serial.orEmpty()
 
-    private fun ask(studio: Studio) = Health(describes = studio.describes(serial()), trips = home.shareTrips(studio))
+    private fun ask(studio: Studio) = Health(describes = studio.describes(serial()), shares = home.share(studio))
 
     fun check() = work { home.studio.value?.let(::ask) ?: Health() }
 
     /** Runs while the app is on the screen. What was chosen meanwhile, or while the computer was off, gets there the next time. */
-    suspend fun keepTrips() {
+    suspend fun keepSharing() {
         var silent = 0
         while (true) {
             val studio = home.studio.value
             if (studio != null) silent = withContext(Dispatchers.IO) {
                 if (home.networks().isEmpty()) return@withContext silent
                 try {
-                    home.shareTrips(studio)
+                    home.share(studio)
                     0
                 } catch (e: DeviceException) {
                     if (silent == 0) trouble(e)     // written down once
@@ -199,7 +199,7 @@ fun StudioScreen(model: Model) = Column {
         if (health.working) CircularProgressIndicator(Modifier.size(28.dp))
         health.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
         health.describes?.let { Text(stringResource(if (it) R.string.studio_ready else R.string.studio_no_look), color = MaterialTheme.colorScheme.primary) }
-        if (health.describes != null && !health.trips) Text(stringResource(R.string.studio_old))
+        if (health.describes != null && !health.shares) Text(stringResource(R.string.studio_old))
         if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (health.trouble == StudioTrouble.SILENT) OutlinedButton({ model.asking.findAgain() }, enabled = !health.working) { Text(stringResource(R.string.pair_find)) }
             else OutlinedButton({ model.asking.check() }, enabled = !health.working) { Text(stringResource(R.string.try_again)) }

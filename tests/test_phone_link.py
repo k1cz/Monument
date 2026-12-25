@@ -164,6 +164,24 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertNotEqual(share([new])[0], 200)
         self.assertEqual(stored(), "{")     # poskozeny soubor zustava, jak je
 
+    def test_marks_of_people_are_shared(self):
+        self.patch(pl.people_marks, "FILE", os.path.join(os.path.dirname(pl.FILE), "marks.json"))
+        self.app.LOCK, self.app.CAT, self.app.write_atomic = threading.RLock(), None, ms.write_atomic
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def share(*rows, device=device):
+            code, got = self.ask("/link/marks", {"device": device, "marks": list(rows)}, key)
+            return got["marks"] if code == 200 else code
+        self.assertEqual(share([1, 5, 1, 10], [1, 6, 1, 11]), [[1, 5, 1, 10], [1, 6, 1, 11]])
+        self.assertEqual(share([1, 5, 0, 20], [1, 6, 0, 3]), [[1, 6, 1, 11], [1, 5, 0, 20]])     # novejsi plati, i zruseni
+        self.assertEqual(share([1, 5, 1, 20]), [[1, 6, 1, 11], [1, 5, 1, 20]])      # pri stejnem case na obou stranach stejne
+        same = share()
+        for bad in (5, None, [1, 5, 1], [1, 5, 2, 99], [1, 5, True, 99], ["1", 5, 1, 99], [-1, 5, 1, 99], [1, 5, 1, 1 << 60], [1.5, 5, 1, 99]):
+            self.assertEqual(share(bad), same, bad)
+        self.assertEqual(share([1, 5, 0, 99], device="jiny"), 409)
+        self.assertEqual(self.ask("/link/marks", {"device": device, "marks": "x"}, key)[0], 400)
+        self.assertEqual(len(share(*([7, n + 1, 1, 1000 + n] for n in range(3000)))), 3002)
+
     def test_photo_is_restored_only_the_way_the_page_does_it(self):
         pr, calls = pl.photo_repair, []
         def says(name, answer):

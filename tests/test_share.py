@@ -66,7 +66,7 @@ class ShareVideoTest(unittest.TestCase):
             self.c.discard(1)
             self.c.jobs[1] = job
         self.assertIn("1: original read, 9000 B from byte 0, source share", notes[0])
-        self.assertIn("9000 -> 3030 B", notes[1])
+        self.assertIn("9000 -> 3030 B", notes[2])
         self.assertIn("removed from the queue in state ready, source share, 9000 -> 3030 B, score 95.4", notes[-1])
         self.assertEqual((self.state(), self.c.jobs[1]["via"], seen[0]), (vc.READY, "share", self.raw))
         self.assertEqual(len(self.dev.reads), 1)        # ze zarizeni jen maly kousek na porovnani

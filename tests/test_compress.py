@@ -239,10 +239,34 @@ class CompressTest(unittest.TestCase):
         self.dev.release(drop=True)
         job["next"] = 0
         self.send()
-        self.assertIsNone(job["new_id"])
+        self.assertEqual((job["new_id"], job["state"], self.trashed()), (None, vc.ERROR, []))    # znovu ho posle jen clovek
         self.dev.hold, job["next"] = False, 0
+        self.c.retry(1)
         self.send()
         self.assertEqual((job["state"], self.trashed()), (vc.DONE, [1]))
+
+    def test_history_survives_and_replaced_video_is_not_offered_again(self):
+        self.make()
+        self.c.discard(1)
+        self.c.add([1], "small")
+        while self.c.work(vc.QUEUED, self.c.make):
+            pass
+        tried = self.c.status()["past"][1]["tried"]
+        self.assertEqual((tried["normal"], tried["small"][0]), ([9000, 3030, 95.4], 9000))
+        self.c.replace([1])
+        self.send()
+        new = self.c.jobs[1]["new_id"]
+        self.c.discard(1)
+        ms.COMPRESS = None
+        c = ms.get_compress()                   # po novem spusteni
+        self.assertEqual((c.jobs, c.past[new]["replaced"], c.past[new]["tried"]), ({}, "small", {"small": tried["small"]}))
+        with self.assertRaisesRegex(vc.CompressError, "zkomprimované"):
+            c.add([new], "high")
+        self.video(5, filename="stare_komprese.mp4")
+        self.video(6)
+        ms.sync()
+        c.add([5, 6, new], "high")
+        self.assertEqual(list(c.jobs), [6])
 
     def test_small_gain_and_bad_results_are_refused(self):
         self.tool.new_size = 8500

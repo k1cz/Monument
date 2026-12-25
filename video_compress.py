@@ -12,6 +12,7 @@ import hashlib, http.client, json, os, re, shutil, struct, threading, time
 
 import safe_file, studio_log
 import updates
+import video_tracks
 from ffmpeg_tool import FfmpegError
 from pc_backup import BackupError, checksum, upload
 
@@ -22,7 +23,7 @@ LEAN = 3                    # Mbit/s na milion bodu obrazu; videa pod touhle hra
 PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubor zaradi
 REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3                   # kolikrat se stahovani po vypadku zopakuje
-DROPS = 3                   # kolikrat se nahraje znovu soubor, ktery zarizeni zahodilo
+DROPS = 1                   # po kolika zahozenich se nahravani vzda; velke video se samo znovu neposila, rozhodne clovek
 KEEP_CONTAINER = ("mov", "m4v", "mp4")
 
 # stavy
@@ -60,10 +61,13 @@ def duration(info):
     return float((info.get("format") or {}).get("duration") or 0)
 
 
+SUFFIX = "_komprese"
+
+
 def output_name(name):
     """Jiny nazev nez original: video se stejnym nazvem skutecne zarizeni pri zkousce prijalo a pak zahodilo."""
     base, ext = os.path.splitext(name)
-    return base + "_komprese" + (ext if ext[1:].lower() in KEEP_CONTAINER else ".mp4")
+    return base + SUFFIX + (ext if ext[1:].lower() in KEEP_CONTAINER else ".mp4")
 
 
 def encode_args(info, src, out, cq):
@@ -71,7 +75,7 @@ def encode_args(info, src, out, cq):
     if v.get("field_order") in ("tt", "bb", "tb", "bt"):
         raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
     deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
-    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0", "-map_chapters", "-1", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
             "-cq", str(cq), "-b:v", "0", "-maxrate", "200M", "-bufsize", "400M", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
     args += ["-profile:v", "main10", "-pix_fmt", "p010le"] if deep else ["-pix_fmt", "yuv420p"]
     if any(k.startswith("com.apple.quicktime.") for k in tags(info)):
@@ -86,14 +90,22 @@ def encode_args(info, src, out, cq):
     return args + ["-f", "mov" if out.lower().endswith(".mov") else "mp4", "-y", out]
 
 
-def losses(info):
+def side_tracks(info):
+    """Druhy stop, ktere nejsou obraz ani zvuk: senzory, GPS, titulky dronu."""
+    return [s.get("codec_tag_string") or "" for s in info["streams"] if s.get("codec_type") not in ("video", "audio")]
+
+
+def losses(info, after=None):
     """Co prevod ze souboru zahodi; uzivatel to vidi pred potvrzenim."""
-    out = []
+    out, left = [], side_tracks(after) if after else []
+    for kind in side_tracks(info):
+        if kind in left:
+            left.remove(kind)
+        elif kind not in ("fdsc", "tmcd"):      # zachranny popis puvodniho kodovani a casova znacka nikomu chybet nebudou
+            out.append("telemetry")
     for s in info["streams"]:
         if any("dovi" in (d.get("side_data_type") or "").lower() for d in s.get("side_data_list") or ()):
             out.append("dolby")
-        if (s.get("codec_tag_string") or "") in ("gpmd", "camm", "djmd", "dbgi"):
-            out.append("telemetry")
         if s.get("color_transfer") == "smpte2084":
             out.append("hdr10")
     return sorted(set(out))
@@ -202,6 +214,36 @@ class Compressor:
             pass
         except (OSError, ValueError, KeyError, TypeError) as e:
             print("Could not load the compression queue:", e)
+        # co uz se s videi zkusilo; na rozdil od fronty se nemaze: {id: {"tried": {kvalita: [pred, po, obraz]}, "replaced": kvalita}}
+        self.past_file, self.past = os.path.join(folder, "history.json"), {}
+        try:
+            with open(self.past_file, encoding="utf-8") as f:
+                self.past = {int(k): v for k, v in json.load(f).items()}
+        except FileNotFoundError:
+            for j in self.jobs.values():
+                self.remember(j)
+        except (OSError, ValueError, AttributeError) as e:
+            print("Could not load the compression history:", e)
+
+    def remember(self, job, replaced=False):
+        """Zapise vysledek prevodu. Po vymene patri k nove polozce, original je v kosi."""
+        if not job.get("new_size"):
+            return
+        with self.lock:
+            result = {job["quality"]: [job["size"], job["new_size"], job.get("score")]}
+            self.past.setdefault(job["id"], {}).setdefault("tried", {}).update(result)
+            if replaced:
+                self.past[job["new_id"]] = {"tried": result, "replaced": job["quality"]}
+            os.makedirs(self.folder, exist_ok=True)
+            tmp = self.past_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.past, f)
+            os.replace(tmp, self.past_file)
+
+    def finished(self, row):
+        """Je tohle video uz vysledek zmenseni? Starsi vymeny se poznaji jen podle nazvu."""
+        return bool(self.past.get(row["id"], {}).get("replaced")) or \
+            os.path.splitext(row.get("filename") or "")[0].endswith(SUFFIX)
 
     def save(self):
         with self.lock:
@@ -234,6 +276,9 @@ class Compressor:
         rows = [self.dev.row(i) for i in ids]
         for r in rows:
             self.allowed(r)
+        rows = [r for r in rows if not self.finished(r)]
+        if not rows:
+            raise CompressError("Video už je zkomprimované")
         with self.lock:
             for r in rows:
                 self.asked.add(r["id"])
@@ -290,7 +335,7 @@ class Compressor:
             job = self.job(cid, ERROR)
             self.asked.add(cid)
             again = bool(job.get("confirmed_upload") and self.output(cid))
-            self.update(job, state=SEND if again else QUEUED, error=None, since=None)
+            self.update(job, state=SEND if again else QUEUED, error=None, since=None, drops=0)
         self.wake[SEND if again else QUEUED].set()
 
     def undo(self, cid):
@@ -332,6 +377,7 @@ class Compressor:
             busy = {n["id"] for n in self.now.values()}
             return {"jobs": sorted((dict(j) for j in self.jobs.values()), key=lambda j: j["at"]),
                     "now": [dict(n) for n in self.now.values()], "resting": self.resting > time.time(),
+                    "past": {k: dict(v) for k, v in self.past.items()},
                     "settling": any(j["state"] in (QUEUED, SEND) and j["id"] not in busy and not self.allowed_now(j)
                                     for j in self.jobs.values())}
 
@@ -437,13 +483,18 @@ class Compressor:
             length = duration(before)
             self.tool.run(encode_args(before, src, out, QUALITY[job["quality"]]),
                           self._phase(QUEUED, "encode", length), stop)
+            try:
+                video_tracks.carry(src, out)
+            except video_tracks.TrackError as e:        # video je i bez nich v poradku, chybejici stopu ohlasi losses
+                studio_log.note("compress", "{}: camera data not carried over: {}".format(cid, e))
             if location(before):
                 add_location(out, location(before))
             new = os.path.getsize(out)
             studio_log.note("compress", "{}: converted at quality {}, {} -> {} B".format(cid, job["quality"], size, new))
             if new > size * (1 - MIN_GAIN):
                 self.clean(cid)
-                return self.update(job, state=NOGAIN, new_size=new)
+                self.update(job, state=NOGAIN, new_size=new)
+                return self.remember(job)
             after = self.tool.probe(out)
             check(before, after)
             # cele prehrani odhali i poskozeni uprostred souboru
@@ -456,7 +507,8 @@ class Compressor:
             raise
         os.remove(src)
         self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
-                    losses=losses(before), codec=video_stream(before).get("codec_name"))
+                    losses=losses(before, after), codec=video_stream(before).get("codec_name"))
+        self.remember(job)
 
     def pictures(self, before, after, src, out, length):
         """Stejne okamziky z obou verzi pro porovnani v telefonu; original se pak uz znovu cist nemusi. Vrati pocet dvojic."""
@@ -560,6 +612,7 @@ class Compressor:
         self.dev.remember(old)
         self.dev.op({"op": "trash", "ids": [cid]})
         self.update(job, state=DONE, lost=lost, finished=time.time())
+        self.remember(job, True)
         self.clean(cid)
 
     def upload(self, path, job, old, stop):
@@ -587,7 +640,7 @@ class Compressor:
             drops = job.get("drops", 0) + 1
             self.update(job, new_id=None, drops=drops)
             if drops >= DROPS:
-                raise CompressError("Zařízení nové video opakovaně zahodilo")
+                raise CompressError("Monument nové video po nahrání zahodil, originál zůstal")
         elif time.time() - (job.get("since") or 0) > PROCESSING_LIMIT:
             raise CompressError("Zařízení nové video ani po hodině nezařadilo do knihovny")
         self.update(job, next=time.time() + 15)

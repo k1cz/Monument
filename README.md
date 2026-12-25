@@ -276,8 +276,12 @@ from start to end. After you confirm, it is uploaded, downloaded back and compar
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
 one that had the original's name. If anything could not be carried over (for example tagged people), both versions stay and you
 decide. The picture is also scored against the original (VMAF, if ffmpeg has it); only videos scoring 90 or more with no known loss
-can be replaced in bulk. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR and action-camera telemetry is lost;
+can be replaced in bulk. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
+Tracks that ffmpeg would drop (GoPro telemetry with GPS, DJI and other sensor or subtitle tracks) and the camera's settings are copied into the
+new file byte for byte and compared afterwards; if that is not possible, Studio says so and leaves the video out of bulk replacing. `history.json`
+there remembers which quality was tried and what it saved, so a compressed video is not offered again. If the device drops an uploaded video, Studio
+does not send it again by itself.
 
 Restoring photos runs on this computer's graphics card. The only download is the model weights (up to 145 MB, on first
 use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://github.com/JingyunLiang/SwinIR) (Apache 2.0),
@@ -290,7 +294,7 @@ downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bi
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (reading from the network folder), `video_compress.py` (video compression), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (reading from the network folder), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

@@ -3421,6 +3421,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .cell .hit~.tag{bottom:auto;top:6px}
 .cell .fav{position:absolute;right:6px;top:4px;color:var(--acc);font-size:16px;text-shadow:0 1px 3px #000}
 .cell .have{position:absolute;left:6px;bottom:6px;z-index:2;background:var(--ok);color:#06251a;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
+.cell .cz{position:absolute;right:6px;bottom:28px;max-width:calc(100% - 12px);background:#000b;border:1px solid #fff5;border-radius:5px;padding:0 5px;font-size:11px}.cell .cz.ok{background:var(--ok);border-color:transparent;color:#06251a;font-weight:600}
 .cell .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--dim);font-size:11px;overflow-wrap:anywhere}
 .cell .chk{position:absolute;left:6px;top:6px;width:24px;height:24px;padding:0;border-radius:50%;background:#0008;border:2px solid #fffc;color:transparent;font-size:13px;line-height:1;opacity:0}
 .cell:hover .chk,.cell .chk:focus-visible,body.sel .chk{opacity:1}
@@ -4003,7 +4004,9 @@ const EN={
 'Originál se mezitím změnil, spusť převod znovu':'The original has changed, start the conversion again',
 'Zařízení nové video nepřijalo jako samostatný soubor':'The device did not accept the new video as a separate file',
 'Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž':'The same video is already in the Monument trash, restore or delete it there first',
-'Zařízení nové video opakovaně zahodilo':'The device keeps dropping the new video',
+'Monument nové video po nahrání zahodil, originál zůstal':'The Monument dropped the new video after the upload, the original stayed',
+'Video už je zkomprimované':'The video is already compressed','Zkomprimováno':'Compressed','kvalita neznámá':'quality unknown','zkoušeno':'tried','Komprese':'Compression','obraz {0}':'picture {0}',
+'Už zkomprimovaná videa vynechám: {0}.':'Videos that are already compressed are left out: {0}.','Zobrazit i zkomprimovaná ({0})':'Show compressed ones too ({0})','Skrýt zkomprimovaná ({0})':'Hide compressed ones ({0})',
 'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
 'Video v Monumentu se liší od převedeného, originál zůstal na místě':'The video on the Monument differs from the converted one, the original stayed in place',
 };
@@ -4207,7 +4210,7 @@ function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).
 const hitText=h=>h.x||h.t>0?`<span class="hit">${h.t>0?`<b>${dur(Math.floor(h.t))}</b> `:''}${esc(h.x||'')}</span>`:'';
 function cell(it,n){
   const d=document.createElement('div');d.className='cell'+(SEL.has(it.id)?' on':'');d.dataset.id=it.id;d.dataset.n=n;d.title=it.n||'';
-  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}<button class="chk" aria-label="Vybrat">✓</button><button class="zoom"></button>`;
+  d.innerHTML=`<img alt="" data-src="${img(it.id)}">${SECS&&HIT.has(it.id)?hitText(HIT.get(it.id)):''}${it.v?`<span class="tag">▶ ${dur(it.dur||0)}</span>`:''}${it.fav?'<span class="fav">★</span>':''}${it.have?`<span class="have" title="${t('Tuhle fotku už máš ve své knihovně')}">${t('Už mám')}</span>`:''}${cmpBadge(it)}<button class="chk" aria-label="Vybrat">✓</button><button class="zoom"></button>`;
   iconBtn(d.lastChild,'zoom','Zvětšit',true);
   if(ROUTE.v==='cleanup')cleanCell(d,it);
   const m=d.firstChild;m.onload=()=>m.classList.add('ld');
@@ -4600,7 +4603,7 @@ function cleanList(){
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
-  CUNITS=(g||CLEAN[cleanTab()].map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+  CUNITS=(g||CLEAN[cleanTab()].filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
   return CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g))).flatMap(u=>u.list);
 }
@@ -4649,6 +4652,8 @@ function cleanFilt(list){
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
   if(!['videos','bad'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
+  const small=cleanTab()==='videos'?CLEAN.videos.filter(i=>BYID.has(i)&&cmpDone(BYID.get(i))).length:0;
+  if(small)box.append(button(tf(PREF.cmpAll?'Skrýt zkomprimovaná ({0})':'Zobrazit i zkomprimovaná ({0})',num(small)),()=>{PREF.cmpAll=!PREF.cmpAll;savePref();buildList();}));
   if(!list.length)return;
   if(cleanTab()==='bad'){ // nabizi se jen znovu, nebo vynechat; o smazani rozhoduje clovek sam
     const run=(d,msg)=>()=>api('/api/looks',{do:d,ids:list.map(i=>i.id)}).then(cleanLoad).then(()=>d==='again'?cleanScan():toast(msg)).catch(fail);
@@ -5028,7 +5033,7 @@ async function info(id){
     const rows=[['Soubor',esc(d.name)],['Rozměry a velikost',[d.w&&`${d.w} × ${d.h}`,mb].filter(Boolean).join(' · ')],
       ['Datum',d.s==null?t('Neznámé'):esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?t(' (podle názvu souboru)'):'')],
       ['Místo',esc(d.place)+(d.lat?`<br><a href="#map" data-map>Ukázat na mapě</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:'')],
-      ['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
+      ['Komprese',BYID.has(id)&&BYID.get(id).v?esc(cmpPast(BYID.get(id),true)):''],['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
       ['Lidé','<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div><div class="vmarks">'+d.marks.map(m=>`<span><a href="#person/${m.pid}">${esc(m.name)}</a><button data-unmark="${m.pid}" aria-label="${esc(tf('Není to {0}',m.name))}" title="${esc(tf('Není to {0}',m.name))}">×</button></span>`).join('')+(ROUTE.v==='trash'?'':`<button data-mark>${t('Na fotce je i…')}</button>`)+'</div>'],
       ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')]];
     box.innerHTML='<dl style="margin:0">'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
@@ -5354,19 +5359,40 @@ const CNOTE={hdr10:'HDR zůstane, případné úpravy HDR10+ po scénách se nep
 const CQ=[['high','Vysoká'],['normal','Vyvážená'],['small','Nejmenší soubor']];
 /* hromadne jen to, co je obrazem blizko originalu a o nic neprijde */
 const SAFE=90,cmpSafe=j=>j.score>=SAFE&&!(j.losses||[]).length;
+/* co uz se s videem zkusilo, aby se nenabizelo znovu */
+const saving=([a,b])=>`−${Math.max(0,Math.round(100*(1-b/a)))} %`,cmpName=q=>t(CQ.find(x=>x[0]===q)?.[1]||q);
+const cmpDone=it=>!!it.v&&(!!CMP?.past?.[it.id]?.replaced||/_komprese\.\w+$/i.test(it.n||''));
+function cmpPast(it,long){
+  const p=CMP?.past?.[it.id],one=q=>cmpName(q)+' '+saving(p.tried[q])+(long&&p.tried[q][2]!=null?', '+tf('obraz {0}',num(Math.round(p.tried[q][2]))):'');
+  if(cmpDone(it))return t('Zkomprimováno')+': '+(p?.replaced?one(p.replaced):t('kvalita neznámá'));
+  return p?.tried?t('zkoušeno')+': '+CQ.filter(x=>p.tried[x[0]]).map(x=>one(x[0])).join('; '):'';
+}
+function cmpBadge(it){
+  if(!it.v)return '';
+  const text=cmpPast(it,true);if(!text)return '';
+  const p=CMP?.past?.[it.id];
+  return `<span class="cz${cmpDone(it)?' ok':''}" title="${esc(text)}">${esc(p?.replaced?cmpName(p.replaced)+' '+saving(p.tried[p.replaced]):cmpDone(it)?t('Zkomprimováno'):cmpPast(it))}</span>`;
+}
+function cmpSet(r){
+  const was=JSON.stringify(CMP?.past||{});CMP=r;
+  if(JSON.stringify(r.past||{})===was)return;
+  document.querySelectorAll('.cell').forEach(d=>{const it=BYID.get(+d.dataset.id);if(!it?.v)return;d.querySelector('.cz')?.remove();d.querySelector('.chk')?.insertAdjacentHTML('beforebegin',cmpBadge(it));});
+  if(ROUTE.v==='cleanup'&&CLEAN&&cleanTab()==='videos')buildList();
+}
 const likeness=j=>j.score==null?'':' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
 const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
-async function cmp(body){try{CMP=await api('/api/compress',body);compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
+async function cmp(body){try{cmpSet(await api('/api/compress',body));compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
 function compressDlg(ids){
-  const list=ids.map(i=>BYID.get(i)),q=PREF.cq||'normal';
-  openDlg(`<h2>${tf('Zkomprimovat {0}',unit(ids.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>
-    <label for="cQ">Kvalita</label><select id="cQ" style="margin-top:4px">${CQ.map(([k,n])=>`<option value="${k}" ${k===q?'selected':''}>${t(n)}</option>`).join('')}</select>
+  const all=ids.map(i=>BYID.get(i)),list=all.filter(i=>!cmpDone(i)),q=PREF.cq||'normal',past=list.length===1&&CMP?.past?.[list[0].id]?.tried||{};
+  if(!list.length)return toast('Video už je zkomprimované');
+  openDlg(`<h2>${tf('Zkomprimovat {0}',unit(list.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>${all.length>list.length?`<p>${tf('Už zkomprimovaná videa vynechám: {0}.',num(all.length-list.length))}</p>`:''}
+    <label for="cQ">Kvalita</label><select id="cQ" style="margin-top:4px">${CQ.map(([k,n])=>`<option value="${k}" ${k===q?'selected':''}>${t(n)}${past[k]?` (${t('zkoušeno')}, ${saving(past[k])})`:''}</option>`).join('')}</select>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="cGo">Zkomprimovat</button></div>`);
   $('#cGo').onclick=async()=>{PREF.cq=$('#cQ').value;savePref();dlg.close();if(await cmp({action:'add',ids:list.map(i=>i.id),quality:PREF.cq})){clearSel();location.hash='compress';}};
 }
 async function compressPage(){
   $('#page').innerHTML='<div id="cTop"></div>';
-  try{CMP=await api('/api/compress');}catch(e){return fail(e);}
+  try{cmpSet(await api('/api/compress'));}catch(e){return fail(e);}
   compressDraw();compressPoll();
 }
 function compressPoll(){
@@ -5376,7 +5402,7 @@ function compressPoll(){
   if(!busy&&ROUTE.v!=='compress')return;
   cmpT=setTimeout(async()=>{
     const was=JSON.stringify(CMP);
-    try{CMP=await api('/api/compress');}catch(e){return ROUTE.v==='compress'&&fail(e);}
+    try{cmpSet(await api('/api/compress'));}catch(e){return ROUTE.v==='compress'&&fail(e);}
     if(was!==JSON.stringify(CMP))compressDraw();
     compressPoll();
   },busy&&ROUTE.v==='compress'?1000:10000);
@@ -5643,7 +5669,7 @@ if(LANG==='en'){
   route();ping();poll();
   filmWatch();
   api('/api/export_running').then(r=>r.job&&exportWatch(r.job),()=>{});
-  if(!CMP)api('/api/compress').then(r=>{if(!CMP){CMP=r;compressDraw();compressPoll();}},()=>{});
+  if(!CMP)api('/api/compress').then(r=>{if(!CMP){cmpSet(r);compressDraw();compressPoll();}},()=>{});
 })();
 </script>
 <script src="/ai.js" onerror="LOST=true"></script>

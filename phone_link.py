@@ -369,7 +369,8 @@ COMPRESS_TROUBLE = {
     "Originál se mezitím změnil, spusť převod znovu": "changed",
     "Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž": "trash",
     "Zařízení nové video nepřijalo jako samostatný soubor": "refused",
-    "Zařízení nové video opakovaně zahodilo": "refused",
+    "Monument nové video po nahrání zahodil, originál zůstal": "refused",
+    "Video už je zkomprimované": "state",
     "Zařízení nové video ani po hodině nezařadilo do knihovny": "refused",
     "Video v Monumentu se liší od převedeného, originál zůstal na místě": "differs",
     "Originál se nepodařilo stáhnout": "silent",
@@ -391,7 +392,7 @@ def _compress(link, p):
         if do == "state":
             st = app.compress_status()
             keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures")
-            return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now")},
+            return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now", "past")},
                         jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
         if do == "add":
             ids = _numbers(p.get("ids"))

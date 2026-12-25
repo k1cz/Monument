@@ -436,12 +436,14 @@ SYNC = {"running": False, "full": False, "tid": 0, "target": 0, "error": None}
 _save_timer = None
 LOOKS = {}                      # content_id -> otisk nahledu, viz Uklid
 FACES = {}                      # content_id -> posouzene obliceje, viz Uklid
+NO_LOOKS = {}                   # content_id -> [duvod, vynechana], fotky, ktere porovnat nejde
 
 
 def forget_thumb(cid, kind="tn"):
     if kind == "tn":
         LOOKS.pop(cid, None)
         FACES.pop(cid, None)
+        NO_LOOKS.pop(cid, None)
     try:
         os.remove(thumb_path(cid, kind))
     except OSError:
@@ -1153,6 +1155,10 @@ def faces_file():
     return os.path.join(CACHE_DIR, "faces.json")
 
 
+def no_looks_file():
+    return os.path.join(CACHE_DIR, "no_looks.json")
+
+
 def load_looks():
     try:
         with open(looks_file(), encoding="utf-8") as f:
@@ -1168,12 +1174,20 @@ def load_looks():
         pass
     except Exception as e:
         print("Could not load faces.json, faces will be judged again:", e)
+    try:
+        with open(no_looks_file(), encoding="utf-8") as f:
+            NO_LOOKS.update((int(k), v) for k, v in json.load(f).items())
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Could not load no_looks.json, those photos will be tried again:", e)
 
 
 def save_looks():
     with LOCK:
-        text, faces = (json.dumps(d, separators=(",", ":")) for d in (LOOKS, FACES))
+        text, faces, bad = (json.dumps(d, separators=(",", ":")) for d in (LOOKS, FACES, NO_LOOKS))
     write_atomic(looks_file(), text)
+    write_atomic(no_looks_file(), bad)
     write_atomic(faces_file(), faces)
 
 
@@ -1200,10 +1214,33 @@ def add_faces(rows):
     _keep(FACES, good)
 
 
+def no_looks(do, ids, why=None):
+    """Fotky, ktere porovnat nejde: bad = zapsat s duvodem (none = zarizeni nema nahled, broken = nahled nejde precist),
+    again = zkusit znovu, skip = uz je neukazovat."""
+    ids = [int(i) for i in ids]
+    if do not in ("bad", "again", "skip") or do == "bad" and why not in ("none", "broken"):
+        raise OpError("Neznámá operace")
+    if do == "again":
+        with LOCK:
+            for i in ids:
+                NO_LOOKS.pop(i, None)
+        return _keep(NO_LOOKS, {})
+    if do == "skip":
+        return _keep(NO_LOOKS, {i: [NO_LOOKS[i][0], 1] for i in ids if i in NO_LOOKS})
+    with LOCK:      # k prave nahrane fotce zarizeni nahled teprve dela, ta se zkusi zase priste
+        rows, now = CAT.tables["content"] if CAT else {}, time.time()
+        good = {i: [why, 0] for i in ids if i in rows and now - (rows[i].get("stored_at") or 0) > 86400}
+    studio_log.note("cleanup", "{} photos cannot be compared ({}): {}".format(len(good), why, sorted(good)[:20]))
+    _keep(NO_LOOKS, good)
+
+
 def _keep(store, good):
     global LOOKS_REV, _looks_timer
     with LOCK:
         store.update((k, v) for k, v in good.items() if CAT and k in CAT.tables["content"])
+        if store is LOOKS:
+            for k in good:
+                NO_LOOKS.pop(k, None)
         LOOKS_REV += 1
         if _looks_timer:
             _looks_timer.cancel()
@@ -1225,7 +1262,7 @@ def looks_todo():
         rows = sorted(((shot_time(c) or 0, c["id"]) for c in own_items(CAT) if c["type"] == 1), reverse=True)
         near = {i for (a, i), (b, j) in zip(rows, rows[1:]) if a and a - b <= SERIES_GAP}
         near |= {j for (a, i), (b, j) in zip(rows, rows[1:]) if a and a - b <= SERIES_GAP}
-        todo = [i for _, i in rows if i not in LOOKS]
+        todo = [i for _, i in rows if i not in LOOKS and i not in NO_LOOKS]
     return sorted(todo, key=lambda i: i not in near)
 
 
@@ -1437,6 +1474,7 @@ def view_cleanup():
                 return CLEANUP["data"]
             own = {c["id"]: dict(c) for c in own_items(CAT)}
             looks = {i: LOOKS[i] for i in own if i in LOOKS}
+            bad = {i: v for i, v in NO_LOOKS.items() if i in own and i not in looks}
             lib = view_library()
             faces, boxes = dict(FACES), {}
             for r in CAT.tables["facecontent"].values():
@@ -1446,12 +1484,12 @@ def view_cleanup():
             for r, pid, sure in face_links(CAT):
                 if pid and sure:
                     people.setdefault(r.get("content_id"), set()).add(pid)
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people)
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes, fine, people):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -1547,10 +1585,12 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people):
     blurry = sorted((i for i, v in looks.items() if v[4] < BLUR_LIMIT and i not in skip and own[i]["type"] == 1),
                     key=lambda i: (looks[i][4], i))
     videos = sorted((i for i, c in own.items() if c["type"] == 2), key=lambda i: (-size(i), i))[:500]
-    used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos)
+    broken = sorted((i for i, v in bad.items() if not v[1]), key=lambda i: (-(times[i] or 0), -i))
+    used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos, broken)
     return {"rev": key[0], "copies": copies, "series": series, "blurry": blurry, "shots": shots, "videos": videos,
+            "bad": broken, "why": {i: bad[i][0] for i in broken},
             "info": {i: [size(i), own[i].get("width") or 0, own[i].get("height") or 0] for i in used},
-            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()),
+            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()) - len(bad),
             "faces": [sum(i in faces for i in look_at), len(look_at)]}, look_at
 
 
@@ -2122,7 +2162,7 @@ def fetch_thumb(cid, kind, scan, gone):
         st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid),
                                   timeout=15)       # bezne odpovi do 0,2 s, zahlcene vubec
         REST.note(st not in (0, 502, 503, 504))
-    if st in (0, 502, 503, 504):
+    if st in (0, 502, 503, 504) or scan and st in (401, 403, 429):      # to neni vada fotky, porovnani ji nesmi vyradit
         raise DeviceDown()
     return st, hd, raw
 
@@ -2146,6 +2186,8 @@ def get_thumb(cid, kind="tn", store=True, gone=None):
         pass
     st, hd, raw = fetch_thumb(cid, kind, not store, gone)
     if st != 200 or not raw or not hd.get("content-type", "").startswith("image/"):
+        if not store:
+            studio_log.note("cleanup", "no thumbnail for photo {}: {} {}, {} B".format(cid, st, hd.get("content-type", ""), len(raw)))
         return None
     if not store:       # porovnani cele knihovny by na disk ulozilo pres gigabajt nahledu
         return raw
@@ -3173,6 +3215,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, backup_action(payload))
         if p == "/api/looks":
             add_looks(payload.get("rows") or {})
+            for why, ids in (payload.get("bad") or {}).items():
+                no_looks("bad", ids, why)
+            if payload.get("do"):
+                no_looks(payload["do"], payload.get("ids") or [])
             return self._send(200, {"ok": True})
         if p == "/api/faces":
             add_faces(payload.get("rows") or {})
@@ -3740,6 +3786,11 @@ const EN={
 'datum má jen menší kopie, napřed ho převezmi: {0}':'only the smaller copy has a date, take it over first: {0}',
 'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.':'Marks everything you see now except favorites and album photos. Deletes nothing.',
 'Není co vybrat.':'There is nothing to select.',
+'Nešlo porovnat':'Could not compare','Vynechat':'Leave out','Ukázat':'Show','Všechny fotky jde porovnat.':'All photos can be compared.',
+'Vynecháno. Fotky zůstávají v knihovně, Úklid je jen nebude porovnávat.':'Left out. The photos stay in the library, Clean-up just will not compare them.',
+'Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními':'The photos stay in the library, they just cannot be compared with the others',
+'Monument k ní nemá náhled':'the Monument has no thumbnail for it','náhled nejde přečíst':'the thumbnail cannot be read',
+'Porovnání je hotové. Nešlo porovnat: {0}.':'Comparison finished. Could not compare: {0}.','Zařízení neodpovědělo, příště se to zkusí znovu.':'The device did not answer, they will be tried again next time.',
 'Pozor, z některých skupin nezůstane žádná fotka (počet skupin: {0}).':'Careful: some groups will have no photo left (groups: {0}).',
 'Hledám, co by šlo uklidit':'Looking for things to clean up','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Nic k uklizení.':'Nothing to clean up.',
 'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'The photos have to be compared first. Start it with the Compare photos button.',
@@ -4471,7 +4522,7 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa']];
+const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const cleanGroups=()=>CLEAN&&['copies','series'].includes(cleanTab())?CLEAN[cleanTab()]:null;
@@ -4534,9 +4585,13 @@ function cleanFilt(list){
     pick('Měsíc',CF.m,[['',t('Všechny měsíce'),count(u=>u.m.startsWith(CF.y))],...all.map(m=>[m,cap(name.format(Date.UTC(2020,+m-1,1))),count(u=>u.m===CF.y+'-'+m)]).filter(o=>o[2]||o[0]===CF.m)],v=>{CF.m=v;});
   }
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
-  if(cleanTab()!=='videos'&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
+  if(!['videos','bad'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(!list.length)return;
+  if(cleanTab()==='bad'){ // nabizi se jen znovu, nebo vynechat; o smazani rozhoduje clovek sam
+    const run=(d,msg)=>()=>api('/api/looks',{do:d,ids:list.map(i=>i.id)}).then(cleanLoad).then(()=>d==='again'?cleanScan():toast(msg)).catch(fail);
+    box.append(Object.assign(button('Zkusit znovu',run('again')),{disabled:!!CSCAN}),button('Vynechat',run('skip','Vynecháno. Fotky zůstávají v knihovně, Úklid je jen nebude porovnávat.')));
+  }
   const s=document.createElement('span');s.className='muted';s.textContent=mb(cleanBytes(list.map(i=>i.id)));
   if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!cleanFar(x).size&&!x.date):0,date=copies?n(x=>x.date):0;
     s.textContent=[tf('Skupin: {0}',num(ks.length)),mb(cleanBytes(list.map(i=>i.id))),tf('návrh podle obličejů: {0}',num(n(x=>x.faces===true))),
@@ -4552,7 +4607,7 @@ function cleanWhole(a){
 const cleanExtra=g=>{const live=g.ids.filter(i=>BYID.has(i));return g.extra.filter(i=>BYID.has(i)&&i!==live[0]&&!BYID.get(i).fav&&!INALB.has(i));};
 function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
-  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první')}[cleanTab()]+' · '+mb(cleanBytes(ids));
+  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
   return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+(g.faces==null?'':' · '+t(g.faces?'podle obličejů':'obličeje neposouzené'))+' · '+mb(cleanBytes(ids));
 }
@@ -4573,6 +4628,7 @@ function cleanCell(d,it){
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
   if(g&&!g.sure&&cleanTab()==='copies')d.insertAdjacentHTML('beforeend',`<span class="flaw when">${[cleanTime(it.s)].concat(cleanNotes(g,it)).join('<br>')}</span>`);
+  const bad=cleanTab()==='bad'&&CLEAN?.why[it.id];if(bad)d.insertAdjacentHTML('beforeend',`<span class="flaw">${esc(it.n||'')}<br>${t(bad==='none'?'Monument k ní nemá náhled':'náhled nejde přečíst')}</span>`);
   const m=[cleanFlaw(g?.marks?.[it.id])].concat(g?.sure?cleanNotes(g,it):[]).filter(Boolean).join(', ');
   if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${m}</span>`);
 }
@@ -4594,11 +4650,12 @@ function cleanEmpty(){
   if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
   if(cleanTab()==='videos')return 'Žádná videa.';
+  if(cleanTab()==='bad')return 'Všechny fotky jde porovnat.';
   return CLEAN.seen<CLEAN.photos?'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'Nic k uklizení.';
 }
 function cleanActions(){
   const box=$('#cleanBar');box.innerHTML='';
-  CTABS.forEach(([k,name],n)=>{const b=button(name,()=>{location.hash=n?'cleanup/'+n:'cleanup';}),on=cleanTab()===k;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);box.append(b);});
+  CTABS.forEach(([k,name],n)=>{if(k==='bad'&&!CLEAN?.bad.length&&cleanTab()!==k)return;const b=button(name,()=>{location.hash=n?'cleanup/'+n:'cleanup';}),on=cleanTab()===k;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);box.append(b);});
   const s=document.createElement('span');s.id='cScanBox';box.append(s);cleanStatus();
 }
 function cleanStatus(){
@@ -4635,8 +4692,8 @@ function lookOf(px,W,H){
   return [hex,h2(R)+h2(Gr)+h2(B),r4(W/H),r4(con),r4(sharp[Math.floor(sharp.length*.1)]||0)];
 }
 async function lookAt(id,cv,signal){
-  const r=await fetch(img(id)+'&nc=1',{signal});if(!r.ok)throw new Error(r.status);
-  const bmp=await createImageBitmap(await r.blob()),W=cv.width=bmp.width,H=cv.height=bmp.height,g=cv.getContext('2d',{willReadFrequently:true});
+  const r=await fetch(img(id)+'&nc=1',{signal});if(!r.ok)throw Object.assign(new Error(r.status),{why:r.status===404?'none':''});
+  const blob=await r.blob(),bmp=await createImageBitmap(blob).catch(()=>{throw Object.assign(new Error('decode'),{why:'broken'});}),W=cv.width=bmp.width,H=cv.height=bmp.height,g=cv.getContext('2d',{willReadFrequently:true});
   g.drawImage(bmp,0,0);bmp.close();return lookOf(g.getImageData(0,0,W,H).data,W,H);
 }
 /* Prohlizec drzi k serveru jen 6 spojeni a zarizeni je pomale: nahledy, na ktere clovek ceka, maji prednost. */
@@ -4644,7 +4701,7 @@ const imgsWaiting=()=>cvBusy()||[...document.querySelectorAll('#canvas img,#vMed
 /* Bezi, i kdyz se clovek v aplikaci prepne jinam; hotove otisky zustavaji ulozene, takze jde kdykoli pokracovat. */
 async function cleanScan(){
   if(CSCAN)return;const job=CSCAN={stop:false,ac:new AbortController(),done:0,base:CLEAN.seen,rate:0,bad:0},start=Date.now();cleanStatus();
-  let rows={},n=0,last=0,down=0;
+  let rows={},n=0,last=0,down=0;const bad={none:[],broken:[]}; // bad = vada je ve fotce; kdyz jen mlci zarizeni, zkusi se to priste
   const send=async()=>{const out=rows;rows={};n=0;if(Object.keys(out).length)await api('/api/looks',{rows:out});};
   try{
     const todo=(await api('/api/looks_todo')).ids;let next=0;job.base=CLEAN.photos-todo.length;
@@ -4654,15 +4711,17 @@ async function cleanScan(){
         const id=todo[next++];
         try{const look=await lookAt(id,cv,job.ac.signal);rows[id]=look;n++; // rows se behem cekani muze vymenit (send)
           job.done++;down=0;}
-        catch(e){if(job.stop)break;job.bad++;if(++down>=5){job.stop=true;job.down=true;}
+        catch(e){if(job.stop)break;job.bad++;if(e.why)bad[e.why].push(id);if(++down>=5){job.stop=true;job.down=true;}
           await new Promise(ok=>setTimeout(ok,2000));}
         if(n>=100)await send();
         if(job.done&&job.done%20===0){job.rate=job.done/((Date.now()-start)/1000);cleanStatus();}
         if(job.done-last>=2000){last=job.done;if(ROUTE.v==='cleanup'&&!SEL.size&&$('#photos').scrollTop<50&&$('#viewer').hidden&&!CV)cleanLoad();}
       }};
     await Promise.all([1,2].map(worker));await send();
+    const known=bad.none.length+bad.broken.length;if(known&&!job.down)await api('/api/looks',{rows:{},bad});
     if(job.down)toast('Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.',{err:true});
-    else if(!job.stop)toast(job.bad?tf('Porovnání je hotové, {0} se nepodařilo načíst.',items(job.bad)):'Porovnání je hotové.');
+    else if(!job.stop)toast(known?tf('Porovnání je hotové. Nešlo porovnat: {0}.',items(known)):job.bad?tf('Porovnání je hotové, {0} se nepodařilo načíst.',items(job.bad))+' '+t('Zařízení neodpovědělo, příště se to zkusí znovu.'):'Porovnání je hotové.',
+      known?{action:'Ukázat',run:()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='bad');}}:{});
   }catch(e){fail(e);}
   CSCAN=null;
   if(ROUTE.v==='cleanup'&&!SEL.size)cleanLoad();else{CLEAN=ROUTE.v==='cleanup'?CLEAN:null;cleanStatus();}

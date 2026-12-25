@@ -2,6 +2,8 @@ config.json
 backup.json
 dates.json
 turns.json
+phones.json
+phone_link.pem
 covers.json
 cache/
 __pycache__/

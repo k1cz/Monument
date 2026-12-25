@@ -31,6 +31,7 @@ from tag_names import TAG_CS
 from world_map import WORLD
 import photo_dates
 import photo_repair
+import phone_link
 import photo_turns
 import qr_code
 
@@ -201,34 +202,38 @@ def phone_code():
 
 
 # ======================= hledani zarizeni v mistni siti =======================
-def local_subnets():
-    """Soukrome /24 site, na kterych je tento pocitac (kde ma smysl hledat zarizeni)."""
-    ips = set()
+def local_ips():
+    """Adresy tohoto pocitace v soukromych sitich, prvni je ta, pres kterou chodi ven."""
+    ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("10.255.255.255", 1))   # nic se neposila, jen zjisti vychozi rozhrani
-            ips.add(s.getsockname()[0])
+            ips.append(s.getsockname()[0])
         finally:
             s.close()
     except OSError:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            ips.append(info[4][0])
     except OSError:
         pass
-    nets = []
+    out = []
     for ip in ips:
         o = ip.split(".")
         if len(o) != 4 or ip.startswith("127."):
             continue
         private = (o[0] == "10" or (o[0] == "192" and o[1] == "168") or
                    (o[0] == "172" and o[1].isdigit() and 16 <= int(o[1]) <= 31))
-        prefix = ".".join(o[:3])
-        if private and prefix not in nets:
-            nets.append(prefix)
-    return nets
+        if private and ip not in out:
+            out.append(ip)
+    return out
+
+
+def local_subnets():
+    """Soukrome /24 site, na kterych je tento pocitac (kde ma smysl hledat zarizeni)."""
+    return list(dict.fromkeys(ip.rpartition(".")[0] for ip in local_ips()))
 
 
 def probe_monument(ip, port, timeout):
@@ -2831,7 +2836,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q) or copy_to_me.get(app, p, q) \
-            or file_fix.get(app, p, q) or photo_turns.get(app, p, q)
+            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q)
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -2926,7 +2931,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
-                or photo_turns.post(app, p, payload))
+                or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3390,7 +3395,13 @@ const EN={
 'Libovolný GET na zařízení':'Any GET to the device','Odeslat':'Send','Cesta':'Path','Odpověď se zobrazí tady.':'The response shows here.','Čekám na odpověď':'Waiting for a response','(prázdné)':'(empty)',
 'Připojení k zařízení':'Connect to the device','IP adresa':'IP address','Port':'Port','Sériové číslo':'Serial number',
 'Najít v síti':'Find on network','Uložit a vyzkoušet':'Save and test',
-'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na':'In the app, tap','Naskenovat kód':'Scan code','a namiř na obrazovku.':'and point it at the screen.',
+'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search. Studio then answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
+'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
+'V appce otevři Záloha, Připojit Studio a namiř na obrazovku.':'In the app, open Backup, Connect Studio and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
+'Odpojit telefon?':'Disconnect the phone?','Pro další použití ho bude potřeba znovu připojit kódem.':'It will have to be connected with a code again.','Nejdřív připojení telefonu zapni':'Turn on phone access first','Tento počítač není v žádné místní síti':'This computer is not in any local network',
+'Telefonů už je připojených moc, nějaký nejdřív odpoj':'Too many phones are connected, disconnect one first','Soubor phones.json je poškozený, připojení telefonu je vypnuté':'The file phones.json is damaged, phone access is off',
 'Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.':'The Android app scans a code from this screen, so you do not have to type anything.',
 'V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.':'The code holds the key to all your photos. Do not photograph or share it. It disappears in 2 minutes.',
 'Nejdřív ulož připojení k zařízení':'Save the connection to the device first',
@@ -4947,13 +4958,33 @@ function explorerPage(){
   $('#xF').onsubmit=async e=>{e.preventDefault();$('#xO').textContent='Čekám na odpověď';try{const r=await api('/api/raw?path='+encodeURIComponent($('#xP').value.trim()));$('#xO').textContent=`HTTP ${r.status} · ${r.content_type}\n\n`+(r.json!=null?JSON.stringify(r.json,null,2):r.text||t('(prázdné)'));}catch(x){$('#xO').textContent=x.message;}};
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{$('#xP').value=b.dataset.p;$('#xF').requestSubmit();});
 }
-async function phoneCode(){
-  let rows;try{rows=(await api('/api/phone_code',{})).rows;}catch(e){return fail(e);}
+async function phoneCode(url,where,warn){
+  let rows;try{rows=(await api(url,{})).rows;}catch(e){return fail(e);}
   const n=rows.length+8;
   let path='';rows.forEach((r,y)=>[...r].forEach((v,x)=>{if(v==='1')path+=`M${x+4} ${y+4}h1v1h-1z`;}));
-  openDlg(`<h2>Připojit telefon</h2><p>V appce klepni na <b>Naskenovat kód</b> a namiř na obrazovku.</p><svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR kód" shape-rendering="crispEdges" style="display:block;width:min(100%,340px);margin:0 auto;border-radius:8px"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${path}"/></svg><p style="margin:14px 0 0;color:var(--bad)">V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.</p><div class="btns"><button data-close>Zavřít</button></div>`);
+  openDlg(`<h2>Připojit telefon</h2><p>${t(where)}</p><svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR kód" shape-rendering="crispEdges" style="display:block;width:min(100%,340px);margin:0 auto;border-radius:8px"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${path}"/></svg><p style="margin:14px 0 0;color:var(--bad)">${t(warn)}</p><div class="btns"><button data-close>Zavřít</button></div>`);
   const timer=setTimeout(()=>dlg.close(),120000);
   dlg.addEventListener('close',()=>{clearTimeout(timer);dlg.innerHTML='';},{once:true});
+}
+let plTimer;
+/* Vstup pro appku, viz phone_link.py */
+async function phonesCard(){
+  clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
+  const c=$('#plCard');if(!c)return;
+  const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu. Studio pak odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+    (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
+    `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
+    (s.phones.length?`<div class="kv" style="margin-top:14px">${s.phones.map(p=>`<div>${esc(p.name)}</div><div>${esc(p.seen?tf('naposledy {0}',day(p.seen)):tf('připojený {0}',day(p.added)))} <button data-drop="${esc(p.id)}">${t('Odpojit')}</button></div>`).join('')}</div>`:'');
+  const act=b=>api('/api/phones',b).then(phonesCard,e=>{fail(e);phonesCard();});
+  c.querySelector('[data-pl=switch]').onclick=()=>{
+    if(s.on)return act({do:'switch',on:false});
+    ask('Povolit telefonu přístup?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.','Povolit',()=>act({do:'switch',on:true}));
+  };
+  const code=c.querySelector('[data-pl=code]');
+  if(code)code.onclick=()=>phoneCode('/api/phones_code','V appce otevři Záloha, Připojit Studio a namiř na obrazovku.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.');
+  c.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>ask('Odpojit telefon?','Pro další použití ho bude potřeba znovu připojit kódem.','Odpojit',()=>act({do:'drop',id:b.dataset.drop})));
+  plTimer=setTimeout(phonesCard,5000);
 }
 function settingsPage(){
   const f=(id,l,v,ph,t)=>`<label for="${id}">${l}</label><input id="${id}" type="${t||'text'}" value="${esc(v)}" placeholder="${ph||''}" autocomplete="off">`;
@@ -4961,7 +4992,8 @@ function settingsPage(){
   $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:12px"><button type="button" id="cScan">Najít v síti</button><span id="cScanMsg" class="muted"></span></div><div id="cScanRes" class="row" style="margin-top:8px"></div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
   if(CFG.configured){
     $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Připojit telefon</h2><p class="muted">Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.</p><button id="cPhone">Zobrazit kód</button></div>');
-    $('#cPhone').onclick=phoneCode;
+    $('#cPhone').onclick=()=>phoneCode('/api/phone_code','V appce klepni na Naskenovat kód a namiř na obrazovku.','V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.');
+    $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();
   }
   $('#cScan').onclick=async()=>{
     const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
@@ -5178,6 +5210,7 @@ def main():
     copy_to_me.copier(sys.modules[__name__]).start()
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()
+    phone_link.link(sys.modules[__name__]).start()
     try:
         webbrowser.open(url)
     except Exception:

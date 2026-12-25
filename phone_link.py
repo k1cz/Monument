@@ -1,0 +1,294 @@
+# -*- coding: utf-8 -*-
+"""
+Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, zatim na hledani podle obsahu.
+
+Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
+zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
+
+  spojeni   jen TLS; certifikat si Studio vytvori samo a telefon si jeho klic zapamatuje z QR kodu
+  sparovani QR kod nese jednorazove heslo na dve minuty; telefon za nej dostane vlastni klic
+  klice     na disku je jen jejich otisk, kazdy telefon jde odpojit zvlast
+"""
+import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import ai_search
+import qr_code
+import tls_cert
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+FILE = os.path.join(APP_DIR, "phones.json")             # git oba soubory ignoruje
+CERT = os.path.join(APP_DIR, "phone_link.pem")
+PORT = 8788
+CODE_LIFE = 120         # jak dlouho plati kod (s)
+MOST_PHONES = 20
+MOST_AT_ONCE = 16       # spojeni najednou
+MOST_BODY = 4096
+MOST_HITS = 1000
+HOME = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")]
+
+
+class LinkError(ValueError):
+    pass
+
+
+def _hash(key):
+    return hashlib.sha256(key.encode("ascii", "replace")).hexdigest()
+
+
+class Link:
+    def __init__(self, app, port=PORT, bind=""):
+        self.app, self.port, self.bind = app, port, bind
+        self.lock, self.server, self.error, self.code = threading.RLock(), None, None, None
+        self.broken, data = False, {}
+        try:
+            with open(FILE, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            pass
+        except ValueError:          # nikoho nepoustet a soubor neprepsat
+            self.broken, self.error = True, "Soubor phones.json je poškozený, připojení telefonu je vypnuté"
+        self.on, self.phones = bool(data.get("on")), data.get("phones") or []
+
+    def _save(self):
+        self.app.write_atomic(FILE, json.dumps({"on": self.on, "phones": self.phones}))
+
+    # ------- zapnuti -------
+    def start(self):
+        """Rozbehne server, kdyz je zapnuty. Chyba neshodi Studio, ukaze se v Nastaveni."""
+        with self.lock:
+            if not self.on or self.server or self.broken:
+                return
+            try:
+                tls_cert.ensure(CERT)
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                context.load_cert_chain(CERT)
+                self.server = Server((self.bind, self.port), Handler, self, context)
+                self.port = self.server.server_address[1]
+                self.error = None
+            except OSError as e:    # i ssl.SSLError
+                self.error = "Připojení telefonu se nepodařilo zapnout: {}".format(e)
+                return
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        with self.lock:
+            server, self.server, self.code = self.server, None, None
+        if server:
+            server.shutdown()
+            server.server_close()
+
+    def switch(self, on):
+        if self.broken:
+            raise LinkError(self.error)
+        with self.lock:
+            self.on = bool(on)
+            self._save()
+        if on:
+            self.start()
+            if self.error:
+                with self.lock:
+                    self.on = False
+                    self._save()
+                raise LinkError(self.error)
+        else:
+            self.stop()
+
+    def status(self):
+        with self.lock:
+            return {"on": self.on and self.server is not None, "error": self.error,
+                    "phones": [{k: p.get(k) for k in ("id", "name", "added", "seen")} for p in self.phones]}
+
+    # ------- parovani -------
+    def new_code(self):
+        """QR kod pro appku. Heslo v nem plati jednou a dve minuty; drzi se jen v pameti."""
+        with self.lock:
+            if not self.server:
+                raise LinkError("Nejdřív připojení telefonu zapni")
+            hosts = self.app.local_ips()
+            if not hosts:
+                raise LinkError("Tento počítač není v žádné místní síti")
+            if len(self.phones) >= MOST_PHONES:
+                raise LinkError("Telefonů už je připojených moc, nějaký nejdřív odpoj")
+            secret = secrets.token_urlsafe(24)
+            self.code = (secret, time.monotonic() + CODE_LIFE)
+            text = "homephotos-studio:" + json.dumps({"hosts": hosts[:4], "port": self.port, "key": tls_cert.fingerprint(CERT),
+                                                      "code": secret}, separators=(",", ":"))
+        return ["".join(map(str, row)) for row in qr_code.matrix(text.encode("utf-8"))]
+
+    def pair(self, code, name):
+        with self.lock:
+            secret, until = self.code or ("", 0)
+            if not secret or time.monotonic() > until or not hmac.compare_digest(str(code).encode(), secret.encode()):
+                return None
+            self.code = None
+            key = secrets.token_urlsafe(32)
+            clean = " ".join("".join(c for c in str(name) if c.isprintable()).split())[:40]
+            self.phones.append({"id": secrets.token_hex(4), "name": clean or "Telefon", "hash": _hash(key), "added": int(time.time()), "seen": None})
+            self._save()
+        return key
+
+    def drop(self, pid):
+        with self.lock:
+            self.phones = [p for p in self.phones if p["id"] != pid]
+            self._save()
+
+    def knows(self, key):
+        want = _hash(key)
+        with self.lock:
+            phone = next((p for p in self.phones if hmac.compare_digest(p["hash"], want)), None)
+            if not phone:
+                return False
+            now = int(time.time())
+            if now - (phone["seen"] or 0) > 3600:       # na disk staci jednou za hodinu
+                phone["seen"] = now
+                self._save()
+        return True
+
+    def serial(self):
+        """Otisk serioveho cisla: appka podle nej pozna, ze Studio patri ke stejnemu Monumentu."""
+        s = str(self.app.CONFIG.get("serial") or "").strip()
+        return hashlib.sha256(s.encode("utf-8")).hexdigest() if s else ""
+
+
+# ------- co telefon smi -------
+def _status(link, p):
+    st = ai_search.status()
+    return {"version": 1, "device": link.serial(), "search": {"describe": st["installed"], "done": st["done"]}}
+
+
+def _find(link, p):
+    text, years = ai_search.split_years(_query(p))
+    return dict(ai_search.find_text(text), years=years)
+
+
+def _look(link, p):
+    hits = ai_search.find_look(_query(p), str(p.get("lang") or "")[:5])
+    return {"hits": [h for h in hits if h[1] >= ai_search.LOOK_FLOOR][:MOST_HITS]}
+
+
+def _query(p):
+    q = p.get("q")
+    if not isinstance(q, str) or not q.strip():
+        raise LinkError("Prázdný dotaz")
+    return q[:200]
+
+
+POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def __init__(self, address, handler, link, context):
+        self.link, self.context, self.free = link, context, threading.BoundedSemaphore(MOST_AT_ONCE)
+        super().__init__(address, handler)
+
+    def verify_request(self, request, client_address):
+        """Jen domaci sit, i kdyby nekdo port otevrel na routeru."""
+        ip = ipaddress.ip_address(client_address[0])
+        return any(ip in n for n in HOME)
+
+    def finish_request(self, request, client_address):
+        # TLS se domlouva az ve vlakne spojeni, aby mlcici klient nezastavil ostatni
+        if not self.free.acquire(blocking=False):
+            return
+        try:
+            request.settimeout(Handler.timeout)
+            with self.context.wrap_socket(request, server_side=True) as tls:
+                self.RequestHandlerClass(tls, client_address, self)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.free.release()
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+    server_version, sys_version = "Studio", ""
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, data):
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
+        self._send(200, {"version": 1}) if self.path == "/link/hello" else self._send(404, {})
+
+    def do_POST(self):
+        link = self.server.link
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        raw = self.rfile.read(min(max(n, 0), 1 << 16))      # i odmitnuty dotaz docist, jinak by se odpoved ztratila
+        if not 0 <= n <= MOST_BODY or self.headers.get("Origin"):       # appka Origin neposila, prohlizec ano
+            return self._send(400, {})
+        try:
+            p = json.loads(raw or b"{}")
+        except ValueError:
+            p = None
+        if not isinstance(p, dict):
+            return self._send(400, {})
+        if self.path == "/link/pair":
+            key = link.pair(p.get("code") or "", p.get("name") or "")
+            return self._send(200, {"key": key, "device": link.serial()}) if key else self._send(403, {})
+        scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
+        if scheme != "Bearer" or not key or not link.knows(key):
+            return self._send(401, {})
+        if self.path not in POSTS:
+            return self._send(404, {})
+        try:
+            self._send(200, POSTS[self.path](link, p))
+        except LinkError as e:
+            self._send(400, {"error": str(e)})
+        except RuntimeError as e:           # hledani se nepodarilo spustit
+            self._send(503, {"error": str(e)})
+        except OSError:
+            raise
+        except Exception as e:
+            print("Phone link:", type(e).__name__)
+            self._send(500, {})
+
+
+# ------- stranka Studia -------
+_link = None
+
+
+def link(app):
+    global _link
+    if _link is None:
+        _link = Link(app)
+    return _link
+
+
+def get(app, path, q):
+    return ("application/json", link(app).status()) if path == "/api/phones" else None
+
+
+def post(app, path, p):
+    if path == "/api/phones":
+        if p.get("do") == "switch":
+            link(app).switch(p.get("on"))
+        elif p.get("do") == "drop":
+            link(app).drop(p.get("id"))
+        else:
+            raise LinkError("Neznámá akce")
+        return link(app).status()
+    if path == "/api/phones_code":
+        return {"rows": link(app).new_code()}
+    return None

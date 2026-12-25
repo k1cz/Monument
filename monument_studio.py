@@ -4231,6 +4231,7 @@ function selChanged(){
     }
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
+    if(window.seriesDlg&&ids.some(i=>BYID.has(i)&&(CAT.me==null||BYID.get(i).u===CAT.me)))bar.append(button('Opravit datum',()=>seriesDlg(ids)));
     bar.append(button('Export',()=>exportDlg(ids)));
     if(ids.length>1)bar.append(button('Koláž / GIF',()=>collageDlg({ids,exact:true})));
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
@@ -5302,6 +5303,7 @@ if(LANG==='en'){
 <script src="/ai.js" onerror="LOST=true"></script>
 <script src="/repair.js" onerror="LOST=true"></script>
 <script src="/dates.js" onerror="LOST=true"></script>
+<script src="/series.js" onerror="LOST=true"></script>
 <script src="/copies.js" onerror="LOST=true"></script>
 <script src="/turns.js" onerror="LOST=true"></script>
 <script src="/file_fix.js" onerror="LOST=true"></script>

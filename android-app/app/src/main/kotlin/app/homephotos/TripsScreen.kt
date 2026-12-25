@@ -85,9 +85,9 @@ fun TripsScreen(model: Model) = Column {
                 val dates = range(t.first, t.last)
                 Column(Modifier.clickable { model.pages += Page.Photos(Shelf.OfTrip(t.id), name) }) {
                     AsyncImage(remember(t.cover.id, device) { device?.let { thumbnail(context, it, t.cover.id, t.cover.version) } }, null,
-                        Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentScale = ContentScale.Crop)
-                    Text(name, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(name, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(dates, Modifier.padding(4.dp, 0.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Text(pluralStringResource(R.plurals.items, t.items.size, t.items.size), Modifier.padding(4.dp, 0.dp),
                         MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

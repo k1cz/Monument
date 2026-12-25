@@ -296,7 +296,7 @@ class StudioTest : Screens() {
         studio.call("""{"text": [${mine[40]}, 999999], "look": ${mine.slice(listOf(90, 7, 300, 55, 21, 130)).map { listOf(it, 5.0) }}}""")
         ActivityScenario.launch(MainActivity::class.java).use {
             tap("Záloha")
-            wait("Zařízení")
+            wait("Nastavení")
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Připojit Studio"))
             tap("Připojit Studio")
             wait("Naskenovat kód")
@@ -304,7 +304,7 @@ class StudioTest : Screens() {
             app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
             rule.onNode(hasContentDescription("Zpět")).performClick()
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio v počítači"))
-            rule.onAllNodesWithText("Nastavení").onLast().performClick()
+            tap("Studio v počítači")
             wait("Studio odpovídá")
             shot("studio-1", 20)
             rule.onNode(hasContentDescription("Zpět")).performClick()
@@ -669,6 +669,9 @@ class MapTest : Screens() {
             tap("Mapa")
             wait("odsud")
             shot("u-mapa")
+            rule.onNode(hasContentDescription("Ukázat vše")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Rovinj, ", substring = true), 10_000)
+            shot("ub-cela-mapa", 60)
             rule.onNode(hasContentDescription("Rovinj, ", substring = true)).performClick()
             shot("v-mapa-zblizka", 100)
             rule.onNode(hasText("odsud", substring = true)).performClick()
@@ -731,7 +734,7 @@ class ScreensTest : Screens() {
             shot("7-prvni-zaloha")
             app.home.decided = true
             app.home.backUp()
-            wait("Bezpečně na zařízení")
+            wait("Všechno je zálohované")
             shot("8-zaloha")
         }
     }

@@ -13,9 +13,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,9 +114,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             is Page.PhoneFolder -> FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {
-                NavigationBar {
+                ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Tab.entries.forEach { t ->
-                        NavigationBarItem(t == tab, { model.tab.value = t }, { Icon(painterResource(t.icon), null) },
+                        ShortNavigationBarItem(t == tab, { model.tab.value = t }, { Icon(painterResource(t.icon), null) },
                             label = { Text(stringResource(t.title), maxLines = 1) })
                     }
                 }
@@ -139,7 +140,11 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Header(title: String, onBack: (() -> Unit)? = null, backIcon: Int = R.drawable.ic_back, actions: @Composable RowScope.() -> Unit = {}) =
-    TopAppBar({ Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    TopAppBar({
+        // the main tabs carry a larger name than pages opened from them
+        Text(title, style = if (onBack == null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    },
         navigationIcon = { onBack?.let { IconButton(it) { Icon(painterResource(backIcon), stringResource(R.string.back)) } } },
         actions = actions, expandedHeight = 52.dp)
 

@@ -7,10 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -20,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,18 +32,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.homephotos.core.Filter
+import app.homephotos.core.Item
 import app.homephotos.core.Shelf
 import coil3.compose.AsyncImage
+import java.time.LocalDate
 
 @Composable
 fun AlbumsScreen(model: Model) = Column {
@@ -51,27 +63,13 @@ fun AlbumsScreen(model: Model) = Column {
     SyncStrip(model)
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) { Shortcuts(model) }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut(model, Page.Photos(Shelf.Favorites, stringResource(R.string.favorites)), R.string.favorites, R.drawable.ic_star, Modifier.weight(1f))
-                    Shortcut(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut(model, Page.Memories, R.string.memories, R.drawable.ic_memories, Modifier.weight(1f))
-                    Shortcut(model, Page.Trips, R.string.trips, R.drawable.ic_trips, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut(model, Page.Map(), R.string.map, R.drawable.ic_map, Modifier.weight(1f))
-                    Shortcut(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut(model, Page.Folders, R.string.phone_folders, R.drawable.ic_phone, Modifier.weight(1f))
-                }
-            }
+            Text(stringResource(R.string.my_albums), Modifier.padding(4.dp, 4.dp, 0.dp, 0.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium)
         }
         items(albums.orEmpty(), key = { it.id }) { a ->
-            Tile(a.name, a.count, RoundedCornerShape(12.dp), { model.pages += Page.Photos(Shelf.InAlbum(a.id), a.name) }) { l ->
+            Tile(a.name, a.count, RoundedCornerShape(16.dp), { model.pages += Page.Photos(Shelf.InAlbum(a.id), a.name) }) { l ->
                 a.cover?.let { thumbnail(context, l.device, it, 0) }
             }
         }
@@ -79,13 +77,59 @@ fun AlbumsScreen(model: Model) = Column {
     }
 }
 
+private class Covers(val memories: Item?, val trips: Item?, val favorites: Item?, val map: Item?)
+
+/** Views of the library with a picture of what is in them, and below them the tools. */
 @Composable
-private fun Shortcut(model: Model, page: Page, title: Int, icon: Int, modifier: Modifier) {
-    FilledTonalButton({ model.pages += page }, modifier) {
-        Icon(painterResource(icon), null, Modifier.padding(end = 8.dp))
-        Text(stringResource(title))
+private fun Shortcuts(model: Model) {
+    val covers by read(model) { l ->
+        Covers(l.library.items(Shelf.Memories(LocalDate.now())).firstOrNull(), l.library.trips().firstOrNull()?.cover,
+            l.catalog.items(Shelf.Favorites).firstOrNull(), l.library.points(Filter()).firstOrNull()?.item)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Cover(model, Page.Memories, R.string.memories, R.drawable.ic_memories, covers?.memories)
+            Cover(model, Page.Trips, R.string.trips, R.drawable.ic_trips, covers?.trips)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Cover(model, Page.Photos(Shelf.Favorites, stringResource(R.string.favorites)), R.string.favorites, R.drawable.ic_star, covers?.favorites)
+            Cover(model, Page.Map(), R.string.map, R.drawable.ic_map, covers?.map)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tool(model, Page.Folders, R.string.phone_folders, R.drawable.ic_phone)
+            Tool(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup)
+            Tool(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash)
+        }
     }
 }
+
+private val SHADE = Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xD9000000))
+
+@Composable
+private fun RowScope.Cover(model: Model, page: Page, title: Int, icon: Int, item: Item?) {
+    val context = LocalContext.current
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
+    Box(Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(16.dp))
+        .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.surfaceContainer)))
+        .clickable { model.pages += page }) {
+        if (item != null && device != null) {
+            Picture(remember(item.id, item.version, device) { thumbnail(context, device, item.id, item.version) }, null, Modifier.fillMaxSize(), ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(SHADE))
+        }
+        Row(Modifier.align(Alignment.BottomStart).padding(12.dp, 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
+            Text(stringResource(title), color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.Tool(model: Model, page: Page, title: Int, icon: Int) =
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { model.pages += page }
+        .padding(4.dp, 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+        Icon(painterResource(icon), null, Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
+        Text(stringResource(title), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 
 /** The device draws a new picture of a person under the same address, so the version keeps them apart. */
 private fun face(context: coil3.PlatformContext, device: app.homephotos.core.Device, p: app.homephotos.core.Person) = "face${p.id}.${p.version}".let {
@@ -108,13 +152,15 @@ fun PeopleScreen(model: Model) = Column {
 }
 
 @Composable
-private fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clickable(onClick = onClick)) {
+private fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
     val link = LocalContext.current.home.link.value ?: return@Column
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
-    Text(name, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(pluralStringResource(R.plurals.items, count.toInt(), count.toInt()), Modifier.padding(4.dp, 0.dp),
+    // names of people belong under the middle of a round picture
+    val line = if (shape == CircleShape) Modifier.align(Alignment.CenterHorizontally) else Modifier
+    Text(name, line.padding(4.dp, 6.dp, 4.dp, 0.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(pluralStringResource(R.plurals.items, count.toInt(), count.toInt()), line.padding(4.dp, 0.dp),
         MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 }
 

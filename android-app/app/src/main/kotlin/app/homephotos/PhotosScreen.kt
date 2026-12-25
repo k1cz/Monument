@@ -362,7 +362,7 @@ private fun Timeline(model: Model, items: List<Item>, dated: Boolean, state: Laz
         }, state) {
             items(shown.rows, key = { it.key }, contentType = { it::class }) { row ->
                 when (row) {
-                    is Row.Title -> TitleRow(row)
+                    is Row.Title -> TitleRow(row, first = row === shown.rows[0])
                     is Row.Photos -> PhotoRow(model, row, shown.view.size, picked, onPick, onOpen)
                     is Row.Months -> MonthRow(model, row) { m ->
                         scope.launch {
@@ -383,10 +383,15 @@ private fun Timeline(model: Model, items: List<Item>, dated: Boolean, state: Laz
 }
 
 @Composable
-private fun TitleRow(row: Row.Title) {
-    val pattern = DateTimeFormatter.ofPattern(if (row.year) "yyyy" else "LLLL yyyy", locale())
-    Text(row.day?.let { LocalDate.ofEpochDay(it).format(pattern) } ?: stringResource(R.string.no_date),
-        Modifier.padding(12.dp, 16.dp, 12.dp, 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+private fun TitleRow(row: Row.Title, first: Boolean) {
+    val locale = locale()
+    val name = remember(row, locale) { row.day?.let { LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern(if (row.year) "yyyy" else "LLLL yyyy", locale)) } }
+    Row(Modifier.fillMaxWidth().padding(12.dp, if (first) 4.dp else 20.dp, 40.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
+        Text(name?.replaceFirstChar { it.titlecase(locale) } ?: stringResource(R.string.no_date), Modifier.alignByBaseline().semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(pluralStringResource(R.plurals.items, row.count, row.count), Modifier.alignByBaseline(), MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 @Composable
@@ -409,12 +414,16 @@ private fun PhotoRow(model: Model, row: Row.Photos, size: Int, picked: Set<Long>
     }
 }
 
+private val LARGE_TILE = RoundedCornerShape(4.dp)
+private val SMALL_TILE = RoundedCornerShape(2.dp)
+
 @Composable
 private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Boolean, picking: Boolean, onOpen: () -> Unit, onFlip: () -> Unit) {
     val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
     val context = LocalContext.current
     val item = tile.item
-    Box(Modifier.offset(tile.x.dp).size(tile.width.dp, height.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val large = tile.width >= 56
+    Box(Modifier.offset(tile.x.dp).size(tile.width.dp, height.dp).clip(if (large) LARGE_TILE else SMALL_TILE).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .semantics {
             contentDescription = item.name
             selected = on
@@ -423,16 +432,17 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
         val small = remember(item.id, item.version, device) { thumbnail(context, device, item.id, item.version) }
         val local = remember(small) { small.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() }
         // Only a photo over the whole screen is worth the larger picture.
-        val large = remember(small, size) { if (size == 0 && !item.video) preview(context, device, item) else null }
+        val whole = remember(small, size) { if (size == 0 && !item.video) preview(context, device, item) else null }
         val inside = Modifier.fillMaxSize().padding(if (on) minOf(10f, height / 8).dp else 0.dp)
         Picture(small, null, inside, ContentScale.Crop, local)
-        if (large != null) Picture(large, null, inside, ContentScale.Crop, remember(large) { large.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() })
+        if (whole != null) Picture(whole, null, inside, ContentScale.Crop, remember(whole) { whole.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() })
         if (item.video) {
-            if (tile.width >= 56) Text(duration(item.seconds), Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                .background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp), Color.White, style = MaterialTheme.typography.labelSmall)
-            else Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(7.dp).background(Color.White, CircleShape))
+            if (large) Text(duration(item.seconds), Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                .background(Color(0xAA000000), CircleShape).padding(6.dp, 1.dp), Color.White, style = MaterialTheme.typography.labelSmall)
+            else Icon(painterResource(R.drawable.ic_play), null, Modifier.align(Alignment.BottomEnd).padding(2.dp).size(13.dp)
+                .background(Color(0x99000000), CircleShape).padding(2.dp), Color.White)
         }
-        if (item.favorite && tile.width >= 56) Icon(painterResource(R.drawable.ic_star_full), null,
+        if (item.favorite && large) Icon(painterResource(R.drawable.ic_star_full), null,
             Modifier.align(Alignment.BottomStart).padding(4.dp).size(16.dp), MaterialTheme.colorScheme.primary)
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(3.dp).size(minOf(22f, tile.width / 2).dp)
             .background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp), MaterialTheme.colorScheme.onPrimary)

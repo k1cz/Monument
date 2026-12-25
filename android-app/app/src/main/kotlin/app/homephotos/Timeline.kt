@@ -37,7 +37,7 @@ class Month(val day: Long?, val cover: Item, val index: Int, val count: Int)
 
 /** One row of the timeline. Everything is in dp; [day] says where in time it is. */
 sealed class Row(val key: String, val day: Long?) {
-    class Title(day: Long?, val year: Boolean) : Row("t$day", day)
+    class Title(day: Long?, val year: Boolean, val count: Int) : Row("t$day", day)
     class Photos(val tiles: List<Tile>, val height: Float, val labels: List<DayLabel>) :
         Row("p${tiles[0].item.id}", tiles[0].item.day)
     class Months(val months: List<Month>) : Row("m${months[0].day}", months[0].day)
@@ -70,7 +70,7 @@ fun arrange(items: List<Item>, view: View, width: Float, dated: Boolean = true):
     val months = items.runs { month(it.day) }
     if (view.look == Look.YEARS) return years(months, width)
     return months.flatMap { (first, from, photos) ->
-        listOf(Row.Title(first, year = false)) + when {
+        listOf(Row.Title(first, year = false, photos.size)) + when {
             view.look == Look.MOSAIC -> mosaic(photos, from, SIZES[view.size], width)
             // names of days would not fit above the smallest pictures
             view.look == Look.DAYS && view.size < 5 && first != null -> days(photos, from, columns, width)
@@ -131,7 +131,7 @@ private fun mosaic(photos: List<Item>, from: Int, height: Float, width: Float): 
 
 private fun years(months: List<Triple<Long?, Int, List<Item>>>, width: Float): List<Row> =
     months.groupBy { (first) -> first?.let { LocalDate.ofEpochDay(it).withDayOfYear(1).toEpochDay() } }.flatMap { (year, list) ->
-        listOf(Row.Title(year, year = true)) + list.map { (first, from, photos) ->
+        listOf(Row.Title(year, year = true, list.sumOf { it.third.size })) + list.map { (first, from, photos) ->
             Month(first, photos.firstOrNull { it.favorite } ?: photos[photos.size / 2], from, photos.size)
         }.chunked(maxOf(3, (width / 136).roundToInt())).map { Row.Months(it) }
     }

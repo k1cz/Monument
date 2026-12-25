@@ -272,6 +272,11 @@
     <string name="repair_failed">The photo could not be restored. Details are in Studio\'s log.</string>
     <string name="repair_old">This Studio cannot restore photos for the app yet. Update it and start it again.</string>
     <string name="repair_unsure">Studio did not answer in time. The copy may be saved, and trying again will not make a second one.</string>
+    <string name="my_albums">My albums</string>
+    <string name="all_backed_up">Everything is backed up</string>
+    <string name="safe_of">%1$,d of %2$,d on the device</string>
+    <string name="about_device_short">Connection, storage, restart</string>
+    <string name="notes_short">To send when something goes wrong</string>
     <string name="look">Layout</string>
     <string name="look_days">By day</string>
     <string name="look_months">By month</string>
@@ -382,7 +387,7 @@
     </plurals>
     <plurals name="show_items">
         <item quantity="one">Show %d item from here</item>
-        <item quantity="other">Show %d items from here</item>
+        <item quantity="other">Show %,d items from here</item>
     </plurals>
     <plurals name="turn_title">
         <item quantity="one">Rotate %d photo?</item>
@@ -398,7 +403,7 @@
     </plurals>
     <plurals name="items">
         <item quantity="one">%d item</item>
-        <item quantity="other">%d items</item>
+        <item quantity="other">%,d items</item>
     </plurals>
     <plurals name="selected">
         <item quantity="one">%d selected</item>

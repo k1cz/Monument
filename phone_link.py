@@ -225,7 +225,7 @@ def _repair(link, p):
                 raise LinkError("Chybí fotka")
             if do == "info":
                 return {k: v for k, v in photo_repair.info(app, p["id"]).items() if k != "installer"}
-            return photo_repair.start(app, {k: p.get(k) for k in ("id", "mode", "scale", "revive")})
+            return photo_repair.start(app, {k: p.get(k) for k in ("id", "mode", "scale", "revive", "lighten")})
         job = str(p.get("job") or "")
         if do == "status":
             st = json.loads(json.dumps(photo_repair.get(app, "/api/repair_status", {"job": job})[1]))

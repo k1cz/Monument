@@ -57,7 +57,7 @@ def info(app, cid):
     w, h = c.get("width") or 0, c.get("height") or 0
     return {"ready": ai() is not None, "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat")),
             "w": w, "h": h, "scales": scales(w, h),
-            "scale": 2 if 0 < max(w, h) <= SMALL else 1}
+            "scale": 2 if 0 < max(w, h) <= SMALL else 1, "lighten": True}      # starsi Studio zesvetlit neumi, appka se podle toho ridi
 
 
 # ======================= vypocet na pozadi =======================
@@ -109,7 +109,7 @@ def work(app, job, cid):
         job["spec"].update(rotate=turn or 0)
         for msg in spawn("run", job, job["spec"]):
             if msg.get("phase") == "done":
-                job.update(w=msg["w"], h=msg["h"])
+                job.update(w=msg["w"], h=msg["h"], plain=bool(msg.get("plain")))
             elif msg.get("phase"):
                 job.update(phase=msg["phase"], part=msg.get("part", 0))
         job["phase"] = "done"
@@ -137,9 +137,9 @@ def start(app, p):
         folder = os.path.join(root, jid)
         os.makedirs(folder)
         job = JOB = {"id": jid, "cid": cid, "name": c.get("filename"), "dir": folder, "phase": "load", "part": 0,
-                     "error": None, "cancel": False, "proc": None, "scale": scale, "edited": False, "turned": False,
+                     "error": None, "cancel": False, "proc": None, "scale": scale, "edited": False, "turned": False, "plain": False,
                      "spec": {"dir": folder, "models": os.path.join(env.MODEL_DIR, "repair"), "mode": mode, "scale": scale,
-                              "revive": bool(p.get("revive")), "taken": app.shot_time(c),
+                              "revive": bool(p.get("revive")), "lighten": bool(p.get("lighten")), "taken": app.shot_time(c),
                               "lat": c.get("geo_lat"), "lon": c.get("geo_lon")}}
     threading.Thread(target=work, args=(app, job, cid), daemon=True).start()
     return {"job": jid}
@@ -227,7 +227,7 @@ def get(app, path, q):
         return "application/json", info(app, int(q["id"]))
     if path == "/api/repair_status":
         job = find(q.get("job"))
-        return "application/json", {k: job.get(k) for k in ("phase", "part", "error", "w", "h", "edited", "turned")}
+        return "application/json", {k: job.get(k) for k in ("phase", "part", "error", "w", "h", "edited", "turned", "plain")}
     if path == "/api/repair_image":
         job, kind = find(q.get("job")), q.get("kind")
         if job["phase"] != "done" or kind not in ("before", "after"):
@@ -254,8 +254,9 @@ Object.assign(EN,{
 'Opravit fotku':'Restore photo','Oprava fotky':'Restore photo','Původní':'Original','Opravená':'Restored',
 'Postup':'Method','Věrná':'Faithful','Ostřejší':'Sharper',
 'Odstraní šum a zrno a drží se předlohy. Co je na fotce hodně neostré, zůstane neostré.':'Removes noise and grain and stays close to the source. What is very blurry in the photo stays blurry.',
-'Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka.':'Draws in missing detail. Faces may change, check them up close.',
-'Velikost':'Size','Beze změny':'Unchanged','Oživit vybledlé barvy a kontrast':'Revive faded colors and contrast',
+'Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka. Hrubé zrno nočních fotek často nechá, na to je lepší Věrná.':'Draws in missing detail. Faces may change, check them up close. It often leaves the coarse grain of night photos, Faithful is better for that.',
+'Velikost':'Size','Beze změny':'Unchanged','Oživit vybledlé barvy a kontrast':'Revive faded colors and contrast','Zesvětlit tmavá místa':'Brighten dark areas',
+'Barvy nebylo co oživit, fotka už má celý rozsah od černé po bílou.':'There was nothing to revive, the photo already spans from black to white.',
 'Opravit':'Restore','Opravit znovu':'Restore again','Zastavit':'Stop','Síla opravy':'Strength',
 'Uložit novou kopii':'Save a new copy','Do složky':'To a folder','Do Monumentu':'To the Monument','Originál zůstane beze změny.':'The original stays unchanged.',
 'Stahuji fotku ze zařízení':'Downloading the photo from the device','Stahuji model (jen poprvé)':'Downloading the model (first time only)',
@@ -311,7 +312,7 @@ $('#xClose').onclick=()=>$('#fix').close();
 $('#fix').addEventListener('close',()=>{const X=FIX;FIX=null;$('#xStage').innerHTML='';if(X?.job&&X.busy)api('/api/repair_cancel',{job:X.job}).catch(quiet);$('#vFix').focus();});
 const fixSay=(text,cls='')=>{$('#xMsg').textContent=text;$('#xMsg').className=cls;};
 async function fixOpen(it){
-  const X=FIX={it,mode:'faithful',revive:false,strength:PREF.fixK??80,wipe:.5,z:1,cx:.5,cy:.5,faces:[]};
+  const X=FIX={it,mode:'faithful',revive:false,lighten:false,strength:PREF.fixK??80,wipe:.5,z:1,cx:.5,cy:.5,faces:[]};
   $('#xStage').innerHTML='';$('#xOpts').innerHTML='';$('#xZoom').hidden=$('#xRun').hidden=$('#xSave').hidden=true;fixSay('');
   const m=new Image();m.className='only';m.alt='';m.src=img(it.id,'fs');$('#xStage').append(m);
   $('#fix').showModal();
@@ -329,13 +330,15 @@ function fixOpts(){
   const X=FIX,b=(on,data,text)=>`<button ${data} class="${on?'on':''}" aria-pressed="${!!on}" ${X.busy?'disabled':''}>${text}</button>`;
   const size=s=>(s===1?t('Beze změny'):s+'×')+(X.w?`<span>${num(X.w*s)} × ${num(X.h*s)}</span>`:'');
   $('#xOpts').innerHTML=`<h3>Postup</h3><div class="opts">${b(X.mode==='faithful','data-m="faithful"','Věrná')}${b(X.mode==='sharp','data-m="sharp"','Ostřejší')}</div>
-    <p class="${X.mode==='sharp'?'warn':''}">${X.mode==='sharp'?'Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka.':'Odstraní šum a zrno a drží se předlohy. Co je na fotce hodně neostré, zůstane neostré.'}</p>
+    <p class="${X.mode==='sharp'?'warn':''}">${X.mode==='sharp'?'Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka. Hrubé zrno nočních fotek často nechá, na to je lepší Věrná.':'Odstraní šum a zrno a drží se předlohy. Co je na fotce hodně neostré, zůstane neostré.'}</p>
     <h3>Velikost</h3><div class="opts">${X.scales.map(s=>b(X.scale===s,`data-s="${s}"`,size(s))).join('')}</div>
     <p><label class="check" style="white-space:normal"><input type="checkbox" id="xRev" ${X.revive?'checked':''} ${X.busy?'disabled':''}><span>Oživit vybledlé barvy a kontrast</span></label></p>
+    <p><label class="check" style="white-space:normal"><input type="checkbox" id="xLight" ${X.lighten?'checked':''} ${X.busy?'disabled':''}><span>Zesvětlit tmavá místa</span></label></p>
     <button class="${X.w1?'':'acc'}" id="xGo" ${X.busy?'disabled':''}>${X.w1?'Opravit znovu':'Opravit'}</button>`;
   $('#xOpts').querySelectorAll('[data-m]').forEach(e=>e.onclick=()=>{X.mode=e.dataset.m;fixOpts();});
   $('#xOpts').querySelectorAll('[data-s]').forEach(e=>e.onclick=()=>{X.scale=+e.dataset.s;fixOpts();});
   $('#xRev').onchange=e=>{X.revive=e.target.checked;};
+  $('#xLight').onchange=e=>{X.lighten=e.target.checked;};
   $('#xGo').onclick=fixRun;
 }
 async function fixRun(){
@@ -345,7 +348,7 @@ async function fixRun(){
   paint('load');
   $('#xStop').onclick=()=>{$('#xStop').disabled=true;api('/api/repair_cancel',{job:X.job}).catch(quiet);};
   try{
-    X.job=(await api('/api/repair',{id:X.it.id,mode:X.mode,scale:X.scale,revive:X.revive})).job;
+    X.job=(await api('/api/repair',{id:X.it.id,mode:X.mode,scale:X.scale,revive:X.revive,lighten:X.lighten})).job;
     if(FIX!==X){api('/api/repair_cancel',{job:X.job}).catch(quiet);return;}
     $('#xStop').disabled=false;
     for(;;){
@@ -372,6 +375,7 @@ async function fixShow(j){
   bar.onkeydown=e=>{const d={ArrowLeft:-.02,ArrowRight:.02}[e.key];if(d){e.preventDefault();X.wipe=Math.min(1,Math.max(0,X.wipe+d));fixDraw();}};
   fixSave();fixZooms();fixDraw();
   if(j.edited)fixSay(t('Fotka je upravená v mobilu (ořez, filtr). Oprava vychází z neupraveného originálu.'));
+  else if(j.plain)fixSay(t('Barvy nebylo co oživit, fotka už má celý rozsah od černé po bílou.'));
 }
 const fixFit=()=>Math.min($('#xStage').clientWidth/FIX.w1,$('#xStage').clientHeight/FIX.h1);
 function fixDraw(){

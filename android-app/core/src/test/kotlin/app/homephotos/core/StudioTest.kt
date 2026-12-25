@@ -124,7 +124,7 @@ class StudioTest {
         val dir = java.nio.file.Files.createTempDirectory("repair").toFile()
         val (before, after) = listOf("before", "after").map { n -> dir.resolve(n).apply { writeText("picture $n") } }
         fake.call("""{"pictures": ["$before", "$after"], "hold": true}""")
-        assertEquals(RepairOffer(true, 1200, 900, listOf(1, 2, 4), 2), studio.repairOffer(5, "serial"))
+        assertEquals(RepairOffer(true, 1200, 900, listOf(1, 2, 4), 2, lighten = true), studio.repairOffer(5, "serial"))
         val job = studio.repairStart(5, "serial", sharp = false, scale = 2, revive = true)
         assertEquals("busy", assertFailsWith<RepairFailed> { studio.repairStart(6, "serial", false, 1, false) }.why)
         assertFailsWith<RepairFailed> { studio.repairPicture(job, true, dir.resolve("x")) }

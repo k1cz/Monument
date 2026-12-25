@@ -222,6 +222,18 @@ class WorkerTest(unittest.TestCase):
             run.side_effect = FileNotFoundError
             self.assertEqual(self.w.free_memory(7032), 7032)
 
+    def test_lighten_raises_shadows_and_keeps_lights_and_detail(self):
+        a = np.full((300, 400, 3), (70, 55, 50), np.uint8)
+        a[:, 200:] = 250
+        a[::10, :200] -= 20                         # kresba v tmave casti
+        out = self.w.lighten(a).astype(int)
+        dark = out[5::10, 60:140]
+        self.assertGreater(dark[..., 0].mean(), 95)
+        self.assertAlmostEqual(dark[..., 0].mean() / dark[..., 2].mean(), 1.4, delta=.05)        # stejny odstin
+        self.assertGreater((dark - out[::10, 60:140]).mean(), 20)
+        self.assertLessEqual(abs(out[:, 260:] - 250).max(), 4)
+        self.assertLess(self.w.lighten(np.full((50, 50, 3), 3, np.uint8)).max(), 12)             # cerna zustane cerna
+
     def test_revive_stretches_levels_only_as_needed(self):
         ramp = np.repeat(np.linspace(80, 180, 256).astype(np.uint8)[None, :, None], 3, 2).repeat(8, 0)
         out = self.w.revive(ramp)

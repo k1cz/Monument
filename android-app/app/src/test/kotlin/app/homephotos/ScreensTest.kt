@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -870,6 +871,7 @@ class RepairTest : Screens() {
             wait("Opravit na počítači")
             tap("Opravit na počítači")
             wait("2× větší")
+            rule.onNode(hasText("Zesvětlit tmavá místa")).performScrollTo().performClick()
             shot("r-volby", 40)
             rule.mainClock.autoAdvance = false      // the progress never comes to rest
             tap("Opravit")
@@ -879,6 +881,13 @@ class RepairTest : Screens() {
             until { pass(); sees("Uložit kopii do zařízení") }
             rule.mainClock.autoAdvance = true
             shot("rb-porovnani", 20)
+            val photo = rule.onNode(hasContentDescription("Dvěma prsty", substring = true))
+            photo.performTouchInput { down(center.copy(x = width * 0.8f)); advanceEventTime(1000) }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Původní").fetchSemanticsNodes().size == 2 }
+            photo.performTouchInput { up() }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Původní").fetchSemanticsNodes().size == 1 }
+            photo.performTouchInput { doubleClick(center.copy(x = width * 0.8f)) }
+            shot("rc-priblizena", 20)
             tap("Uložit kopii do zařízení")
             until { sees("Kopie je uložená") }
             assertEquals("[80]", studio.call("saved"))

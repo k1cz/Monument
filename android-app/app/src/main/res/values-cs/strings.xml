@@ -242,9 +242,13 @@
     <string name="repair_faithful">Věrná</string>
     <string name="repair_sharp">Ostřejší</string>
     <string name="repair_faithful_text">Odstraní šum a zrno a drží se předlohy. Co je hodně neostré, zůstane neostré.</string>
-    <string name="repair_sharp_text">Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka.</string>
+    <string name="repair_sharp_text">Dokreslí chybějící detaily. Obličeje se mohou změnit, zkontroluj je zblízka. Hrubé zrno nočních fotek často nechá, na to je lepší Věrná.</string>
     <string name="repair_size">Stejná velikost</string>
     <string name="repair_larger">%1$d× větší</string>
+    <string name="repair_lighten">Zesvětlit tmavá místa</string>
+    <string name="repair_plain">Barvy nebylo co oživit, fotka už má celý rozsah od černé po bílou.</string>
+    <string name="repair_look">Dvěma prsty nebo dvojím klepnutím fotku zvětšíš, podržením prstu uvidíš původní.</string>
+    <string name="repair_little">Na celé fotce je rozdíl malý. Zvětši ji dvojím klepnutím a podržením prstu se podívej na původní.</string>
     <string name="repair_revive">Oživit vybledlé barvy a kontrast</string>
     <string name="repair_load">Studio stahuje fotku ze zařízení</string>
     <string name="repair_download">Studio stahuje model, jen poprvé</string>

@@ -36,10 +36,10 @@ data class Heard(val text: List<Long>, val said: List<Long>, val years: Set<Int>
 class OtherLibrary : DeviceException("Studio is connected to another device", 409)
 
 /** What Studio can do with a photo of this size. [ready] is false when it has nothing to restore photos with. */
-data class RepairOffer(val ready: Boolean, val width: Int, val height: Int, val scales: List<Int>, val scale: Int)
+data class RepairOffer(val ready: Boolean, val width: Int, val height: Int, val scales: List<Int>, val scale: Int, val lighten: Boolean = false)
 
 /** [part] of the [phase] is done, from 0 to 1. [edited] says that the original is restored without the changes made on the device. */
-data class RepairState(val phase: String, val part: Float, val error: String?, val edited: Boolean)
+data class RepairState(val phase: String, val part: Float, val error: String?, val edited: Boolean, val plain: Boolean = false)
 
 /** Studio understood but did not do it, [why] is one of the words in its phone_link.py. */
 class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
@@ -106,20 +106,21 @@ class Studio(val pairing: StudioPairing) {
     fun repairOffer(photo: Long, serial: String): RepairOffer = repair("info") { photo(photo, serial) }.run {
         fun flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
         RepairOffer(flag("ready"), long("w")?.toInt() ?: 0, long("h")?.toInt() ?: 0,
-            list("scales").mapNotNull { (it as? JsonPrimitive)?.longOrNull?.toInt() }, long("scale")?.toInt() ?: 1)
+            list("scales").mapNotNull { (it as? JsonPrimitive)?.longOrNull?.toInt() }, long("scale")?.toInt() ?: 1, flag("lighten"))
     }
 
     /** Starts the work and returns its mark for the other calls. */
-    fun repairStart(photo: Long, serial: String, sharp: Boolean, scale: Int, revive: Boolean): String = repair("start") {
+    fun repairStart(photo: Long, serial: String, sharp: Boolean, scale: Int, revive: Boolean, lighten: Boolean = false): String = repair("start") {
         photo(photo, serial)
         put("mode", if (sharp) "sharp" else "faithful")
         put("scale", scale)
         put("revive", revive)
+        put("lighten", lighten)
     }.text("job") ?: throw DeviceException("No job", 502)
 
     fun repairState(job: String): RepairState = repair("status") { put("job", job) }.run {
         RepairState(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, text("error"),
-            (this["edited"] as? JsonPrimitive)?.booleanOrNull == true)
+            (this["edited"] as? JsonPrimitive)?.booleanOrNull == true, (this["plain"] as? JsonPrimitive)?.booleanOrNull == true)
     }
 
     fun repairStop(job: String) {

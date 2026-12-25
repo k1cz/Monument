@@ -28,7 +28,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
   away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
   place of a face is not known, only the names are shown
-- **Restoring an old photo** on the computer with Monument Studio: less noise, a larger size, revived colors. The phone shows the original and
+- **Restoring an old photo** on the computer with Monument Studio: less noise, a larger size, brighter dark areas, revived colors. The phone shows the original and
   the result next to each other, and only then Studio saves a new copy to the device. The original stays
 - **Error log** (Backup, at the end): crashes, a stuck screen, failed and slow requests, backup runs, troubles with Studio. It stays in the
   phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)

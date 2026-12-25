@@ -242,9 +242,13 @@
     <string name="repair_faithful">Faithful</string>
     <string name="repair_sharp">Sharper</string>
     <string name="repair_faithful_text">Removes noise and grain and stays close to the source. What is very blurry stays blurry.</string>
-    <string name="repair_sharp_text">Draws in missing detail. Faces may change, check them up close.</string>
+    <string name="repair_sharp_text">Draws in missing detail. Faces may change, check them up close. It often leaves the coarse grain of night photos, Faithful is better for that.</string>
     <string name="repair_size">Same size</string>
     <string name="repair_larger">%1$d× larger</string>
+    <string name="repair_lighten">Brighten dark areas</string>
+    <string name="repair_plain">There was nothing to revive, the photo already spans from black to white.</string>
+    <string name="repair_look">Two fingers or a double tap enlarge the photo, holding a finger on it shows the original.</string>
+    <string name="repair_little">On the whole photo the difference is small. Enlarge it with a double tap and hold a finger on it to see the original.</string>
     <string name="repair_revive">Revive faded colors and contrast</string>
     <string name="repair_load">Studio is downloading the photo from the device</string>
     <string name="repair_download">Studio is downloading the model, only the first time</string>

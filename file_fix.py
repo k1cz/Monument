@@ -334,7 +334,8 @@ class Fixer(Copier):
             with open(path, "rb") as f:
                 studio_log.note("queue", "Fixes into files {}: got another file, {} B instead of {} B, SHA-1 {} instead of {}, {}".format(
                     cid, got, size, sha1, row.get("checksum"), exif_write.describe(f.read())))
-            raise FixError(OTHER)
+            if not self.saved(row, path):
+                raise FixError(OTHER)
         fix = photo_dates.record(row)
         when, pos = (photo_dates.true_time(app, row), fix.get("pos")) if fix else (None, None)
         turn = self.turn(job, row)
@@ -364,6 +365,21 @@ class Fixer(Copier):
         if type(new_id) is not int or new_id == cid:
             raise FixError("Monument novou verzi nepřijal jako samostatný soubor")
         self.update(job, new_id=new_id, existing=not fresh, since=time.time(), verified=False)
+
+    def saved(self, row, path):
+        """Kdyz original nevyda zarizeni, muze byt jeho zaloha v cache/originals (nazev jako pri otaceni). Musi sedet otisk."""
+        app = self.app
+        try:
+            with open(os.path.join(app.SAFE_DIR, "{}_{}".format(row["id"], app.safe_name(row.get("filename"), row["id"]))), "rb") as f:
+                raw = f.read()
+        except OSError:
+            return False
+        if hashlib.sha1(raw).hexdigest() != (row.get("checksum") or "").lower():
+            return False
+        with open(path, "wb") as f:
+            f.write(raw)
+        studio_log.note("queue", "Fixes into files {}: the saved original is used instead".format(row["id"]))
+        return True
 
     def turn(self, job, row):
         """O kolik stupnu je fotka v Monumentu otocena; jinou upravu do souboru zapsat neumime, jen vynechat."""

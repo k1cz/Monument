@@ -306,6 +306,20 @@ class FileFixTest(unittest.TestCase):
         self.assertIn("{} B instead of {} B".format(len(self.dev.files[1]), len(PLAIN)), notes[0])
         self.assertIn("64x64", notes[0])
 
+    def test_saved_original_is_used_when_the_device_returns_another_file(self):
+        self.addCleanup(setattr, ms, "SAFE_DIR", ms.SAFE_DIR)
+        ms.SAFE_DIR = os.path.join(ms.CACHE_DIR, "originals")
+        os.makedirs(ms.SAFE_DIR)
+        for i in (1, 2):
+            with open(os.path.join(ms.SAFE_DIR, "{}_p{}.jpg".format(i, i)), "wb") as f:
+                f.write(PLAIN)              # u fotky 2 je to jiny soubor, nez ma v katalogu
+        self.fixed(1, 2)
+        self.dev.files[1] = self.dev.files[2] = PLAIN + b"otocena kopie"
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 90}}])
+        m = self.write(1, 2)
+        self.assertEqual((m.jobs[1]["state"], m.jobs[1]["turn"], m.jobs[2].get("error")), (ff.REVIEW, 90, ff.OTHER))
+        self.assertEqual(self.dev.files[m.jobs[1]["new_id"]], exif_write.stamp(PLAIN, WHEN, None, 90))
+
     def test_date_of_a_rotated_photo_waits_for_the_file(self):
         """Po zmene data by zarizeni misto originalu vydavalo otocenou kopii, proto se v nem datum nemeni."""
         raw = self.dev.files[5] = PLAIN + b"5"

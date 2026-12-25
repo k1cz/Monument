@@ -47,6 +47,7 @@ import photo_repair
 import phone_link
 import photo_turns
 import qr_code
+import safe_file
 import studio_launcher
 import studio_log
 import updates
@@ -86,12 +87,7 @@ def load_config():
             print("Could not load config.json:", e)
 
 
-def write_atomic(path, text):
-    """Zapis pres docasny soubor, aby pad uprostred nenechal poskozeny soubor."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+write_atomic = safe_file.write
 
 
 # ======================= nizkourovnove volani API =======================
@@ -436,6 +432,7 @@ PENDING = None                  # rozdelane uplne stazeni; po vypadku se v nem p
 VIEWS = {}                      # odvozena data platna pro aktualni REV
 SYNC = {"running": False, "full": False, "tid": 0, "target": 0, "error": None}
 _save_timer = None
+SAVE_LOCK, SAVE_AGAIN = threading.Lock(), 30
 LOOKS = {}                      # content_id -> otisk nahledu, viz Uklid
 FACES = {}                      # content_id -> posouzene obliceje, viz Uklid
 NO_LOOKS = {}                   # content_id -> [duvod, vynechana], fotky, ktere porovnat nejde
@@ -468,17 +465,26 @@ def set_catalog(cat):
 
 
 def save_catalog():
-    with LOCK:
-        text = CAT.dumps()
-    write_atomic(CATALOG_FILE, text)
+    with SAVE_LOCK:         # pomalejsi zapis starsiho stavu nesmi prepsat novejsi
+        with LOCK:
+            text = CAT.dumps()
+        write_atomic(CATALOG_FILE, text)
 
 
-def save_catalog_soon():
+def _save_catalog_timer():
+    try:
+        save_catalog()
+    except OSError as e:    # stary soubor zustal cely; bez dalsiho pokusu by se zmeny ulozily az s pristi zmenou v knihovne
+        print("Could not save the catalog, trying again in {} s: {}".format(SAVE_AGAIN, e))
+        save_catalog_soon(SAVE_AGAIN)
+
+
+def save_catalog_soon(delay=3):
     global _save_timer
     with LOCK:
         if _save_timer:
             _save_timer.cancel()
-        _save_timer = threading.Timer(3, save_catalog)
+        _save_timer = threading.Timer(delay, _save_catalog_timer)
         _save_timer.daemon = True
         _save_timer.start()
 
@@ -2379,7 +2385,7 @@ def export_one(cid, job, by_month, used):
                     if not here:
                         photo_dates.stamp(sys.modules[__name__], c, part)
                         try:
-                            os.replace(part, path)
+                            safe_file.replace(part, path)
                         except OSError as e:
                             raise RuntimeError("soubor nejde uložit pod tímto názvem") from e
         finally:

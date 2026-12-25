@@ -124,7 +124,7 @@ class StudioTest {
         val dir = java.nio.file.Files.createTempDirectory("repair").toFile()
         val (before, after) = listOf("before", "after").map { n -> dir.resolve(n).apply { writeText("picture $n") } }
         fake.call("""{"pictures": ["$before", "$after"], "hold": true}""")
-        assertEquals(RepairOffer(true, 1200, 900, listOf(1, 2, 4), 2), studio.repairOffer(5, "serial"))
+        assertEquals(RepairOffer(true, 1200, 900, listOf(1, 2, 4), 2, lighten = true), studio.repairOffer(5, "serial"))
         val job = studio.repairStart(5, "serial", sharp = false, scale = 2, revive = true)
         assertEquals("busy", assertFailsWith<RepairFailed> { studio.repairStart(6, "serial", false, 1, false) }.why)
         assertFailsWith<RepairFailed> { studio.repairPicture(job, true, dir.resolve("x")) }
@@ -147,6 +147,82 @@ class StudioTest {
         assertFalse(studio.repairOffer(5, "serial").ready)
         fake.call("old")
         assertEquals("old", assertFailsWith<RepairFailed> { studio.repairOffer(5, "serial") }.why)
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `highlights are made and downloaded, also after a break`() {
+        val studio = Studio(join())
+        val dir = java.nio.file.Files.createTempDirectory("film").toFile()
+        val source = dir.resolve("a.mp4").apply { writeBytes(ByteArray(300_000) { (it * 7 / 5).toByte() }) }
+        fake.call("""{"film": "$source", "hold": true}""")
+        assertEquals(Films(true, "Piseň.mp3", null, emptyList()), studio.films("serial"))
+        val plan = studio.filmPlan(FilmSource(listOf(3, 4, 5, 6, 7, 8, 9)), 30, clips = true, without = setOf(4), "cs", "serial")
+        assertEquals(FilmPlan(listOf(3L, 5, 6, 7, 8, 9).mapIndexed { n, i -> Shot(i, false, if (n == 0) "Rovinj" else "") }, 6, 30), plan)
+        studio.filmPlan(FilmSource(List(50_000) { 10_000_000L + it }), 30, true, emptySet(), "cs", "serial")
+        studio.filmPlan(FilmSource(year = 2023), 60, true, emptySet(), "cs", "serial")
+        assertTrue(""""year": 2023""" in fake.call("films"))
+
+        fun start() = studio.filmStart(listOf(3, 5, 6), "Moře", "2023", texts = true, music = false, "cs", "serial")
+        fun wait(what: (FilmWork) -> Boolean): Films {
+            repeat(200) { studio.films("serial").let { if (what(it.work!!)) return it }; Thread.sleep(20) }
+            error("never")
+        }
+        start()
+        assertEquals("busy", assertFailsWith<FilmFailed> { start() }.why)
+        studio.filmStop(wait { it.phase == "render" }.work!!.job)
+        assertEquals(emptyList(), wait { it.finished && it.cancelled }.films)
+        fake.call("""{"trouble": "Zařízení přestalo odpovídat, zkus to později"}""")
+        start()
+        fake.call("""{"hold": false}""")
+        assertEquals("silent", wait { it.finished }.work!!.error)
+        fake.call("""{"trouble": ""}""")
+        start()
+        val done = wait { it.finished }
+        val film = done.films.single()
+        assertEquals("Moře 2023" to 3L, film.name to film.cover)
+        assertEquals(film.key, done.work!!.film)
+
+        val to = dir.resolve("b.mp4")
+        var asked = 0
+        assertFailsWith<Stopped> { studio.film(film, to, { ++asked > 2 }) {} }
+        assertTrue(to.length() in 1..299_999)
+        val parts = mutableListOf<Float>()
+        val had = to.length()
+        studio.film(film, to, { false }) { parts += it }
+        assertTrue(source.readBytes().contentEquals(to.readBytes()))
+        assertTrue(parts.first() > had / 300_000f && parts.last() == 1f)
+        assertEquals("gone", assertFailsWith<FilmFailed> { studio.film(film.copy(key = "x"), dir.resolve("c.mp4"), { false }) {} }.why)
+        assertFailsWith<OtherLibrary> { studio.films("other") }
+        fake.call("old")
+        assertEquals("old", assertFailsWith<FilmFailed> { studio.films("serial") }.why)
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `a newer app is downloaded and checked`() {
+        val studio = Studio(join())
+        assertEquals(null, studio.newestApp())
+        val dir = java.nio.file.Files.createTempDirectory("app").toFile()
+        val source = dir.resolve("a.apk").apply { writeBytes(ByteArray(300_000) { (it / 3).toByte() }) }
+        fake.call("""{"app": "$source", "code": 99}""")
+        val offer = studio.newestApp()!!
+        assertEquals(Triple(99L, "9.9", 300_000L), Triple(offer.code, offer.name, offer.size))
+        val to = dir.resolve("b.apk")
+        var asked = 0
+        assertFailsWith<Stopped> { studio.app(offer, to, { ++asked > 2 }) {} }
+        assertTrue(to.length() in 1..299_999)
+        repeat(2) {      // the second time there is nothing to download
+            studio.app(offer, to, { false }) {}
+            assertTrue(source.readBytes().contentEquals(to.readBytes()))
+        }
+        // replaced on the computer in the meantime
+        assertEquals(409, assertFailsWith<DeviceException> { studio.app(offer.copy(sha256 = "0"), dir.resolve("c"), { false }) {} }.status)
+        fake.call("""{"sha256": "00"}""")
+        assertFailsWith<DeviceException> { studio.app(studio.newestApp()!!, to, { false }) {} }
+        assertFalse(to.exists())
+        fake.call("old")
+        assertEquals(null, studio.newestApp())
         dir.deleteRecursively()
     }
 

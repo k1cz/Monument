@@ -1,6 +1,7 @@
 package app.homephotos
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.test.core.app.ActivityScenario
+import app.homephotos.core.Dates
 import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
@@ -740,6 +743,49 @@ class ScreensTest : Screens() {
     }
 }
 
+class OnlyHereTest : Screens() {
+    @Test
+    fun `photos that are only in the phone are among the others`() {
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        start()
+        app.home.decided = true
+        assertEquals(End.FINISHED, app.home.backUp())
+        val newest = app.home.link.value!!.library.items(Shelf.Library)[0].shot!!
+        fun photo(id: Long, name: String, video: Boolean = false) =
+            FakeMedia.Entry(id, name, FakeMedia.Entry(id, name, ByteArray(0)).thumb, video = video, taken = Dates.fromWall(newest) + 60 * id)
+        media.entries += listOf(photo(5, "PXL_5.jpg"), photo(6, "VID_6.mp4", video = true), photo(7, "PXL_7.jpg"))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun phone(name: String) = hasContentDescription("$name, Nezálohováno")
+            rule.waitUntilAtLeastOneExists(phone("PXL_7.jpg"), 10_000)
+            rule.onNode(phone("VID_6.mp4")).assertExists()
+            rule.onAllNodes(hasContentDescription("PXL_1.jpg", substring = true)).assertCountEquals(0)     // it is on the device
+            shot("zb-telefon")
+            rule.onNode(phone("PXL_7.jpg")).performClick()
+            wait("Nezálohováno")
+            shot("zc-telefon-fotka", 40)
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Tenhle soubor je jen v telefonu")
+            window("zd-telefon-podrobnosti")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("PXL_7.jpg", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Zobrazení")).performClick()
+            wait("Nezálohované z telefonu")
+            window("ze-telefon-volba")
+            tap("Nezálohované z telefonu")
+            rule.waitUntil(10_000) { rule.onAllNodes(hasContentDescription("PXL_7.jpg", substring = true)).fetchSemanticsNodes().isEmpty() }
+            app.home.link.value!!.backup.choose(app.home.phone.files(setOf(Phone.CAMERA)).filter { it.name == "PXL_7.jpg" })
+            app.home.backUp(chosen = true)
+            rule.onNode(hasContentDescription("Zobrazení")).performClick()
+            wait("Nezálohované z telefonu")
+            tap("Nezálohované z telefonu")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("PXL_5.jpg, Nezálohováno"), 10_000)
+            rule.onAllNodes(hasContentDescription("PXL_7.jpg, Nezálohováno")).assertCountEquals(0)
+        }
+    }
+}
+
 class NotesTest : Screens() {
     @Test
     fun `errors can be looked at in the app`() {
@@ -826,6 +872,7 @@ class RepairTest : Screens() {
             wait("Opravit na počítači")
             tap("Opravit na počítači")
             wait("2× větší")
+            rule.onNode(hasText("Zesvětlit tmavá místa")).performScrollTo().performClick()
             shot("r-volby", 40)
             rule.mainClock.autoAdvance = false      // the progress never comes to rest
             tap("Opravit")
@@ -835,6 +882,13 @@ class RepairTest : Screens() {
             until { pass(); sees("Uložit kopii do zařízení") }
             rule.mainClock.autoAdvance = true
             shot("rb-porovnani", 20)
+            val photo = rule.onNode(hasContentDescription("Dvěma prsty", substring = true))
+            photo.performTouchInput { down(center.copy(x = width * 0.8f)); advanceEventTime(1000) }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Původní").fetchSemanticsNodes().size == 2 }
+            photo.performTouchInput { up() }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Původní").fetchSemanticsNodes().size == 1 }
+            photo.performTouchInput { doubleClick(center.copy(x = width * 0.8f)) }
+            shot("rc-priblizena", 20)
             tap("Uložit kopii do zařízení")
             until { sees("Kopie je uložená") }
             assertEquals("[80]", studio.call("saved"))
@@ -843,6 +897,82 @@ class RepairTest : Screens() {
             rule.onAllNodesWithText("Opravit znovu").onFirst().performScrollTo().performClick()
             rule.mainClock.autoAdvance = false
             until { pass(); sees("Na grafické kartě") }
+        }
+    }
+}
+
+/** ViewModels get the application of the first test in the process, so every class here has only one test. */
+class UpdateTest : Screens() {
+    @Test
+    fun `newer app is offered and handed to Android`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val apk = File.createTempFile("app", ".apk").apply { writeBytes(ByteArray(100_000) { (it / 5).toByte() }) }
+        studio.call("""{"app": "$apk", "code": 1}""")      // older than this one
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Záloha")
+            wait("Nastavení")
+            Thread.sleep(500)
+            rule.onNode(hasText("Aktualizovat")).assertDoesNotExist()
+        }
+        studio.call("""{"code": 1000}""")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Záloha")
+            tap("Záloha")
+            wait("je připravená verze 9.9")
+            shot("t-aktualizace", 20)
+            tap("Aktualizovat")
+            var intent: Intent? = null
+            rule.waitUntil(10_000) { rule.waitForIdle(); intent = intent ?: shadowOf(app).nextStartedActivity; intent != null }
+            assertEquals("application/vnd.android.package-archive", intent!!.type)
+            assertTrue(apk.readBytes().contentEquals(app.contentResolver.openInputStream(intent!!.data!!)!!.use { it.readBytes() }))
+        }
+    }
+}
+
+class FilmTest : Screens() {
+    @Test
+    fun `highlights are chosen, made by Studio and brought to the phone`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val made = File.createTempFile("film", ".mp4").apply { writeBytes(ByteArray(200_000) { it.toByte() }) }
+        studio.call("""{"film": "$made", "hold": true}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun pass() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Alba")
+            wait("Výlety")
+            shot("s-alba", 20)
+            tap("Výlety")
+            wait("Rovinj")
+            rule.onAllNodesWithText("Rovinj", substring = true).onFirst().performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Udělat sestřih"), 10_000)
+            rule.onNode(hasContentDescription("Udělat sestřih")).performClick()
+            wait("Vybráno")
+            tap("30 s")
+            until { sees("Vybráno 6 z") }
+            shot("sa-vyber", 40)
+            rule.onAllNodes(hasContentDescription("Nahradit jinou fotkou")).onFirst().performClick()
+            wait("Vrátit")
+            until { !sees("Studio vybírá") }
+            rule.mainClock.autoAdvance = false
+            tap("Vytvořit na počítači")
+            until { pass(); sees("Skládají se záběry") }
+            shot("sb-prubeh", 10)
+            studio.call("""{"hold": false}""")
+            until { pass(); sees("Sestřih je hotový") }
+            rule.mainClock.autoAdvance = true
+            shot("sc-hotove", 20)
+            val asked = studio.call("films")
+            assertTrue(asked, "\"title\": \"Rovinj, Chorvatsko\"" in asked && "\"music\": true" in asked)
+            rule.onNode(hasText("Rovinj", substring = true)).performClick()
+            wait("Uložit do telefonu")
+            val file = app.cacheDir.resolve("films").walk().single { it.isFile }
+            assertTrue(file.name.startsWith("Rovinj, ") && file.name.endsWith(".mp4"))
+            assertTrue(made.readBytes().contentEquals(file.readBytes()))
         }
     }
 }

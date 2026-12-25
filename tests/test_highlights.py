@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +15,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import ffmpeg_tool as ff                # noqa: E402
 import highlights as hl                 # noqa: E402
 import monument_studio as ms            # noqa: E402
+import phone_link as pl                 # noqa: E402
 import fake_monument                    # noqa: E402
 from fake_monument import FakeMonument, OTHER  # noqa: E402
 
@@ -219,6 +221,25 @@ class FilmTest(unittest.TestCase):
         for name, data in (("a.exe", raw), ("a.mp3", b"nic")):
             with self.assertRaises(hl.FilmError):
                 films.set_music(name, data)
+
+    def test_phone_has_a_film_made(self):
+        link = types.SimpleNamespace(app=ms, serial=lambda: "")
+        def ask(do, **kw):
+            return pl._film(link, dict(kw, do=do))
+        self.addCleanup(setattr, ms, "film_status", ms.film_status)
+        real = ms.film_status
+        ms.film_status = lambda: dict(real(), dir=self.tmp.name)
+        plan = ask("plan", year=2023, seconds=30, clips=False, skip=[3])
+        self.assertEqual([k["id"] for k in plan["picks"]], [1, 2, 4, 6, 7])
+        job = ask("start", ids=[1, 2], title="Léto", texts=True)["job"]
+        self.wait()
+        state = ask("state")
+        self.assertEqual((state["job"]["job"], state["job"]["finished"], state["job"]["error"]), (job, True, None))
+        self.assertEqual([(f["name"], f["key"]) for f in state["films"]], [("Léto", state["job"]["film"])])
+        film = ask("file", key=state["job"]["film"])
+        with open(film.path, "rb") as f:
+            self.assertEqual((film.start, film.size, f.read(12)[4:8]), (0, state["films"][0]["size"], b"ftyp"))
+        self.assertEqual(ask("start", ids=[1]), {"failed": "few"})
 
     def test_open_only_known_films(self):
         with self.assertRaises(ms.OpError):

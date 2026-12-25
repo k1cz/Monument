@@ -27,6 +27,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -65,14 +66,16 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import app.homephotos.core.Device
 import app.homephotos.core.Item
-import app.homephotos.core.Who
+import app.homephotos.core.Local
+import app.homephotos.core.Mark
 import app.homephotos.core.Marks
 import app.homephotos.core.Shelf
+import app.homephotos.core.Who
+import java.text.NumberFormat
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -147,7 +150,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Ma
         Action(R.drawable.ic_back, R.string.back) { model.back() }
         Text(item.shot?.let { dateTime(it) } ?: stringResource(R.string.no_date), Modifier.weight(1f), Color.White)
         onWho?.let { Action(R.drawable.ic_people, if (who) R.string.who_hide else R.string.who, tint = if (who) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = it) }
-        if (shelf != Shelf.Trash) MoreEdits(model, shelf, listOf(item)) {}
+        if (shelf != Shelf.Trash && item.local == null) MoreEdits(model, shelf, listOf(item)) {}
         Action(R.drawable.ic_info, R.string.details) { info = true }
     }
     Box(Modifier.weight(1f))
@@ -156,6 +159,12 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Ma
         Row(Modifier.fillMaxWidth().background(Color(0x99000000)).horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp)) {
             list.forEach { m -> AssistChip({ onFace(m) }, { Text(m.shown()) }) }
         }
+    }
+    val local = item.local
+    if (local != null) {
+        OnlyInPhone(model, item, local)
+        if (info) ModalBottomSheet({ info = false }) { LocalDetails(item, local) }
+        return@Column
     }
     // A video has its controls at the bottom, so the buttons stay clear of them on an opaque strip.
     Row(Modifier.fillMaxWidth().background(if (item.video) Color.Black else Color(0x99000000)).navigationBarsPadding(), Arrangement.SpaceEvenly) {
@@ -175,6 +184,27 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Ma
     if (albums) AlbumPicker(model, listOf(item.id), { albums = false }, { albums = false })
     if (ask) TrashDialog(1, 0, { ask = false }) { ask = false; model.change(R.string.trashed) { trash(listOf(item.id)) }; gone() }
     if (info) ModalBottomSheet({ info = false }) { Details(model, item) }
+}
+
+/** The bottom of the screen for a photo that is not on the device: what is known about it, and sending it there. */
+@Composable
+private fun OnlyInPhone(model: Model, item: Item, local: Local) =
+    Row(Modifier.fillMaxWidth().background(if (item.video) Color.Black else Color(0x99000000)).navigationBarsPadding().padding(16.dp, 6.dp, 4.dp, 6.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        val context = LocalContext.current
+        var sent by remember(item.id) { mutableStateOf(false) }
+        Badge(Mark(local.state, local.state != null))
+        Text(stringResource(if (sent) R.string.added_to_backup else local.title), Modifier.weight(1f), Color.White)
+        if (local.free && !sent) Button({ sent = true; model.send(listOf(local.file)) }) { Text(stringResource(R.string.back_up)) }
+        Action(R.drawable.ic_share, R.string.share) { model.shareLocal(local) { context.startActivity(it) } }
+    }
+
+@Composable
+private fun LocalDetails(item: Item, local: Local) = Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
+    Text(item.name, style = MaterialTheme.typography.titleMedium)
+    item.shot?.let { Line(R.string.taken, dateTime(it)) }
+    Line(R.string.size, Formatter.formatShortFileSize(LocalContext.current, local.file.size))
+    Text(stringResource(if (local.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -242,7 +272,7 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
         onZoom(new > 1f)
     }
     val request = remember(item.id, item.version, thumbnailOnly) {
-        if (thumbnailOnly) thumbnail(context, device, item.id, item.version)
+        if (thumbnailOnly) thumbnail(context, device, item)
         else preview(context, device, item)
     }
     Picture(request, item.name, Modifier.fillMaxSize()
@@ -275,13 +305,19 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
     if (faces != null) Names(faces, { scale }, { shift }, onFace)
 }
 
+@Composable
+private fun Video(device: Device, item: Item) = Player(item.local?.file?.key ?: device.preview(item.id, true).toString(), device.takeIf { item.local == null },
+    Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp))
+
+/** Plays a file of the phone, or a video from the [device]. */
 @OptIn(UnstableApi::class)
 @Composable
-private fun Video(device: Device, item: Item) {
+fun Player(address: String, device: Device?, modifier: Modifier) {
     val context = LocalContext.current
-    val player = remember(item.id) {
-        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))).build().apply {
-            setMediaItem(MediaItem.fromUri(device.preview(item.id, true).toString()))
+    val player = remember(address) {
+        val source = if (device == null) DefaultMediaSourceFactory(context) else DefaultMediaSourceFactory(OkHttpDataSource.Factory(device.pictures))
+        ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply {
+            setMediaItem(MediaItem.fromUri(address))
             playWhenReady = true
             prepare()
         }
@@ -289,5 +325,5 @@ private fun Video(device: Device, item: Item) {
     DisposableEffect(player) { onDispose { player.release() } }
     androidx.lifecycle.compose.LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
     AndroidView({ PlayerView(it).apply { setShowNextButton(false); setShowPreviousButton(false) } },
-        Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp), update = { it.player = player })
+        modifier, update = { it.player = player })
 }

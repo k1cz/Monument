@@ -1,10 +1,12 @@
 package app.homephotos.core
 
+import java.util.concurrent.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class BackupTest {
@@ -97,7 +99,10 @@ class BackupTest {
         assertEquals(State.WAITING, state(p))
         backup.run(listOf(p))
         assertEquals(1, fake.uploads)
+        assertEquals(listOf(State.WAITING), backup.notThere(listOf(p), read = false).map { it.state })
         fake.call("release")
+        catalog.sync(device)
+        assertEquals(emptyList(), backup.notThere(listOf(p), read = false))     // it is among the photos of the device by now
         backup.run(listOf(p))
         assertEquals(State.SAFE, state(p))
     }
@@ -321,5 +326,25 @@ class BackupTest {
         assertEquals(Mark(State.MISSING, true), mark(photo(6, size = 999), read = false))
         assertEquals(Mark(null, false), mark(video(8)))                     // same size as another video, content unknown
         assertEquals(Mark(null, false), mark(photo(4, "edited.jpg", size = 99)))
+    }
+
+    @Test
+    fun `files that are only in the phone take their place among the others`() {
+        val sent = photo(1)
+        val new = photo(2, size = 900)
+        backup.run(listOf(sent))
+        val left = backup.notThere(listOf(sent, new), read = true)
+        assertEquals(listOf(new.key to State.MISSING), left.map { it.file.key to it.state })
+        backup.run(listOf(sent, new), send = false)
+        backup.skipMissing()       // left out of the backup is still not on the device
+        assertEquals(listOf(State.MISSING), backup.notThere(listOf(sent, new), read = false).map { it.state })
+        assertFailsWith<CancellationException> { backup.notThere(listOf(new), read = false) { true } }
+
+        fun item(id: Long, shot: Long?) = Item(id, shot, false, 0, "$id", 0, favorite = false, mine = true)
+        val there = listOf(item(1, 50), item(2, 30), item(3, null))
+        assertEquals(listOf(-1L, 1L, -2L, 2L, -3L, 3L), together(there, listOf(item(-1, 60), item(-2, 40), item(-3, 10))).map { it.id })
+        assertEquals(listOf(-1L), together(emptyList(), listOf(item(-1, 60))).map { it.id })
+        assertSame(there, together(there, emptyList()))
+        assertTrue(left[0].item().id < 0)
     }
 }

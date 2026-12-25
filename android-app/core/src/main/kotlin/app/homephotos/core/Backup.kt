@@ -1,6 +1,7 @@
 package app.homephotos.core
 
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -128,6 +129,39 @@ class Backup(
         if (catalog.named(f.name)) return Mark(null, false)
         return Mark(State.MISSING, true)
     }
+
+    /**
+     * Those of the [files] that are not on the device and were not deleted there either, see [lookUp]. A file that cannot be read
+     * or that only the device could tell has no state.
+     */
+    fun notThere(files: List<LocalFile>, read: Boolean, stop: () -> Boolean = { false }): List<Local> {
+        class Before(val name: String?, val size: Long?, val modified: Long?, val state: State)
+        val known = db.query("SELECT file, name, size, modified, state FROM b_file") {
+            it.text(0)!! to Before(it.text(1), it.long(2), it.long(3), State.valueOf(it.text(4)!!))
+        }.toMap()
+        return files.mapNotNull { f ->
+            if (stop()) throw CancellationException()
+            val old = known[f.key]?.takeIf { it.name == f.name && it.size == f.size && it.modified == f.modified }?.state
+            // sent, and the device lists it by now: the next run only confirms it
+            if (old == State.WAITING && listed(f.key)) return@mapNotNull null
+            // most files are there and need no more questions
+            if (old == State.SAFE || old == State.TRASHED || old == State.REMOVED) return@mapNotNull null
+            val mark = try {
+                lookUp(f, read, stop)
+            } catch (_: Stopped) {
+                throw CancellationException()
+            } catch (_: IOException) {
+                Mark(null, false)
+            }
+            // The last comparison with the device knew more than the phone alone.
+            val state = mark.state ?: old
+            Local(f, state).takeIf { state != State.SAFE && state != State.TRASHED && state != State.REMOVED }
+        }
+    }
+
+    private fun listed(file: String) =
+        db.query("SELECT sum, id FROM b_sent WHERE file=?", file) { it.text(0)!! to it.long(1) }
+            .any { (sum, id) -> catalog.bySum(sum) != null || id != null && catalog.byId(id) != null }
 
     /** The user wants the file on the device even though it was deleted there or failed. */
     fun sendAgain(keys: Collection<String>) = db.tx {

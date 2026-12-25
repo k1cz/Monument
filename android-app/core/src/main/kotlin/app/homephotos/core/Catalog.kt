@@ -9,9 +9,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** [ratio] is width to height, kept within limits so that a panorama stays visible in a row. */
+/**
+ * [ratio] is width to height, kept within limits so that a panorama stays visible in a row. [local] is there only for a photo of the
+ * phone that is not on the device, see [together].
+ */
 data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: Long, val name: String, val version: Long,
-                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f) {
+                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f, val local: Local? = null) {
     val date: LocalDate? get() = shot?.let { LocalDate.ofEpochDay(Math.floorDiv(it, 86400L)) }
 }
 

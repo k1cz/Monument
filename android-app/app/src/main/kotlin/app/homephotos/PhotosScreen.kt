@@ -89,7 +89,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Device
 import app.homephotos.core.Item
+import app.homephotos.core.Local
+import app.homephotos.core.Mark
 import app.homephotos.core.Shelf
+import app.homephotos.core.State
+import app.homephotos.core.together
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -108,8 +112,16 @@ fun locale(): Locale = LocalConfiguration.current.locales[0]
 
 /** The picture for the whole screen. The thumbnail stands in for it until it comes. */
 fun preview(context: coil3.PlatformContext, device: Device, item: Item) =
-    ImageRequest.Builder(context).data(device.preview(item.id, false).toString()).memoryCacheKey("fs${item.id}.${item.version}")
+    item.local?.let { l ->
+        ImageRequest.Builder(context).data(l.file.key).memoryCacheKey("${l.file.key}.${item.version}").placeholderMemoryCacheKey(l.small(item)).build()
+    } ?: ImageRequest.Builder(context).data(device.preview(item.id, false).toString()).memoryCacheKey("fs${item.id}.${item.version}")
         .diskCacheKey("fs${item.id}.${item.version}").placeholderMemoryCacheKey("tn${item.id}.${item.version}").build()
+
+private fun Local.small(item: Item) = "small ${file.key}.${item.version}"
+
+fun thumbnail(context: coil3.PlatformContext, device: Device, item: Item) =
+    item.local?.let { ImageRequest.Builder(context).data(PhoneThumb(it.file.key)).memoryCacheKey(it.small(item)).build() }
+        ?: thumbnail(context, device, item.id, item.version)
 
 fun thumbnail(context: coil3.PlatformContext, device: Device, id: Long, version: Long) =
     // The version is only in the cache key: the device gets nothing it does not know.
@@ -153,7 +165,9 @@ private class Arranged(val items: List<Item>, val view: View, val width: Float, 
 @Composable
 fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)? = null, empty: Int = R.string.empty,
                  above: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {}) {
-    val items by read(model, shelf) { it.library.items(shelf) }
+    val here by model.onlyHere.items.collectAsStateWithLifecycle()
+    val more = if (shelf == Shelf.Library) here else emptyList()
+    val items by read(model, shelf, more) { together(it.library.items(shelf), more) }
     var picked by remember { mutableStateOf(emptySet<Long>()) }
     val sync by model.home.sync.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
@@ -177,7 +191,8 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
         if (picked.isEmpty()) Header(if (shelf == Shelf.Library) place ?: title else title, onBack) {
             actions()
             if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
-            LookMenu(model, dated = shelf.dated)
+            LookMenu(model, shelf)
+            FilmAction(model, shelf, title, items.orEmpty())
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
             if (shelf is Shelf.OfPerson) PersonMenu(model, shelf.id, title)
             if (shelf is Shelf.OfTrip) TripMenu(model, shelf.id, title)
@@ -197,7 +212,9 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
 }
 
 @Composable
-private fun LookMenu(model: Model, dated: Boolean) {
+private fun LookMenu(model: Model, shelf: Shelf) {
+    val dated = shelf.dated
+    val phone by model.onlyHere.shown.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     val view by model.view.collectAsStateWithLifecycle()
     Box {
@@ -206,6 +223,11 @@ private fun LookMenu(model: Model, dated: Boolean) {
             Look.entries.filter { dated || it == Look.MONTHS || it == Look.MOSAIC }.forEach { look ->
                 DropdownMenuItem({ Text(stringResource(look.title)) }, { model.setView(view.with(look)); open = false },
                     trailingIcon = { if (look == view.look) Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary) })
+            }
+            if (shelf == Shelf.Library) {
+                HorizontalDivider()
+                DropdownMenuItem({ Text(stringResource(R.string.show_phone)) }, { model.onlyHere.show(!phone); open = false },
+                    trailingIcon = { if (phone) Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary) })
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
@@ -423,13 +445,14 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
     val context = LocalContext.current
     val item = tile.item
     val large = tile.width >= 56
+    val state = item.local?.let { stringResource(it.title) }
     Box(Modifier.offset(tile.x.dp).size(tile.width.dp, height.dp).clip(if (large) LARGE_TILE else SMALL_TILE).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .semantics {
-            contentDescription = item.name
+            contentDescription = if (state != null) "${item.name}, $state" else item.name
             selected = on
             onLongClick { onFlip(); true }
         }.clickable { if (picking) onFlip() else onOpen() }) {
-        val small = remember(item.id, item.version, device) { thumbnail(context, device, item.id, item.version) }
+        val small = remember(item.id, item.version, device) { thumbnail(context, device, item) }
         val local = remember(small) { small.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() }
         // Only a photo over the whole screen is worth the larger picture.
         val whole = remember(small, size) { if (size == 0 && !item.video) preview(context, device, item) else null }
@@ -442,6 +465,7 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
             else Icon(painterResource(R.drawable.ic_play), null, Modifier.align(Alignment.BottomEnd).padding(2.dp).size(13.dp)
                 .background(Color(0x99000000), CircleShape).padding(2.dp), Color.White)
         }
+        item.local?.let { Box(Modifier.align(Alignment.TopEnd).padding(if (large) 4.dp else 2.dp)) { Badge(Mark(it.state, it.state != null), if (large) 22.dp else 15.dp) } }
         if (item.favorite && large) Icon(painterResource(R.drawable.ic_star_full), null,
             Modifier.align(Alignment.BottomStart).padding(4.dp).size(16.dp), MaterialTheme.colorScheme.primary)
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(3.dp).size(minOf(22f, tile.width / 2).dp)
@@ -459,7 +483,7 @@ private fun MonthRow(model: Model, row: Row.Months, onOpen: (Month) -> Unit) = B
     Row(Modifier.padding(horizontal = 8.dp)) {
         row.months.forEach { m ->
             Column(Modifier.width(cell).clip(RoundedCornerShape(14.dp)).clickable { onOpen(m) }.padding(4.dp)) {
-                val request = remember(m.cover.id, m.cover.version, device) { thumbnail(context, device, m.cover.id, m.cover.version) }
+                val request = remember(m.cover.id, m.cover.version, device) { thumbnail(context, device, m.cover) }
                 Picture(request, null, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     ContentScale.Crop, remember(request) { request.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() })
                 Text(m.day?.let { LocalDate.ofEpochDay(it).format(name) } ?: stringResource(R.string.no_date), Modifier.padding(4.dp, 4.dp, 4.dp, 0.dp),
@@ -507,6 +531,15 @@ private fun FastScroll(state: LazyListState, rows: List<Row>, modifier: Modifier
     }
 }
 
+/** Not on its way yet. */
+val Local.free get() = state != State.WAITING
+
+val Local.title get() = when (state) {
+    null -> R.string.state_unsure
+    State.MISSING, State.SKIPPED -> R.string.not_backed_up
+    else -> state!!.title
+}
+
 /** What can be done with the selected photos. Photos of the other user can only be viewed and put in albums. */
 @Composable
 private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
@@ -516,6 +549,16 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
     var ask by remember { mutableStateOf(false) }
     if (shelf == Shelf.Trash) {
         Action(R.drawable.ic_restore, R.string.recover) { model.change(R.string.recovered) { recover(mine) }; done() }
+        return
+    }
+    // What is only in the phone can be sent, everything else is work for the device.
+    val local = items.mapNotNull { it.local }
+    if (local.isNotEmpty()) {
+        Action(R.drawable.ic_backup, R.string.back_up, enabled = local.any { it.free }) {
+            model.send(local.filter { it.free }.map { it.file })
+            model.say(R.string.added_to_backup)
+            done()
+        }
         return
     }
     val star = items.any { !it.favorite }

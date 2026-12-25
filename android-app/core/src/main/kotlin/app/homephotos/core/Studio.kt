@@ -2,7 +2,9 @@ package app.homephotos.core
 
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -36,13 +38,42 @@ data class Heard(val text: List<Long>, val said: List<Long>, val years: Set<Int>
 class OtherLibrary : DeviceException("Studio is connected to another device", 409)
 
 /** What Studio can do with a photo of this size. [ready] is false when it has nothing to restore photos with. */
-data class RepairOffer(val ready: Boolean, val width: Int, val height: Int, val scales: List<Int>, val scale: Int)
+data class RepairOffer(val ready: Boolean, val width: Int, val height: Int, val scales: List<Int>, val scale: Int, val lighten: Boolean = false)
 
 /** [part] of the [phase] is done, from 0 to 1. [edited] says that the original is restored without the changes made on the device. */
-data class RepairState(val phase: String, val part: Float, val error: String?, val edited: Boolean)
+data class RepairState(val phase: String, val part: Float, val error: String?, val edited: Boolean, val plain: Boolean = false)
 
 /** Studio understood but did not do it, [why] is one of the words in its phone_link.py. */
 class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
+
+/** The same for highlights. */
+class FilmFailed(val why: String) : DeviceException("Film: $why", 200)
+
+/** A finished film on the computer. [cover] is a photo from it, [made] is in seconds. */
+data class Film(val key: String, val name: String, val cover: Long, val seconds: Long, val made: Long, val size: Long)
+
+/** [skipped] photos could not be read, the film is made without them. [film] is the finished one. */
+data class FilmWork(val job: String, val phase: String, val done: Int, val total: Int, val skipped: Int, val finished: Boolean, val cancelled: Boolean,
+                    val error: String?, val film: String?) {
+    /** Reading takes about a third of the time. */
+    val part get() = (if (total > 0) done.toFloat() / total else 0f).let {
+        when (phase) { "load" -> 0.35f * it; "render" -> 0.35f + 0.6f * it; else -> 0.96f }
+    }
+}
+
+/** [ready] is false when Studio has nothing to make films with. [song] is the music chosen there. */
+data class Films(val ready: Boolean, val song: String?, val work: FilmWork?, val films: List<Film>)
+
+data class Shot(val id: Long, val video: Boolean, val text: String)
+
+/** What Studio would put in the film, chosen from [of] photos. */
+data class FilmPlan(val shots: List<Shot>, val of: Int, val seconds: Int)
+
+/** A version of this app; [code] is what Android compares. */
+data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
+
+/** What a film is made of: these photos, or a whole year. */
+data class FilmSource(val ids: List<Long> = emptyList(), val year: Int? = null)
 
 /** Asks Monument Studio on a computer in the same network about things the phone cannot find out by itself. */
 class Studio(val pairing: StudioPairing) {
@@ -51,6 +82,22 @@ class Studio(val pairing: StudioPairing) {
         .readTimeout(100, TimeUnit.SECONDS).build()
 
     @Volatile private var works: String? = null
+
+    /** Studio drops the fifth connection from one phone without a word, so a question too many waits here. */
+    private val turns = Semaphore(2, true)
+
+    private fun <T> turn(what: () -> T): T {
+        try {
+            turns.acquire()
+        } catch (e: InterruptedException) {
+            throw DeviceException("Interrupted", cause = e)
+        }
+        try {
+            return what()
+        } finally {
+            turns.release()
+        }
+    }
 
     /** Whether Studio can search by description. Fails when it belongs to another device than the one with this [serial]. */
     fun describes(serial: String): Boolean {
@@ -104,22 +151,22 @@ class Studio(val pairing: StudioPairing) {
 
     // ---- restoring a photo; the computer works on one at a time ----
     fun repairOffer(photo: Long, serial: String): RepairOffer = repair("info") { photo(photo, serial) }.run {
-        fun flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
         RepairOffer(flag("ready"), long("w")?.toInt() ?: 0, long("h")?.toInt() ?: 0,
-            list("scales").mapNotNull { (it as? JsonPrimitive)?.longOrNull?.toInt() }, long("scale")?.toInt() ?: 1)
+            list("scales").mapNotNull { (it as? JsonPrimitive)?.longOrNull?.toInt() }, long("scale")?.toInt() ?: 1, flag("lighten"))
     }
 
     /** Starts the work and returns its mark for the other calls. */
-    fun repairStart(photo: Long, serial: String, sharp: Boolean, scale: Int, revive: Boolean): String = repair("start") {
+    fun repairStart(photo: Long, serial: String, sharp: Boolean, scale: Int, revive: Boolean, lighten: Boolean = false): String = repair("start") {
         photo(photo, serial)
         put("mode", if (sharp) "sharp" else "faithful")
         put("scale", scale)
         put("revive", revive)
+        put("lighten", lighten)
     }.text("job") ?: throw DeviceException("No job", 502)
 
     fun repairState(job: String): RepairState = repair("status") { put("job", job) }.run {
         RepairState(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, text("error"),
-            (this["edited"] as? JsonPrimitive)?.booleanOrNull == true)
+            flag("edited"), flag("plain"))
     }
 
     fun repairStop(job: String) {
@@ -127,14 +174,14 @@ class Studio(val pairing: StudioPairing) {
     }
 
     /** Writes the picture before or after the repair to the file; both cover the same area. */
-    fun repairPicture(job: String, after: Boolean, to: File) = client.post(pairing.computer, "link/repair", buildJsonObject {
+    fun repairPicture(job: String, after: Boolean, to: File) = turn { client.post(pairing.computer, "link/repair", buildJsonObject {
         put("do", "picture")
         put("job", job)
         put("kind", if (after) "after" else "before")
     }, pairing.key, works, { works = it }) { r ->
         if (r.body.contentType()?.type != "image") throw RepairFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
         to.outputStream().use { r.body.byteStream().copyTo(it) }
-    }
+    } }
 
     /** Studio saves a new copy to the device. False when the device has the same one already, so it can be tried again safely. */
     fun repairSave(job: String, strength: Int, language: String): Boolean = (repair("save", patient) {
@@ -142,6 +189,108 @@ class Studio(val pairing: StudioPairing) {
         put("strength", strength)
         put("lang", language)
     }["new"] as? JsonPrimitive)?.booleanOrNull != false
+
+    // ---- highlights; Studio chooses, makes the film and keeps it ----
+    fun films(serial: String): Films = film("state") { put("device", mark(serial)) }.run {
+        val job = this["job"] as? JsonObject
+        Films(flag("ready"), text("song")?.ifEmpty { null }, job?.let {
+            FilmWork(it.text("job").orEmpty(), it.text("phase").orEmpty(), it.long("done")?.toInt() ?: 0, it.long("total")?.toInt() ?: 0,
+                it.long("skipped")?.toInt() ?: 0, it.flag("finished"), it.flag("cancelled"), it.text("error"), it.text("film"))
+        }, list("films").mapNotNull { f ->
+            val o = f as? JsonObject ?: return@mapNotNull null
+            Film(o.text("key") ?: return@mapNotNull null, o.text("name").orEmpty(), o.long("cover") ?: 0, o.long("seconds") ?: 0, o.long("made") ?: 0, o.long("size") ?: 0)
+        })
+    }
+
+    /** Photos in [without] are replaced by others. */
+    fun filmPlan(from: FilmSource, seconds: Int, clips: Boolean, without: Set<Long>, language: String, serial: String): FilmPlan = film("plan") {
+        put("device", mark(serial))
+        if (from.year != null) put("year", from.year) else put("ids", numbers(few(from.ids)))
+        put("skip", numbers(without))
+        put("seconds", seconds)
+        put("clips", clips)
+        put("lang", language)
+    }.run {
+        FilmPlan(list("picks").mapNotNull { p -> (p as? JsonObject)?.let { Shot(it.long("id") ?: return@mapNotNull null, it.long("v") == 1L, it.text("text").orEmpty()) } },
+            long("of")?.toInt() ?: 0, long("seconds")?.toInt() ?: 0)
+    }
+
+    /** Starts making the film from exactly these photos and returns its mark. */
+    fun filmStart(shots: List<Long>, title: String, subtitle: String, texts: Boolean, music: Boolean, language: String, serial: String): String =
+        film("start") {
+            put("device", mark(serial))
+            put("ids", numbers(shots))
+            put("title", title)
+            put("subtitle", subtitle)
+            put("texts", texts)
+            put("music", music)
+            put("lang", language)
+        }.text("job") ?: throw DeviceException("No job", 502)
+
+    fun filmStop(job: String) {
+        film("stop") { put("job", job) }
+    }
+
+    /** Downloads the film to a file and goes on where it ended the last time. */
+    fun film(film: Film, to: File, stop: () -> Boolean, progress: (Float) -> Unit) = fetch("film", film.size, to, stop, progress, ::FilmFailed) {
+        put("do", "file")
+        put("key", film.key)
+    }
+
+    // ---- the app itself ----
+    /** The newest version that the computer has, not necessarily newer than this one. Null when it has none or is too old to offer it. */
+    fun newestApp(): AppOffer? = try {
+        (ask("app")["app"] as? JsonObject)?.run {
+            AppOffer(long("code") ?: return@run null, text("name").orEmpty(), long("size") ?: return@run null, text("sha256") ?: return@run null)
+        }
+    } catch (e: DeviceException) {
+        if (e.status == 404) null else throw e
+    }
+
+    /** Downloads the version to a file. A file that is not the promised one is deleted. */
+    fun app(offer: AppOffer, to: File, stop: () -> Boolean, progress: (Float) -> Unit) {
+        fetch("app_file", offer.size, to, stop, progress, { DeviceException("App: $it", 502) }) { put("sha256", offer.sha256) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        to.inputStream().use { input ->
+            val part = ByteArray(1 shl 16)
+            while (true) digest.update(part, 0, input.read(part).takeIf { it >= 0 } ?: break)
+        }
+        if (digest.digest().hex() != offer.sha256.lowercase()) {
+            to.delete()
+            throw DeviceException("The downloaded app is damaged", 502)
+        }
+    }
+
+    private fun fetch(path: String, size: Long, to: File, stop: () -> Boolean, progress: (Float) -> Unit, failed: (String) -> DeviceException,
+                      question: JsonObjectBuilder.() -> Unit) {
+        val start = to.length().takeIf { it <= size } ?: 0
+        if (size > 0 && start == size) return
+        val body = buildJsonObject {
+            question()
+            put("from", start)
+        }
+        client.post(pairing.computer, "link/$path", body, pairing.key, works, { works = it }) { r ->
+            if (r.body.contentType()?.subtype == "json") throw failed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
+            RandomAccessFile(to, "rw").use { out ->
+                out.setLength(start)
+                out.seek(start)
+                val input = r.body.byteStream()
+                val part = ByteArray(1 shl 16)
+                var at = start
+                while (true) {
+                    if (stop()) throw Stopped()
+                    val n = input.read(part)
+                    if (n < 0) break
+                    out.write(part, 0, n)
+                    at += n
+                    progress(at.toFloat() / size)
+                }
+            }
+        }
+        if (to.length() != size) throw DeviceException("The answer ended early")
+    }
+
+    private fun film(what: String, body: JsonObjectBuilder.() -> Unit): JsonObject = task("film", what, ::FilmFailed, client, body)
 
     /** Sending a large picture to the device takes a while. */
     private val patient by lazy { client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build() }
@@ -151,29 +300,38 @@ class Studio(val pairing: StudioPairing) {
         put("device", mark(serial))
     }
 
-    private fun repair(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit): JsonObject {
+    private fun repair(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit) = task("repair", what, ::RepairFailed, with, body)
+
+    private fun task(kind: String, what: String, failed: (String) -> DeviceException, with: OkHttpClient, body: JsonObjectBuilder.() -> Unit): JsonObject {
         val r = try {
-            ask("repair", with) {
+            ask(kind, with) {
                 put("do", what)
                 body()
             }
         } catch (e: DeviceException) {
             throw when (e.status) {
-                404 -> RepairFailed("old")
+                404 -> failed("old")
                 409 -> OtherLibrary()
                 else -> e
             }
         }
-        r.text("failed")?.let { throw RepairFailed(it) }
+        r.text("failed")?.let { throw failed(it) }
         return r
     }
 
     private fun ask(what: String, with: OkHttpClient = client, body: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it }
+        turn { with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it } }
 
     companion object {
         const val HELLO = "link/hello"
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
+
+        private const val MOST_SHOTS = 15000
+
+        /** Studio reads a question only up to a size. From a large album every other or third photo is still plenty to choose from. */
+        private fun few(ids: List<Long>) = if (ids.size <= MOST_SHOTS) ids else ids.indices.step(ids.size / MOST_SHOTS + 1).map { ids[it] }
+
+        private fun numbers(ids: Collection<Long>) = JsonArray(ids.map(::JsonPrimitive))
 
         private fun mark(serial: String) = MessageDigest.getInstance("SHA-256").digest(serial.toByteArray()).hex()
 
@@ -198,6 +356,8 @@ class Studio(val pairing: StudioPairing) {
 }
 
 private fun JsonObject.list(key: String): List<JsonElement> = this[key] as? JsonArray ?: emptyList()
+
+private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
 
 private val JSON = "application/json".toMediaType()
 

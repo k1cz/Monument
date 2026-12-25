@@ -43,6 +43,9 @@ WHY = {"neni JPEG": "Soubor není JPEG, i když se tak jmenuje",
        "rozmer JPEG nejde zmensit": "Z fotky nejde ubrat řádek bodů bez přepočítání obrazu, Monument by ji smazal jako stejnou"}
 
 
+OTHER = "Monument místo původní fotky vydává jiný soubor, než má v seznamu. Pro jistotu jsem do něj nic nezapsal."
+
+
 class PhoneEdit(FixError):
     """Orez nebo filtr z mobilu, do souboru se zapsat neda. O dalsim rozhodne clovek."""
 
@@ -317,10 +320,13 @@ class Fixer(Copier):
         path = os.path.join(self.home(cid), stem + SUFFIX + ext)
         with open(path, "wb") as f:
             got, sha1 = self.read(cid, self.phase("download", size), f)
-        if got != size:
-            raise Unavailable("Stažený originál nemá správnou velikost")
+        # Nedotazeny soubor ohlasi uz cteni po castech. Co dorazilo cele, posoudi otisk: kdyz nesedi, zarizeni vydava neco
+        # jineho nez ulozeny original. Opakovani nepomuze a ostatni fotky na to necekaji.
         if (row.get("checksum") or "").lower() != sha1:
-            raise FixError("Stažený originál neodpovídá údajům v Monumentu")
+            with open(path, "rb") as f:
+                studio_log.note("queue", "Fixes into files {}: got another file, {} B instead of {} B, SHA-1 {} instead of {}, {}".format(
+                    cid, got, size, sha1, row.get("checksum"), exif_write.describe(f.read())))
+            raise FixError(OTHER)
         fix = photo_dates.record(row)
         when, pos = (app.shot_time(row), fix.get("pos")) if fix else (None, None)
         turn = self.turn(job, row)

@@ -110,6 +110,31 @@ def _new_tiff(tiff, when, pos, turn, tight=False):
     return bytes(out)
 
 
+def describe(raw):
+    """Kratky popis JPEG do zaznamu chyb: rozmery, orientace, program a data z EXIF. Polohu nevypisuje."""
+    try:
+        segs, out = _segments(raw), []
+        for kind, a, b in segs:
+            if 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):
+                out.append("{1}x{0}".format(*struct.unpack_from(">HH", raw, a + 5)))
+            elif kind == 0xE1 and raw[a + 4:a + 10] == b"Exif\0\0":
+                tiff = raw[a + 10:b]
+                order = {b"II*\0": "<", b"MM\0*": ">"}[tiff[:4]]
+                rows = _ifd(tiff, order, struct.unpack_from(order + "I", tiff, 4)[0])[0]
+                if 0x8769 in rows:
+                    rows.update(_ifd(tiff, order, struct.unpack(order + "I", rows[0x8769][8:])[0])[0])
+                for tag, name in ((0x0112, "orientation"), (0x0131, "software"), (0x0132, "changed"), (0x9003, "taken")):
+                    if tag in rows:
+                        kind, n = struct.unpack(order + "HI", rows[tag][2:8])
+                        at = struct.unpack(order + "I", rows[tag][8:])[0]
+                        value = struct.unpack(order + "H", rows[tag][8:10])[0] if kind == 3 else \
+                            (rows[tag][8:8 + n] if n <= 4 else tiff[at:at + min(n, 60)]).rstrip(b"\0").decode("ascii", "replace")
+                        out.append("{} {}".format(name, value))
+        return "header {}, {}".format(" ".join("{:02x}:{}".format(k, b - a) for k, a, b in segs), ", ".join(out))
+    except (ValueError, KeyError, struct.error) as e:
+        return "not a readable JPEG ({})".format(e)
+
+
 def picture(raw):
     """Obrazova data JPEG bez hlavicky."""
     segs = _segments(raw)

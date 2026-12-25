@@ -9,6 +9,7 @@ import struct
 import sys
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -293,6 +294,24 @@ class FileFixTest(unittest.TestCase):
         self.assertEqual([j["state"] for j in m.jobs.values()], [ff.REVIEW, cm.ERROR] + [ff.REVIEW] * 3)
         self.assertFalse(m.status()["resting"])
 
+    def test_other_file_than_listed_is_skipped_without_a_rest(self):
+        """Fotka s datem i otocenim: zarizeni pro ni vydava jiny soubor, nez ma v katalogu."""
+        self.fixed(1, 2)
+        self.dev.files[1] = PLAIN + b"neco jineho"
+        notes = []
+        with mock.patch.object(ff.studio_log, "note", lambda kind, text, key=None: notes.append(text)):
+            m = self.write(1, 2)
+        self.assertEqual([(j["state"], j.get("error")) for j in m.jobs.values()], [(cm.ERROR, ff.OTHER), (ff.REVIEW, None)])
+        self.assertEqual((m.status()["resting"], self.uploads()), (False, 1))
+        self.assertIn("{} B instead of {} B".format(len(self.dev.files[1]), len(PLAIN)), notes[0])
+        self.assertIn("64x64", notes[0])
+
+    def test_wrong_size_in_the_catalog_does_not_matter_when_the_content_fits(self):
+        self.dev.add("Content", [{"id": 1, "filesize": len(PLAIN) + 7}])
+        ms.sync()
+        self.fixed(1)
+        self.assertEqual(self.write(1).jobs[1]["state"], ff.REVIEW)
+
     def test_queue_pauses_after_several_failures_and_goes_on(self):
         for i in range(3, 7):
             self.file(i, PLAIN + bytes([i]))
@@ -556,6 +575,18 @@ class OrientationTest(unittest.TestCase):
                 self.assertEqual({exif[0x0132], ifd[0x9003], ifd[0x9004]}, {"2018:07:14 15:20:01" if when else "2000:01:01 00:00:00"})
                 self.assertEqual((0x9011 in ifd, ifd[0x927C]), (when is None, b"MAKE"))
                 self.assertEqual(out[out.index(b"n" * 50):][:60000], b"n" * 60000)
+
+    def test_describe_reads_the_header_and_survives_anything(self):
+        exif = Image.Exif()
+        exif.update({0x0112: 6, 0x0131: "Program"})
+        exif.get_ifd(0x8769)[0x9003] = "2000:01:01 00:00:00"
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 4)).save(buf, "JPEG", exif=exif)
+        raw = buf.getvalue()
+        for part in ("8x4", "orientation 6", "software Program", "taken 2000:01:01 00:00:00"):
+            self.assertIn(part, exif_write.describe(raw))
+        for n in range(0, len(raw), 7):
+            exif_write.describe(raw[:n])
 
     def test_time_zone_stays_when_the_date_does(self):
         exif = Image.Exif()

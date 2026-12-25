@@ -74,7 +74,19 @@ def write_person(method, path, body, write=fake.write_person):
 
 
 fake.write_person = write_person
+fake.lag, fake.write_fails = 0, False       # how many seconds a change takes, and whether it ends with an error
 server = fake.serve()
+
+
+class Slow(server.RequestHandlerClass):
+    def do_PUT(self):
+        time.sleep(fake.lag)
+        if fake.write_fails:
+            return self.reply(502, b"", "text/html")
+        super().do_PUT()
+
+
+server.RequestHandlerClass = Slow
 if "tls" in sys.argv[2:3]:      # a certificate signed by itself, like on the real device
     with tempfile.TemporaryDirectory() as d:
         key, cert = os.path.join(d, "key.pem"), os.path.join(d, "cert.pem")

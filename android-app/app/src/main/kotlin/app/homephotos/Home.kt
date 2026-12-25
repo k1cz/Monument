@@ -14,6 +14,7 @@ import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
 import app.homephotos.core.Faces
+import app.homephotos.core.Journal
 import app.homephotos.core.Library
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
@@ -33,6 +34,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import java.net.Inet4Address
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -40,7 +42,15 @@ import okhttp3.Call
 
 open class HomeApp : Application(), SingletonImageLoader.Factory {
     protected open fun vault() = Vault(this)
-    val home by lazy { Home(this, vault()) }
+    val home by lazy { Home(this, vault(), journal) }
+    val journal by lazy { Journal(filesDir) }
+    val watch by lazy { Watch(journal) }
+
+    override fun onCreate() {
+        super.onCreate()
+        journal.keepCrashes()
+        thread { journal.addExits(this) }
+    }
 
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
         .components {
@@ -76,13 +86,13 @@ data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target
 /** [progress] stays after the run, so that its result can still be looked at. */
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
 
-class Home(val context: Application, private val vault: Vault) {
+class Home(val context: Application, private val vault: Vault, val journal: Journal) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val db by lazy { AndroidDb(context) }
     val phone = Phone(context)
 
     val link = MutableStateFlow(vault.load()?.let(::connect))
-    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint), db, p.who.clid)
+    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint, journal::add), db, p.who.clid)
 
     /** Monument Studio on a computer. The app works without it, only the search by content does not. */
     val studio = MutableStateFlow(vault.studio()?.let(::Studio))
@@ -227,6 +237,7 @@ class Home(val context: Application, private val vault: Vault) {
                 return End.STOPPED
             }
             _backup.update { it.copy(running = true, trouble = null, progress = null) }
+            journal.add("Backup: " + if (send) "started" else "comparing")
             val picked = l.backup.chosen()
             val files: List<LocalFile> = phone.files(folders, picked)
             var last: Progress? = null
@@ -239,6 +250,8 @@ class Home(val context: Application, private val vault: Vault) {
                     _backup.update { it.copy(progress = p) }
                 }
             }
+            journal.add("Backup: ended as $end, ${last?.done ?: 0} of ${last?.total ?: 0} files" +
+                (l.backup.error?.takeIf { end == End.BROKE || end == End.UNREACHABLE }?.let { ", ${Journal.brief(it)}" } ?: ""))
             if (end == End.FINISHED) {
                 val now = System.currentTimeMillis() / 1000
                 prefs.edit { putLong("checked", now) }
@@ -251,6 +264,7 @@ class Home(val context: Application, private val vault: Vault) {
             } else if (end == End.UNREACHABLE || end == End.BROKE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
             return end
         } catch (e: DeviceException) {
+            journal.add("Backup: ended as ${trouble(e)}, HTTP ${e.status}")
             _backup.update { it.copy(trouble = trouble(e)) }
             return End.UNREACHABLE
         } finally {

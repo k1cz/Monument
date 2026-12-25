@@ -164,9 +164,11 @@ class Device internal constructor(
     private val who: Credentials,
     private val trust: PinnedKey,
     now: () -> Long = ::uptime,
+    /** Gets failed and slow requests, see [Journal]. */
+    internal val log: (String) -> Unit = {},
 ) {
-    constructor(who: Credentials, fingerprint: String) :
-        this(HttpUrl.Builder().scheme("https").host(who.host).port(who.port).build(), who, PinnedKey(fingerprint))
+    constructor(who: Credentials, fingerprint: String, log: (String) -> Unit = {}) :
+        this(HttpUrl.Builder().scheme("https").host(who.host).port(who.port).build(), who, PinnedKey(fingerprint), log = log)
 
     private val client = pinnedClient(trust, 10).newBuilder()
         .addInterceptor { chain ->
@@ -198,10 +200,12 @@ class Device internal constructor(
         if (chain.request().cacheControl.onlyIfCached) return chain.proceed(chain.request())
         calm.picture()
         var reading = false
+        val began = System.nanoTime()
         try {
             if (chain.call().isCanceled()) throw IOException("Canceled")    // scrolled away while waiting
             val r = chain.proceed(chain.request())
             calm.note(!Calm.down(r.code))
+            note(chain.request(), began, r.code)
             // A video is read as long as it plays, it must not hold up everything else.
             if (r.body.contentType()?.type != "image") return r
             val once = AtomicBoolean()
@@ -215,7 +219,10 @@ class Device internal constructor(
             reading = true
             return r.newBuilder().body(source.buffer().asResponseBody(r.body.contentType(), r.body.contentLength())).build()
         } catch (e: IOException) {
-            if (!chain.call().isCanceled() && !e.badKey()) calm.note(false)
+            if (!chain.call().isCanceled()) {
+                note(chain.request(), began, error = e)
+                if (!e.badKey()) calm.note(false)
+            }
             throw e
         } finally {
             if (!reading) calm.done()
@@ -232,13 +239,23 @@ class Device internal constructor(
 
     private fun Throwable.badKey() = generateSequence(this) { it.cause }.any { it is CertificateException }
 
+    /** The path has only numbers in it. What was sent, and with it names and dates, stays out. */
+    private fun note(r: Request, began: Long, status: Int = 0, error: IOException? = null) {
+        val ms = (System.nanoTime() - began) / 1_000_000
+        if (error == null && status < 400 && ms < SLOW) return
+        val path = r.url.encodedPath.removePrefix("/v2/") + (r.url.query?.let { "?$it" } ?: "")
+        log("${r.method} $path: ${error?.let { "no answer, ${it.javaClass.simpleName}" } ?: "HTTP $status"}, ${seconds(ms)}")
+    }
+
     private fun <T> run(call: Call, read: (Response) -> T): T = calm.alone {
+        val began = System.nanoTime()
         try {
             call.execute().use { r ->
                 calm.note(!Calm.down(r.code))
-                read(r)
+                read(r).also { note(call.request(), began, r.code) }
             }
         } catch (e: IOException) {
+            note(call.request(), began, (e as? DeviceException)?.status ?: 0, e.takeIf { it !is DeviceException || it.status == 0 })
             if (e is DeviceException) throw e
             if (e.badKey()) throw DifferentDevice(trust.seen.orEmpty())
             calm.note(false)
@@ -271,7 +288,10 @@ class Device internal constructor(
 
     fun json(method: String, path: String, body: JsonElement? = null): Reply {
         val r = send(method, path, body?.toString()?.toRequestBody(JSON))
-        if (r.status !in 200..299) throw DeviceException(r.message ?: "HTTP ${r.status}", r.status)
+        if (r.status !in 200..299) {
+            r.message?.let { log("The device says: ${Journal.plain(it, body?.toString().orEmpty())}") }
+            throw DeviceException(r.message ?: "HTTP ${r.status}", r.status)
+        }
         return r
     }
 
@@ -327,12 +347,14 @@ class Device internal constructor(
     }
 
     companion object {
+        private const val SLOW = 5000L
+        private fun seconds(ms: Long) = "${ms / 1000}.${ms / 100 % 10} s"
         private const val PART = 4 * 1024 * 1024
         private val JSON = "application/json; charset=UTF-8".toMediaType()
 
         /** Tests talk to the fake device over plain HTTP. */
-        internal fun plain(port: Int, who: Credentials, now: () -> Long = ::uptime) =
-            Device("http://127.0.0.1:$port/".toHttpUrl(), who, PinnedKey(null), now)
+        internal fun plain(port: Int, who: Credentials, now: () -> Long = ::uptime, log: (String) -> Unit = {}) =
+            Device("http://127.0.0.1:$port/".toHttpUrl(), who, PinnedKey(null), now, log)
 
         private fun uptime() = System.nanoTime() / 1_000_000
     }

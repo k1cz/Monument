@@ -172,7 +172,16 @@ photo_repair.work, photo_repair.save = work, save
 app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, LOCK=threading.RLock(), CAT=None, shot_time=lambda c: 0, CACHE_DIR=folder,
                             OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
                             get_compress=lambda: compressor, compress_status=lambda: {"ffmpeg": True, "gpu": data["describe"], "resting": False,
-                                                                                      "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values())})
+                                                                                      "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values()), "past": data.get("past", {})})
+
+
+def compress(link, p, real=pl.POSTS["/link/compress"]):
+    """Studio before PR 91 does not send what it has done before."""
+    out = real(link, p)
+    return dict(out, past=data["past"]) if p.get("do") == "state" and "past" in data else out
+
+
+pl.POSTS["/link/compress"] = compress
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []

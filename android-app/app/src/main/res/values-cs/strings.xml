@@ -336,6 +336,16 @@
     <string name="shrinking">Zmenšování videí</string>
     <string name="shrink_title">Zmenšit videa: %1$d</string>
     <string name="shrink_text">Menší verze udělá grafická karta počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš u každého videa.</string>
+    <string name="shrink_try">%1$s −%2$d\u00a0%%</string>
+    <string name="shrink_done">Zmenšené: %1$s</string>
+    <string name="shrink_was">Zmenšené</string>
+    <string name="shrink_unknown">kvalita neznámá</string>
+    <string name="shrink_tried">Zkoušeno: %1$s</string>
+    <string name="shrink_again">Tahle kvalita už se zkoušela, ušetřila %1$d %%.</string>
+    <string name="shrink_skipped">Už zmenšená videa se vynechají: %1$d.</string>
+    <string name="shrink_all_done">Tady už je všechno zmenšené.</string>
+    <string name="shrink_show">Zobrazit i zmenšená (%1$d)</string>
+    <string name="shrink_hide">Skrýt zmenšená (%1$d)</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>

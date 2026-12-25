@@ -121,7 +121,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
             stringResource(if (degrees > 0) R.string.turn_right else R.string.turn_left), { by = null }) { model.editor.turn(photos, degrees); done() }
     }
     if (who) MarkSheet(model, items.map { it.id }, { who = false }, done)
-    if (shrink) ShrinkDialog(model, videos.map { it.id }, { shrink = false }, done)
+    if (shrink) ShrinkDialog(model, videos, { shrink = false }, done)
     if (date) DateSheet(model, mine, { date = false }) { model.editor.redate(it); done() }
     if (wrong) person?.let { p ->
         Ask(stringResource(R.string.not_person, p.name), pluralStringResource(R.plurals.not_person_text, items.size, items.size, p.name),

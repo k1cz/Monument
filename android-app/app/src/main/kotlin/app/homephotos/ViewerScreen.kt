@@ -220,12 +220,18 @@ private fun Details(model: Model, item: Item) {
     val spot by read(model, item.id) { it.library.spot(item.id) }
     val things = read(model, item.id) { it.library.things(item.id) }.value.orEmpty()
     val marked = read(model, item.id) { it.catalog.marked(item.id) }.value.orEmpty()
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    val shrinking by model.shrinking.state.collectAsStateWithLifecycle()
     val locale = locale()
     fun number(v: Double) = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 1 }.format(v)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
         Text(d.name, style = MaterialTheme.typography.titleMedium)
         d.shot?.let { Line(R.string.taken, dateTime(it)) }
         if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
+        if (item.video && studio != null) {
+            LaunchedEffect(Unit) { if (shrinking.all == null) model.shrinking.remember() }
+            shrinkPast(item.name, shrinking.all?.past?.get(item.id), true)?.let { Line(R.string.shrinking, it) }
+        }
         place?.let { Line(R.string.place, it.shown()) }
         spot?.let { s ->
             val context = LocalContext.current

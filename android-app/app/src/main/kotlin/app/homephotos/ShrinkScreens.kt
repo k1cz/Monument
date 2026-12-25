@@ -59,10 +59,13 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import app.homephotos.core.DeviceException
+import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.ShrinkFailed
+import app.homephotos.core.ShrinkPast
 import app.homephotos.core.ShrinkState
 import app.homephotos.core.ShrinkStep
+import app.homephotos.core.ShrinkTry
 import app.homephotos.core.Shrinks
 import app.homephotos.core.Shrunk
 import app.homephotos.core.Studio
@@ -99,6 +102,15 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
         while (true) {
             look()
             delay(if (_state.value.all?.videos.orEmpty().any { it.state == ShrinkState.QUEUED || it.state == ShrinkState.SEND }) 2000 else 15_000)
+        }
+    }
+
+    /** What was done before, for the labels of videos. Not a word when the computer does not answer. */
+    suspend fun remember() {
+        try {
+            val all = ask { it.shrinks(serial()) } ?: return
+            _state.update { it.copy(all = all) }
+        } catch (_: DeviceException) {
         }
     }
 
@@ -232,15 +244,42 @@ private val LOST = mapOf("date" to R.string.lost_date, "place" to R.string.lost_
 private val QUALITIES = listOf("high" to R.string.shrink_high, "normal" to R.string.shrink_normal, "small" to R.string.shrink_small)
 private const val ALIKE = 90        // below this the difference may be seen
 
+private fun percent(size: Long, newSize: Long) = if (size > 0) (100 - 100.0 * newSize / size).roundToInt().coerceAtLeast(0) else 0
+
 @Composable
-fun ShrinkDialog(model: Model, videos: List<Long>, onDismiss: () -> Unit, done: () -> Unit) {
+private fun name(quality: String) = QUALITIES.find { it.first == quality }?.let { stringResource(it.second) } ?: quality
+
+/** What was done with a video before: the quality and how much it saved, or null. [long] adds how close the picture is. */
+@Composable
+fun shrinkPast(name: String, past: ShrinkPast?, long: Boolean): String? {
+    @Composable
+    fun one(t: ShrinkTry) = stringResource(R.string.shrink_try, name(t.quality), percent(t.size, t.newSize)) +
+        (t.score?.takeIf { long }?.let { " · " + stringResource(R.string.shrink_score, it.roundToInt()) }.orEmpty())
+    if (ShrinkPast.done(name, past)) {
+        val how = past?.tried?.find { it.quality == past.replaced }?.let { one(it) } ?: past?.replaced?.let { name(it) }
+        return if (long) stringResource(R.string.shrink_done, how ?: stringResource(R.string.shrink_unknown)) else how ?: stringResource(R.string.shrink_was)
+    }
+    val tried = past?.tried?.takeIf { it.isNotEmpty() } ?: return null
+    return stringResource(R.string.shrink_tried, tried.sortedBy { t -> QUALITIES.indexOfFirst { it.first == t.quality } }.map { one(it) }.joinToString("; "))
+}
+
+@Composable
+fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: () -> Unit) {
+    val past = model.shrinking.state.collectAsStateWithLifecycle().value.all?.past.orEmpty()
+    LaunchedEffect(Unit) { model.shrinking.remember() }
+    val videos = picked.filterNot { ShrinkPast.done(it.name, past[it.id]) }.map { it.id }
+    if (videos.isEmpty()) return AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink)) }, text = { Text(stringResource(R.string.shrink_all_done)) },
+        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
+    val before = videos.singleOrNull()?.let { past[it] }?.tried.orEmpty()
     var quality by rememberSaveable { mutableStateOf("normal") }
     AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink_title, videos.size)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.shrink_text))
+            if (videos.size < picked.size) Text(stringResource(R.string.shrink_skipped, picked.size - videos.size))
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 QUALITIES.forEach { (key, name) -> FilterChip(key == quality, { quality = key }, { Text(stringResource(name)) }) }
             }
+            before.find { it.quality == quality }?.let { Text(stringResource(R.string.shrink_again, percent(it.size, it.newSize)), color = MaterialTheme.colorScheme.primary) }
         }
     }, confirmButton = {
         TextButton({
@@ -279,6 +318,7 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         section(R.string.shrink_ready, left[ShrinkState.READY]) { v ->
             VideoRow(model, v, Modifier.clickable { model.pages += Page.Shrunk(v.id) }) {
                 Gain(v)
+                Losses(v)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ model.pages += Page.Shrunk(v.id) }) { Text(stringResource(R.string.shrink_look)) }
                     TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.shrink_discard)) }
@@ -347,9 +387,15 @@ private fun Remove(enabled: Boolean, onClick: () -> Unit) = TextButton(onClick, 
 /** How much smaller the video is and how close to the original. */
 @Composable
 private fun Gain(v: Shrunk) {
-    Small(stringResource(R.string.shrink_gain, size(v.size), size(v.newSize), if (v.size > 0) (100 - 100.0 * v.newSize / v.size).roundToInt() else 0))
+    Small(stringResource(R.string.shrink_gain, size(v.size), size(v.newSize), percent(v.size, v.newSize)))
     val score = v.score ?: return
     Small(stringResource(R.string.shrink_score, score.roundToInt()) + if (score < ALIKE) " " + stringResource(R.string.shrink_differs_maybe) else "")
+}
+
+/** What the new file lacks. */
+@Composable
+private fun Losses(v: Shrunk) = v.losses.mapNotNull { LOSSES[it] }.forEach {
+    Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -412,11 +458,12 @@ fun ShrunkScreen(model: Model, id: Long) = Column(Modifier.fillMaxSize()) {
             FilterChip(plays, { plays = true }, { Text(stringResource(R.string.shrink_play)) })
         }
         Gain(v)
-        v.losses.mapNotNull { LOSSES[it] }.forEach { Small(stringResource(it)) }
+        Losses(v)
         Button({ ask = true }, Modifier.fillMaxWidth(), enabled = !s.working) { Text(stringResource(R.string.shrink_replace)) }
         OutlinedButton({ model.shrinking.discard(id); model.back() }, Modifier.fillMaxWidth(), enabled = !s.working) { Text(stringResource(R.string.shrink_keep)) }
     }
-    if (ask) Ask(stringResource(R.string.shrink_replace_title, v.name), stringResource(R.string.shrink_replace_text), stringResource(R.string.shrink_replace), { ask = false }) {
+    if (ask) Ask(stringResource(R.string.shrink_replace_title, v.name),
+        (v.losses.mapNotNull { LOSSES[it] } + R.string.shrink_replace_text).map { stringResource(it) }.joinToString("\n\n"), stringResource(R.string.shrink_replace), { ask = false }) {
         model.shrinking.replace(id)
         model.back()
     }

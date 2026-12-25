@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Zapis data porizeni, polohy a otoceni do EXIF v JPEG. Obrazova data se nemeni, prepisuje se jen hlavicka."""
-import struct, time
+import re, struct, time
 
 DROP = {0x9010, 0x9011, 0x9012, 0x9290, 0x9291, 0x9292}     # casove pasmo a zlomky sekund patrily ke starym hodinam
 
@@ -178,4 +178,18 @@ def stamp(raw, when, pos=None, turn=0):
         raise ValueError("poskozeny EXIF") from e
     if len(body) > 65533:
         raise ValueError("EXIF je moc velky")
-    return raw[:a] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + raw[b:]
+    out = raw[:a] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + raw[b:]
+    return _xmp_turned(out, turn) if turn else out
+
+
+def _xmp_turned(raw, turn):
+    """Nektere programy (Lightroom) maji orientaci jeste jednou v XMP; musi rikat totez. Je to jedna cislice, delka se nemeni."""
+    for kind, a, b in _segments(raw):
+        if kind == 0xE1 and raw[a + 4:a + 32] == b"http://ns.adobe.com/xap/1.0/":
+            def go(m):
+                was = int(m[2])
+                for _ in range(turn // 90 % 4):
+                    was = TURNED[was]
+                return m[1] + b"%d" % was
+            raw = raw[:a] + re.sub(rb"(tiff:Orientation(?:=[\"']|>))([1-8])(?=[\"'<])", go, raw[a:b]) + raw[b:]
+    return raw

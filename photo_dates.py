@@ -658,6 +658,15 @@ def keep(app, p):
     return {"ok": True}
 
 
+def keep_too(app, old, new):
+    """Kdyz clovek u puvodni fotky potvrdil, ze podezrele datum je spravne, plati to i pro tu, ktera ji nahrazuje."""
+    with LOCK:
+        ok = state()["ok"]
+        if old["id"] in ok and ok[old["id"]] == app.shot_time(old) == app.shot_time(new):
+            ok[new["id"]] = ok[old["id"]]
+            save(app)
+
+
 def hints(app, p):
     """Co se vi o vybrane serii: ktere fotky maji podezrele datum a u kterych je datum jasne, nejjistejsi napred."""
     ids = set(_ids(p.get("ids")))

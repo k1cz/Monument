@@ -32,7 +32,8 @@ Object.assign(EN,{
 'Že Monument vyšší rychlost dlouhodobě snese, není ověřené.':'Whether the Monument can take a higher speed in the long run has not been verified.',
 'Monument neodpovídal, za pár minut to zkusím znovu.':'The Monument did not respond, I will try again in a few minutes.','Začnu, až bude Monument 10 minut bez potíží odpovídat.':'I will start once the Monument has been answering without trouble for 10 minutes.',
 'Zrušit čekající':'Cancel the queued ones','Nepovedlo se otočit: {0}':'Could not be turned: {0}','Zkusit znovu':'Try again','Vynechat':'Skip','Vrátí se původní natočení':'The original orientation will be restored',
-'Originál v Monumentu zůstává, ukládá se k němu jen otočená podoba. Dá se to kdykoli vrátit.':'The original stays on the Monument, only a turned version is stored with it. You can undo it at any time.',
+'Otočená fotka se nahraje jako nová, bez ztráty kvality. Původní půjde do koše, až na stránce Opravy do souborů obě porovnáš a potvrdíš to. Jiné formáty než JPEG se otočí jen v Monumentu.':'The turned photo is uploaded as a new one, with no loss of quality. The original goes to the trash only after you compare both on the Fixes into files page and confirm. Formats other than JPEG are turned only on the Monument.',
+'Otáčí se do nového souboru: {0}.':'Being turned into a new file: {0}.','Čeká na tvoje potvrzení: {0}.':'Waiting for you to confirm: {0}.',
 'Zobrazeno {0} z {1}, další se ukážou po potvrzení.':'Showing {0} of {1}, more appear after you confirm.',
 'Otočit jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be turned. Switch to yourself at the top of the menu.',
 'Hledání počká, až skončí otáčení a ostatní noční úlohy.':'The search waits until turning and the other night tasks are done.','Soubor turns.json je poškozený, otáčení je vypnuté':'The file turns.json is damaged, turning is switched off','Tahle fotka už na otočení čeká':'This photo is already waiting to be turned',
@@ -77,7 +78,7 @@ async function tnLoad(){
 }
 function tnPoll(){
   clearTimeout(tnT);const D=TN.data;
-  if(!tnHere()||!(D.scan.phase||D.n.queued||D.heif.busy))return;
+  if(!tnHere()||!(D.scan.phase||D.n.queued||D.heif.busy||D.files.queued))return;
   tnT=setTimeout(async()=>{
     const was=[D.scan.phase,D.n.done,D.n.error].join(),found=D.scan.done;let s;
     try{s=await api('/api/turns?light=1');}catch(e){return tnPoll();}
@@ -128,6 +129,8 @@ function tnTop(){
     card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+(night?'':esc(left)+' '+t(why)),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)),button(t('Změnit rychlost'),()=>{location.hash='settings';}));
     if(night)box.append(night);
   }
+  const N=D.files;
+  if(N.queued||N.review)card([N.queued&&tf('Otáčí se do nového souboru: {0}.',num(N.queued)),N.review&&tf('Čeká na tvoje potvrzení: {0}.',num(N.review))].filter(Boolean).join(' '),button(t('Opravy do souborů'),()=>{location.hash='filefix';},N.review?'acc':''));
   const H=D.heif;
   if(H.busy)card(t('Stahuji doplněk pro fotky HEIC'));
   else if(D.installed&&H.n&&!H.ready)card(tf('Ve formátu HEIC: {0}.',items(H.n))+' '+t('Studio je umí otočit s malým doplňkem (2 MB z pypi.org). Všechno běží na tomhle počítači, fotky ho neopustí.')+(H.error?`<br><br>${esc(t(H.error))}`:''),button(t('Stáhnout a otočit'),run({do:'heif_start'}),'acc'));
@@ -183,7 +186,7 @@ function tnGrid(){
   const all=button('',()=>{const y=picked().length<part.length;part.forEach(x=>{TN.on.set(x.id,y);if(y&&!deg(x))TN.deg.delete(x.id);});paint.forEach(f=>f());});
   const bar=m.querySelector('.dbar');bar.append(go,all);
   if(list.length>part.length)bar.insertAdjacentHTML('beforeend',`<span class="muted">${tf('Zobrazeno {0} z {1}, další se ukážou po potvrzení.',num(part.length),num(list.length))}</span>`);
-  bar.insertAdjacentHTML('beforeend',`<p class="muted" style="flex-basis:100%;margin:0;font-size:12px">${t('Originál v Monumentu zůstává, ukládá se k němu jen otočená podoba. Dá se to kdykoli vrátit.')}</p>`);
+  bar.insertAdjacentHTML('beforeend',`<p class="muted" style="flex-basis:100%;margin:0;font-size:12px">${t('Otočená fotka se nahraje jako nová, bez ztráty kvality. Původní půjde do koše, až na stránce Opravy do souborů obě porovnáš a potvrdíš to. Jiné formáty než JPEG se otočí jen v Monumentu.')}</p>`);
   paint.forEach(f=>f());
 }
 /* ---- nastaveni ---- */

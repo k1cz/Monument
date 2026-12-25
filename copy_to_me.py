@@ -186,14 +186,19 @@ class Copier:
 
     def _loop(self):
         while True:
-            busy = False
+            busy, begin = False, time.monotonic()
             try:
                 busy = self.app.CAT is not None and not self.app.NEEDS_FULL and self.work()
             except Exception as e:
                 print("Copying photos:", e)
-            if not busy:
+            if busy:
+                self.breathe(time.monotonic() - begin)
+            else:
                 self.wake.wait(10)
                 self.wake.clear()
+
+    def breathe(self, worked):
+        """Odpocinek zarizeni po praci, ktera trvala worked s."""
 
     def _next(self):
         now, by = time.time(), sorted(self.jobs.values(), key=lambda j: j["at"])

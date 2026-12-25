@@ -980,6 +980,15 @@ def set_trip(p, key):
         write_atomic(COVERS_FILE, json.dumps({"trips": rows + [{key: value, "ids": marks, "at": at}]}, ensure_ascii=False))
 
 
+def replace_in_trips(old, new):
+    """Fotku nahradila jina (viz file_fix.py); volby vyletu plati dal pro ni."""
+    with LOCK:
+        rows = trip_choices()
+        out = [dict(r, ids=[new if i == old else i for i in r["ids"]], **({"photo": new} if r.get("photo") == old else {})) for r in rows]
+        if out != rows:
+            write_atomic(COVERS_FILE, json.dumps({"trips": out}, ensure_ascii=False))
+
+
 def _phone_choice(r):
     """Volba, jakou smi poslat telefon, nebo None. Nic jineho se do souboru nedostane."""
     number = lambda v: type(v) is int and 0 < v < 1 << 53
@@ -4912,7 +4921,7 @@ function rotate(d){
   clearTimeout(rotT);rotT=setTimeout(saveRotations,900);
 }
 function turn(){
-  const m=$('#vMedia .hi'),deg=ROT.get(VID)||0,s=$('.stage');if(!m||!m.naturalWidth)return;
+  const m=$('#vMedia .hi'),deg=(ROT.get(VID)||0)+(window.ffSpin?.(VID)||0),s=$('.stage');if(!m||!m.naturalWidth)return;
   const w=m.offsetWidth,h=m.offsetHeight,k=deg%180?Math.min(s.clientWidth/h,s.clientHeight/w,Math.max(1,m.naturalWidth/w)):1;
   m.style.transform=deg?`rotate(${deg}deg) scale(${k})`:'';
 }
@@ -4924,6 +4933,11 @@ async function saveRotations(){
   if(!next)return;
   const [id,deg]=next;BUSY=true;
   try{
+    if(/\.jpe?g$/i.test(BYID.get(id)?.n||'')&&window.ffTurn){ // rovnou do noveho souboru, viz file_fix.py
+      await ffTurn(id,(deg%360+360)%360);
+      const left=ROT.get(id)-deg;left?ROT.set(id,left):ROT.delete(id);turn();
+      return toast('Otočená fotka se nahraje jako nová. Až bude hotová, porovnej je a původní pošli do koše.',{link:['Opravy do souborů','#filefix']});
+    }
     const r=await fetch('/api/rotate_source?id='+id);if(!r.ok)throw new Error((await r.json()).error);
     const to=((+r.headers.get('X-Rotation')+deg)%360+360)%360,src=await createImageBitmap(await r.blob());
     let body='';
@@ -5180,7 +5194,7 @@ async function backupFiles(){
 /* ---- komprese videi ---- */
 let CMP=null,cmpT;
 const CPHASE={start:'Připravuji',sync:'Připravuji',download:'Stahuji originál',encode:'Převádím na grafické kartě',check:'Kontroluji výsledek',compare:'Porovnávám obraz s originálem',upload:'Nahrávám do Monumentu',wait:'Čekám, až Monument video zařadí',verify:'Ověřuji nahrané video',transfer:'Přenáším datum a alba'};
-const CLOST={date:'datum',place:'poloha',albums:'zařazení do alba',cover:'obal alba',fav:'oblíbené',people:'označení lidé'};
+const CLOST={date:'datum',place:'poloha',albums:'zařazení do alba',cover:'obal alba',fav:'oblíbené',people:'označení lidé',shot:'údaje o snímku (clona, čas, ISO)'};
 const CNOTE={hdr10:'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.',dolby:'Dolby Vision se převede na běžné HDR.',telemetry:'Údaje z kamery (GPS trasa, senzory) se nepřenesou.'};
 const CQ=[['high','Vysoká'],['normal','Vyvážená'],['small','Nejmenší soubor']];
 /* hromadne jen to, co je obrazem blizko originalu a o nic neprijde */

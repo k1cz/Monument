@@ -5,6 +5,8 @@ Otocene fotky: Studio samo najde ty, co lezi na boku nebo vzhuru nohama, clovek 
 Hleda orientation_worker.py v prostredi ai-env/, vysledky jsou v indexu hledani podle obsahu (tabulka turn). Otoceni se
 uklada stejne jako z prohlizece fotek: na zarizeni jde otocena kopie, original zustava. Co je hotove, co ceka a co ma
 zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
+JPEG se tak uz neotaci: jde rovnou do noveho souboru (file_fix.spin). Tahle fronta dodela, co v ni bylo, vraci drivejsi
+otoceni a otaci ostatni formaty.
 """
 import collections, hashlib, http.client, json, os, statistics, subprocess, threading, time, urllib.error, urllib.request
 
@@ -204,12 +206,13 @@ class Turner:
         if app.CAT is None or app.NEEDS_FULL:
             raise TurnError("Počkej, až se dokončí stažení katalogu")
         found, seen, todo, total = self.verdicts()
+        spinning = set(app.file_fix.fixer(app).spinning())
         with app.LOCK, self.lock:
             rows = app.CAT.tables["content"]
             same = {i for i, s in self.ok.items() if rows.get(i, {}).get("checksum") == s}
             same |= {i for i, j in self.jobs.items() if rows.get(i, {}).get("checksum") == j["sum"]}
             raw = {i for i, (deg, sure) in found.items() if sure >= UNSURE and self.named(i, RAW)}
-            same |= raw
+            same |= raw | spinning
             offer = sorted(((sure, i, deg) for i, (deg, sure) in found.items() if sure >= UNSURE and i not in same), reverse=True)
             done = sorted((j for j in self.jobs.values() if j["state"] == DONE
                            and rows.get(j["id"], {}).get("type") and not rows[j["id"]].get("deleted_at")),
@@ -280,8 +283,22 @@ class Turner:
     def busy(self):
         """Hledani mezitim ceka, zarizeni ma delat jen jednu vec naraz."""
         with self.lock:
-            return self.now is not None or night.working() or \
-                not night.holds("turn") and any(j["state"] == QUEUED for j in self.jobs.values())
+            if self.now is not None or night.working() or \
+                    not night.holds("turn") and any(j["state"] == QUEUED for j in self.jobs.values()):
+                return True
+        return not night.holds("fix") and self.files()["queued"] > 0
+
+    def files(self):
+        """Kolik fotek se otaci rovnou do noveho souboru (viz file_fix.spin) a kolik jich ceka na potvrzeni."""
+        f = self.app.file_fix
+        jobs = [f.fixer(self.app).jobs.get(i, {}) for i in f.fixer(self.app).spinning()]
+        return {"queued": sum(j.get("state") in (f.QUEUED, f.WAITING) for j in jobs), "review": sum(j.get("state") == f.REVIEW for j in jobs)}
+
+    def settled(self, sums):
+        """sums = {id: otisk} fotek, u kterych uz clovek rozhodl, jak maji lezet; znovu se nenabidnou."""
+        with self.lock:
+            self.ok.update(sums)
+            self.save()
 
     # ---- tempo ----
     def set_speed(self, speed):
@@ -604,7 +621,8 @@ def get(app, path, q):
     if path == "/turns.js":
         return "text/javascript; charset=utf-8", JS
     if path == "/api/turns":
-        return "application/json", turner(app).status() if "light" in q else turner(app).overview()
+        m = turner(app)
+        return "application/json", dict(m.status() if "light" in q else m.overview(), files=m.files())
     if path == "/api/turn_busy":
         return "application/json", {"busy": turner(app).busy()}
     if path == "/api/turn_items":
@@ -622,11 +640,23 @@ def post(app, path, p):
     if app.CAT is None or app.NEEDS_FULL:
         raise TurnError("Počkej, až se dokončí stažení katalogu")
     if act == "confirm":
-        m.confirm(p.get("turn"), p.get("keep"))
+        turn, keep = p.get("turn"), p.get("keep")
+        if not isinstance(turn, list) or not all(isinstance(x, dict) and type(x.get("id")) is int for x in turn):
+            raise TurnError("Nejsou vybrané žádné položky")
+        # JPEG se otoci rovnou do noveho souboru, ostatni formaty jen v Monumentu
+        with app.LOCK:
+            files = {x["id"]: x.get("deg") for x in turn if photo_dates.is_jpeg(app.CAT.tables["content"].get(x["id"], {}))}
+        if files:
+            app.file_fix.fixer(app).spin(files)
+        rest = [x for x in turn if x["id"] not in files]
+        if rest or keep or not files:
+            m.confirm(rest, keep)
     elif act == "undo":
-        m.undo(app._ids(p))
+        ids = app._ids(p)
+        app.file_fix.fixer(app).unspin(ids)
+        m.undo(ids)
     elif act in ("retry", "cancel", "scan_start", "scan_stop", "heif_start"):
         getattr(m, act)()
     else:
         raise TurnError("Neznámá akce")
-    return m.status()
+    return dict(m.status(), files=m.files())

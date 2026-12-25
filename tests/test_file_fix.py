@@ -440,6 +440,122 @@ class FileFixTest(unittest.TestCase):
         ff.post(ms, "/api/filefix", {"do": "turn_back", "ids": [2]})
         self.assertEqual((self.trashed(), t.jobs[2]["to"], t.jobs[2]["state"], self.todo()), ([[new]], 0, "queued", []))
 
+    def spin(self, *turns, **kw):
+        ff.post(ms, "/api/filefix", dict(kw, do="spin", turns=[list(t) for t in turns]))
+        return self.run_all()
+
+    def test_photo_is_rotated_straight_into_a_new_file(self):
+        self.addCleanup(setattr, ms, "COVERS_FILE", ms.COVERS_FILE)
+        ms.COVERS_FILE = os.path.join(ms.CACHE_DIR, "covers.json")
+        with open(ms.COVERS_FILE, "w") as f:
+            json.dump({"trips": [{"photo": 1, "ids": [1], "at": 5}, {"name": "Tatry", "ids": [1, 2], "at": 6}]}, f)
+        self.file(1, geo_lat=49.5, geo_lon=17.25)
+        ms.sync()
+        pd.state()["ok"][1] = WHEN
+        ms.run_op({"op": "fav_add", "ids": [1]})
+        ms.run_op({"op": "album_create", "name": "A", "ids": [1]})
+        m = self.spin((1, 90))
+        out = m.status()
+        self.assertEqual([(j["id"], j["turn"], j["spin"], j["lost"], j["back"]) for j in out["review"]], [(1, 90, 90, ["place"], False)])     # falesne zarizeni polohu z EXIF necte
+        self.assertEqual((out["spins"], self.trashed(), self.dev.edits), ({1: 90}, [], {}))        # v Monumentu se nic neupravuje
+        new = m.jobs[1]["new_id"]
+        self.assertEqual(self.dev.files[new], exif_write.stamp(PLAIN, None, (49.5, 17.25), 90))
+        self.assertEqual(ms.shot_time(self.row(new)), WHEN)
+        t = ff.photo_turns.turner(ms)
+        self.assertEqual((t.ok[new], pd.state()["ok"][new]), (self.row(new)["checksum"], WHEN))
+        self.confirm(1, accepted=True)
+        self.assertEqual((self.trashed(), m.status()["spins"]), ([[1]], {}))
+        self.assertEqual([(r.get("photo"), r["ids"]) for r in ms.trip_choices()], [(new, [new]), (None, [new, 2])])
+
+    def test_wrong_new_rotation_is_refused(self):
+        m = self.spin((1, 180))
+        new = m.jobs[1]["new_id"]
+        with self.assertRaises(ff.FixError):
+            self.spin((1, 90))                          # nejdriv rozhodnout o te, ktera uz je hotova
+        ff.post(ms, "/api/filefix", {"do": "refuse", "ids": [1]})
+        self.assertEqual((self.trashed(), m.jobs, ff.photo_turns.turner(ms).ok[1]), ([[new]], {}, self.row(1)["checksum"]))
+        self.fixed(2)
+        self.write(2)
+        with self.assertRaises(ff.FixError):
+            m.refuse([2])                               # neotocena se odmita jinak
+
+    def test_new_rotation_adds_to_the_one_on_the_monument(self):
+        self.turned(1, [{"type": "orientation", "options": {"rotation": 180}}])
+        m = self.spin((1, 270))
+        self.assertEqual((m.jobs[1]["turn"], self.dev.files[m.jobs[1]["new_id"]]), (90, exif_write.stamp(PLAIN, None, None, 90)))
+        m.refuse([1])
+        m = self.spin((1, 180))                         # zpet do puvodni polohy; obraz stejny jako original by Monument smazal
+        self.assertEqual((m.jobs[1]["state"], m.jobs[1]["turn"]), (ff.REVIEW, 0))
+        self.assertEqual(self.dev.files[m.jobs[1]["new_id"]], exif_write.trim(exif_write.stamp(PLAIN, None)))
+
+    def test_rotation_in_the_queue_can_be_changed_and_cancelled(self):
+        m = ff.fixer(ms)
+        self.fixed(2)
+        m.add([2])
+        m.spin({1: 90, 2: 90})
+        m.spin({1: 90}, True)
+        self.assertEqual((m.spinning(), m.jobs[1]["hand"]), ({1: 180, 2: 90}, True))
+        m.unspin([2])
+        m.spin({1: 180})
+        self.assertEqual((m.spinning(), list(m.jobs)), ({}, [2]))       # datum u dvojky se zapise dal
+        for wrong in ({}, {1: 0}, {99: 90}, {1: 45}):
+            with self.assertRaises(ff.FixError):
+                m.spin(wrong)
+        ff.photo_turns.turner(ms).jobs[1] = {"id": 1, "add": 90, "sum": "x", "state": "queued", "at": 1}
+        with self.assertRaises(ff.FixError):
+            m.spin({1: 90})                             # dodela se po staru
+
+    def test_person_the_monument_did_not_find_is_remembered(self):
+        self.addCleanup(setattr, ff.people_marks, "FILE", ff.people_marks.FILE)
+        ff.people_marks.FILE = os.path.join(ms.CACHE_DIR, "marks.json")
+        self.dev.person(7, "Alena")
+        self.dev.face(9, [1], 7, 1)
+        ms.sync()
+        m = self.spin((1, 90))
+        self.assertEqual(m.jobs[1]["lost"], ["people"])
+        self.confirm(1, accepted=True)
+        self.assertEqual(ff.people_marks.shown(ms), {(7, m.jobs[1]["new_id"])})
+
+    def test_lost_shot_details_are_reported(self):
+        self.dev.add("Content", [{"id": 1, "iso": 200}])
+        ms.sync()
+        self.assertEqual(self.spin((1, 90)).jobs[1]["lost"], ["shot"])
+
+    def test_only_rotated_photos_rest_at_the_chosen_speed(self):
+        t, slept, now = ff.photo_turns.turner(ms), [], [0.0]
+        self.fixed(2)
+        m = self.write(2)
+        with mock.patch.object(ff.time, "monotonic", lambda: now[0]), mock.patch.object(ff.time, "sleep", lambda s: (slept.append(s), now.__setitem__(0, now[0] + s))):
+            m.breathe(8)
+            self.assertEqual(slept, [])
+            m.sent = True
+            m.breathe(8)
+            self.assertEqual(sum(slept), 8)
+            t.set_speed("fast")
+            m.sent = True
+            m.breathe(8)
+            self.assertEqual(sum(slept), 9)
+
+    @unittest.skipUnless(Image, "bez Pillow")
+    def test_rotation_keeps_every_other_detail_in_the_file(self):
+        exif = Image.Exif()
+        exif.update({0x010F: "Olympus", 0x0110: "C4100Z", 0x0112: 6, 0x0131: "Program"})
+        exif.get_ifd(0x8769).update({0x9003: "2005:11:19 04:38:52", 0x829A: 0.004, 0x8827: 200, 0x9291: "55", 0x927C: b"MAKER\0\1\2"})
+        exif.get_ifd(0x8825).update({1: "N", 2: (49.0, 30.0, 0.0), 3: "E", 4: (17.0, 15.0, 0.0)})
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 16), "red").save(buf, "JPEG", exif=exif, icc_profile=b"barvy", comment=b"popis", xmp=b'<x tiff:Orientation="6" dc="popisek"/>')
+        raw = buf.getvalue()
+        new = exif_write.stamp(raw, None, None, 90)
+        was, now = Image.open(io.BytesIO(raw)), Image.open(io.BytesIO(new))
+
+        def details(im):
+            e = im.getexif()
+            return [{k: v for k, v in e.items() if k not in (0x0112, 0x8769, 0x8825)}, {k: v for k, v in e.get_ifd(0x8769).items() if k != 0x9000},
+                    dict(e.get_ifd(0x8825)), im.info["icc_profile"], im.info["comment"]]
+        self.assertEqual(details(was), details(now))
+        self.assertEqual((now.getexif()[0x0112], now.info["xmp"]), (3, b'<x tiff:Orientation="3" dc="popisek"/>'))
+        self.assertEqual(exif_write.picture(raw), exif_write.picture(new))
+
     def test_wrong_rotation_is_taken_back_before_writing(self):
         for i in (3, 4, 5):
             self.file(i, PLAIN + b"%d" % i, edited=1)

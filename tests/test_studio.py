@@ -538,6 +538,7 @@ class StudioTest(unittest.TestCase):
 
     def test_rejected_faces_can_be_named(self):
         self.crowd()
+        self.dev.face(33, [8], 3, 1)
         ms.run_op({"op": "person_rename", "person": 3, "name": "Dana"})
         ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [32]})
         ms.run_op({"op": "person_review", "person": 3, "accept": [], "reject": [31]})
@@ -557,8 +558,21 @@ class StudioTest(unittest.TestCase):
     def test_only_guess_can_be_rejected(self):
         self.crowd()
         ms.run_op({"op": "person_review", "person": 1, "accept": [], "reject": [12]})
+        self.assertEqual(self.dev.calls[-1], ("PUT", "person/1", {"acceptFaceIds": [11], "rejectFaceIds": [12]}))
         self.assertEqual(self.people()[0]["Alena"], ([1, 2], 0))
         self.assertEqual([f["f"] for f in ms.rejected_faces()], [12])
+
+    def test_reject_only_when_confirmed_face_is_refused(self):
+        self.crowd()
+        self.dev.fail_confirmed = True
+        ms.run_op({"op": "person_review", "person": 1, "accept": [], "reject": [12]})
+        self.assertEqual(self.dev.calls[-1], ("PUT", "person/1", {"acceptFaceIds": [], "rejectFaceIds": [12]}))
+        self.assertEqual(self.people()[0]["Alena"], ([1, 2], 0))
+
+    def test_taken_name_is_refused(self):
+        self.crowd()
+        with self.assertRaisesRegex(ms.OpError, "must be unique"):
+            ms.run_op({"op": "person_rename", "person": 1, "name": "Alena"})
 
     def test_reject_survives_known_name(self):
         self.crowd()

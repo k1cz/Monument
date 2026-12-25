@@ -1550,11 +1550,12 @@ def _person_review(p):
         if p.get(k):
             _ids(p, k)
     pid, body = _id(p, "person"), {"acceptFaceIds": lists[0], "rejectFaceIds": lists[1]}
-    if not lists[0]:        # bez jmena i prijatych obliceju zarizeni pozadavek odmitne
+    if not lists[0]:
+        # Bez jmena i prijatych obliceju zarizeni pozadavek odmitne a vlastni jmeno osoby bere jako uz obsazene.
+        # Znovu potvrzeny oblicej, ktery k ni uz patri, nic nezmeni.
         with LOCK:
-            name = CAT.tables["person"].get(pid, {}).get("name")
-        if name:
-            body["name"] = name
+            body["acceptFaceIds"] = sorted(k for k, f in CAT.tables["face"].items() if f.get("person_id") == pid
+                                           and f.get("status") == FACE_CONFIRMED)[:1]
     return "PUT", "v2/person/{}".format(pid), body
 
 
@@ -1616,6 +1617,9 @@ def run_op(p):
     out = {"ok": True}
     for method, path, body, *problem in steps:      # krok s popisem problemu je nepovinny
         st, data = dev_json(path, method, body, timeout=120)
+        if st == 400 and p["op"] == "person_review" and not p.get("accept") and body["acceptFaceIds"]:
+            again, _ = dev_json(path, method, dict(body, acceptFaceIds=[]), timeout=120)    # tak to posila Android appka
+            st = again if 200 <= again < 300 else st
         if not 200 <= st < 300:
             if not problem:
                 raise OpError("Zařízení akci odmítlo: {} (HTTP {})".format(dev_message(data) or "bez vysvětlení", st))

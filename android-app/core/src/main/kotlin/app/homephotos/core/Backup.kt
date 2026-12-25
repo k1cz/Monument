@@ -284,10 +284,12 @@ class Backup(
                 throw e
             } catch (e: DeviceException) {
                 if (e is DeviceResting || e.status == 401 || e.status == 403) throw e
+                device.log("Backup: a file of ${f.size} B was not sent, " + if (e.status == 0) "no answer" else "HTTP ${e.status}")
                 fail(f.key, if (e.status == 0) Why.NO_ANSWER else Why.REJECTED, e.message)
                 // The device is in trouble, and another file would only add to it.
                 if (e.status == 0 || e.status >= 500) throw e
             } catch (e: IOException) {
+                device.log("Backup: a file of ${f.size} B was not sent, ${reason(e)}")
                 fail(f.key, reason(e), e.message)
             }
             if (n < todo.lastIndex) uploader.breathe(began)

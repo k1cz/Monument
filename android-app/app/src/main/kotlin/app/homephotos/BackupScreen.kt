@@ -107,6 +107,7 @@ fun BackupScreen(model: Model) = Column {
         item { Settings(model, resumed) }
         item { Connection(model) }
         item { StudioCard(model) }
+        item { NotesButton(model) }
     }
     listed?.let { s -> Files(model, s) { listed = null } }
 }

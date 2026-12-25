@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.DeviceException
+import app.homephotos.core.Journal
 import app.homephotos.core.OtherLibrary
 import app.homephotos.core.Studio
 import app.homephotos.core.StudioPairing
@@ -95,7 +96,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
         e.status == 0 -> StudioTrouble.SILENT
         e.status == 401 -> StudioTrouble.DROPPED
         else -> StudioTrouble.FAILED
-    }
+    }.also { home.journal.add("Studio: $it, " + if (e.status > 0) "HTTP ${e.status}" else Journal.brief(e.cause ?: e)) }
 
     private fun work(what: () -> Health) = scope.launch(Dispatchers.IO) {
         _health.value = Health(working = true)
@@ -112,6 +113,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
 
     fun join(text: String) {
         val (computer, code) = fromStudioCode(text) ?: run {
+            home.journal.add("Studio: the scanned code is not from Studio")
             _health.value = Health(trouble = StudioTrouble.BAD_CODE)
             return
         }
@@ -119,7 +121,10 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
             val p = try {
                 Studio.join(computer, code, "${Build.MANUFACTURER} ${Build.MODEL}", serial())
             } catch (e: DeviceException) {
-                if (e.status == 403) return@work Health(trouble = StudioTrouble.BAD_CODE)
+                if (e.status == 403) {
+                    home.journal.add("Studio: the code was used already or is too old")
+                    return@work Health(trouble = StudioTrouble.BAD_CODE)
+                }
                 throw e
             }
             home.setStudio(p)
@@ -132,7 +137,10 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
     fun findAgain() = work {
         val p = home.studio.value?.pairing ?: return@work Health()
         val hosts = search(home.networks(), p.computer.port, p.computer.fingerprint, Studio.HELLO).keys
-        if (hosts.isEmpty()) return@work Health(trouble = StudioTrouble.SILENT)
+        if (hosts.isEmpty()) {
+            home.journal.add("Studio: not found in the network")
+            return@work Health(trouble = StudioTrouble.SILENT)
+        }
         home.setStudio(StudioPairing(p.computer.copy(hosts = (hosts + p.computer.hosts).distinct().take(4)), p.key))
         Health(describes = home.studio.value?.describes(serial()))
     }

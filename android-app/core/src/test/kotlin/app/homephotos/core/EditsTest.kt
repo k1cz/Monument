@@ -90,15 +90,15 @@ class EditsTest {
         assertNull(catalog.taken(4))
         val name = catalog.item(4)!!.shot!!
         val steps = mutableListOf<Int>()
-        assertEquals(1, redate.set(mapOf(1L to first + day, 2L to first, 4L to name), progress = { steps += it }))     // one is of another user
+        assertEquals(1, redate.set(mapOf(1L to first + day, 2L to first, 4L to name), progress = { steps += it }).wrong)     // one is of another user
         assertEquals(listOf(1, 2), steps)
         assertEquals(first + day, catalog.taken(1))
         assertEquals(name, catalog.taken(4))
         assertEquals(first, redate.original(1))
         assertNull(redate.original(4))      // there was none
-        assertEquals(0, redate.set(mapOf(1L to first + 2 * day)))
+        assertEquals(Redated(0, false), redate.set(mapOf(1L to first + 2 * day)))
         assertEquals(first, redate.original(1))
-        assertEquals(0, redate.set(mapOf(1L to first)))
+        assertEquals(Redated(0, false), redate.set(mapOf(1L to first)))
         assertNull(redate.original(1))
     }
 
@@ -106,7 +106,7 @@ class EditsTest {
     fun `a silent device is not asked for the rest of the dates`() {
         fill()
         fake.set("fail_next" to 99)
-        assertEquals(2, redate.set(mapOf(1L to 1_600_000_000, 4L to 1_600_000_100)))
+        assertEquals(Redated(2, true), redate.set(mapOf(1L to 1_600_000_000, 4L to 1_600_000_100)))
         fake.set("fail_next" to 0)
         assertNull(redate.original(1))
     }

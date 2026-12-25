@@ -33,6 +33,13 @@ class Faces(private val device: Device, private val catalog: Catalog) {
     /** Has the device found any faces there? Only looks into the catalog. */
     fun any(photo: Long) = catalog.marks(photo).isNotEmpty()
 
+    /** The middle of all faces, from the catalog only. Null when there is none, or when the photo was edited and they may be elsewhere. */
+    fun middle(photo: Long): Pair<Float, Float>? {
+        if (catalog.db.query("SELECT edited FROM c_content WHERE id=?", photo) { it.long(0) ?: 0 }.firstOrNull() != 0L) return null
+        val boxes = catalog.marks(photo).mapNotNull { it.box }.ifEmpty { return null }
+        return (boxes.minOf { it.x } + boxes.maxOf { it.x + it.width }) / 2 to (boxes.minOf { it.y } + boxes.maxOf { it.y + it.height }) / 2
+    }
+
     /** Asks the device only when the photo was edited, and then just for the description of the change. */
     fun of(photo: Long): Marks? {
         val shape = catalog.db.query("SELECT width, height, edited FROM c_content WHERE id=?", photo) {

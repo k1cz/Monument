@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.test.core.app.ActivityScenario
+import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
 import app.homephotos.core.Shelf
@@ -325,6 +326,45 @@ class StudioTest : Screens() {
             wait("Studio neodpovídá")
             shot("studio-4", 20)
         }
+    }
+}
+
+class CollageTest : Screens() {
+    @Test
+    fun `chosen photos make a collage in the gallery`() {
+        val media = FakeMedia.install()
+        start()
+        val library = app.home.link.value!!.library.items(Shelf.Library)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            val tiles = rule.onAllNodes(hasContentDescription("IMG_", substring = true))
+            tiles[0].performTouchInput { longClick() }
+            wait("Vybrána 1")
+            for (n in 1..11) if (!library[n].video && rule.onAllNodesWithText("Vybrány 4").fetchSemanticsNodes().isEmpty()) tiles[n].performClick()
+            wait("Vybrány 4")
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Vytvořit koláž")
+            tap("Vytvořit koláž")
+            wait("Klepnutím na dvě fotky")
+            shot("x-kolaz")
+            rule.onNode(hasContentDescription("Fotka 1")).performClick()
+            wait("Teď klepni na druhou")
+            rule.onNode(hasContentDescription("Fotka 3")).performClick()
+            tap("Na výšku")
+            rule.onNode(hasContentDescription("Rozložení 2")).performClick()
+            tap("Černý rámeček")
+            shot("xa-kolaz")
+            tap("Uložit do telefonu")
+            shot("xc-ulozeno", 100)
+            rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); media.made.singleOrNull()?.first?.getAsInteger("is_pending") == 0 }
+            wait("Koláž je v galerii telefonu")
+        }
+        val (values, file) = media.made.single()
+        assertEquals("Pictures/Domácí fotky", values.getAsString("relative_path"))
+        val picture = BitmapFactory.decodeFile(file.path)
+        assertEquals(2048 to 2560, picture.width to picture.height)
+        assertEquals(Color.BLACK, picture.getPixel(3, 3))
+        File(System.getProperty("shots")!!).resolve("xb-kolaz.jpg").writeBytes(file.readBytes())
     }
 }
 
@@ -693,6 +733,28 @@ class ScreensTest : Screens() {
             app.home.backUp()
             wait("Bezpečně na zařízení")
             shot("8-zaloha")
+        }
+    }
+}
+
+class NotesTest : Screens() {
+    @Test
+    fun `errors can be looked at in the app`() {
+        start()
+        app.home.journal.add("The app crashed\n${Journal.describe(IllegalStateException("bad state"))}")
+        app.home.journal.add("GET events: no answer, SocketTimeoutException, 120.0 s")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Záloha")
+            tap("Záloha")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Záznam chyb"))
+            shot("y-zaloha", 40)
+            tap("Záznam chyb")
+            wait("SocketTimeoutException")
+            shot("ya-zaznam", 40)
+            tap("Poslat")
+            rule.waitUntil(10_000) { rule.mainClock.advanceTimeBy(20); app.cacheDir.resolve("share").list()?.size == 1 }
+            tap("Vymazat")
+            wait("Žádná chyba")
         }
     }
 }

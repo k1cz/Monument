@@ -1102,6 +1102,7 @@ def view_library_json(cat):
 LOOK_BITS = 128
 COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych fotek a u serie
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
+NAME_CONTRAST = 8                   # pri stejnem nazvu staci mensi kontrast (tmave fotky z koncertu)
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
 BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
 CLEANUP = {"key": None, "data": None, "faces": {}}
@@ -1224,13 +1225,16 @@ def similar_groups(looks, bits, tint):
     return groups
 
 
-def join_far_copies(looks, groups):
-    """Spoji temer stejne fotky z ruzne doby (preposlane a zmensene kopie s jinym nebo zadnym datem)."""
+def join_far_copies(looks, groups, names):
+    """Spoji temer stejne fotky z ruzne doby (preposlane a zmensene kopie s jinym nebo zadnym datem).
+    names = {id: nazev bez pripony}"""
     of = {k.id: g for g in groups for k in g}
     for k in looks:
         of.setdefault(k.id, [k])
     bands = {}
     for k in looks:
+        if NAME_CONTRAST <= k.contrast < FAR_CONTRAST and names.get(k.id):
+            bands.setdefault(names[k.id], []).append(k)
         if k.contrast >= FAR_CONTRAST:
             # pri nejvys 4 odlisnych bitech z 8 dilu aspon 4 sedi presne, staci tedy hledat podle dilu
             for n in range(LOOK_BITS // 16):
@@ -1247,21 +1251,30 @@ def join_far_copies(looks, groups):
     return list({id(g): g for g in of.values()}.values())
 
 
-# Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Zmereno na 150
-# verejnych fotkach: zmenseni a silna komprese posune prumernou barvu do 2,2 a kontrast do 2 %, orez o 4 % aspon 5 bitu.
+# Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Pri stejnem nazvu
+# staci jakekoli mensi rozliseni; samotny nazev nic nedokazuje, fotaky cisla opakuji (P1010002 z ruznych let). Ve skutecne
+# knihovne se ruzne fotky se stejnym nazvem lisi aspon o 40 bitu, zmenseniny nejvys o 4. Zmereno i na 150 verejnych fotkach: zmenseni a silna komprese posune prumernou barvu do 2,2 a kontrast do 2 %, orez o 4 % aspon 5 bitu.
 COPY_TINT, COPY_CONTRAST = 4, 0.03
 _REPAIRED = re.compile(r"_(opraveno|restored)\b", re.I)     # zvetsena oprava (photo_repair) neni lepsi nez jeji predloha
+
+
+def stem(c):
+    """Nazev bez pripony; zmensenina z HEIC byva JPG."""
+    return os.path.splitext(unicodedata.normalize("NFC", c.get("filename") or ""))[0].strip().lower()
 
 
 def is_reduced(big, small, a, b):
     """big, small = radky katalogu, a, b = jejich _Look."""
     w, h, x, y = (c.get(k) or 0 for c in (big, small) for k in ("width", "height"))
-    if not (w and h and x and y) or x * y * 2 > w * h or not (small.get("filesize") or 0) < (big.get("filesize") or 0):
+    if not (w and h and x and y) or x >= w or y >= h:
+        return False
+    named = stem(big) != "" and stem(big) == stem(small)
+    if not named and (x * y * 2 > w * h or not (small.get("filesize") or 0) < (big.get("filesize") or 0)):
         return False
     if min(abs(x - y * w / h), abs(y - x * h / w)) > 1.5 or _REPAIRED.search(big.get("filename") or ""):
         return False
-    return min(a.contrast, b.contrast) >= FAR_CONTRAST and abs(a.contrast - b.contrast) <= COPY_CONTRAST * a.contrast and \
-        a.differs(b, COPY_TINT) <= FAR_BITS
+    return min(a.contrast, b.contrast) >= (NAME_CONTRAST if named else FAR_CONTRAST) and \
+        abs(a.contrast - b.contrast) <= COPY_CONTRAST * a.contrast and a.differs(b, COPY_TINT) <= FAR_BITS
 
 
 # ------- nejlepsi ze serie -------
@@ -1396,12 +1409,16 @@ def view_cleanup():
             for r in CAT.tables["facecontent"].values():
                 if r.get("content_id") in looks and r.get("width") and r.get("height"):
                     boxes.setdefault(r["content_id"], []).append([v / 10000 for v in face_box(r)["box"]])
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine)
+            people = {}
+            for r, pid, sure in face_links(CAT):
+                if pid and sure:
+                    people.setdefault(r.get("content_id"), set()).add(pid)
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes, fine):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine, people):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -1419,6 +1436,25 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
     def pixels(i):
         return (own[i].get("width") or 0) * (own[i].get("height") or 0)
 
+    def reduced(ids):
+        """{zmensenina: jeji nejvetsi predloha}; predloha sama zmenseninou neni, takze ve skupine zustane."""
+        out, roots = {}, []
+        for i in sorted((i for i in ids if i in look_of), key=lambda i: (-pixels(i), i)):
+            big = next((j for j in roots if is_reduced(own[j], own[i], look_of[j], look_of[i])), None)
+            if big:
+                out[i] = big
+            else:
+                roots.append(i)
+        return out
+
+    def only_small(big, small):
+        """Co by se smazanim zmenseniny ztratilo, protoze to jeji predloha nema."""
+        a, b = own[big], own[small]
+        lost = {"date": dated(small) and not dated(big),
+                "place": bool(gps(b) or b.get("location_id")) and not (gps(a) or a.get("location_id")),
+                "face": bool(people.get(small, set()) - people.get(big, set()))}
+        return [k for k, v in lost.items() if v]
+
     def group(ids):
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
@@ -1432,19 +1468,24 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
                 judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
         # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
         # pak vetsi a ostrejsi
-        big = max(map(pixels, ids))
-        ids = sorted(ids, key=lambda i: (i not in kept, pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+        big, over = max(map(pixels, ids)), {} if same else reduced(ids)
+        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
                                          -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
+        only = {i: lost for i, lost in ((i, only_small(b, i)) for i, b in over.items()) if lost}
+        if only:
+            out["only"] = only
+        # zmensenina, ktera zustane, nesmi pripravit o misto svou predlohu
+        stay = set(only).union(b for i, b in over.items() if i in kept or i in only)
+        out["extra"] = [i for i in out["extra"] if i not in stay]
         if any(any(j[2]) for j in judged.values()):
             out["marks"] = {i: j[2] for i, j in judged.items() if any(j[2])}
         if not sure and ids[0] in look_of:
             # z ruzne doby se predvybiraji jen jiste zmensene kopie; kdyz ma dobre datum jen ta mensi, napred se prevezme
-            small = [i for i in out["extra"] if i in look_of and is_reduced(own[ids[0]], own[i], look_of[ids[0]], look_of[i])]
-            better = [] if dated(ids[0]) else [i for i in small if dated(i)]
+            better = [i for i, lost in only.items() if "date" in lost and over[i] == ids[0]]
             if better:
                 out["date"] = max(better, key=lambda i: (pixels(i), i))
-            out["small"] = [i for i in small if i not in better]
+            out["small"] = {i: over[i] for i in out["extra"] if i in over}
         # podle ceho je navrh: posouzene obliceje, nebo zatim jen velikost a ostrost cele fotky
         if judged or any(i in look_at for i in ids):
             out["faces"] = bool(judged)
@@ -1455,7 +1496,8 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine):
         if c.get("checksum"):
             exact.setdefault(c["checksum"], []).append(i)
     exact = [ids for ids in exact.values() if len(ids) > 1]
-    near = [[k.id for k in g] for g in join_far_copies(photos, similar_groups(photos, COPY_BITS, 16))]
+    near = [[k.id for k in g] for g in join_far_copies(photos, similar_groups(photos, COPY_BITS, 16),
+                                                     {k.id: stem(own[k.id]) for k in photos})]
     of = {i: g for g in near for i in g}
     for ids in exact:           # shodne soubory patri k sobe, i kdyz jeste nemaji otisk
         whole = list(dict.fromkeys(i for j in ids for i in of.get(j, [j])))
@@ -3597,7 +3639,7 @@ const EN={
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.':'Nothing here. Try another period or kind of groups.',
 'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. From different dates it takes only clear smaller copies. Skips favorites and album photos. Deletes nothing.',
-'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
+'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','místo jen tady':'only this one has a place','potvrzený obličej jen tady':'confirmed face only here','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
 'Větší fotka nemá správné datum. Dostane ho z menší kopie, a když jí chybí místo, tak i to.':'The larger photo has no correct date. It gets the one from the smaller copy, and the place too if it has none.',
 'datum má jen menší kopie, napřed ho převezmi: {0}':'only the smaller copy has a date, take it over first: {0}',
 'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.':'Marks everything you see now except favorites and album photos. Deletes nothing.',
@@ -4359,7 +4401,7 @@ const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
 const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
-const cleanFar=g=>new Set(g.small||[]);
+const cleanFar=g=>new Set(Object.keys(g.small||{}).filter(i=>BYID.has(g.small[i])).map(Number)); // predloha musi v knihovne porad byt
 const cleanTime=s=>s==null?t('Bez data'):new Date(s*1000).toLocaleString(LOC,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
 /* Vetsi fotka datum nema nebo ma nesmyslne: prevezme ho z mensi kopie, jinak by se smazanim ztratilo. */
 async function cleanDate(g,b){
@@ -4399,7 +4441,7 @@ function cleanFilt(list){
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(!list.length)return;
   const s=document.createElement('span');s.className='muted';s.textContent=mb(cleanBytes(list.map(i=>i.id)));
-  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!x.small?.length&&!x.date):0,date=copies?n(x=>x.date):0;
+  if(g){const ks=[...new Set(list.map(i=>CGROUP.get(i.id)))].map(k=>g[k]),n=f=>ks.filter(f).length,wait=n(x=>x.faces===false),copies=cleanTab()==='copies',far=copies?n(x=>!x.sure&&!cleanFar(x).size&&!x.date):0,date=copies?n(x=>x.date):0;
     s.textContent=[tf('Skupin: {0}',num(ks.length)),mb(cleanBytes(list.map(i=>i.id))),tf('návrh podle obličejů: {0}',num(n(x=>x.faces===true))),
       wait?tf('obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}',num(wait)):'',date?tf('datum má jen menší kopie, napřed ho převezmi: {0}',num(date)):'',far?tf('z různé doby, vyber ručně: {0}',num(far)):''].filter(Boolean).join(' · ');}
   box.append(s);
@@ -4434,15 +4476,16 @@ function cleanCell(d,it){
   if(f)d.insertAdjacentHTML('beforeend',`<span class="tag">${it.v?'▶ '+dur(it.dur||0)+' · ':f[1]&&g?f[1]+'×'+f[2]+' · ':''}${mb(f[0])}</span>`);
   if(g&&g.ids.find(i=>BYID.has(i))===it.id)d.insertAdjacentHTML('beforeend',`<span class="keep">${t('nechat')}</span>`);
   if(g&&!g.sure&&cleanTab()==='copies')d.insertAdjacentHTML('beforeend',`<span class="flaw when">${[cleanTime(it.s)].concat(cleanNotes(g,it)).join('<br>')}</span>`);
-  const m=cleanFlaw(g?.marks?.[it.id]);
+  const m=[cleanFlaw(g?.marks?.[it.id])].concat(g?.sure?cleanNotes(g,it):[]).filter(Boolean).join(', ');
   if(m)d.insertAdjacentHTML('beforeend',`<span class="flaw">${m}</span>`);
 }
 /* proc je fotka horsi: obliceje, a u fotek z ruzne doby datum a zmenseni */
 const cleanFlaw=m=>m?['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', '):'';
 function cleanNotes(g,it){
-  if(g.sure||cleanTab()!=='copies')return [];
-  const main=BYID.get(g.ids[0]),only=g.date===it.id,small=cleanFar(g).has(it.id),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
-  return [only?t('datum jen tady'):old&&small?t('starší datum'):'',small||only?t('zmenšená kopie'):''].filter(Boolean);
+  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady'}[k]));
+  if(g.sure||cleanTab()!=='copies')return only;
+  const small=cleanFar(g).has(it.id),main=BYID.get(g.small?.[it.id]||g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
+  return [...only,old&&small?t('starší datum'):'',small||only.length?t('zmenšená kopie'):''].filter(Boolean);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';

@@ -47,7 +47,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you see; you adjust the
   marks, nothing is deleted until you confirm. **Compare** opens a group side by side in large pictures that zoom and
   move together, with keep or trash on the keys 1 to 6. From different dates it takes only clear smaller copies of the same
-  picture; if only the smaller one has a date, the larger can take it over first. Comparing runs in your browser on
+  picture (with the same file name any lower resolution counts, otherwise at most half the pixels). A smaller copy that
+  has a place or a confirmed face the larger one lacks is labelled and left for you, and the larger one always stays; if only the smaller one has a date, the larger can take it over first. Comparing runs in your browser on
   the device's thumbnails (roughly half an hour for 50,000 photos, can be paused); nothing is sent to the internet.
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
   and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10

@@ -54,7 +54,7 @@ TILE_DIR = os.path.join(CACHE_DIR, "tiles")
 SAFE_DIR = os.path.join(CACHE_DIR, "originals")     # pojistka po dobu, nez se overi ulozene otoceni
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 CATALOG_FILE = os.path.join(CACHE_DIR, "catalog.json")
-COVERS_FILE = os.path.join(APP_DIR, "covers.json")      # vybrane fotky vyletu; git ho ignoruje
+COVERS_FILE = os.path.join(APP_DIR, "covers.json")      # vybrane fotky a nazvy vyletu; git ho ignoruje
 
 SSL_CTX = ssl.create_default_context()
 SSL_CTX.check_hostname = False
@@ -852,44 +852,73 @@ def view_trips(cat, user=None):
     return {"items": out}
 
 
-# Vylety se pokazde pocitaji znovu a zarizeni o nich nevi. Pamatuji se proto jen vybrane fotky, od nejstarsi volby:
-# plati ta posledni, ktera ve vylete prave je. Volba tak prezije posun vyletu, a kdyz fotka zmizi, vybere se zase sama.
-def trip_covers():
+# Vylety se pokazde pocitaji znovu a zarizeni o nich nevi. V covers.json je proto seznam voleb, kazda s cisly fotek,
+# podle kterych se vylet pozna: {"photo": 112, "ids": [112], "at": ms} nebo {"name": "Rovinj", "ids": [az 20 fotek], "at": ms}.
+# Pro fotku i pro nazev plati nejnovejsi volba, ktera ma s vyletem aspon jednu spolecnou fotku; prazdny nazev = zase sam.
+# Volba tak prezije posun vyletu a dva seznamy (treba z telefonu) jde spojit pouhym slozenim dohromady.
+TRIP_MARKS = 20
+
+
+def trip_choices():
+    """Volby od nejstarsi po nejnovejsi."""
     try:
         with open(COVERS_FILE, encoding="utf-8") as f:
-            ids = json.load(f)["trips"]
-        if not isinstance(ids, list):
-            raise ValueError
-        return ids
+            # driv tu byla jen cisla vybranych fotek
+            rows = [{"photo": r, "ids": [r], "at": 0} if type(r) is int else r for r in json.load(f)["trips"]]
+        for r in rows:
+            if not (type(r["at"]) is int and all(type(i) is int for i in r["ids"]) and
+                    (type(r["photo"]) is int if "photo" in r else isinstance(r["name"], str))):
+                raise ValueError
+        return sorted(rows, key=lambda r: r["at"])
     except FileNotFoundError:
         return []
     except (ValueError, KeyError, TypeError) as e:      # poskozeny soubor neprepsat
-        raise OpError("Soubor covers.json je poškozený, fotky výletů nejde změnit") from e
+        raise OpError("Soubor covers.json je poškozený, výlety nejde upravit") from e
 
 
 def trips_shown(user=None):
-    """Vylety s fotkami, ktere si clovek vybral."""
+    """Vylety s fotkami a nazvy, ktere si clovek vybral."""
     items = view_trips(user)["items"] if user else view_trips()["items"]
     try:
-        chosen = trip_covers()
+        rows = trip_choices()
     except OpError as e:
         print("Trips:", e)
-        chosen = []
+        rows = []
     out = []
     for t in items:
-        ids = set(t["ids"]) if chosen else ()
-        out.append(dict(t, cover=next((i for i in reversed(chosen) if i in ids), t["cover"])))
+        t = dict(t)
+        ids = set(t["ids"]) if rows else set()
+        for r in rows:
+            if not ids.isdisjoint(r["ids"]):
+                if "photo" not in r:
+                    t["name"] = r["name"]
+                elif r["photo"] in ids:
+                    t["cover"] = r["photo"]
+        out.append(t)
     return {"items": out}
 
 
-def set_trip_cover(p):
-    trip, cid, user = _id(p, "trip"), _id(p, "id"), p.get("user")
+def set_trip(p, key):
+    """Ulozi fotku (photo) nebo nazev (name) vyletu."""
+    trip, user = _id(p, "trip"), p.get("user")
     with LOCK:
         items = trips_shown(_id(p, "user") if user else None)["items"] if CAT else []
-        ids = next((set(t["ids"]) for t in items if t["id"] == trip), ())
-        if cid not in ids:
-            raise OpError("Tahle fotka už ve výletu není")
-        write_atomic(COVERS_FILE, json.dumps({"trips": [i for i in trip_covers() if i not in ids] + [cid]}))
+        ids = next((t["ids"] for t in items if t["id"] == trip), [])
+        if key == "photo":
+            value = _id(p, "id")
+            marks = [value]
+            if value not in ids:
+                raise OpError("Tahle fotka už ve výletu není")
+        else:
+            value = str(p.get("name") or "").strip()[:100]
+            marks = ids[::-(-len(ids) // TRIP_MARKS) or 1]
+            if not ids:
+                raise OpError("Tenhle výlet už tu není, načti stránku znovu")
+        rows = trip_choices()
+        at = max([int(time.time() * 1000)] + [r["at"] + 1 for r in rows])
+        known = set(ids)
+        rows = [r for r in rows if key not in r or known.isdisjoint(r["ids"])]
+        write_atomic(COVERS_FILE, json.dumps({"trips": rows + [{key: value, "ids": marks, "at": at}]}, ensure_ascii=False))
 
 
 # ------- lide -------
@@ -2878,7 +2907,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/op":
             return self._send(200, run_op(payload))
         if p == "/api/trip_cover":
-            set_trip_cover(payload)
+            set_trip(payload, "photo")
+            return self._send(200, {"ok": True})
+        if p == "/api/trip_name":
+            set_trip(payload, "name")
             return self._send(200, {"ok": True})
         if p == "/api/compress":
             if payload.get("action") == "install":
@@ -3343,7 +3375,8 @@ const EN={
 'Nastavit jako fotku osoby':'Set as profile photo','Fotka osoby je změněná':'Profile photo changed','Změnit fotku':'Change photo',
 'Klikni na fotku, která má osobu zastupovat. Nahoře jsou ty, kde je sama.':'Click the photo that should represent this person. Photos where they are alone come first.','Žádná fotka s touhle osobou tu není.':'There is no photo of this person here.',
 'Klikni na fotku, která má výlet zastupovat.':'Click the photo that should represent this trip.','Fotka':'Photo','Nahoře jsou oblíbené.':'Favorites come first.','Fotka výletu je změněná':'Trip photo changed',
-'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, fotky výletů nejde změnit':'The file covers.json is damaged, trip photos cannot be changed',
+'Nastavit jako fotku výletu':'Set as trip photo','Tahle fotka už ve výletu není':'This photo is no longer part of the trip','Soubor covers.json je poškozený, výlety nejde upravit':'The file covers.json is damaged, trips cannot be changed',
+'Tenhle výlet už tu není, načti stránku znovu':'This trip is no longer here, reload the page','Přejmenovat výlet':'Rename trip','Název výletu':'Trip name','Výlet je přejmenovaný':'Trip renamed','Vrátit původní název':'Restore the original name','Výlet má zase původní název':'The trip has its original name again',
 'Zamítnuté obličeje':'Rejected faces','Zamítnuté obličeje ({0})':'Rejected faces ({0})','Vyber obličeje, které patří jednomu člověku, a napiš jeho jméno.':'Select the faces that belong to one person and type their name.',
 'Osoba je založená jen s prvním obličejem, ostatní přidej znovu pod stejným jménem':'The person was created with the first face only, add the others again under the same name',
 'Jméno je uložené, ale fotku osoby se nepodařilo nastavit. Vyber ji na stránce osoby přes Změnit fotku':'The name is saved, but the profile photo could not be set. Pick it on the person page with Change photo',
@@ -4016,13 +4049,15 @@ async function loadTrips(){
 }
 function range(a,b){const f=(s,o)=>fmt(s,new Intl.DateTimeFormat(LOC,{timeZone:'UTC',...o})),A=new Date(a*1000),B=new Date(b*1000),D={day:'numeric',month:'numeric',year:'numeric'};
   if(a===b)return f(a,D);return f(a,A.getUTCFullYear()===B.getUTCFullYear()?{day:'numeric',month:'numeric'}:D)+' – '+f(b,D);}
-const tripName=tp=>(tp.place?tp.place+(tp.country&&tp.country!=='Česko'?', '+tp.country:''):t('Výlet'))+' '+range(tp.a,tp.b);
+/* vlastni nazev, jinak misto; tripName k mistu prida dny, vlastni nazev necha, jak je */
+const tripPlace=(tp,none='Výlet')=>tp.name||(tp.place?tp.place+(tp.country&&tp.country!=='Česko'?', '+tp.country:''):t(none));
+const tripName=tp=>tp.name||tripPlace(tp)+' '+range(tp.a,tp.b);
 function tripsPage(){
   if(!TRIPS)return loadTrips();
   $('#sub').textContent=unit(TRIPS.length,'trips');
   let h='',year=null;
   for(const tp of TRIPS){const y=new Date(tp.a*1000).getUTCFullYear();if(y!==year){if(year!==null)h+='</div>';h+=`<h2 class="sect">${y}</h2><p></p><div class="tiles wide">`;year=y;}
-    h+=`<button class="tile" onclick="location.hash='trip/${tp.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(tp.cover)}"></div><b>${esc(tp.place||t('Neznámé místo'))}${tp.country&&tp.country!=='Česko'?', '+esc(tp.country):''}</b><span>${range(tp.a,tp.b)} · ${items(tp.ids.length)}</span></button>`;}
+    h+=`<button class="tile" onclick="location.hash='trip/${tp.id}'"><div class="ph"><img alt="" loading="lazy" src="${img(tp.cover)}"></div><b>${esc(tripPlace(tp,'Neznámé místo'))}</b><span>${range(tp.a,tp.b)} · ${items(tp.ids.length)}</span></button>`;}
   $('#page').innerHTML=TRIPS.length?`<p class="muted" style="margin:0">Dny, kdy se fotilo víc než 30 km od místa, kde ten rok fotíte nejčastěji.</p>${h}</div>`:'<div class="empty">Z polohy fotek se žádný výlet poznat nedá.</div>';
 }
 async function setTripCover(tp,id){
@@ -4036,10 +4071,22 @@ function tripCoverDlg(tp){
   openDlg(`<h2>${t('Změnit fotku')}</h2><p>${t('Klikni na fotku, která má výlet zastupovat.')}${all.some(i=>i.fav)?' '+t('Nahoře jsou oblíbené.'):''}</p><div class="faces pick big"></div><div class="btns"><button type="button" id="fMore"></button><button type="button" data-close>${t('Zrušit')}</button></div>`);
   faceGrid(photos.map(i=>({id:i.id,name:i.n})),i=>{dlg.close();setTripCover(tp,i.id);},(i,b)=>{b.setAttribute('aria-label',i.name||t('Fotka'));if(i.id===tp.cover){b.classList.add('on');b.setAttribute('aria-current','true');}return `<img alt="" loading="lazy" src="${img(i.id)}">`;});
 }
+async function setTripName(tp,name){
+  try{await api('/api/trip_name',{trip:tp.id,user:+PREF.user||null,name});}catch(e){return fail(e);}
+  const now=TRIPS?.find(x=>x.id===tp.id);if(now)now.name=name;
+  if(['trips','trip'].includes(ROUTE.v))render();
+  toast(t(name?'Výlet je přejmenovaný':'Výlet má zase původní název')+'.');
+}
+function tripNameDlg(tp){
+  const old=tripPlace(tp);
+  askName('Přejmenovat výlet',old,'Uložit',name=>{if(name!==old)setTripName(tp,name);},'Název výletu');
+  if(tp.name){const b=button(t('Vrátit původní název'),()=>{dlg.close();setTripName(tp,'');},'ghost');b.type='button';dlg.querySelector('.btns').prepend(b);}
+}
 function tripActions(tp){
   const act=$('#actions');
   if(tripPhotos(tp).length>1)act.append(button('Změnit fotku',()=>tripCoverDlg(tp)));
-  act.append(button('Na mapě',()=>goFilter({from:iso(tp.a),to:iso(tp.b)},'map')),button('Export',()=>exportDlg(tp.ids,iso(tp.a)+' '+(tp.place||t('Výlet')))));
+  act.append(button('Přejmenovat',()=>tripNameDlg(tp)));
+  act.append(button('Na mapě',()=>goFilter({from:iso(tp.a),to:iso(tp.b)},'map')),button('Export',()=>exportDlg(tp.ids,iso(tp.a)+' '+(tp.name||tp.place||t('Výlet')))));
   act.append(button('Vytvořit album',()=>askName('Nové album z výletu',tripName(tp),'Vytvořit',name=>op({op:'album_create',name,ids:tp.ids.filter(i=>BYID.has(i))},tf('Album {0} je vytvořené',name)).then(r=>{if(r.album&&album(r.album))location.hash='album/'+r.album;},quiet)),'acc'));
 }
 const iso=s=>new Date(s*1000).toISOString().slice(0,10);

@@ -660,12 +660,12 @@ class StudioTest(unittest.TestCase):
         def trip(user=None):
             return ms.trips_shown(user)["items"][0]
         first = trip()
-        ms.set_trip_cover({"trip": first["id"], "id": 104})
-        ms.set_trip_cover({"trip": first["id"], "id": 112, "user": ME})
+        ms.set_trip({"trip": first["id"], "id": 104}, "photo")
+        ms.set_trip({"trip": first["id"], "id": 112, "user": ME}, "photo")
         self.assertEqual((trip()["cover"], trip(ME)["cover"]), (112, 112))
         for bad in (10, 9999, "x"):         # z domova, neznama, nesmysl
             with self.assertRaises(ms.OpError):
-                ms.set_trip_cover({"trip": first["id"], "id": bad})
+                ms.set_trip({"trip": first["id"], "id": bad}, "photo")
         for k in range(5):                  # vylet zacne o den driv, ma tedy jine id
             self.dev.photo(900 + k, "2020-05-09 2{}:00:00".format(k % 4), geo_lat=45.08, geo_lon=13.64, location_id=1)
             self.dev.photo(90 + k, "2020-05-09 1{}:00:00".format(k), geo_lat=45.08, geo_lon=13.64, location_id=1)
@@ -676,14 +676,45 @@ class StudioTest(unittest.TestCase):
         self.assertNotIn(trip()["cover"], (104, 112))
         ms.run_op({"op": "recover", "ids": [112]})
         self.assertEqual(trip()["cover"], 112)
-        for damaged in ("{", "[]", '{"trips": 5}'):
+        for damaged in ("{", "[]", '{"trips": 5}', '{"trips": [{"ids": [1], "at": 1}]}', '{"trips": ["x"]}'):
             with open(ms.COVERS_FILE, "w") as f:
                 f.write(damaged)
             self.assertIn(trip()["cover"], trip()["ids"])
             with self.assertRaises(ms.OpError):
-                ms.set_trip_cover({"trip": trip()["id"], "id": 104})
+                ms.set_trip({"trip": trip()["id"], "id": 104}, "photo")
             with open(ms.COVERS_FILE) as f:
                 self.assertEqual(f.read(), damaged)
+
+    def test_trip_name_is_kept(self):
+        self.places()
+        for d in range(1, 29):
+            for k in range(9):
+                pos = dict(geo_lat=45.08, geo_lon=13.64, location_id=1) if d in (10, 11, 12, 20, 21) else \
+                    dict(geo_lat=49.59, geo_lon=17.25)
+                self.dev.photo(d * 10 + k, "2020-05-{:02d} 1{}:00:00".format(d, k), **pos)
+        ms.sync()
+
+        def trips(user=None):
+            return [(t.get("name"), t["cover"]) for t in ms.trips_shown(user)["items"]]
+        with open(ms.COVERS_FILE, "w") as f:
+            f.write('{"trips": [104]}')     # zapis z prvni verze, jen cisla fotek
+        later, first = ms.trips_shown()["items"]
+        self.assertEqual(trips(), [(None, later["cover"]), (None, 104)])
+        ms.set_trip({"trip": first["id"], "name": "Moře"}, "name")
+        ms.set_trip({"trip": first["id"], "name": " Moře s dětmi ", "user": ME}, "name")
+        self.assertEqual(trips(), [(None, later["cover"]), ("Moře s dětmi", 104)])
+        self.assertEqual(trips(ME), trips())
+        with open(ms.COVERS_FILE, encoding="utf-8") as f:
+            rows = json.load(f)["trips"]
+        self.assertEqual([sorted(r) for r in rows], [["at", "ids", "photo"], ["at", "ids", "name"]])
+        self.assertLessEqual(len(rows[1]["ids"]), ms.TRIP_MARKS)
+        ms.run_op({"op": "trash", "ids": list(range(100, 109))})        # zmizi cely prvni den, vylet ma jine id
+        self.assertNotEqual(ms.trips_shown()["items"][1]["id"], first["id"])
+        self.assertEqual(trips()[1][0], "Moře s dětmi")
+        with self.assertRaises(ms.OpError):
+            ms.set_trip({"trip": 5, "name": "Nikde"}, "name")
+        ms.set_trip({"trip": ms.trips_shown()["items"][1]["id"], "name": ""}, "name")
+        self.assertFalse(trips()[1][0])
 
     def test_trips_of_one_user(self):
         self.places()

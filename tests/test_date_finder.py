@@ -121,7 +121,7 @@ class FinderTest(unittest.TestCase):
             self.seen(i, self.scene())
         self.index()
         r = df.propose(ms, 5000)
-        self.assertEqual((r["pins"], r["sure"], r["day"]), ([], False, at("2005-11-18 20:00:00")))
+        self.assertEqual((r["pins"], r["sure"], r["day"]), ([], False, None))
 
     def test_look_alikes_in_random_order_give_no_time(self):
         """Porad totez podium: kazda fotka se nektere podoba, ale poradi nesedi."""
@@ -132,7 +132,35 @@ class FinderTest(unittest.TestCase):
             self.seen(4900 + k, scenes[k])
             self.seen(5000 + k, scenes[39 - k if k % 2 else k * 7 % 40])
         self.index()
-        self.assertFalse(df.propose(ms, 5000)["sure"])
+        self.assertEqual(df.propose(ms, 5000)["pins"], [])
+
+    def test_camera_without_a_clock(self):
+        """Vsechny fotky maji tentyz cas, poradi proto urci cisla souboru."""
+        self.olympus(100, range(1, 7), taken="2003-01-01 00:00:00")
+        ms.sync()
+        g, = df.groups(ms)
+        self.assertEqual((g["clock"], g["why"], g["ids"]), (False, "reset", list(range(100, 106))))
+
+    def test_olympus_name_has_the_day(self):
+        for k in range(4):
+            self.dev.photo(100 + k, filename="P91300{}.JPG".format(32 + k))
+            self.dev.photo(200 + k, "2006-09-21 11:0{}:00".format(k), filename="a{}.jpg".format(k))
+            self.dev.photo(300 + k, "2007-09-13 16:0{}:00".format(k), filename="b{}.jpg".format(k))
+            scene = self.scene()
+            self.seen(100 + k, scene)
+            self.seen(200 + k, scene)                       # podobna, ale z jineho dne
+            self.seen(300 + k, scene, 0.7)
+        self.index()
+        self.assertEqual(df.propose(ms, 100)["day"], at("2007-09-13 16:00:00"))
+
+    def test_two_equally_likely_events(self):
+        self.concert()
+        for k in range(30):                                 # stejne podobna akce o rok pozdeji
+            self.dev.photo(1000 + k, "2006-11-18 20:{:02}:00".format(k), filename="d{}.jpg".format(k))
+            self.vectors[1000 + k] = self.vectors[4900 + k]
+        self.index()
+        r = df.propose(ms, 5000)
+        self.assertEqual((r["pins"], r["sure"], r["day"]), ([], False, None))
 
     def test_works_without_the_content_index(self):
         self.olympus(5000, range(1, 6))
@@ -142,7 +170,7 @@ class FinderTest(unittest.TestCase):
         ms.LOOKS.update({5002: look(0), 1: look(1)})
         ms.LOOKS_REV += 1
         r = df.propose(ms, 5000)
-        self.assertEqual(([(p["id"], p["s"], p["ref"]) for p in r["pins"]], r["sure"]), ([(5002, at("2005-11-18 20:00:00"), 1)], False))
+        self.assertEqual(([(p["id"], p["s"], p["ref"]) for p in r["pins"]], r["sure"]), ([(5002, at("2005-11-18 20:00:00"), 1)], True))
 
     def test_reset_clock_is_shifted(self):
         """Fotak s vynulovanymi hodinami: rozestupy plati, posun urci fotky, ktere se shodnou."""

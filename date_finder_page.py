@@ -7,9 +7,9 @@ Object.assign(EN,{
 'Bez rejstříku hledání v obsahu se poznají jen téměř stejné fotky, návrhů proto bude málo.':'Without the content search index only near-identical photos are recognized, so there will be few suggestions.',
 'Hledám podobné fotky z téže akce':'Looking for similar photos from the same event','Čeká na hledání':'Waiting to be searched',
 '{0} až {1}':'{0} to {1}','Hodiny fotoaparátu se posunou, rozestupy zůstanou.':'The camera clock is shifted, the gaps stay.',
-'Podle podobné fotky: {0}, zbytek je odhad.':'By a similar photo: {0}, the rest is an estimate.','Nejdelší úsek bez opory: {0}.':'Longest stretch without a match: {0}.',
+'Podle podobné fotky: {0}, zbytek je odhad. Počítej s odchylkou desítek minut.':'By a similar photo: {0}, the rest is an estimate. Expect it to be off by tens of minutes.','Nejdelší úsek bez opory: {0}.':'Longest stretch without a match: {0}.',
 'Shoduje se {0}.':'{0} agree.','Nejistý návrh, zkontroluj ho.':'Uncertain suggestion, check it.',
-'Čas se nepodařilo poznat. Vedle ní jsou uložené fotky z {0}.':'The time could not be recognized. Photos from {0} are stored next to it.','Čas se nepodařilo poznat, žádná podobná fotka s datem tu není.':'The time could not be recognized, there is no similar photo with a date.',
+'Nejspíš z akce {0}. Přesný čas se z podobných fotek poznat nedá, nastav ho ručně podle fotek z téže doby.':'Probably from the event of {0}. Similar photos do not tell the exact time, set it by hand using photos from the same time.','Akci ani čas se nepodařilo spolehlivě poznat.':'Neither the event nor the time could be recognized reliably.',
 'Zkontrolovat':'Check','Nastavit ručně':'Set by hand','i s druhou kopií {0}':'{0} with the second copy','{0} h {1} min':'{0} h {1} min',
 'Tahle série se mezitím změnila, načti stránku znovu':'This series has changed meanwhile, reload the page',
 });
@@ -37,13 +37,14 @@ const dSpan=s=>s<3600?tf('{0} min',Math.round(s/60)):tf('{0} h {1} min',Math.flo
 /* Cas prvni a posledni fotky, jak ho ukaze i okno serie, a nejdelsi usek mezi oporami. */
 function dSeriesText(g,r){
   const text=[],at=r.pins.map(p=>p.s);
-  if(!r.pins.length)return [`<p class="warn">${r.day!=null?tf('Čas se nepodařilo poznat. Vedle ní jsou uložené fotky z {0}.',new Date(r.day*1000).toLocaleDateString(LOC,{timeZone:'UTC',dateStyle:'medium'})):t('Čas se nepodařilo poznat, žádná podobná fotka s datem tu není.')}</p>`];
+  const date=s=>new Date(s*1000).toLocaleDateString(LOC,{timeZone:'UTC',dateStyle:'medium'});
+  if(!r.pins.length)return [`<p class="warn">${r.day!=null?tf('Nejspíš z akce {0}. Přesný čas se z podobných fotek poznat nedá, nastav ho ručně podle fotek z téže doby.',date(r.day)===date(r.until)?date(r.day):tf('{0} až {1}',date(r.day),date(r.until))):t('Akci ani čas se nepodařilo spolehlivě poznat.')}</p>`];
   const own=g.ids.map(i=>BYID.get(i)?.s).filter(s=>s!=null);
   const lo=g.clock?Math.min(...own)+r.shift:Math.min(...at),hi=g.clock?Math.max(...own)+r.shift:Math.max(...at);
   text.push(`<p><b>${t('Návrh')}: ${lo===hi?dWhen(lo):tf('{0} až {1}',dWhen(lo),dWhen(hi))}</b></p>`);
   let more;
   if(g.clock)more=t('Hodiny fotoaparátu se posunou, rozestupy zůstanou.')+' '+tf('Shoduje se {0}.',items(r.pins.length));
-  else{const gap=Math.max(0,...at.slice(1).map((s,n)=>s-at[n]));more=tf('Podle podobné fotky: {0}, zbytek je odhad.',items(r.pins.length))+(gap>=1800?' '+tf('Nejdelší úsek bez opory: {0}.',dSpan(gap)):'');}
+  else{const gap=Math.max(0,...at.slice(1).map((s,n)=>s-at[n]));more=tf('Podle podobné fotky: {0}, zbytek je odhad. Počítej s odchylkou desítek minut.',items(r.pins.length))+(gap>=1800?' '+tf('Nejdelší úsek bez opory: {0}.',dSpan(gap)):'');}
   text.push(`<p class="muted">${esc(more)}</p>`);
   if(!r.sure)text.push(`<p class="warn">${t('Nejistý návrh, zkontroluj ho.')}</p>`);
   return text;

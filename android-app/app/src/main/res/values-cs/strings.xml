@@ -408,6 +408,14 @@
     <string name="version_silent">Počítač v %1$s neodpověděl</string>
     <string name="version_newest">Počítač v %1$s novější neměl</string>
     <string name="version_ask">Zkontrolovat</string>
+    <string name="morning">Ráno připomenout</string>
+    <string name="morning_denied">Povol téhle appce oznámení v nastavení telefonu</string>
+    <string name="widget_add">Přidat na plochu</string>
+    <string name="widget_about">Fotka z tohoto dne v minulých letech</string>
+    <string name="widget_later">Fotka přijde, až bude telefon doma u Monumentu</string>
+    <string name="widget_empty">Dnes žádné vzpomínky</string>
+    <string name="date_held_some">Otočené a upravené fotky si nechaly původní datum</string>
+    <string name="turn_not_original">Monument místo původní fotky vydává upravenou kopii, takže by se otočila dvakrát. Nic se nezměnilo.</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>
@@ -512,6 +520,24 @@
     <string name="channel_problem">Potíže se zálohou</string>
     <string name="backing_up">Zálohují se fotky</string>
     <string name="backup_problem">Záloha potřebuje pozornost</string>
+    <plurals name="date_held">
+        <item quantity="one">%d fotka je otočená nebo upravená a datum jí zůstane. Po jeho změně by Monument místo originálu vydával upravenou kopii.</item>
+        <item quantity="few">%d fotky jsou otočené nebo upravené a datum jim zůstane. Po jeho změně by Monument místo originálů vydával upravené kopie.</item>
+        <item quantity="other">%d fotek je otočených nebo upravených a datum jim zůstane. Po jeho změně by Monument místo originálů vydával upravené kopie.</item>
+        <item quantity="many">%d fotek je otočených nebo upravených a datum jim zůstane. Po jeho změně by Monument místo originálů vydával upravené kopie.</item>
+    </plurals>
+    <plurals name="years_ago">
+        <item quantity="one">Před %d rokem</item>
+        <item quantity="few">Před %d lety</item>
+        <item quantity="other">Před %d lety</item>
+        <item quantity="many">Před %d lety</item>
+    </plurals>
+    <plurals name="memories_count">
+        <item quantity="one">%d fotka z těchto dní v minulých letech</item>
+        <item quantity="few">%d fotky z těchto dní v minulých letech</item>
+        <item quantity="other">%d fotek z těchto dní v minulých letech</item>
+        <item quantity="many">%d fotek z těchto dní v minulých letech</item>
+    </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>
         <item quantity="few">Nahrát %1$d soubory</item>

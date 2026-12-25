@@ -120,6 +120,23 @@ class LibraryTest {
     }
 
     @Test
+    fun `a few memories are picked from as many years as possible`() {
+        listOf("2020-12-24 10", "2020-12-24 11", "2020-12-24 12", "2021-12-24 10", "2022-12-24 10", "2022-12-24 11").forEachIndexed { i, d -> photo(i + 1, "$d:00:00") }
+        photo(7, "2022-12-24 12:00:00", "type" to 2)
+        photo(8, "2019-06-01 12:00:00")
+        catalog.sync(device)
+        Actions(device, catalog).favorite(listOf(1, 8), true)
+        val day = LocalDate.of(2023, 12, 24)
+        val picked = library.picks(day, 4).map { it.id }
+        assertEquals(listOf(4L, 1L), picked.subList(1, 3))      // one from every year, the favorite first
+        assertTrue(picked[0] in 5L..6L && picked[3] in 5L..6L && picked[0] != picked[3], "$picked")
+        assertEquals(picked, library.picks(day, 4).map { it.id })
+        assertTrue(library.picks(LocalDate.of(2023, 3, 1), 4).single().id in listOf(1L, 8L))      // a favorite when there is nothing to remember
+        Actions(device, catalog).favorite(listOf(1, 8), false)
+        assertEquals(0, library.picks(LocalDate.of(2023, 3, 1), 4).size)
+    }
+
+    @Test
     fun `days far from home make a trip`() {
         fill()
         var id = 100

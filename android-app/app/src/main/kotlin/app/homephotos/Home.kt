@@ -127,6 +127,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     // ---- settings ----
     var auto by Setting("auto", false)
     var mobileData by Setting("mobile_data", false)
+    /** A notification in the morning about photos from this day in earlier years. */
+    var morning by Setting("morning", false)
     /** Photos that are only in the phone are among the others. */
     var showPhone by Setting("show_phone", true)
     /** The user has decided what to do with the photos that were in the phone before. */
@@ -188,6 +190,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             it.text(0)!!
         }.forEach { db.exec("DROP TABLE $it") }
         context.cacheDir.resolve("pictures").deleteRecursively()
+        context.noBackupFilesDir.resolve(Memories.DIR).deleteRecursively()
+        if (MemoriesWidget.ids(context).isNotEmpty()) MemoriesWidget.draw(context, null, java.time.LocalDate.now())
         _backup.value = BackupStatus()
     }
 

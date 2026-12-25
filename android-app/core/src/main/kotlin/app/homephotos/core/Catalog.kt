@@ -1,6 +1,7 @@
 package app.homephotos.core
 
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -344,7 +345,16 @@ class Catalog(internal val db: Db, private val clid: String) {
     }
 
     // ---- questions of the backup; only own photos count, a copy at somebody else is not a backup ----
-    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean)
+    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean, val edited: Boolean)
+
+    /** Turned from here, though the device may not have said so in its log yet. */
+    internal val turned: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Whether another date would harm the photo. After a photo was turned and then got a date, the device handed out the turned copy without
+     * EXIF in place of the original, so changed photos keep the date they have.
+     */
+    fun dateHeld(id: Long) = byId(id)?.edited == true
 
     internal fun bySum(sum: String): Stored? = stored("checksum=?", sum).minByOrNull { it.trashed }
     internal fun bySize(size: Long): List<Stored> = stored("filesize=?", size)
@@ -353,8 +363,9 @@ class Catalog(internal val db: Db, private val clid: String) {
     internal fun named(name: String) = db.long("SELECT 1 FROM c_content WHERE filename=? AND type>0 AND deleted_at IS NULL AND user_id=?", name, me) != null
 
     private fun stored(where: String, arg: Any) = db.query(
-        "SELECT id, deleted_at, taken_at, checksum, type FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
-        Stored(it.long(0)!!, it.long(1) != null, (it.long(2) ?: 0) > 0, it.text(3).orEmpty(), it.long(4) == 2L)
+        "SELECT id, deleted_at, taken_at, checksum, type, edited FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
+        Stored(it.long(0)!!, it.long(1) != null, (it.long(2) ?: 0) > 0, it.text(3).orEmpty(), it.long(4) == 2L,
+            (it.long(5) ?: 0) != 0L || it.long(0) in turned)
     }
 
     private companion object {

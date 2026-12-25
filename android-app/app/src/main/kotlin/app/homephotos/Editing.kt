@@ -157,6 +157,7 @@ class Editor(private val home: Home, private val scope: CoroutineScope, private 
         stopped = false
         var done = 0
         var wrong = 0
+        var held = 0
         try {
             while (dates.isNotEmpty()) {
                 val now = dates.toMap()
@@ -168,6 +169,7 @@ class Editor(private val home: Home, private val scope: CoroutineScope, private 
                 var result: Redated? = null
                 work { link -> result = link.redate.set(now, { stopped }, ::show) }
                 wrong += result?.wrong ?: now.size
+                held += result?.held ?: 0
                 done += now.size
                 home.changed()
                 if (result?.silent != false) {      // the others would only wait for the same silence
@@ -179,8 +181,8 @@ class Editor(private val home: Home, private val scope: CoroutineScope, private 
         } finally {
             _state.value = null
         }
-        if (wrong > 0) home.journal.add("Dates: $wrong of $done not saved")
-        if (done > 0) say(if (wrong == 0) R.string.date_saved else R.string.date_failed)
+        if (wrong > 0) home.journal.add("Dates: $wrong of $done not saved, $held of them turned or edited")
+        if (done > 0) say(if (wrong == 0) R.string.date_saved else if (wrong == held) R.string.date_held_some else R.string.date_failed)
     }
 }
 
@@ -190,5 +192,6 @@ private val Problem.text get() = when (this) {
     Problem.NOT_ALLOWED -> R.string.turn_not_allowed
     Problem.EDITED_ELSEWHERE -> R.string.turn_edited
     Problem.TOO_LARGE -> R.string.turn_too_large
+    Problem.NOT_ORIGINAL -> R.string.turn_not_original
     Problem.ORIGINAL_CHANGED -> R.string.turn_original
 }

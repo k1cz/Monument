@@ -21,7 +21,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Changes on the device**, own photos only: rotation, date (offered from the file name, or moved together for several photos),
   album cover, removing a wrongly recognized person, renaming and merging people. Rotation works as in the official app: the device
   gets a rotated copy and keeps the original. The original is kept in the phone as well until the device proves that it still has it.
-  A date is changed in the device's catalog, not in the file, and the previous one is offered back
+  A date is changed in the device's catalog, not in the file, and the previous one is offered back.
+  Rotated and edited photos keep their date: after both changes the device handed out the edited copy instead of the original
 - **Clean-up** of own photos: the same ones, series, blurred ones, screenshots and large videos. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
 - **Suggested faces** of a person to confirm or refuse, and another photo for a person
@@ -32,6 +33,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   the result next to each other, and only then Studio saves a new copy to the device. The original stays
 - **Error log** (Backup, at the end): crashes, a stuck screen, failed and slow requests, backup runs, troubles with Studio. It stays in the
   phone until you send or save it, and holds no keys, codes, addresses or names of people and files (`Journal.kt`)
+- **Memories on the home screen**: a widget with a photo from around this day in an earlier year, another one every three hours, and, when turned on in
+  Memories, a quiet notification at about eight in the morning. At most four pictures a day are read from the device, one after another, and those for
+  today and tomorrow stay in the phone, so they are there also away from home. Signing out deletes them.
 - **Highlights** of a trip, an album, a person, a year or selected photos, made on the computer by Monument Studio. The app shows the chosen photos,
   lets you replace any of them and set the title and length, and shows the progress. The film stays on the computer; the phone downloads it to play,
   save or send it

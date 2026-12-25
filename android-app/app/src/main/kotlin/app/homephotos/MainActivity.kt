@@ -34,6 +34,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun open(intent: Intent) {
-        if (intent.getStringExtra("tab") == "backup") model.tab.value = Tab.BACKUP
+        when (intent.getStringExtra("tab")) {
+            "backup" -> model.tab.value = Tab.BACKUP
+            "memories" -> {
+                model.pages.clear()
+                model.pages += Page.Memories
+            }
+        }
     }
 }

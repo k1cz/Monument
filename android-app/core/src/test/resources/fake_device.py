@@ -74,6 +74,21 @@ def write_person(method, path, body, write=fake.write_person):
 
 
 fake.write_person = write_person
+spoiled = set()     # edited and then dated: the real device hands out the edited copy in place of the original
+
+
+def write(method, path, body, write=fake.write):
+    if (method, path) == ("PUT", "content") and body.get("taken_at"):
+        spoiled.update(c for c in body["cids"] if c in fake.edits)
+    return write(method, path, body)
+
+
+def picture(cid, size, picture=fake.picture):
+    out, headers = picture(cid, size)
+    return (fake.edits[cid][0] if size == "orig" and cid in spoiled and cid in fake.edits else out), headers
+
+
+fake.write, fake.picture = write, picture
 fake.lag, fake.write_fails = 0, False       # how many seconds a change takes, and whether it ends with an error
 server = fake.serve()
 
@@ -132,6 +147,11 @@ for line in sys.stdin:
         out = None
     elif name == "rotation":    # how the photo is turned on the device
         out = json.loads(fake.edits[args[0]][1])["operations"][0]["options"]["rotation"] if args[0] in fake.edits else 0
+    elif name == "spoiled":
+        out = len(spoiled)
+    elif name == "spoil":
+        spoiled.add(args[0])
+        out = None
     elif name == "uploads":
         out = sum(c[0] == "UPLOAD" for c in fake.calls)
     elif name == "reset":       # factory reset: empty library, numbering from the start

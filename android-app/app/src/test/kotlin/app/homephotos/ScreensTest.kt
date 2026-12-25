@@ -1,5 +1,15 @@
 package app.homephotos
 
+import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
+import android.view.View.MeasureSpec.EXACTLY
+import android.view.View.MeasureSpec.makeMeasureSpec
+import android.widget.TextView
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
+import java.time.ZonedDateTime
+import kotlinx.coroutines.runBlocking
 import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -426,6 +436,18 @@ class EditingTest : Screens() {
             wait("Změnit datum")
             window("ec-nabidka")
             tap("Změnit datum")
+            wait("1 fotka je otočená nebo upravená")
+            window("ec-drzi-datum")
+            tap("Hotovo")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+
+            val (other, two) = library.filter { it.mine && !it.video && it.id != one.id }.take(3).let { it[2] to it.take(2) }
+            rule.waitUntilAtLeastOneExists(hasContentDescription(other.name), 10_000)
+            rule.onNode(hasContentDescription(other.name)).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Otočit doprava"), 10_000)
+            more()
+            wait("Změnit datum")
+            tap("Změnit datum")
             wait("Den")
             window("ed-datum")
             tap("Den")
@@ -439,7 +461,6 @@ class EditingTest : Screens() {
             wait("Datum je uložené")
             rule.onNode(hasContentDescription("Zpět")).performClick()
 
-            val two = library.filter { it.mine && !it.video && it.id != one.id }.take(2)
             rule.waitUntilAtLeastOneExists(hasContentDescription(two[0].name), 10_000)
             rule.onNode(hasContentDescription(two[0].name)).performTouchInput { longClick() }
             rule.onNode(hasContentDescription(two[1].name)).performClick()
@@ -1059,5 +1080,61 @@ class ShrinkTest : Screens() {
         }
         val told = studio.call("shrunk")
         assertTrue(told, Regex("\"replace\"").findAll(told).count() == 1)
+    }
+}
+
+class WidgetTest : Screens() {
+    @Test
+    fun `memories come to the home screen and in the morning`() {
+        val today = LocalDate.now()
+        for (n in 0 until 3) server.call("""["photo", [${5000 + n}, "${today.minusYears(1L + n)} 1$n:00:00"], {}]""")
+        val dir = app.noBackupFilesDir.resolve(Memories.DIR)
+        val id = shadowOf(AppWidgetManager.getInstance(app)).createWidget(MemoriesWidget::class.java, R.layout.memories)
+        fun view() = shadowOf(AppWidgetManager.getInstance(app)).getViewFor(id)
+        fun text(id: Int) = view().findViewById<TextView>(id).run { text.toString().takeIf { visibility == android.view.View.VISIBLE } }
+        fun work(vararg tags: String) = runBlocking { TestListenableWorkerBuilder<MemoriesWorker>(app).setTags(tags.toList()).build().doWork() }
+        work()
+        assertEquals("Dnes žádné vzpomínky", text(R.id.memory_empty))       // not connected to any device
+        start()
+        work()
+        val title = text(R.id.memory_text)!!
+        assertTrue(title, Regex("Před ([23] lety|1 rokem) · .*").matches(title))
+        assertTrue(dir.list()!!.size in 3..5)
+        val shown = view()
+        shown.measure(makeMeasureSpec(800, EXACTLY), makeMeasureSpec(560, EXACTLY))
+        shown.layout(0, 0, 800, 560)
+        val picture = Bitmap.createBitmap(800, 560, Bitmap.Config.ARGB_8888).also { shown.draw(Canvas(it)) }
+        File(System.getProperty("shots")!!).apply { mkdirs() }.resolve("w-plocha.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        // the morning only when the user wants it
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        work(MemoriesWorker.MORNING)
+        assertEquals(null, notices.getNotification(MemoriesWorker.NOTICE))
+        app.home.morning = true
+        server.close()      // and away from home too
+        work(MemoriesWorker.MORNING)
+        val notice = notices.getNotification(MemoriesWorker.NOTICE)
+        assertTrue(notice.extras.getString("android.text")!!, "z těchto dní" in notice.extras.getString("android.text")!!)
+        val next = WorkManager.getInstance(app).getWorkInfosForUniqueWork(MemoriesWorker.MORNING).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, next.state)
+
+        // the tap goes to the memories
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).putExtra("tab", "memories")).use {
+            wait("Ráno připomenout")
+            wait("Fotky z těchto dní")
+            shot("wa-vzpominky", 20)
+            tap("Ráno připomenout")
+            rule.waitUntil(5_000) { !app.home.morning }
+        }
+        app.home.forget()
+        assertTrue(!dir.exists())
+        assertEquals("Dnes žádné vzpomínky", text(R.id.memory_empty))
+    }
+
+    @Test
+    fun `morning is at eight`() {
+        fun until(now: String) = MemoriesWorker.untilMorning(ZonedDateTime.parse("$now[Europe/Prague]")).toMinutes()
+        assertEquals(listOf(60L, 1440L, 480L), listOf("2026-12-25T07:00+01:00", "2026-12-25T08:00+01:00", "2026-12-26T00:00+01:00").map(::until))
+        assertEquals(60L * 11, until("2026-03-28T20:00+01:00"))     // the clocks go forward that night
     }
 }

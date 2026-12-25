@@ -414,7 +414,7 @@ class Backup(
         var any = false
         for ((id, taken) in db.query("SELECT id, taken_at FROM b_undated WHERE tries<5") { it.long(0)!! to it.long(1)!! }) {
             val row = catalog.byId(id)
-            if (row == null || row.dated || row.trashed) {
+            if (row == null || row.dated || row.trashed || row.edited) {
                 db.exec("DELETE FROM b_undated WHERE id=?", id)
                 continue
             }

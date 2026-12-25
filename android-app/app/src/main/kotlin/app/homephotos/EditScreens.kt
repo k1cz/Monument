@@ -143,6 +143,7 @@ private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, o
     val first = remember { photos.mapNotNull { it.shot }.minOrNull() }
     val stored by read(model) { l -> photos.associate { it.id to l.catalog.taken(it.id) } }
     val original by read(model) { l -> photos.singleOrNull()?.let { l.redate.original(it.id) } }
+    val held by read(model) { l -> photos.filter { l.catalog.dateHeld(it.id) }.map { it.id }.toSet() }
     val named = remember { photos.mapNotNull { p -> Dates.fromName(p.name)?.let { p.id to it } }.toMap() }
     var at by remember { mutableStateOf(first?.let(::time) ?: LocalDateTime.now().withSecond(0).withNano(0)) }
     var day by remember { mutableStateOf(false) }
@@ -152,6 +153,12 @@ private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, o
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(stringResource(R.string.change_date), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleMedium)
+            val still = held ?: return@Column
+            if (still.isNotEmpty()) Text(pluralStringResource(R.plurals.date_held, still.size, still.size), Modifier.padding(24.dp, 0.dp, 24.dp, 12.dp))
+            if (still.size == photos.size) {
+                TextButton(onDismiss, Modifier.align(Alignment.End).padding(horizontal = 24.dp)) { Text(stringResource(R.string.done)) }
+                return@Column
+            }
             if (photos.size == 1) {
                 val now = stored?.get(photos[0].id)
                 named[photos[0].id]?.takeIf { stored != null && it != now }?.let { n ->
@@ -163,7 +170,7 @@ private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, o
                         leadingContent = { Icon(painterResource(R.drawable.ic_restore), null) }, colors = clear)
                 }
             } else {
-                if (named.isNotEmpty()) ListItem({ Text(stringResource(R.string.dates_from_names)) }, Modifier.clickable { onDismiss(); onDone(named) },
+                if (named.isNotEmpty()) ListItem({ Text(stringResource(R.string.dates_from_names)) }, Modifier.clickable { onDismiss(); onDone(named - still) },
                     supportingContent = { Text(stringResource(R.string.dates_from_names_text, named.size, photos.size)) },
                     leadingContent = { Icon(painterResource(R.drawable.ic_check), null) }, colors = clear)
                 Text(stringResource(R.string.dates_shift), Modifier.padding(24.dp, 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -178,7 +185,7 @@ private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, o
                 Button({
                     val to = at.toEpochSecond(ZoneOffset.UTC)
                     onDismiss()
-                    onDone(photos.associate { it.id to to + ((it.shot ?: first ?: 0) - (first ?: 0)) })
+                    onDone(photos.filter { it.id !in still }.associate { it.id to to + ((it.shot ?: first ?: 0) - (first ?: 0)) })
                 }) { Text(stringResource(R.string.save)) }
             }
         }

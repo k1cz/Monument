@@ -67,6 +67,17 @@ class ShareVideoTest(unittest.TestCase):
         self.assertEqual(b - a + 1, 500)
         self.assertEqual(self.before(), files)
 
+    def test_right_year_is_tried_in_all_cameras_first_without_listing_months(self):
+        for where in (("Alfa", "Aparat", "2019", "05"), ("Alfa", "Aparat 2", "2024", "05"), ("Alfa", "Aparat", "2024", "06")):
+            self.put(self.raw, *where)
+        listed, real = [], sr.names
+        with mock.patch.object(sr, "names", lambda p: listed.append(p) or real(p)):
+            found = list(ms.SHARE.candidates(self.name, len(self.raw), "Alfa", "Aparat", 2024))
+        users = os.path.join(self.root, "Users")
+        self.assertEqual([os.path.relpath(p, users).split(os.sep)[1:4] for p in found],
+                         [["Aparat", "2024", "06"], ["Aparat 2", "2024", "05"], ["Aparat", "2019", "05"]])
+        self.assertLess(max(os.path.relpath(p, users).count(os.sep) for p in listed), 3)
+
     def test_missing_file_or_folder_falls_back_and_says_why(self):
         os.makedirs(os.path.join(self.root, "Users"))
         self.dev.reads = []

@@ -1,0 +1,48 @@
+# -*- coding: utf-8 -*-
+"""Karta Sitova slozka v Nastaveni. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce."""
+JS = r"""'use strict';
+Object.assign(EN,{
+'Síťová složka Monumentu':'Network folder of the Monument',
+'Komprese může videa číst ze síťové složky (Samba) místo stahování. Do složky nic nezapisuje, hotová videa nahrává jako dosud. Když složka nebo soubor není dostupný, stáhne video přímo.':'Compression can read videos from the network folder (Samba) instead of downloading them. It writes nothing there, and finished videos are uploaded as before. If the folder or the file is not available, the video is downloaded directly.',
+'Číst videa pro kompresi ze síťové složky':'Read videos for compression from the network folder','Adresa složky':'Folder address','Uživatel':'User name','Heslo':'Password',
+'Uložené, vyplň jen při změně':'Saved, fill in only to change it',
+'Jméno a heslo nastavíš v původní appce Monument u síťového disku. Když složku ve Windows otevřeš bez přihlašování, nech obojí prázdné. Heslo se uloží zašifrované pro tvůj účet ve Windows.':'The user name and password are set in the original Monument app, under the network drive. If Windows opens the folder without asking, leave both empty. The password is stored encrypted for your Windows account.',
+'Zkouším složku':'Trying the folder','Složka funguje, originály vidím.':'The folder works and I can see the originals.',
+'Složka funguje. Windows už jsou k Monumentu přihlášené pod jiným jménem a čte se pod ním, vyplněné jméno se nepoužilo.':'The folder works. Windows is already signed in to the Monument under another name and that one is used, not the name filled in here.',
+'Uloženo. Studio čte videa dál přímo z Monumentu.':'Saved. Studio keeps downloading videos directly from the Monument.','Uloženo, ale složka zatím nefunguje. {0}':'Saved, but the folder does not work yet. {0}',
+'Čtu ze síťové složky.':'Reading from the network folder.','Stahuji přímo z Monumentu.':'Downloading directly from the Monument.',
+'Originál přečtený ze síťové složky':'Original read from the network folder','Originál stažený přímo z Monumentu':'Original downloaded directly from the Monument',
+'Vyplň adresu síťové složky':'Fill in the address of the network folder','Adresu napiš ve tvaru \\\\server\\složka':'Write the address as \\\\server\\folder',
+'Jméno a heslo jdou použít jen s adresou ve tvaru \\\\server\\složka':'A user name and password work only with an address like \\\\server\\folder',
+'K uživatelskému jménu vyplň i heslo':'Fill in the password for the user name too','Monument jméno nebo heslo k síťové složce nepřijal':'The Monument did not accept the user name or password for the network folder',
+'Síťová složka není dostupná. Zkontroluj adresu a že je Monument zapnutý.':'The network folder is not available. Check the address and that the Monument is on.',
+'K síťové složce nemám přístup, vyplň jméno a heslo':'No access to the network folder, fill in the user name and password','Ve složce chybí Users s originály, zkontroluj adresu':'The folder has no Users with the originals, check the address',
+'Síťová složka neodpovídá':'The network folder is not responding','Síťovou složku se nepodařilo přečíst':'The network folder could not be read','Soubor v síťové složce není':'The file is not in the network folder',
+'Uložené heslo se nepodařilo přečíst, zadej ho znovu':'The saved password could not be read, enter it again',
+'Heslo umím uložit jen ve Windows. Složku připoj v systému a jméno i heslo nech prázdné.':'The password can be saved only on Windows. Connect the folder in the system and leave the user name and password empty.'});
+(()=>{
+const plain=settingsPage;
+settingsPage=()=>{plain();const c=document.createElement('form');c.className='card';c.id='shCard';$('#page').append(c);card();};
+async function card(){
+  let D;try{D=await api('/api/share');}catch(e){$('#shCard')?.remove();return;}
+  const c=$('#shCard');if(!c||ROUTE.v!=='settings')return;
+  const f=(id,l,v,ph,type)=>`<label for="${id}">${t(l)}</label><input id="${id}" type="${type||'text'}" value="${esc(v)}" placeholder="${esc(ph||'')}" autocomplete="${type?'new-password':'off'}" spellcheck="false">`;
+  c.innerHTML=`<h2>${t('Síťová složka Monumentu')}</h2><p class="muted" style="margin:0 0 12px">${t('Komprese může videa číst ze síťové složky (Samba) místo stahování. Do složky nic nezapisuje, hotová videa nahrává jako dosud. Když složka nebo soubor není dostupný, stáhne video přímo.')}</p>
+    <label class="row" style="margin-bottom:12px"><input type="checkbox" id="shOn" ${D.on?'checked':''}><span>${t('Číst videa pro kompresi ze síťové složky')}</span></label>
+    <div class="kv">${f('shPath','Adresa složky',D.path,'\\\\'+D.host+'\\…')}${f('shUser','Uživatel',D.user)}${f('shPass','Heslo','',D.password?t('Uložené, vyplň jen při změně'):'','password')}</div>
+    <p class="muted" style="margin:12px 0">${t('Jméno a heslo nastavíš v původní appce Monument u síťového disku. Když složku ve Windows otevřeš bez přihlašování, nech obojí prázdné. Heslo se uloží zašifrované pro tvůj účet ve Windows.')}</p>
+    <div class="row"><button class="acc" id="shGo">${t('Uložit a vyzkoušet')}</button><span id="shMsg" class="muted" role="status" style="flex:1"></span></div>`;
+  c.onsubmit=async e=>{e.preventDefault();
+    const b=$('#shGo'),m=$('#shMsg'),say=(x,bad)=>{m.textContent=x;m.style.color=bad?'var(--bad)':'';};
+    b.disabled=true;say(t('Zkouším složku'));
+    try{
+      const r=await api('/api/share',{on:$('#shOn').checked,path:$('#shPath').value,user:$('#shUser').value,password:$('#shPass').value});
+      $('#shPass').value='';$('#shPass').placeholder=r.password?t('Uložené, vyplň jen při změně'):'';$('#shPath').value=r.path;
+      say(r.error?tf('Uloženo, ale složka zatím nefunguje. {0}',t(r.error)):!r.on?t('Uloženo. Studio čte videa dál přímo z Monumentu.'):t(r.other?'Složka funguje. Windows už jsou k Monumentu přihlášené pod jiným jménem a čte se pod ním, vyplněné jméno se nepoužilo.':'Složka funguje, originály vidím.'),!!r.error);
+    }catch(x){say(t(x.message),true);}
+    b.disabled=false;
+  };
+}
+if(ROUTE.v==='settings')render();
+})();
+"""

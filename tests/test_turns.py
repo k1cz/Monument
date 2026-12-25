@@ -54,6 +54,33 @@ class TurnsTest(unittest.TestCase):
     def offers(self, tab="clear"):
         return [(x["id"], x["deg"]) for x in self.m.overview()[tab]]
 
+    def test_speed_only_changes_the_rest_and_gives_way_when_the_device_slows_down(self):
+        self.assertEqual((self.m.status()["speed"], self.m.pause(2), self.m.pause(12)), ("calm", 5, 12))
+        pt.post(ms, "/api/turns", {"do": "speed", "speed": "fast"})
+        self.assertEqual((self.m.pause(2), self.m.pause(12)), (1, 1))
+        self.assertRaises(pt.TurnError, self.m.set_speed, "0")
+        with mock.patch.object(pt, "TURNER", None):
+            self.assertEqual(pt.turner(ms).speed, "fast")       # prezije restart
+        for took in [.8] * 6 + [2.9]:       # o neco pomalejsi odpoved jeste nic neznamena
+            self.m.answered(took)
+        self.assertEqual(self.m.pause(12), 1)
+        self.m.answered(4)
+        self.assertEqual((self.m.pause(12), self.m.status()["careful"]), (12, True))
+        for _ in range(pt.CAREFUL):
+            self.m.answered(.8)
+        self.assertEqual(self.m.pause(12), 1)
+        with mock.patch.object(ms.HEALTH, "outages", ms.HEALTH.outages + 1):
+            self.assertEqual(self.m.pause(12), 12)
+
+    def test_unanswered_request_brings_the_calm_pace_back(self):
+        self.m.set_speed("fast")
+        self.m.confirm([{"id": 1, "deg": 90}, {"id": 2, "deg": 90}], [])
+        self.assertTrue(self.m.work())
+        self.assertEqual((self.m.pause(9), len(self.m.worked), self.m.each()["fast"]), (1, 1, 1))
+        with mock.patch.object(ms, "open_original", side_effect=OSError("timed out")):
+            self.assertTrue(self.m.work())
+        self.assertEqual((self.m.pause(9), self.m.status()["resting"]), (9, True))
+
     def test_heic_is_turned_here_and_raw_is_left_out(self):
         self.dev.photo(5, "2020-05-01 10:00:00", filename="p5.HEIC")
         self.dev.photo(6, "2020-05-01 10:00:00", filename="p6.dng")

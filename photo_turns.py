@@ -6,7 +6,7 @@ Hleda orientation_worker.py v prostredi ai-env/, vysledky jsou v indexu hledani 
 uklada stejne jako z prohlizece fotek: na zarizeni jde otocena kopie, original zustava. Co je hotove, co ceka a co ma
 zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
 """
-import hashlib, http.client, json, os, subprocess, threading, time, urllib.error, urllib.request
+import collections, hashlib, http.client, json, os, statistics, subprocess, threading, time, urllib.error, urllib.request
 
 import ai_env, ai_search, night, original_read, photo_dates, studio_log
 from photo_turns_page import JS
@@ -20,7 +20,10 @@ MODEL = ("https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection/
 # Navrhy "vzhuru nohama" se nepredvybiraji nikdy: z nich byla i pri nejvyssi jistote spatne asi ctvrtina.
 CLEAR, UNSURE = 0.915, 0.6
 QUEUED, ERROR, DONE = "queued", "error", "done"
-PAUSE = 5                       # nejmensi odpocinek zarizeni mezi fotkami (s); jinak stejne dlouho, jak trvala prace
+# Odpocinek zarizeni mezi fotkami: (nejmene sekund, nasobek toho, jak dlouho trvala prace). Vybira se v Nastaveni.
+SPEEDS = {"calm": (5, 1), "faster": (2, 0.5), "fast": (1, 0)}
+CAREFUL = 20                    # po zpomaleni nebo vypadku zarizeni jede tolik dalsich fotek klidnym tempem
+SLOW, SLOWER, SLOWEST = 3, 3, 10        # pomala odpoved: aspon SLOW s a SLOWERkrat vic nez obvykle, nebo vic nez SLOWEST s
 REST = 300                      # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3
 STOP_AFTER = 3          # po tolika fotkach za sebou, ktere se nepovedly, nocni rezim frontu zastavi
@@ -79,10 +82,14 @@ class Turner:
             raise TurnError("Soubor turns.json je poškozený, otáčení je vypnuté") from e
         self.ok = {int(k): v for k, v in (data.get("ok") or {}).items()}           # id -> otisk, ma zustat, jak je
         self.jobs = {int(k): v for k, v in (data.get("jobs") or {}).items()}
+        self.speed = data.get("speed") if data.get("speed") in SPEEDS else "calm"
+        self.careful, self.outages = 0, app.HEALTH.outages
+        self.answers = collections.deque(maxlen=30)     # jak dlouho (s) trvalo prvni cteni fotky
+        self.worked = collections.deque(maxlen=20)      # jak dlouho (s) trvala cela fotka bez odpocinku
 
     def save(self):
         with self.lock:
-            self.app.write_atomic(FILE, json.dumps({"ok": self.ok, "jobs": self.jobs}, separators=(",", ":")))
+            self.app.write_atomic(FILE, json.dumps({"ok": self.ok, "jobs": self.jobs, "speed": self.speed}, separators=(",", ":")))
 
     def update(self, job, **kw):
         with self.lock:
@@ -189,6 +196,7 @@ class Turner:
                     "heif": dict(self.heif, ready=heif_ready(), n=sum(self.named(j["id"], HEIF) for j in by[ERROR])),
                     "n": {s: len(v) for s, v in by.items()}, "now": now, "night": night.hint("turn"), "resting": self.resting > time.time(),
                     "settling": any(j["id"] != now and not self.allowed_now(j) for j in by[QUEUED]),
+                    "speed": self.speed, "careful": self.careful > 0, "each": self.each(),
                     "errors": [{"id": j["id"], "error": j["error"]} for j in by[ERROR][:50]]}
 
     def overview(self):
@@ -275,6 +283,43 @@ class Turner:
             return self.now is not None or night.working() or \
                 not night.holds("turn") and any(j["state"] == QUEUED for j in self.jobs.values())
 
+    # ---- tempo ----
+    def set_speed(self, speed):
+        if speed not in SPEEDS:
+            raise TurnError("Neplatné nastavení")
+        with self.lock:
+            self.speed = speed
+            self.save()
+
+    def pause(self, worked):
+        """Jak dlouho (s) ma zarizeni po fotce odpocivat. Vybrana rychlost plati, jen dokud zarizeni odpovida jako obvykle."""
+        if self.app.HEALTH.outages != self.outages:
+            self.outages = self.app.HEALTH.outages
+            self.slow_down("the Monument had an outage")
+        least, share = SPEEDS["calm" if self.careful else self.speed]
+        return max(least, share * worked)
+
+    def slow_down(self, why):
+        if not self.careful and self.speed != "calm":
+            studio_log.note("queue", "Turning goes calmly for the next {} photos: {}".format(CAREFUL, why))
+        self.careful = CAREFUL
+
+    def answered(self, took):
+        """Prvni cteni fotky je vzdy podobne velke, proto se na nem pozna, ze zarizeni nestiha."""
+        usual = statistics.median(self.answers) if len(self.answers) >= 5 else None
+        if took > SLOWEST or usual is not None and took > max(SLOW, SLOWER * usual):
+            self.slow_down("the first read took {:.1f} s".format(took))
+        else:
+            self.careful = max(0, self.careful - 1)
+        self.answers.append(took)
+
+    def each(self):
+        """{rychlost: kolik sekund by podle poslednich fotek trvala jedna}, None, dokud se nic neotocilo"""
+        if not self.worked:
+            return None
+        work = statistics.median(self.worked)
+        return {k: round(work + max(least, share * work)) for k, (least, share) in SPEEDS.items()}
+
     def allowed_now(self, job):
         return night.allows(self.app, "turn", job["id"] in self.asked, returning(job))
 
@@ -287,8 +332,9 @@ class Turner:
             try:
                 begin = time.monotonic()
                 if self.app.CAT is not None and not self.app.NEEDS_FULL and self.work():
-                    wait = max(PAUSE, time.monotonic() - begin)
-                    time.sleep(wait)        # odpocinek zarizeni, nova prace ho nezkrati
+                    worked, end = time.monotonic() - begin, time.monotonic()
+                    while time.monotonic() - end < self.pause(worked):      # nova prace odpocinek nezkrati, zmena rychlosti ano
+                        time.sleep(0.5)
                     continue
             except Exception as e:
                 print("Turning photos:", e)
@@ -312,17 +358,19 @@ class Turner:
             if not job:
                 return False
             self.now = job["id"]
-        failed = None
+        failed, begin = None, time.monotonic()
         try:
             try:
                 self.step(job)
                 self.bad = 0
+                self.worked.append(time.monotonic() - begin)
             except urllib.error.HTTPError as e:
                 e.close()
                 if e.code < 500:
                     raise TurnError("Zařízení fotku nevydalo (HTTP {})".format(e.code)) from e
                 raise Unavailable("Zařízení neodpovídá") from e
         except (Unavailable, OSError, http.client.HTTPException) as e:
+            self.slow_down("no answer")
             tries = job.get("tries", 0) + 1
             if tries >= TRIES:
                 failed = str(e)
@@ -368,7 +416,10 @@ class Turner:
                 raise Unfit(NO_RAW)
             if self.named(cid, HEIF) and not heif_ready():
                 raise Unfit(NEED_HEIF)
-        head, total, header = self.first_part(cid, c.get("edited") or "to" in job)
+        begin, again = time.monotonic(), c.get("edited") or "to" in job
+        head, total, header = self.first_part(cid, again)
+        if not again:
+            self.answered(time.monotonic() - begin)
         if c.get("edited") and photo_dates.is_jpeg(c) and c.get("filesize") and total != c["filesize"]:
             raise Unfit(NOT_ORIGINAL)
         now = app.edit_rotation(header)
@@ -565,6 +616,9 @@ def post(app, path, p):
     if path != "/api/turns":
         return None
     act, m = p.get("do"), turner(app)
+    if act == "speed":
+        m.set_speed(p.get("speed"))
+        return m.status()
     if app.CAT is None or app.NEEDS_FULL:
         raise TurnError("Počkej, až se dokončí stažení katalogu")
     if act == "confirm":

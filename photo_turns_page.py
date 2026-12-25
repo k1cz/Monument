@@ -24,7 +24,12 @@ Object.assign(EN,{
 'Vlevo je fotka, jak leží teď, vpravo po otočení. Tady si Studio není jisté. Klikni na ty, které jsou správně vpravo.':'On the left is the photo as it lies now, on the right after turning. Studio is not sure here. Click the ones that are right on the right.',
 'beze změny':'no change','Otočit o čtvrt otáčky':'Turn by a quarter',
 'Zařazeno na otočení: {0}':'Queued for turning: {0}','Fotky zůstanou, jak jsou':'The photos stay as they are',
-'Otáčím, zbývá {0}.':'Turning, {0} left.','Na otočení čeká {0}.':'{0} waiting to be turned.','Jde to schválně pomalu, aby to Monument nezatížilo. Stránku můžeš zavřít, Studio musí běžet.':'It is slow on purpose, to go easy on the Monument. You can close this page, but Studio has to keep running.',
+'Otáčím, zbývá {0}.':'Turning, {0} left.','Na otočení čeká {0}.':'{0} waiting to be turned.','Stránku můžeš zavřít, Studio musí běžet.':'You can close this page, but Studio has to keep running.',
+'Monument odpovídal pomaleji než obvykle, proto teď jedu klidným tempem.':'The Monument was answering slower than usual, so turning goes at the calm pace for now.','Změnit rychlost':'Change the speed',
+'Rychlost otáčení fotek':'Speed of turning photos','Fotky se otáčejí vždy po jedné. Rychlost mění jen pauzu, po kterou Monument mezi fotkami odpočívá. Platí hned, i pro rozběhnutou frontu.':'Photos are always turned one at a time. The speed only changes how long the Monument rests between them. It applies at once, even to a queue that is already running.',
+'Uloženo':'Saved','Klidně':'Calm','Rychleji':'Faster','Nejrychleji':'Fastest','pauza stejně dlouhá jako práce, výchozí':'the rest is as long as the work, default','poloviční pauza':'half the rest','skoro bez pauzy':'almost no rest','asi {0} s na fotku':'about {0} s per photo',
+'Když Monument začne odpovídat pomalu nebo přestane, Studio na dalších {0} fotek samo přejde na klidné tempo.':'When the Monument starts answering slowly or stops, Studio goes back to the calm pace by itself for the next {0} photos.',
+'Že Monument vyšší rychlost dlouhodobě snese, není ověřené.':'Whether the Monument can take a higher speed in the long run has not been verified.',
 'Monument neodpovídal, za pár minut to zkusím znovu.':'The Monument did not respond, I will try again in a few minutes.','Začnu, až bude Monument 10 minut bez potíží odpovídat.':'I will start once the Monument has been answering without trouble for 10 minutes.',
 'Zrušit čekající':'Cancel the queued ones','Nepovedlo se otočit: {0}':'Could not be turned: {0}','Zkusit znovu':'Try again','Vynechat':'Skip','Vrátí se původní natočení':'The original orientation will be restored',
 'Originál v Monumentu zůstává, ukládá se k němu jen otočená podoba. Dá se to kdykoli vrátit.':'The original stays on the Monument, only a turned version is stored with it. You can undo it at any time.',
@@ -117,9 +122,10 @@ function tnTop(){
   else if(!D.model||D.todo||S.error)card((D.seen?tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos)):intro)+(D.model?'':'<br><br>'+t('Poprvé se stáhne model (80 MB). Všechno běží na tomhle počítači, fotky ho neopustí.'))+(S.error?`<br><br>${esc(t(S.error))}`:''),button(t(D.seen?'Hledat dál':'Hledat otočené fotky'),run({do:'scan_start'}),'acc'));
   else if(D.seen<D.photos)box.insertAdjacentHTML('beforeend',`<p class="muted">${tf('Posouzeno {0} z {1} fotek.',num(D.seen),num(D.photos))} ${t('Zbytek přibude, až je projde Hledání podle obsahu.')}</p>`);
   if(D.n.queued){
-    const why=D.resting?'Monument neodpovídal, za pár minut to zkusím znovu.':D.settling&&!D.now?'Začnu, až bude Monument 10 minut bez potíží odpovídat.':'Jde to schválně pomalu, aby to Monument nezatížilo. Stránku můžeš zavřít, Studio musí běžet.';
+    const why=D.resting?'Monument neodpovídal, za pár minut to zkusím znovu.':D.settling&&!D.now?'Začnu, až bude Monument 10 minut bez potíží odpovídat.':D.careful&&D.speed!=='calm'?'Monument odpovídal pomaleji než obvykle, proto teď jedu klidným tempem.':'Stránku můžeš zavřít, Studio musí běžet.';
+    const s=D.each&&D.each[D.careful?'calm':D.speed]*D.n.queued,left=s&&!D.resting&&(D.now||!D.settling)?' '+cap(tf('zbývá asi {0}',s>5400?tf('{0} h',num(Math.round(s/3600))):tf('{0} min',num(Math.max(1,Math.round(s/60))))))+'.':'';
     const night=!D.now&&window.nightBox?.('turn',D.night);
-    card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+(night?'':' '+t(why)),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)));
+    card(tf(D.now?'Otáčím, zbývá {0}.':'Na otočení čeká {0}.',items(D.n.queued))+(night?'':esc(left)+' '+t(why)),button(t('Zrušit čekající'),()=>tnDo({do:'cancel'}).then(tnLoad,fail)),button(t('Změnit rychlost'),()=>{location.hash='settings';}));
     if(night)box.append(night);
   }
   const H=D.heif;
@@ -180,5 +186,20 @@ function tnGrid(){
   bar.insertAdjacentHTML('beforeend',`<p class="muted" style="flex-basis:100%;margin:0;font-size:12px">${t('Originál v Monumentu zůstává, ukládá se k němu jen otočená podoba. Dá se to kdykoli vrátit.')}</p>`);
   paint.forEach(f=>f());
 }
+/* ---- nastaveni ---- */
+(()=>{
+const plain=settingsPage,KINDS=[['calm','Klidně','pauza stejně dlouhá jako práce, výchozí'],['faster','Rychleji','poloviční pauza'],['fast','Nejrychleji','skoro bez pauzy']];
+settingsPage=()=>{plain();const c=document.createElement('div');c.className='card';c.id='tnSpeed';$('#page').append(c);card();};
+async function card(){
+  let D;try{D=await api('/api/turns?light=1');}catch(e){$('#tnSpeed')?.remove();return;}
+  const c=$('#tnSpeed');if(!c||ROUTE.v!=='settings')return;
+  c.innerHTML=`<h2>${t('Rychlost otáčení fotek')}</h2><p class="muted" style="margin:0 0 12px">${t('Fotky se otáčejí vždy po jedné. Rychlost mění jen pauzu, po kterou Monument mezi fotkami odpočívá. Platí hned, i pro rozběhnutou frontu.')}</p>`
+    +KINDS.map(([k,name,about])=>`<label class="row" style="margin-bottom:8px"><input type="radio" name="tnSpeed" value="${k}" ${D.speed===k?'checked':''}><span>${t(name)} <span class="muted">(${t(about)}${D.each?', '+tf('asi {0} s na fotku',num(D.each[k])):''})</span></span></label>`).join('')
+    +`<p class="muted" style="margin:8px 0 0">${tf('Když Monument začne odpovídat pomalu nebo přestane, Studio na dalších {0} fotek samo přejde na klidné tempo.',20)} ${t('Že Monument vyšší rychlost dlouhodobě snese, není ověřené.')}</p>`
+    +(D.careful&&D.speed!=='calm'?`<p style="margin:8px 0 0;color:#ffe2a0">${t('Monument odpovídal pomaleji než obvykle, proto teď jedu klidným tempem.')}</p>`:'');
+  c.querySelectorAll('input').forEach(i=>i.onchange=()=>api('/api/turns',{do:'speed',speed:i.value}).then(()=>{toast('Uloženo');card();},x=>{fail(x);card();}));
+}
+if(ROUTE.v==='settings')render();
+})();
 if(tnHere())render();
 """

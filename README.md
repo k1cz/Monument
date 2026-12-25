@@ -91,7 +91,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   down. Each is shown as it lies now and as it will look after turning. Clear cases are preselected; click off what
   should stay, fix the direction with the arrow and confirm a whole page at once. Upside-down and ambiguous ones are
   listed separately with nothing preselected. The search waits while confirmed photos are being turned. Confirmed
-  photos are turned one by one in a slow queue that survives a restart, and each can be undone. On 1,000 public
+  photos are turned one by one in a queue that survives a restart, and each can be undone. The rest between photos is chosen in
+  *Settings > Speed of turning photos* (calm by default); when the device answers slowly or not at all, the queue goes
+  back to the calm pace by itself. On 1,000 public
   photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm.
   Straightened JPEGs can be sent on to **Fixes into files** from the same page. HEIC photos are
   decoded on your PC by a small add-on (pi-heif, 2 MB) that the page offers to download; RAW files (DNG) are left out

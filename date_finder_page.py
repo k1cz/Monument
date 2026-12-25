@@ -1,0 +1,81 @@
+# -*- coding: utf-8 -*-
+"""Zalozka Serie na strance Oprava data. Nacte se za dates.js a series.js a pouziva jejich funkce."""
+JS = r"""'use strict';
+Object.assign(EN,{
+'Série':'Series','Žádná série bez data tu není.':'There is no undated series here.',
+'Fotky bez data, které vznikly spolu. Studio jim hledá čas podle podobných fotek z téže akce. Nic se nezapíše, dokud sérii neotevřeš a nepotvrdíš.':'Undated photos taken together. Studio looks for their time using similar photos from the same event. Nothing is written until you open a series and confirm it.',
+'Bez rejstříku hledání v obsahu se poznají jen téměř stejné fotky, návrhů proto bude málo.':'Without the content search index only near-identical photos are recognized, so there will be few suggestions.',
+'Hledám podobné fotky z téže akce':'Looking for similar photos from the same event','Čeká na hledání':'Waiting to be searched',
+'{0} až {1}':'{0} to {1}','Hodiny fotoaparátu se posunou, rozestupy zůstanou.':'The camera clock is shifted, the gaps stay.',
+'Podle podobné fotky: {0}, zbytek je odhad.':'By a similar photo: {0}, the rest is an estimate.','Nejdelší úsek bez opory: {0}.':'Longest stretch without a match: {0}.',
+'Shoduje se {0}.':'{0} agree.','Nejistý návrh, zkontroluj ho.':'Uncertain suggestion, check it.',
+'Čas se nepodařilo poznat. Vedle ní jsou uložené fotky z {0}.':'The time could not be recognized. Photos from {0} are stored next to it.','Čas se nepodařilo poznat, žádná podobná fotka s datem tu není.':'The time could not be recognized, there is no similar photo with a date.',
+'Zkontrolovat':'Check','Nastavit ručně':'Set by hand','i s druhou kopií {0}':'{0} with the second copy','{0} h {1} min':'{0} h {1} min',
+'Tahle série se mezitím změnila, načti stránku znovu':'This series has changed meanwhile, reload the page',
+});
+document.head.insertAdjacentHTML('beforeend',`<style>
+.dser{padding:12px;margin:0 0 12px}.dser h3{margin:0}
+.dser .row{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}
+.dser .row img{width:100%;aspect-ratio:1;object-fit:cover;background:var(--panel2);border-radius:4px;display:block}
+.dser p{margin:0 0 8px}.dser .warn{color:#ffe2a0}
+@media(max-width:700px){.dser .row{grid-template-columns:repeat(4,1fr)}}
+</style>`);
+/* Navrhy se hledaji po jednom a jen pro serie, ktere jsou videt; odchod ze stranky hledani zrusi. */
+const DSER={wait:[],ac:null,eye:null};
+function dSeriesStop(){DSER.wait=[];DSER.ac?.abort();DSER.ac=null;DSER.eye?.disconnect();}
+async function dSeriesPump(){
+  if(DSER.ac)return;
+  while(DSER.wait.length){
+    const {g,show}=DSER.wait.shift(),ac=DSER.ac=new AbortController();show('busy');
+    let r;try{r=await api('/api/dates_series?key='+g.key,undefined,ac.signal);}catch(e){r={error:e.message};}
+    if(DSER.ac!==ac)return;     // mezitim se zalozka prekreslila
+    show(r);
+  }
+  DSER.ac=null;
+}
+const dSpan=s=>s<3600?tf('{0} min',Math.round(s/60)):tf('{0} h {1} min',Math.floor(s/3600),Math.round(s%3600/60));
+/* Cas prvni a posledni fotky, jak ho ukaze i okno serie, a nejdelsi usek mezi oporami. */
+function dSeriesText(g,r){
+  const text=[],at=r.pins.map(p=>p.s);
+  if(!r.pins.length)return [`<p class="warn">${r.day!=null?tf('Čas se nepodařilo poznat. Vedle ní jsou uložené fotky z {0}.',new Date(r.day*1000).toLocaleDateString(LOC,{timeZone:'UTC',dateStyle:'medium'})):t('Čas se nepodařilo poznat, žádná podobná fotka s datem tu není.')}</p>`];
+  const own=g.ids.map(i=>BYID.get(i)?.s).filter(s=>s!=null);
+  const lo=g.clock?Math.min(...own)+r.shift:Math.min(...at),hi=g.clock?Math.max(...own)+r.shift:Math.max(...at);
+  text.push(`<p><b>${t('Návrh')}: ${lo===hi?dWhen(lo):tf('{0} až {1}',dWhen(lo),dWhen(hi))}</b></p>`);
+  let more;
+  if(g.clock)more=t('Hodiny fotoaparátu se posunou, rozestupy zůstanou.')+' '+tf('Shoduje se {0}.',items(r.pins.length));
+  else{const gap=Math.max(0,...at.slice(1).map((s,n)=>s-at[n]));more=tf('Podle podobné fotky: {0}, zbytek je odhad.',items(r.pins.length))+(gap>=1800?' '+tf('Nejdelší úsek bez opory: {0}.',dSpan(gap)):'');}
+  text.push(`<p class="muted">${esc(more)}</p>`);
+  if(!r.sure)text.push(`<p class="warn">${t('Nejistý návrh, zkontroluj ho.')}</p>`);
+  return text;
+}
+function dSeries(list){
+  const m=$('#dMain');
+  if(!list.length){m.innerHTML=`<div class="empty">${t('Žádná série bez data tu není.')}</div>`;return;}
+  m.innerHTML=`<p class="muted" style="margin:0 0 12px">${t('Fotky bez data, které vznikly spolu. Studio jim hledá čas podle podobných fotek z téže akce. Nic se nezapíše, dokud sérii neotevřeš a nepotvrdíš.')}${DT.data.ai?'':' '+t('Bez rejstříku hledání v obsahu se poznají jen téměř stejné fotky, návrhů proto bude málo.')}</p>`;
+  DSER.eye=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){DSER.eye.unobserve(e.target);DSER.wait.push(e.target.job);dSeriesPump();}}),{rootMargin:'200px'});
+  list.forEach(g=>{
+    const c=document.createElement('div'),n=g.ids.length,some=[...new Set(Array.from({length:Math.min(8,n)},(_,k)=>g.ids[Math.round(k*(n-1)/Math.max(1,Math.min(8,n)-1))]))];
+    const name=i=>BYID.get(i)?.n||'',extra=n>g.count&&!g.clock;
+    c.className='card dser';c.dataset.key=g.key;
+    c.innerHTML=`<h3>${items(g.count)}${extra?` <span class="muted">(${tf('i s druhou kopií {0}',num(n))})</span>`:''}</h3><p class="muted" style="overflow-wrap:anywhere">${esc(tf('{0} až {1}',name(g.ids[0]),name(g.ids[n-1])))} · ${t(DWHY[g.why])}</p><div class="row">${some.map(i=>`<img alt="" ${dSrcOf(i)}>`).join('')}</div><div class="say" aria-live="polite"><p class="muted">${t('Čeká na hledání')}</p></div><div class="opts" style="margin:0"></div>`;
+    const say=c.querySelector('.say'),bar=c.querySelector('.opts');
+    const open=r=>seriesDlg(g.ids,{ids:g.ids,pins:r?.pins,day:r?.day,clock:g.clock,done:()=>dNext([])});
+    const act=r=>{
+      const b=button(t(r?.pins?.length?'Zkontrolovat':'Nastavit ručně'),()=>open(r),r?.pins?.length?'acc':'');
+      const k=button(t(g.why==='none'?'Nechat bez data':'Datum je správně'),async()=>{
+        k.disabled=true;
+        try{await api('/api/dates',{do:'keep',ids:g.ids});toast('Fotka se už nebude nabízet',{action:'Vrátit',run:()=>api('/api/dates',{do:'keep',ids:g.ids,on:false}).then(()=>dNext([]),fail)});await dNext([]);}catch(e){k.disabled=false;fail(e);}
+      });
+      bar.replaceChildren(b,k);
+    };
+    c.job={g,show:r=>{
+      if(r==='busy'){say.innerHTML=`<p class="muted">${t('Hledám podobné fotky z téže akce')}…</p>`;return;}
+      if(r.error||!r.pins){say.innerHTML=`<p class="warn">${esc(t(r.error||'Tahle série se mezitím změnila, načti stránku znovu'))}</p>`;return;}
+      say.innerHTML=dSeriesText(g,r).join('');act(r);
+    }};
+    act(null);m.append(c);DSER.eye.observe(c);
+  });
+  dFill(()=>{});
+}
+if(dHere())render();
+"""

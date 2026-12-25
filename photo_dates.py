@@ -293,7 +293,7 @@ def overview(app):
         order = sorted(bad, key=lambda i: (app.shot_time(rows[i]) or 0, rows[i].get("filename") or "", i))
         items = [{"id": i, "n": rows[i].get("filename"), "why": bad[i]} for i in order]
     fixed.sort(key=lambda f: (-f["at"], f["id"]))
-    return {"items": items, "fixed": fixed, "seen": seen, "photos": len(photos), "clear": clear, "ai": os.path.exists(ai_file(app))}
+    return {"items": items, "fixed": fixed, "seen": seen, "photos": len(photos), "clear": clear, "series": date_finder.groups(app), "ai": os.path.exists(ai_file(app))}
 
 
 def ai_file(app):
@@ -687,10 +687,14 @@ def get(app, path, q, gone=lambda: False):
         return "text/javascript; charset=utf-8", JS
     if path == "/series.js":
         return "text/javascript; charset=utf-8", SERIES_JS
+    if path == "/finder.js":
+        return "text/javascript; charset=utf-8", date_finder.JS
     if path == "/api/dates":
         return "application/json", overview(app)
     if path == "/api/dates_near":
         return "application/json", near_one(app, int(q["id"]), gone)
+    if path == "/api/dates_series":
+        return "application/json", date_finder.propose(app, int(q["key"]), gone)
     return None
 
 
@@ -701,3 +705,6 @@ def post(app, path, p):
     if not act:
         raise DateError("Neznámá akce")
     return act(app, p)
+
+
+import date_finder      # noqa: E402  az na konci, sam pouziva tenhle modul

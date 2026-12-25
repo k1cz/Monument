@@ -3,7 +3,7 @@
 JS = r"""'use strict';
 Object.assign(EN,{
 'Opravit datum série':'Fix the date of a series','Klikni na fotku, u které datum znáš, a nastav ho. Takhle jich můžeš nastavit víc, třeba první a poslední. Ostatní se mezi ně rozloží, i přes půlnoc.':'Click a photo whose date you know and set it. You can set several this way, such as the first and the last one. The others are spread between them, even past midnight.',
-'Datum označené fotky':'Date of the marked photo','Datum poslední fotky':'Date of the last photo','Podle nastavených fotek':'By the photos you set','Nastavené časy nejdou po sobě: {0} má být po {1}.':'The dates you set are out of order: {0} should come after {1}.','nastaveno':'set','Uvolnit tuhle fotku':'Release this photo','původní datum':'original date',
+'Datum označené fotky':'Date of the marked photo','Datum poslední fotky':'Date of the last photo','Podle nastavených fotek':'By the photos you set','Nastavené časy nejdou po sobě: {0} má být po {1}.':'The dates you set are out of order: {0} should come after {1}.','nastaveno':'set','odhad':'estimate','Podle čeho':'Based on','Vlevo je fotka ze série, vpravo podobná fotka s datem. Odklikni dvojice, které k sobě nepatří; časy ostatních fotek jsou jen odhad mezi nimi.':'On the left is a photo of the series, on the right a similar one with a date. Click off the pairs that do not belong together; the times of the other photos are only an estimate between them.','Vlevo je fotka ze série, vpravo podobná fotka s datem. Klepnutím posuneš celou sérii podle jiné dvojice, rozestupy zůstanou.':'On the left is a photo of the series, on the right a similar one with a date. Click another pair to shift the whole series by it, the gaps stay.','Uvolnit tuhle fotku':'Release this photo','původní datum':'original date',
 'Podobné fotky s datem. Klepnutím převezmeš jejich čas pro označenou fotku.':'Similar photos with a date. Click one to use its time for the marked photo.','Jiné fotky z téže doby. Klepnutím převezmeš jejich čas pro označenou fotku.':'Other photos from the same time. Click one to use its time for the marked photo.',
 'Pořadí':'Order','Rozestup':'Spacing',
 'Podle názvu souboru':'By file name','Jak jsou uložené v Monumentu':'As stored on the Monument','Nechat rozestupy, jen posunout':'Keep the gaps, only shift',
@@ -28,6 +28,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .serrow{display:flex;gap:8px;margin-top:8px;height:132px}.serrow>img{height:100%;width:170px;object-fit:contain;background:#08090c;border-radius:8px;flex:none;border:2px solid var(--acc)}
 .serrow>div{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0}
 .serrow button{padding:0;flex:none;width:118px;overflow:hidden;text-align:left;border-width:2px}.serrow button img{display:block;width:100%;height:84px;object-fit:cover}.serrow button span{display:block;padding:2px 6px;font-size:11px;white-space:nowrap}
+.serrow .pair{width:200px}.serrow .pair.on{border-color:var(--acc)}#srPairs .serrow{height:118px}.serrow .pair i{display:flex;gap:2px}.serrow .pair img{width:50%;flex:1;min-width:0}
 .serset select,.serset input{margin-top:4px}
 </style>`);
 const SER_PART=40,SER_SHOW=120,SER_STEPS=[1,10,60,300,900]; // zapis po castech, aby byl videt postup
@@ -61,13 +62,18 @@ function serTimes(line,fixed,spread){
     return time(a)+gap(n)-gap(a);
   });
 }
-function seriesDlg(ids){
+/* from = navrh ze stranky Oprava data: {pins: [{id, s, ref, at}], day, clock, done}, viz date_finder.py */
+function seriesDlg(ids,from={}){
   const all=ids.map(i=>BYID.get(i)).filter(Boolean),list=all.filter(i=>i.u===CAT.me||CAT.me==null);
   if(!list.length)return fail(new Error('Opravovat jde jen vlastní fotky'));
   const known=list.filter(i=>i.s!=null).map(i=>i.s),keepable=known.length===list.length&&new Set(known).size>1;
   const X={mode:keepable&&Math.max(...known)-Math.min(...known)<=7*86400?'keep':serNumbered(list)?'name':'stored',step:60,mark:null,pins:new Map(),auto:null,spread:false,clash:null,bad:new Set(),named:new Set(),good:[],keep:true,hints:[],busy:false,touched:false};
   const line=()=>serLine(list,X.mode,X.step);
-  X.mark=line()[0].it.id;if(BYID.get(X.mark).s!=null)X.pins.set(X.auto=X.mark,BYID.get(X.mark).s);
+  const pairs=(from.pins||[]).filter(p=>list.some(i=>i.id===p.id));
+  X.day=from.day??null;if(from.ids&&!from.clock)X.mode='name';
+  X.mark=line()[0].it.id;
+  if(pairs.length){X.touched=true;X.mark=pairs[0].id;(X.mode==='keep'?pairs.slice(0,1):pairs).forEach(p=>X.pins.set(p.id,p.s));}
+  else if(!from.ids&&BYID.get(X.mark).s!=null)X.pins.set(X.auto=X.mark,BYID.get(X.mark).s);
   const opts=[['name','Podle názvu souboru'],['stored','Jak jsou uložené v Monumentu'],...(keepable?[['keep','Nechat rozestupy, jen posunout']]:[])];
   const link=(href,text)=>`<a href="${href}">${t(text)}</a>`;
   openDlg(`<h2>${t('Opravit datum série')}</h2><p>${t('Klikni na fotku, u které datum znáš, a nastav ho. Takhle jich můžeš nastavit víc, třeba první a poslední. Ostatní se mezi ně rozloží, i přes půlnoc.')}${all.length>list.length?' '+tf('{0} od jiného uživatele se nezmění.',items(all.length-list.length)):''}</p>
@@ -76,7 +82,7 @@ function seriesDlg(ids){
     <label>${t('Pořadí')}<select id="srMode">${opts.map(([k,n])=>`<option value="${k}">${t(n)}</option>`).join('')}</select></label>
     <label id="srGap">${t('Rozestup')}<select id="srStep">${SER_STEPS.map(s=>`<option value="${s}">${s<60?tf('{0} s',s):tf('{0} min',s/60)}</option>`).join('')}<option value="" hidden>${t('Podle nastavených fotek')}</option></select></label></div>
     <label class="check" id="srKeep" style="margin-top:10px" hidden><input type="checkbox" checked><span></span></label>
-    <div class="opts" id="srHints" style="margin-top:10px"></div><p id="srNear" style="margin:10px 0 0" hidden></p><div class="serrow" id="srRow"><img alt=""><div></div></div><div class="ser"></div><p id="srSum" aria-live="polite"></p>
+    <div class="opts" id="srHints" style="margin-top:10px"></div><div id="srPairs" hidden></div><p id="srNear" style="margin:10px 0 0" hidden></p><div class="serrow" id="srRow"><img alt=""><div></div></div><div class="ser"></div><p id="srSum" aria-live="polite"></p>
     <p style="font-size:12px">${tf('Datum se mění v Monumentu. Vrátit ho jde hned nebo později v {0}, do souborů ho zapíšeš v {1}.',link('#dates','Opravě data'),link('#filefix','Opravách do souborů'))}${known.length<list.length?' '+t('Prázdné datum už Monument nejspíš vrátit neumí, opravit na jiné ho ale půjde.'):''}</p>
     <div class="btns"><button type="button" data-close>${t('Zrušit')}</button><button type="button" class="acc" id="srOk"></button></div>`);
   dlg.classList.add('wide');   // zavreni ho zase zuzi, viz compressCompare
@@ -104,7 +110,7 @@ function seriesDlg(ids){
   let around='',ask=null,wait=0;
   /* Pas fotek, podle kterych jde cas poznat: z teze doby, a dokud se datum nevi, podobne oznacene. */
   function strip(p){
-    const at=p.find(x=>x.it.id===X.mark).s,mine=new Set(p.map(x=>x.it.id)),row=$('#srRow'),bar=row.lastChild;
+    const at=p.find(x=>x.it.id===X.mark).s??X.day,mine=new Set(p.map(x=>x.it.id)),row=$('#srRow'),bar=row.lastChild;
     row.firstChild.src=img(X.mark);row.firstChild.alt=BYID.get(X.mark).n||'';
     const show=(key,l,text)=>{
       if(key!==around){around=key;bar.replaceChildren(...l.map(i=>{const b=button('',()=>{if(X.busy)return;pin(X.mark,i.s);paint();});b.type='button';b.dataset.s=i.s;b.title=i.n||'';b.innerHTML=`<img alt="" loading="lazy" src="${img(i.id)}"><span>${dWhen(i.s)}</span>`;return b;}));}
@@ -123,6 +129,21 @@ function seriesDlg(ids){
         if(here()&&!signal.aborted&&d.refs)show('m'+id,d.refs.filter(i=>!mine.has(i.id)),'Podobné fotky s datem. Klepnutím převezmeš jejich čas pro označenou fotku.');},()=>{}),350);}
     }
   }
+  /* Dvojice, ze kterych navrh vzesel; opory jdou jednotlive vypnout, posun hodin jde vzit z jine z nich. */
+  function pairRow(){
+    const box=$('#srPairs');box.hidden=!pairs.length;if(!pairs.length)return;
+    const keep=X.mode==='keep';
+    if(!box.firstChild){
+      box.innerHTML='<p style="margin:10px 0 0"></p><div class="serrow"><div></div></div>';
+      pairs.forEach(p=>{
+        const b=button('',()=>{if(X.busy)return;if(X.mode==='keep'){X.pins.clear();X.pins.set(p.id,p.at);}else if(X.pins.has(p.id))X.pins.delete(p.id);else X.pins.set(p.id,p.at);X.touched=true;X.auto=null;X.mark=p.id;paint();});
+        b.type='button';b.className='pair';b.dataset.pair=p.id;b.title=(BYID.get(p.id)?.n||'')+' = '+(BYID.get(p.ref)?.n||'');
+        b.innerHTML=`<i><img alt="" loading="lazy" src="${img(p.id)}"><img alt="" loading="lazy" src="${img(p.ref)}"></i><span>${dWhen(p.at)}</span>`;box.lastChild.firstChild.append(b);
+      });
+    }
+    box.firstChild.innerHTML=`<b>${t('Podle čeho')}.</b> ${t(keep?'Vlevo je fotka ze série, vpravo podobná fotka s datem. Klepnutím posuneš celou sérii podle jiné dvojice, rozestupy zůstanou.':'Vlevo je fotka ze série, vpravo podobná fotka s datem. Odklikni dvojice, které k sobě nepatří; časy ostatních fotek jsou jen odhad mezi nimi.')}`;
+    box.querySelectorAll('[data-pair]').forEach(b=>{const on=X.pins.has(+b.dataset.pair);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.opacity=on||keep?1:.45;});
+  }
   function paint(date=true,ending=true){
     const p=plan(),y=box.scrollTop,focus=document.activeElement?.dataset?.sr,me=p.find(x=>x.it.id===X.mark),last=p[p.length-1],clash=X.clash;
     if(date)inp.value=local(me.s);
@@ -130,7 +151,7 @@ function seriesDlg(ids){
     $('#srLast').hidden=X.mode==='keep'||p.length<2||last.it.id===X.mark;
     $('#srStep').value=X.spread?'':X.step;
     $('#srGap').hidden=X.mode==='keep';$('#srKeep').hidden=X.mode==='keep'||!X.good.length;
-    strip(p);
+    strip(p);pairRow();
     // nastavene fotky a konec musi byt videt, i kdyz jsou v dlouhe serii daleko
     const part=p.filter((x,n)=>n<SER_SHOW||n===p.length-1||x.it.id===X.mark||X.pins.has(x.it.id));
     const old=new Map([...box.querySelectorAll('button')].map(b=>[+b.dataset.sr,b]));
@@ -138,7 +159,7 @@ function seriesDlg(ids){
       let b=old.get(x.it.id);const set=X.pins.has(x.it.id);
       if(!b){b=button('',()=>{if(X.busy)return;X.mark=x.it.id;paint();});b.type='button';b.dataset.sr=x.it.id;b.title=x.it.n||'';b.innerHTML=`<img alt="" loading="lazy" src="${img(x.it.id)}"><span></span>`;}
       b.classList.toggle('on',x.it.id===X.mark);b.setAttribute('aria-pressed',x.it.id===X.mark);
-      b.lastChild.innerHTML=`${set?`<b title="${t('nastaveno')}">📌 `:''}${x.s==null?'–':dWhen(x.s)}${set?'</b>':''}<small>${esc(x.it.n||'')}${x.it.s==null?'':'<br>'+(x.it.s!==x.s?esc(tf('původně {0}',dWhen(x.it.s))):X.bad.has(x.it.id)?'':t('už má datum'))}</small>`;
+      b.lastChild.innerHTML=`${set?`<b title="${t('nastaveno')}">📌 `:''}${x.s==null?'–':dWhen(x.s)}${set?'</b>':X.mode!=='keep'&&x.change&&pairs.length?` <i>${t('odhad')}</i>`:''}<small>${esc(x.it.n||'')}${x.it.s==null?'':'<br>'+(x.it.s!==x.s?esc(tf('původně {0}',dWhen(x.it.s))):X.bad.has(x.it.id)?'':t('už má datum'))}</small>`;
       return b;
     }));
     box.scrollTop=y;if(focus)box.querySelector(`[data-sr="${focus}"]`)?.focus({preventScroll:true});
@@ -180,11 +201,11 @@ function seriesDlg(ids){
       }
     }catch(e){error=e;}
     try{await refresh();}catch(e){error=error||e;}
-    BUSY=false;document.body.style.cursor='';if(here())dlg.close();
+    BUSY=false;document.body.style.cursor='';if(here())dlg.close();from.done?.();
     if(!done.length)return fail(error||new Error(tf('{0} se nepovedlo',items(todo.length))));
     unselect(done);
     const text=error?tf('Oprava skončila dřív, opraveno je {0} z {1}: {2}',num(done.length),num(todo.length),t(error.message)):tf('Datum opravené: {0}',items(done.length))+'.'+(done.length<todo.length?' '+tf('{0} se nepovedlo',items(todo.length-done.length))+'.':'')+(stale?' '+t('Monument změnu ještě zpracovává.'):'');
-    toast(text,{err:!!error||done.length<todo.length,action:'Vrátit',run:()=>api('/api/dates',{do:'undo',ids:done}).then(async r=>{await refresh();toast(t('Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});}).catch(fail)});
+    toast(text,{err:!!error||done.length<todo.length,action:'Vrátit',run:()=>api('/api/dates',{do:'undo',ids:done}).then(async r=>{await refresh();from.done?.();toast(t('Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});}).catch(fail)});
   };
   paint();
   api('/api/dates',{do:'hints',ids:list.map(i=>i.id)}).then(r=>{

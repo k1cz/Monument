@@ -49,11 +49,11 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 @media(max-width:700px){.dtop .pic{height:34vh}.dgrid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}}
 </style>`);
 let DT=null; // {data, tab, at, cur, refs, mates, last}: seznam vadnych fotek a rozdelana oprava
-const DTABS=[['clear','Jasné případy'],['none','Bez data'],['bad','Nesmyslné datum'],['name','Datum jen v názvu'],['fixed','Opravené']];
+const DTABS=[['clear','Jasné případy'],['series','Série'],['none','Bez data'],['bad','Nesmyslné datum'],['name','Datum jen v názvu'],['fixed','Opravené']];
 const DWHY={none:'Nemá žádné datum.',future:'Datum je v budoucnosti.',reset:'Vypadá to na vynulované hodiny ve fotoaparátu.',early:'Digitální fotka nemůže být tak stará.',name:'Datum zná jen název souboru, Monument ho nemá.'};
 const DSIM={copy:'téměř stejná',look:'podobná',seq:'sousední číslo souboru',ai:'podobný obsah',time:'podobný čas'};
 const dWhen=s=>s==null?t('bez data'):new Date(s*1000).toLocaleString(LOC,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
-const dList=()=>DT.tab==='fixed'?DT.data.fixed:DT.tab==='clear'?DT.data.clear:DT.data.items.filter(i=>DT.tab==='bad'?!['none','name'].includes(i.why):i.why===DT.tab);
+const dList=()=>DT.tab==='fixed'?DT.data.fixed:DT.tab==='clear'?DT.data.clear:DT.tab==='series'?DT.data.series||[]:DT.data.items.filter(i=>DT.tab==='bad'?!['none','name'].includes(i.why):i.why===DT.tab);
 const dHere=()=>ROUTE.v==='dates';
 async function datesPage(){
   $('#page').innerHTML='<div class="dt"></div>';
@@ -93,15 +93,16 @@ function dFill(write,pause=0){
   dStop(false);
   DIMG.timer=setTimeout(()=>{main.querySelectorAll('img[data-src]:not([src])').forEach(m=>DEYE.observe(m));dPump();},pause);
 }
-addEventListener('hashchange',()=>{if(!dHere()){dStop();DT?.cur?.ac?.abort();if(DT?.cur?.wait)DT.cur=null;}});
+addEventListener('hashchange',()=>{if(!dHere()){dStop();window.dSeriesStop?.();DT?.cur?.ac?.abort();if(DT?.cur?.wait)DT.cur=null;}});
 function dDraw(){
-  if(!dHere()||!$('.dt'))return;dStop();
+  if(!dHere()||!$('.dt'))return;dStop();window.dSeriesStop?.();
   const box=$('.dt'),list=dList();box.innerHTML='<div class="opts"></div><div id="dMain"></div>';
   const was=DT.tab;
   DTABS.forEach(([k,name])=>{DT.tab=k;const n=dList().length,b=button('',()=>{DT.tab=k;DT.at=0;DT.cur?.ac?.abort();DT.cur=null;dDraw();});b.innerHTML=`${esc(t(name))}<span>${num(n)}</span>`;b.classList.toggle('on',k===was);b.setAttribute('aria-pressed',k===was);box.firstChild.append(b);});
-  DT.tab=was;$('#sub').textContent=['fixed','clear'].includes(was)||!list.length?'':num(Math.min(DT.at,list.length-1)+1)+' / '+num(list.length);
+  DT.tab=was;$('#sub').textContent=['fixed','clear','series'].includes(was)||!list.length?'':num(Math.min(DT.at,list.length-1)+1)+' / '+num(list.length);
   if(was==='fixed')return dFixed(list);
   if(was==='clear')return dClear(list);
+  if(was==='series')return window.dSeries?.(list);
   if(!list.length){$('#dMain').innerHTML='<div class="empty">Všechny fotky tu mají datum v pořádku.</div>';return;}
   DT.at=Math.max(0,Math.min(DT.at,list.length-1));
   const id=list[DT.at].id;

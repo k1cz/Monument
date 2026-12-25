@@ -57,6 +57,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file
   name (also `010520071917.jpg`; other photos of that series tell whether the end is a time or a counter) or from the best
   match, ready to confirm. **Clear cases** lists the ones that can be checked at a glance and confirmed together; related undated photos can be fixed along with it and the place can be taken over.
+  The device refuses a place, so Studio remembers it and adds it with *Fixes into files* or an export.
   The device only changes its own catalog, the stored original keeps its EXIF, so the corrected date and location are
   written into EXIF when a JPEG is exported (other formats only get the right file time). Original values are kept in
   the git‑ignored `dates.json`; a wrong date can be put back, but the device probably cannot store an empty one

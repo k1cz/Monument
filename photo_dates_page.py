@@ -15,8 +15,8 @@ Object.assign(EN,{
 'Opravit zároveň':'Fix together','Další fotky se špatným datem, které k ní asi patří. Klikni na ty, které mají dostat stejné datum.':'More photos with a wrong date that probably belong with it. Click the ones that should get the same date.',
 'Vybrat všechny':'Select all','Nové datum a čas':'New date and time','Převzít i místo: {0}':'Also take the place: {0}','Opravit datum':'Fix date','Opravit {0}':'Fix {0}',
 'Datum je správně':'The date is right','Nechat bez data':'Leave without a date','Vybrané fotky jsou z různých dní, datum je podle nejpodobnější z nich.':'The selected photos are from different days, the date comes from the most similar one.',
-'Datum je opravené':'The date is fixed','Datum opravené: {0}':'Dates fixed: {0}','{0} se nepovedlo':'{0} failed','Místo Monument nepřijal.':'The Monument did not accept the place.',
-'Monument změnu ještě zpracovává.':'The Monument is still processing the change.','Fotka se už nebude nabízet':'The photo will not be offered again','Změna je vrácená':'The change is undone','Datum je vrácené, místo zůstalo.':'The date is restored, the place stayed.',
+'Datum je opravené':'The date is fixed','Datum opravené: {0}':'Dates fixed: {0}','{0} se nepovedlo':'{0} failed','Místo se doplní, až opravu zapíšeš do souboru.':'The place is added when you write the fix into the file.',
+'Monument změnu ještě zpracovává.':'The Monument is still processing the change.','Fotka se už nebude nabízet':'The photo will not be offered again','Změna je vrácená':'The change is undone',
 'Datum se mění v Monumentu. Uložený originál zůstává, jaký byl; opravené datum dostane do EXIF až soubor JPEG při exportu.':'The date changes on the Monument. The stored original stays as it was; the fixed date is written into EXIF when a JPEG is exported.',
 'Jasné případy':'Clear cases','Tady je datum poznat z názvu souboru nebo z téměř stejné fotky. Projdi je, odklikni, co nesedí, a potvrď zbytek najednou.':'Here the date is clear from the file name or a near-identical photo. Look through them, click off what is wrong and confirm the rest at once.',
 'Žádné další jasné případy tu nejsou.':'There are no more clear cases.','z názvu souboru':'from the file name','den z názvu, čas z vedlejší fotky':'day from the name, time from a neighboring photo','z téměř stejné fotky':'from a near-identical photo','ze sousedních čísel souborů':'from neighboring file numbers','hodina jen odhadem':'the hour is a guess',
@@ -193,7 +193,7 @@ async function dNext(gone){
   dDraw();if(dHere()&&at<0)$('#page').scrollTop=0;
 }
 const dUndo=ids=>api('/api/dates',{do:'undo',ids}).then(r=>{
-  toast(t(r.unplaced?'Datum je vrácené, místo zůstalo.':'Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});DT.cur=null;return dNext([]);},fail);
+  toast(t('Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});DT.cur=null;return dNext([]);},fail);
 async function dFix(from){
   const X=DT.cur;if(X.busy)return;X.busy=true;dBar();document.body.style.cursor='progress';
   try{
@@ -233,8 +233,9 @@ async function dMany(pick,go){
 function dDone(r){
   const text=[(r.done.length>1?tf('Datum opravené: {0}',items(r.done.length)):t('Datum je opravené'))+'.'];
   if(r.failed)text.push(tf('{0} se nepovedlo',items(r.failed))+'.');
-  if(r.unplaced)text.push(t('Místo Monument nepřijal.'));else if(r.stale)text.push(t('Monument změnu ještě zpracovává.'));
-  toast(text.join(' '),{action:'Vrátit',run:()=>dUndo(r.done)});
+  if(r.placed)text.push(t('Místo se doplní, až opravu zapíšeš do souboru.'));
+  if(r.stale)text.push(t('Monument změnu ještě zpracovává.'));
+  toast(text.join(' '),{link:r.placed?['Opravy do souborů','#filefix']:null,action:'Vrátit',run:()=>dUndo(r.done)});
   return dNext(r.done);
 }
 function dFixed(list){

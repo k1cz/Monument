@@ -136,17 +136,16 @@ class DatesTest(unittest.TestCase):
         ms.sync()
         when = at("2018-07-14 15:20:00")
         r = pd.fix(ms, {"id": 1, "mates": [2], "refs": [3], "s": when, "place": 3})
-        self.assertEqual((r["done"], r["failed"], r["unplaced"], r["stale"]), ([1, 2], 0, 0, False))
+        self.assertEqual((r["done"], r["failed"], r["placed"], r["stale"]), ([1, 2], 0, 2, False))
         self.assertEqual((self.shot(1), self.shot(2)), (when, when + 930))              # rozestup zustal
-        self.assertEqual(ms.CAT.tables["content"][2]["location_id"], 7)
-        self.assertEqual(self.writes(), [("PUT", "content", {"cids": [1, 2], "location_id": 7}),
-                                         ("PUT", "content", {"cids": [1], "taken_at": when}),
+        self.assertEqual(tuple(pd.state()["fixed"][2]["pos"]), (49.5, 18.25))
+        self.assertEqual(self.writes(), [("PUT", "content", {"cids": [1], "taken_at": when}),      # misto zarizeni odmita
                                          ("PUT", "content", {"cids": [2], "taken_at": when + 930})])
         self.assertEqual(pd.overview(ms)["items"], [])
         pd.STATE = None
         self.assertEqual({f["id"] for f in pd.overview(ms)["fixed"]}, {1, 2})
         r = pd.undo(ms, {"ids": [1, 2]})
-        self.assertEqual((sorted(r["done"]), r["unplaced"]), ([1, 2], 2))               # misto zpatky smazat nejde
+        self.assertEqual(sorted(r["done"]), [1, 2])
         self.assertEqual((self.shot(1), self.shot(2)), (at("2000-01-01 00:10:00"), at("2000-01-01 00:25:30")))
         self.assertEqual(pd.overview(ms)["fixed"], [])
 
@@ -176,21 +175,20 @@ class DatesTest(unittest.TestCase):
                 pd.fix(ms, {"id": 1, "s": s})
         self.assertEqual(self.writes(), [])
 
-    def test_refused_place_does_not_cost_the_date(self):
-        """Skutecne zarizeni (firmware 3.3.5) odmita location_id chybou 400 Validation error."""
-        self.dev.photo(1)
-        self.dev.photo(2, "2018-07-14 15:00:00", location_id=7, geo_lat=49.5, geo_lon=18.25)
+    def test_place_is_offered_only_when_it_can_be_written(self):
+        """Poloha se dostane jen do JPEG a jen od fotky, ktera ma souradnice."""
+        self.dev.photo(1, filename="IMG_0101.jpg")
+        self.dev.photo(2, "2018-07-14 15:00:00", filename="IMG_0100.jpg", location_id=7)
+        self.dev.photo(3, "2018-07-14 15:00:00", filename="IMG_0102.jpg", location_id=7, geo_lat=49.5, geo_lon=18.25)
+        self.dev.photo(4, filename="IMG_0103.heic")
         ms.sync()
-
-        def refuse(path, method="GET", body=None, *a, _r=ms.dev_json, **kw):
-            return (400, {"message": "Validation error"}) if method == "PUT" and "location_id" in body else \
-                _r(path, method, body, *a, **kw)
-        with mock.patch.object(ms, "dev_json", side_effect=refuse):
-            r = pd.fix(ms, {"id": 1, "refs": [2], "s": at("2018-07-14 15:00:00"), "place": 2})
-        self.assertEqual((r["done"], r["failed"], r["unplaced"], r["stale"]), ([1], 0, 1, False))
-        self.assertEqual(self.shot(1), at("2018-07-14 15:00:00"))
-        entry = pd.state()["fixed"][1]          # poloha zustane aspon pro EXIF pri exportu
-        self.assertEqual((entry["loc"], tuple(entry["pos"])), (None, (49.5, 18.25)))
+        d = pd.near(ms, 1)
+        self.assertEqual((d["placed"], {r["id"]: r["loc"] for r in d["refs"]}), (False, {2: False, 3: True}))
+        self.assertTrue(pd.near(ms, 4)["placed"])
+        when = at("2018-07-14 15:00:00")
+        self.assertEqual(pd.fix(ms, {"id": 4, "s": when, "place": 3})["placed"], 0)
+        self.assertEqual(pd.fix(ms, {"id": 1, "s": when, "place": 2})["placed"], 0)
+        self.assertEqual([pd.state()["fixed"][i]["pos"] for i in (1, 4)], [None, None])
 
     def test_lost_answer_is_recognized(self):
         self.dev.photo(1)
@@ -286,7 +284,7 @@ class DatesTest(unittest.TestCase):
         self.dev.photo(2, "2012-03-04 10:00:00", filename="IMG_0100.jpg")
         self.dev.photo(3, "2012-03-04 10:10:00", filename="IMG_0102.jpg")
         self.dev.photo(4, filename="a.jpg")
-        self.dev.photo(5, "2015-06-07 08:00:00", filename="b.jpg", location_id=7)
+        self.dev.photo(5, "2015-06-07 08:00:00", filename="b.jpg", location_id=7, geo_lat=45.1, geo_lon=13.6)
         self.dev.add("Translation", [{"id": 1, "type": 1, "record_id": 1, "language": "en", "string": "Rovinj"}])
         self.dev.add("Location", [{"id": 7, "city_id": 1}])
         ms.sync()
@@ -298,8 +296,8 @@ class DatesTest(unittest.TestCase):
             pd.fix_many(ms, {"items": [{"id": 1, "s": 5000000}]})
         self.assertEqual(self.writes(), [])
         r = pd.fix_many(ms, {"items": [{"id": x["id"], "s": x["s"]} for x in c]})
-        self.assertEqual((sorted(r["done"]), r["failed"], r["unplaced"]), ([1, 4], 0, 0))
-        self.assertEqual(ms.CAT.tables["content"][4]["location_id"], 7)
+        self.assertEqual((sorted(r["done"]), r["failed"], r["placed"]), ([1, 4], 0, 1))
+        self.assertEqual(tuple(pd.state()["fixed"][4]["pos"]), (45.1, 13.6))
         self.assertEqual((pd.overview(ms)["clear"], len(pd.overview(ms)["fixed"])), ([], 2))
 
     def test_http(self):

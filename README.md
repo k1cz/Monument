@@ -34,7 +34,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   one person's, across the library, map, trips, memories, albums and people. It only narrows the view; you stay signed
   in as yourself, so rotation, clean-up and trash still cover your own photos only
 - **Trips** – days spent more than 30 km from the usual place of that year, one click makes an album.
-  **Change photo** picks the photo that stands for the trip; the choice stays on this PC in the git‑ignored `covers.json`
+  **Change photo** picks the photo that stands for the trip and **Rename** gives it your own name, used also for
+  albums, exports, collages and highlights made from it. Both stay on this PC in the git‑ignored `covers.json`
 - **Memories** – photos taken around today's date in previous years
 - **Albums** – create, rename, set cover, delete, add and remove photos; deleted albums can be viewed and restored
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change
@@ -77,7 +78,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   listed separately with nothing preselected. The search waits while confirmed photos are being turned. Confirmed
   photos are turned one by one in a slow queue that survives a restart, and each can be undone. On 1,000 public
   photos the clear cases held 60 % of the truly rotated ones and 0.6 % of the upright ones, so look before you confirm.
-  Straightened JPEGs can be sent on to **Fixes into files** from the same page
+  Straightened JPEGs can be sent on to **Fixes into files** from the same page. HEIC photos are
+  decoded on your PC by a small add-on (pi-heif, 2 MB) that the page offers to download; RAW files (DNG) are left out
 - **Restore old photos** (optional, needs the local AI install) – removes noise and grain, enlarges 2× or 4× and revives
   faded colors. A before/after slider with a zoom on every face shows what changed; the result is saved as a **new copy**
   with the original's date and place, the original is only read. The default method stays close to the source; the

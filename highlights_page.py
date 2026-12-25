@@ -21,7 +21,7 @@ function spanOf(list){const a=list.filter(i=>i&&i.s!=null).map(i=>i.s);if(!a.len
 /* q = {ids} nebo {year}; nazev a podtitul jdou v dialogu prepsat */
 function filmAction(){
   const b=button('Sestřih',()=>{
-    if(ROUTE.v==='trip'){const tp=TRIPS.find(x=>x.id===ROUTE.id);filmDlg({ids:LIST.map(i=>i.id)},tp.place?tp.place+(tp.country&&tp.country!=='Česko'?', '+tp.country:''):t('Výlet'),range(tp.a,tp.b));}
+    if(ROUTE.v==='trip'){const tp=TRIPS.find(x=>x.id===ROUTE.id);filmDlg({ids:LIST.map(i=>i.id)},tripPlace(tp),range(tp.a,tp.b));}
     else filmDlg({ids:LIST.map(i=>i.id)},$('#title').textContent,spanOf(LIST));
   });
   $('#actions').append(b);

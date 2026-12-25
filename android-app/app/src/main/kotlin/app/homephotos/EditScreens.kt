@@ -55,7 +55,9 @@ import java.time.format.FormatStyle
 fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val mine = items.filter { it.mine }
     val photos = mine.filter { !it.video }
-    val sheet = items.size in 2..Collage.MOST && items.none { it.video }
+    val still = items.none { it.video }
+    val sheet = items.size in 2..Collage.MOST && still
+    val moving = items.size in 2..MOST_FRAMES && still
     val album by read(model, shelf) { l -> (shelf as? Shelf.InAlbum)?.let { s -> l.catalog.albums().find { it.id == s.id && it.mine } } }
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
     val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
@@ -72,6 +74,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
             if (sheet) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { open = false; model.pages += Page.Making(items); done() })
+            if (moving) DropdownMenuItem({ Text(stringResource(R.string.gif_make)) }, { open = false; model.pages += Page.Moving(items); done() })
             if (photos.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_right)) }, { turn(90) })

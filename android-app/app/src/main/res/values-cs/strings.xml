@@ -224,6 +224,16 @@
     <string name="notes_save">Uložit jako soubor</string>
     <string name="notes_saved">Záznam chyb je uložený</string>
     <string name="notes_failed">Záznam chyb se nepodařilo uložit</string>
+    <string name="gif">GIF</string>
+    <string name="gif_make">Vytvořit GIF</string>
+    <string name="gif_saved">GIF je v galerii telefonu</string>
+    <string name="gif_failed">GIF se nepodařilo vytvořit. Je zařízení dostupné?</string>
+    <string name="gif_getting">Načítají se fotky: %1$d z %2$d</string>
+    <string name="gif_as_photo">Jako fotka</string>
+    <string name="gif_slow">Pomalu</string>
+    <string name="gif_normal">Normálně</string>
+    <string name="gif_fast">Rychle</string>
+    <string name="gif_back">Tam a zpět</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>

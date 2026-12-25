@@ -60,6 +60,8 @@ sealed interface Page {
     data object Computer : Page
     /** Making a collage of the photos. */
     data class Making(val items: List<Item>) : Page
+    /** Making an animation of the photos. */
+    data class Moving(val items: List<Item>) : Page
     data object Cleaning : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
@@ -254,30 +256,46 @@ class Model(app: Application) : AndroidViewModel(app) {
         BackupWorker.chosen(getApplication())
     }
 
-    // ---- collages ----
+    // ---- collages and animations ----
     val drawing = MutableStateFlow(false)
 
-    private fun collage(plan: CollagePlan, use: suspend (Bitmap) -> Unit) = viewModelScope.launch {
+    private fun making(failed: Int, what: suspend () -> Unit) = viewModelScope.launch {
         if (!drawing.compareAndSet(expect = false, update = true)) return@launch
         try {
-            val link = home.link.value ?: return@launch
-            use(withContext(Dispatchers.Default) { draw(getApplication(), link, plan) })
+            what()
         } catch (e: IOException) {
-            home.journal.add("Collage failed, ${Journal.brief(e)}")
-            _messages.emit(R.string.collage_failed)
+            home.journal.add("Making a picture failed, ${Journal.brief(e)}")
+            _messages.emit(failed)
         } finally {
             drawing.value = false
         }
     }
 
+    private fun collage(plan: CollagePlan, use: suspend (Bitmap) -> Unit) = making(R.string.collage_failed) {
+        home.link.value?.let { link -> use(withContext(Dispatchers.Default) { draw(getApplication(), link, plan) }) }
+    }
+
     fun saveCollage(plan: CollagePlan) = collage(plan) { picture ->
-        withContext(Dispatchers.IO) { saveToGallery(getApplication(), collageName()) { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+        withContext(Dispatchers.IO) {
+            saveToGallery(getApplication(), madeName("collage", "jpg"), "image/jpeg") { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        }
         _messages.emit(R.string.collage_saved)
     }
 
     fun shareCollage(plan: CollagePlan, open: (Intent) -> Unit) = collage(plan) { picture ->
         open(sending(withContext(Dispatchers.IO) {
-            shared().resolve(collageName()).also { f -> f.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+            shared().resolve(madeName("collage", "jpg")).also { f -> f.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+        }))
+    }
+
+    fun saveGif(frames: List<Bitmap>, ms: Int) = making(R.string.gif_failed) {
+        withContext(Dispatchers.Default) { saveToGallery(getApplication(), madeName("animation", "gif"), "image/gif") { it.gif(frames, ms) } }
+        _messages.emit(R.string.gif_saved)
+    }
+
+    fun shareGif(frames: List<Bitmap>, ms: Int, open: (Intent) -> Unit) = making(R.string.gif_failed) {
+        open(sending(withContext(Dispatchers.Default) {
+            shared().resolve(madeName("animation", "gif")).also { f -> f.outputStream().use { it.gif(frames, ms) } }
         }))
     }
 

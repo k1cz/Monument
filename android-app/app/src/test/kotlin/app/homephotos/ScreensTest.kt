@@ -758,3 +758,40 @@ class NotesTest : Screens() {
         }
     }
 }
+
+class GifScreenTest : Screens() {
+    @Test
+    fun `chosen photos make an animation in the gallery`() {
+        val media = FakeMedia.install()
+        start()
+        val library = app.home.link.value!!.library.items(Shelf.Library)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            val tiles = rule.onAllNodes(hasContentDescription("IMG_", substring = true))
+            tiles[0].performTouchInput { longClick() }
+            wait("Vybrána 1")
+            for (n in 1..11) if (!library[n].video && rule.onAllNodesWithText("Vybrány 4").fetchSemanticsNodes().isEmpty()) tiles[n].performClick()
+            wait("Vybrány 4")
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Vytvořit GIF")
+            tap("Vytvořit GIF")
+            rule.mainClock.autoAdvance = false      // the animation never comes to rest
+            fun until(what: () -> Boolean) = rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); what() }
+            fun gone() = rule.onAllNodesWithText("Načítají se", substring = true).fetchSemanticsNodes().isEmpty()
+            until { rule.onAllNodesWithText("Čtverec").fetchSemanticsNodes().isNotEmpty() }
+            until(::gone)
+            tap("Čtverec")
+            tap("Rychle")
+            tap("Tam a zpět")
+            repeat(20) { rule.mainClock.advanceTimeBy(20) }
+            until(::gone)
+            shot("z-gif", 5)
+            tap("Uložit do telefonu")
+            until { media.made.singleOrNull()?.first?.getAsInteger("is_pending") == 0 }
+        }
+        val (values, file) = media.made.single()
+        assertEquals("image/gif", values.getAsString("mime_type"))
+        File(System.getProperty("shots")!!).resolve("za.gif").writeBytes(file.readBytes())
+        assertEquals("GIF89a", file.readBytes().decodeToString(0, 6))
+    }
+}

@@ -104,6 +104,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Cleaning -> saved.SaveableStateProvider("cleaning") { CleanupScreen(model) }
             is Page.Faces -> FacesScreen(model, page)
             is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
+            is Page.Moving -> saved.SaveableStateProvider("gif") { GifScreen(model, page) }
             Page.Computer -> StudioScreen(model)
             Page.Notes -> NotesScreen(model)
             Page.AboutDevice -> DeviceScreen(model)

@@ -15,7 +15,7 @@ rozpozna samo (24. 12. 2026 behem par minut, i kdyz uz byla puvodni v kosi), pro
 """
 import hashlib, os, shutil, time
 
-import exif_write, photo_dates, photo_turns
+import exif_write, photo_dates, photo_turns, studio_log
 from copy_to_me import DONE, ERROR, QUEUED, REST, SHOWN, WAITING, CopyError, Copier, InTrash, Unavailable, _live
 from file_fix_page import JS
 from pc_backup import upload
@@ -148,6 +148,7 @@ class Fixer(Copier):
             self.bad += 1
             if self.bad >= STOP_AFTER:
                 self.bad = STOP_AFTER - 1       # po prestavce staci jedna dalsi chyba a prijde delsi
+                studio_log.note("queue", "Fixes into files: several photos failed, the queue rests for {} s".format(self.rest))
                 self.resting, self.why = time.time() + self.rest, str(e)
                 self.rest = min(2 * self.rest, LONGEST_REST)
 
@@ -235,6 +236,7 @@ class Fixer(Copier):
             try:
                 self.sync()
             except Unavailable:
+                studio_log.note("queue", "Fixes into files: no answer, the queue rests for {} s".format(REST))
                 self.resting, self.why = time.time() + REST, "Zařízení neodpovídá"
         there = self.dev.people([i for j in jobs for i in (j["id"], j["new_id"])])
         with self.lock:

@@ -11,6 +11,7 @@ Polozky druheho uzivatele se jen ctou. Nic z nich se nemeni ani nemaze.
 """
 import hashlib, http.client, json, os, shutil, threading, time
 
+import studio_log
 from copy_to_me_page import JS
 from pc_backup import MIME, BackupError, name_key, upload
 
@@ -225,6 +226,7 @@ class Copier:
                 self.fail(job, e)
             else:
                 self.update(job, tries=tries)
+                studio_log.note("queue", "{} {}: {}. The queue rests for {} s".format(type(self).__name__, job["id"], e, REST))
                 self.resting, self.why = time.time() + REST, str(e)
         except Exception as e:
             self.fail(job, e)
@@ -234,6 +236,7 @@ class Copier:
         return True
 
     def fail(self, job, e):
+        studio_log.note("queue", "{} {}: {!r}".format(type(self).__name__, job["id"], e))
         self.clean(job["id"])
         self.update(job, state=ERROR, error=str(e) or type(e).__name__, tries=0)
 

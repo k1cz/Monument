@@ -8,7 +8,7 @@ zustat, jak je, se pamatuje v turns.json, aby slo vsechno vratit.
 """
 import hashlib, http.client, json, os, subprocess, threading, time, urllib.error, urllib.request
 
-import ai_env, ai_search, original_read, photo_dates
+import ai_env, ai_search, original_read, photo_dates, studio_log
 from photo_turns_page import JS
 
 FILE = os.path.join(ai_env.APP_DIR, "turns.json")       # git ho ignoruje
@@ -74,6 +74,8 @@ class Turner:
         with self.lock:
             job.update(kw)
             self.save()
+        if kw.get("state") == ERROR:
+            studio_log.note("queue", "Turning {}: {}".format(job["id"], kw.get("error")))
 
     # ---- hledani ----
     def items(self):
@@ -308,6 +310,7 @@ class Turner:
                 self.update(job, state=ERROR, error=str(e))
             else:
                 self.update(job, tries=tries)
+                studio_log.note("queue", "Turning {}: {}. The queue rests for {} s".format(job["id"], e, REST))
                 self.resting = time.time() + REST
         except Exception as e:
             self.update(job, state=ERROR, error=str(e) or type(e).__name__)

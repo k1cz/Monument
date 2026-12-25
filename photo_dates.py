@@ -5,13 +5,14 @@ Oprava data: fotky bez data nebo s nesmyslnym datem dostanou datum (a misto) od 
 Monument meni jen udaje ve sve databazi, soubor s fotkou zustava, jaky byl. Spravne datum do EXIF proto dopise
 az export (viz stamp). Puvodni hodnoty se ukladaji do dates.json, aby sla zmena vratit.
 """
-import contextlib, json, math, operator, os, pathlib, re, sqlite3, struct, threading, time
+import contextlib, heapq, json, math, operator, os, pathlib, re, sqlite3, struct, threading, time
 
 import exif_write
+import studio_log
 from photo_dates_page import JS
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dates.json")    # git ho ignoruje
-LOCK = threading.RLock()        # chrani STATE
+LOCK = studio_log.Lock("dates")     # chrani STATE
 WRITING = threading.Lock()      # vzdy nejvys jeden zapis do zarizeni
 STATE = None                    # {"fixed": {id: zaznam}, "ok": {id: datum, ktere je v poradku}}
 VIEW = {"key": None, "data": None}
@@ -298,22 +299,69 @@ def ai_file(app):
     return os.path.join(app.CACHE_DIR, "ai", "index.db")
 
 
+class Signs:
+    """Znamenka vektoru z indexu hledani v obsahu, jedno cislo na fotku.
+
+    Presne porovnat vsechny vektory trva u 77 tisic fotek pres 5 sekund. Pocet stejnych znamenek je za par setin a presne
+    se pak porovna jen CLOSE nejblizsich. Zmereno na skutecne knihovne: v nich bylo vsech 252 hledanych fotek z 252.
+    """
+    CLOSE = 1000
+    BIT = bytes(b"01"[i >> 7] for i in range(256))      # znamenko je nejvyssi bit druheho bajtu cisla float16
+
+    def __init__(self):
+        self.lock, self.key, self.last, self.rows = threading.Lock(), None, 0, []
+
+    def load(self, db, path):
+        """Docte, co v indexu pribylo; po smazani radku se cte cely znovu (cislo gen zvedne ai_worker.py)."""
+        key = (path, db.execute("SELECT v FROM meta WHERE k='gen'").fetchone()[0])
+        if key != self.key:
+            self.key, self.last, self.rows = key, 0, []
+        for n, cid, v in db.execute("SELECT id, cid, v FROM vec WHERE id>? AND kind='look' ORDER BY id", (self.last,)):
+            self.rows.append((n, cid, len(v), int(v[1::2].translate(self.BIT), 2)))
+            self.last = n
+
+    def similar(self, db, path, cid):
+        """[(podobnost, id)] od nejpodobnejsi"""
+        me = db.execute("SELECT v FROM vec WHERE kind='look' AND cid=?", (cid,)).fetchone()
+        if not me:
+            return []
+        with self.lock:
+            self.load(db, path)
+            rows = self.rows[:]
+        size, sign = len(me[0]), int(me[0][1::2].translate(self.BIT), 2)
+        close = heapq.nsmallest(self.CLOSE, ((bin(s ^ sign).count("1"), n) for n, i, z, s in rows if i != cid and z == size))
+        unpack = struct.Struct("{}e".format(size // 2)).unpack
+        mine, out = unpack(me[0]), []
+        for k in range(0, len(close), 500):     # SQLite nebere libovolne mnoho parametru
+            ids = [n for _, n in close[k:k + 500]]
+            out += [(_dot(mine, unpack(v)), i) for i, v in db.execute(
+                "SELECT cid, v FROM vec WHERE id IN ({})".format(",".join("?" * len(ids))), ids)]
+        return sorted(out, reverse=True)
+
+
+SIGNS = Signs()
+
+
 def ai_similar(app, cid):
     """[(podobnost, id)] podle hledani v obsahu, kdyz je nainstalovane a fotku uz zna. Index se jen cte."""
-    if not os.path.exists(ai_file(app)):
+    path = ai_file(app)
+    if not os.path.exists(path):
         return []
     try:
-        with contextlib.closing(sqlite3.connect(pathlib.Path(ai_file(app)).as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-            me = db.execute("SELECT v FROM vec WHERE kind='look' AND cid=?", (cid,)).fetchone()
-            if not me:
-                return []
-            unpack = struct.Struct("{}e".format(len(me[0]) // 2)).unpack
-            mine = unpack(me[0])
-            return sorted(((_dot(mine, unpack(v)), i) for i, v in db.execute("SELECT cid, v FROM vec WHERE kind='look'")
-                           if i != cid and len(v) == len(me[0])), reverse=True)
-    except (sqlite3.Error, struct.error) as e:
+        with contextlib.closing(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            return SIGNS.similar(db, path, cid)
+    except (sqlite3.Error, struct.error, ValueError, TypeError) as e:
         print("Dates: content index not used:", e)
         return []
+
+
+NEAR = threading.Lock()         # hledani podobnych zabere cely procesor, vic naraz by jen brzdilo zbytek Studia
+
+
+def near_one(app, cid, gone):
+    """near() po jednom; hledani pro fotku, ze ktere uz clovek odesel (gone), se vynecha."""
+    with NEAR:
+        return {} if gone() else near(app, cid)
 
 
 def near(app, cid):
@@ -618,14 +666,14 @@ def stamp(app, c, path):
 
 
 # ======================= HTTP =======================
-def get(app, path, q):
+def get(app, path, q, gone=lambda: False):
     """(typ, telo) pro GET, nebo None, kdyz adresa patri jinam."""
     if path == "/dates.js":
         return "text/javascript; charset=utf-8", JS
     if path == "/api/dates":
         return "application/json", overview(app)
     if path == "/api/dates_near":
-        return "application/json", near(app, int(q["id"]))
+        return "application/json", near_one(app, int(q["id"]), gone)
     return None
 
 

@@ -173,6 +173,11 @@ private like the photos; delete that folder to remove it. To remove the AI itsel
 On Linux: `python3 -m venv ai-env && ai-env/bin/pip install -r requirements-ai.txt && ai-env/bin/python ai_worker.py setup
 && touch ai-env/ready.txt` (not tested).
 
+## When something goes wrong
+Studio writes errors, slow answers of the device, long waits and script errors of the page to `logs/studio.log` (git‑ignored, at most
+8 MB). **Settings → Error log** downloads it as one text file. The device key, search queries and names of people are left out of the
+download; file names may be in it, so look through it before you post it publicly.
+
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).

@@ -67,30 +67,59 @@ async function datesPage(){
     dDraw();
   }catch(e){if(dHere())$('#page').innerHTML=`<div class="empty">${esc(t(e.message))}</div>`;}
 }
+/* Prohlizec drzi k serveru jen 6 spojeni. Obrazky si proto berou nejvys 4, nactou se, az kdyz jsou videt, a s odchodem
+   od fotky se zrusi; jinak by na ne cekalo vsechno ostatni vcetne hledani a zapisu. */
+const DPAUSE=150,DSEARCH=350; // ms bez dalsiho kliknuti, nez se zacne nacitat obrazek a hledat podobne fotky
+const DIMG={wait:[],now:new Set(),timer:0};
+const DEYE=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){DEYE.unobserve(e.target);DIMG.wait.push(e.target);dPump();}}),{rootMargin:'200px'});
+const dSrcOf=id=>`data-src="${img(id)}"`;
+function dPump(){
+  while(DIMG.now.size<4&&DIMG.wait.length){
+    const m=DIMG.wait.shift();if(!m.isConnected)continue;
+    const bad=m.onerror,end=()=>{DIMG.now.delete(m);dPump();};
+    DIMG.now.add(m);m.onload=end;m.onerror=()=>{end();bad?.call(m);};m.src=m.dataset.src;
+  }
+}
+function dStop(all=true){
+  clearTimeout(DIMG.timer);DEYE.disconnect();DIMG.wait=[];
+  for(const m of [...DIMG.now])if(all||!m.isConnected){m.onload=m.onerror=null;m.removeAttribute('src');DIMG.now.delete(m);}
+}
+/* Prepise obsah a spusti nacitani. Obrazky, ktere uz v nem byly (i rozdelane), zustanou, ostatni rozdelane se zrusi. */
+function dFill(write,pause=0){
+  const main=$('#dMain'),old=new Map();
+  main.querySelectorAll('img[src]').forEach(m=>{if(!m.complete||m.naturalWidth)old.set(m.dataset.src,m);});
+  write();
+  main.querySelectorAll('img[data-src]:not([src])').forEach(m=>{const o=old.get(m.dataset.src);if(o){old.delete(m.dataset.src);m.replaceWith(o);}});
+  dStop(false);
+  DIMG.timer=setTimeout(()=>{main.querySelectorAll('img[data-src]:not([src])').forEach(m=>DEYE.observe(m));dPump();},pause);
+}
+addEventListener('hashchange',()=>{if(!dHere()){dStop();DT?.cur?.ac?.abort();if(DT?.cur?.wait)DT.cur=null;}});
 function dDraw(){
-  if(!dHere()||!$('.dt'))return;
+  if(!dHere()||!$('.dt'))return;dStop();
   const box=$('.dt'),list=dList();box.innerHTML='<div class="opts"></div><div id="dMain"></div>';
   const was=DT.tab;
-  DTABS.forEach(([k,name])=>{DT.tab=k;const n=dList().length,b=button('',()=>{DT.tab=k;DT.at=0;DT.cur=null;dDraw();});b.innerHTML=`${esc(t(name))}<span>${num(n)}</span>`;b.classList.toggle('on',k===was);b.setAttribute('aria-pressed',k===was);box.firstChild.append(b);});
+  DTABS.forEach(([k,name])=>{DT.tab=k;const n=dList().length,b=button('',()=>{DT.tab=k;DT.at=0;DT.cur?.ac?.abort();DT.cur=null;dDraw();});b.innerHTML=`${esc(t(name))}<span>${num(n)}</span>`;b.classList.toggle('on',k===was);b.setAttribute('aria-pressed',k===was);box.firstChild.append(b);});
   DT.tab=was;$('#sub').textContent=['fixed','clear'].includes(was)||!list.length?'':num(Math.min(DT.at,list.length-1)+1)+' / '+num(list.length);
   if(was==='fixed')return dFixed(list);
   if(was==='clear')return dClear(list);
   if(!list.length){$('#dMain').innerHTML='<div class="empty">Všechny fotky tu mají datum v pořádku.</div>';return;}
   DT.at=Math.max(0,Math.min(DT.at,list.length-1));
   const id=list[DT.at].id;
-  if(DT.cur?.id===id)dOne();else dLoad(id);
+  if(DT.cur?.id===id)dOne();else{DT.cur?.ac?.abort();dLoad(id);}
 }
-function dGo(d){const n=dList().length;if(!n)return;DT.at=(DT.at+d+n)%n;DT.cur=null;dDraw();$('#page').scrollTop=0;}
+function dGo(d){const n=dList().length;if(!n)return;DT.at=(DT.at+d+n)%n;DT.cur?.ac?.abort();DT.cur=null;dDraw();$('#page').scrollTop=0;}
 /* Fotka bez otisku se porovnat neda; dopocita se z jednoho nahledu. */
-async function dNear(id){
-  let d=await api('/api/dates_near?id='+id);
-  if(!d.look)try{await api('/api/looks',{rows:{[id]:await lookAt(id,document.createElement('canvas'))}});d=await api('/api/dates_near?id='+id);}catch(e){}
+async function dNear(id,signal){
+  let d=await api('/api/dates_near?id='+id,undefined,signal);
+  if(!d.look)try{await api('/api/looks',{rows:{[id]:await lookAt(id,document.createElement('canvas'),signal)}});d=await api('/api/dates_near?id='+id,undefined,signal);}catch(e){}
   return d;
 }
 async function dLoad(id){
   const it=dList()[DT.at];
-  DT.cur={id,wait:true,n:it.n,why:it.why,s:BYID.get(id)?.s??null,refs:[],mates:[],pick:[],with:new Set(),show:null};dOne();
-  try{const d=await dNear(id);if(DT.cur?.id!==id)return;const g=d.guess;Object.assign(DT.cur,d,{wait:false,date:g&&!(g.alt?.length&&!g.sure)?g.s:null,pick:g?.ref?[g.ref]:[],show:g?.ref??null});}
+  DT.cur={id,wait:true,n:it.n,why:it.why,s:BYID.get(id)?.s??null,refs:[],mates:[],pick:[],with:new Set(),show:null,ac:new AbortController()};dOne();
+  const {signal}=DT.cur.ac;
+  await new Promise(ok=>setTimeout(ok,DSEARCH));if(signal.aborted)return;
+  try{const d=await dNear(id,signal);if(DT.cur?.id!==id)return;const g=d.guess;Object.assign(DT.cur,d,{wait:false,date:g&&!(g.alt?.length&&!g.sure)?g.s:null,pick:g?.ref?[g.ref]:[],show:g?.ref??null});}
   catch(e){if(DT.cur?.id!==id)return;DT.cur.wait=false;DT.cur.error=e.message;}
   if(dHere())dOne();
 }
@@ -102,10 +131,10 @@ function dGuess(){
 }
 const DSRC={name:'z názvu souboru',copy:'z téměř stejné fotky',seq:'ze sousedních čísel souborů'};
 const dSrc=g=>t(g.src==='name'&&!g.rough&&!g.timed?'den z názvu, čas z vedlejší fotky':DSRC[g.src]);
-const dPic=(id,size)=>`<img alt="" src="${img(id,size)}">`;
+const dPic=(id,size)=>`<img alt="" data-src="${img(id,size)}">`;
 function dOne(){
   const X=DT.cur,main=$('#dMain'),last=X.refs.find(r=>r.id===X.show);if(!main)return;
-  main.innerHTML=`<div class="dtop"><figure><div class="pic">${dPic(X.id,'fs')}</div><figcaption><b>${t('Tahle fotka')}</b> · ${esc(X.n||'')}<br><span class="muted">${t(DWHY[X.why])}${X.s!=null?' '+dWhen(X.s):''}</span></figcaption></figure>
+  dFill(()=>{main.innerHTML=`<div class="dtop"><figure><div class="pic">${dPic(X.id,'fs')}</div><figcaption><b>${t('Tahle fotka')}</b> · ${esc(X.n||'')}<br><span class="muted">${t(DWHY[X.why])}${X.s!=null?' '+dWhen(X.s):''}</span></figcaption></figure>
     <figure><div class="pic">${last?dPic(last.id,last.v?'tn':'fs'):''}</div><figcaption>${last?`<b>${dWhen(last.s)}</b> · ${esc(last.n||'')}<br><span class="muted">${esc([last.why.map(w=>t(DSIM[w])).join(', '),last.place].filter(Boolean).join(' · '))}</span>`:''}</figcaption></figure></div>
     <h3>${t('Podobné fotky s datem')}</h3><p>${X.wait?t('Hledám podobné fotky'):X.error?esc(t(X.error)):t(X.refs.length?'Klikni na ty, které k ní opravdu patří. Datum se vezme z nich.':'Nic podobného s datem se nenašlo. Datum můžeš napsat ručně.')}</p><div class="dgrid" id="dRefs"></div>
     <div id="dMore"></div><div id="dMates"></div><div class="dbar"></div>`;
@@ -119,14 +148,14 @@ function dOne(){
     $('#dMates').innerHTML=`<h3>${t('Opravit zároveň')}</h3><p>${t('Další fotky se špatným datem, které k ní asi patří. Klikni na ty, které mají dostat stejné datum.')}</p><div class="dgrid"></div>`;
     const g=$('#dMates .dgrid');X.mates.forEach(m=>g.append(dTile(m,X.with.has(m.id),()=>{X.with.has(m.id)?X.with.delete(m.id):X.with.add(m.id);dKeep();})));
     if(X.mates.length>1)$('#dMates p').append(' ',button(t(all?'Zrušit výběr':'Vybrat všechny'),()=>{X.with=new Set(all?[]:X.mates.map(m=>m.id));dKeep();}));
-  }
+  }},X.wait?DPAUSE:0);
   dBar();
 }
 /* prekresleni bez skoku stranky */
 function dKeep(){const p=$('#page'),y=p.scrollTop,f=document.activeElement?.dataset?.d;dOne();p.scrollTop=y;if(f)document.querySelector(`[data-d="${f}"]`)?.focus({preventScroll:true});}
 function dTile(r,on,run){
   const b=button('',run,on?'on':'');b.dataset.d=r.id;b.setAttribute('aria-pressed',on);b.title=r.n||'';
-  b.innerHTML=`<img alt="" loading="lazy" src="${img(r.id)}"><span>${r.v?'▶ ':''}${dWhen(r.s)}<small>${esc([r.why.map(w=>t(DSIM[w])).join(', '),r.place].filter(Boolean).join(' · '))}</small></span>`;
+  b.innerHTML=`<img alt="" ${dSrcOf(r.id)}><span>${r.v?'▶ ':''}${dWhen(r.s)}<small>${esc([r.why.map(w=>t(DSIM[w])).join(', '),r.place].filter(Boolean).join(' · '))}</small></span>`;
   return b;
 }
 function dBar(){
@@ -160,7 +189,8 @@ async function dNext(gone){
   const now=dList()[DT.at]?.id;
   if(gone.includes(now))DT.cur=null;
   try{DT.data=await api('/api/dates');}catch(e){DT.data.items=DT.data.items.filter(i=>!gone.includes(i.id));DT.data.clear=DT.data.clear.filter(i=>!gone.includes(i.id));}
-  dDraw();if(dHere())$('#page').scrollTop=0;
+  const at=dList().findIndex(i=>i.id===DT.cur?.id);if(at>=0)DT.at=at;
+  dDraw();if(dHere()&&at<0)$('#page').scrollTop=0;
 }
 const dUndo=ids=>api('/api/dates',{do:'undo',ids}).then(r=>{
   toast(t(r.unplaced?'Datum je vrácené, místo zůstalo.':'Změna je vrácená')+(r.failed?' '+tf('{0} se nepovedlo',items(r.failed))+'.':''),{err:!!r.failed});DT.cur=null;return dNext([]);},fail);
@@ -188,9 +218,10 @@ function dClear(list){
   part.forEach(x=>{
     const b=button('',()=>{off.has(x.id)?off.delete(x.id):off.add(x.id);paint();count();}),paint=()=>{b.classList.toggle('on',!off.has(x.id));b.setAttribute('aria-pressed',!off.has(x.id));b.style.opacity=off.has(x.id)?.45:1;};
     b.title=x.n||'';b.dataset.d=x.id;
-    b.innerHTML=`<div style="display:flex;gap:2px">${[x.id,x.ref].filter(Boolean).map(i=>`<img alt="" loading="lazy" src="${img(i)}" style="flex:1;min-width:0;height:150px;aspect-ratio:auto;object-fit:contain">`).join('')}</div><span><b>${dWhen(x.s)}</b><small>${esc([dSrc(x),x.rough&&t('hodina jen odhadem'),x.place].filter(Boolean).join(' · '))}<br>${esc(x.n||'')}${x.old!=null&&x.old!==x.s?'<br>'+esc(tf('původně {0}',dWhen(x.old))):''}</small></span>`;
+    b.innerHTML=`<div style="display:flex;gap:2px">${[x.id,x.ref].filter(Boolean).map(i=>`<img alt="" ${dSrcOf(i)} style="flex:1;min-width:0;height:150px;aspect-ratio:auto;object-fit:contain">`).join('')}</div><span><b>${dWhen(x.s)}</b><small>${esc([dSrc(x),x.rough&&t('hodina jen odhadem'),x.place].filter(Boolean).join(' · '))}<br>${esc(x.n||'')}${x.old!=null&&x.old!==x.s?'<br>'+esc(tf('původně {0}',dWhen(x.old))):''}</small></span>`;
     paint();$('#dMain .dgrid').append(b);
   });
+  dFill(()=>{});
   bar.append(go);if(list.length>part.length)bar.insertAdjacentHTML('beforeend',`<span class="muted">${tf('Zobrazeno {0} z {1}, další se ukážou po potvrzení.',num(part.length),num(list.length))}</span>`);
   count();
 }
@@ -212,8 +243,9 @@ function dFixed(list){
   m.innerHTML=`<p class="muted" style="margin:0 0 12px">${t('Nové datum zná zatím jen Monument.')} <a href="#filefix">${t('Zapsat opravy přímo do souborů')}</a></p><div class="dgrid"></div>`;
   list.slice(0,300).forEach(f=>{
     const d=document.createElement('div');d.className='card';d.style.cssText='padding:0;margin:0;overflow:hidden';
-    d.innerHTML=`<img alt="" loading="lazy" src="${img(f.id)}"><span title="${esc(f.n||'')}">${dWhen(f.s)}<small>${esc(tf('původně {0}',dWhen(f.old)))}${f.wait?'<br>'+t('Monument má teď jiné datum'):''}</small></span>`;
+    d.innerHTML=`<img alt="" ${dSrcOf(f.id)}><span title="${esc(f.n||'')}">${dWhen(f.s)}<small>${esc(tf('původně {0}',dWhen(f.old)))}${f.wait?'<br>'+t('Monument má teď jiné datum'):''}</small></span>`;
     const b=button('Vrátit',()=>{b.disabled=true;dUndo([f.id]).then(()=>{b.disabled=false;});});b.style.cssText='margin:0 8px 8px;padding:3px 11px';d.append(b);m.lastChild.append(d);});
+  dFill(()=>{});
 }
 if(dHere())render();
 """

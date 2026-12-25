@@ -182,13 +182,6 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
 }
 
 @Composable
-fun StudioCard(model: Model) = Block(R.string.studio) {
-    val studio by model.home.studio.collectAsStateWithLifecycle()
-    Text(stringResource(if (studio == null) R.string.studio_short else R.string.studio_connected), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    OutlinedButton({ model.pages += Page.Computer }) { Text(stringResource(if (studio == null) R.string.studio_connect else R.string.settings)) }
-}
-
-@Composable
 fun StudioScreen(model: Model) = Column {
     val studio by model.home.studio.collectAsStateWithLifecycle()
     val health by model.asking.health.collectAsStateWithLifecycle()

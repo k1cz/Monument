@@ -272,6 +272,11 @@
     <string name="repair_failed">Oprava se nepovedla. Podrobnosti jsou v záznamu Studia.</string>
     <string name="repair_old">Tohle Studio ještě fotky pro appku opravovat neumí. Aktualizuj ho a znovu spusť.</string>
     <string name="repair_unsure">Studio neodpovědělo včas. Kopie může být uložená, další pokus ji neuloží dvakrát.</string>
+    <string name="my_albums">Moje alba</string>
+    <string name="all_backed_up">Všechno je zálohované</string>
+    <string name="safe_of">Na zařízení je %1$,d z %2$,d</string>
+    <string name="about_device_short">Připojení, úložiště, restart</string>
+    <string name="notes_short">K odeslání, když něco nefunguje</string>
     <string name="look">Zobrazení</string>
     <string name="look_days">Po dnech</string>
     <string name="look_months">Po měsících</string>
@@ -385,8 +390,8 @@
     <plurals name="show_items">
         <item quantity="one">Zobrazit %d položku odsud</item>
         <item quantity="few">Zobrazit %d položky odsud</item>
-        <item quantity="other">Zobrazit %d položek odsud</item>
-        <item quantity="many">Zobrazit %d položek odsud</item>
+        <item quantity="other">Zobrazit %,d položek odsud</item>
+        <item quantity="many">Zobrazit %,d položek odsud</item>
     </plurals>
     <plurals name="turn_title">
         <item quantity="one">Otočit %d fotku?</item>
@@ -409,8 +414,8 @@
     <plurals name="items">
         <item quantity="one">%d položka</item>
         <item quantity="few">%d položky</item>
-        <item quantity="other">%d položek</item>
-        <item quantity="many">%d položek</item>
+        <item quantity="other">%,d položek</item>
+        <item quantity="many">%,d položek</item>
     </plurals>
     <plurals name="selected">
         <item quantity="one">Vybrána %d</item>

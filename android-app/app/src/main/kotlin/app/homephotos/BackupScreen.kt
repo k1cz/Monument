@@ -12,20 +12,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,10 +48,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,7 +86,7 @@ fun BackupScreen(model: Model) = Column {
     var listed by remember { mutableStateOf<State?>(null) }
 
     Header(stringResource(R.string.tab_backup))
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (access == Access.NONE || access == Access.NO_LOCATION) {
             item {
                 Block(R.string.access_title) {
@@ -98,25 +104,18 @@ fun BackupScreen(model: Model) = Column {
             }
         }
         if (!decided) item { FirstRun(model, counts, status) } else item { Overview(model, counts, status) { listed = it } }
-        item {
-            OutlinedButton({ model.pages += Page.Folders }, Modifier.fillMaxWidth()) {
-                Icon(painterResource(R.drawable.ic_phone), null, Modifier.padding(end = 8.dp))
-                Text(stringResource(R.string.phone_folders_browse))
-            }
-        }
         item { Settings(model, resumed) }
+        item { Links(model) }
         item { Connection(model) }
-        item { StudioCard(model) }
-        item { NotesButton(model) }
     }
     listed?.let { s -> Files(model, s) { listed = null } }
 }
 
 @Composable
 fun Block(title: Int, content: @Composable ColumnScope.() -> Unit) =
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
+    Card(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
         }
     }
@@ -150,36 +149,81 @@ private fun FirstRun(model: Model, counts: Map<State, Int>?, status: BackupStatu
 }
 
 @Composable
-private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatus, onList: (State) -> Unit) = Block(R.string.state_title) {
-    val context = LocalContext.current
-    val progress = status.progress
-    status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
-    counts.orEmpty().toSortedMap().forEach { (state, n) ->
-        Row(Modifier.fillMaxWidth().let { if (state == State.SAFE) it else it.clickable { onList(state) } }.padding(vertical = 4.dp), Arrangement.SpaceBetween) {
-            Text(stringResource(state.title), color = if (state == State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            Text("$n")
+private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatus, onList: (State) -> Unit) = Card(
+    Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        val context = LocalContext.current
+        val progress = status.progress
+        Safety(counts.orEmpty(), status)
+        status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+        counts.orEmpty().filterKeys { it != State.SAFE }.toSortedMap().forEach { (state, n) ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onList(state) }.padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Text(stringResource(state.title), Modifier.weight(1f), if (state == State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                Text("%,d".format(locale(), n), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-    }
-    if (status.running) {
-        if (progress?.file != null) {
-            Sending(progress)
-            Overall(progress)
+        if (status.running) {
+            if (progress?.file != null) {
+                Sending(progress)
+                Overall(progress)
+            } else {
+                Text(stringResource(R.string.first_checking), style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (progress != null) Button({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+                OutlinedButton({ BackupWorker.stop(context) }) { Text(stringResource(R.string.stop)) }
+            }
         } else {
-            Text(stringResource(R.string.first_checking), style = MaterialTheme.typography.bodySmall)
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (progress != null) Button({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
-            OutlinedButton({ BackupWorker.stop(context) }) { Text(stringResource(R.string.stop)) }
-        }
-    } else {
-        if (status.checked > 0) Text(stringResource(R.string.last_check, DateUtils.getRelativeTimeSpanString(status.checked * 1000).toString()),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
-            if (progress != null) OutlinedButton({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
+                if (progress != null) OutlinedButton({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+            }
         }
     }
+}
+
+/** How much of what should be on the device is there. Files that somebody deleted there on purpose do not count as missing. */
+@Composable
+private fun Safety(counts: Map<State, Int>, status: BackupStatus) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+    val safe = counts[State.SAFE] ?: 0
+    val all = counts.filterKeys { it != State.TRASHED && it != State.REMOVED }.values.sum()
+    val whole = all > 0 && safe == all
+    Box(Modifier.size(76.dp), Alignment.Center) {
+        CircularProgressIndicator({ if (all == 0) 0f else safe.toFloat() / all }, Modifier.fillMaxSize(), strokeWidth = 7.dp,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, gapSize = 0.dp)
+        if (whole) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(32.dp), MaterialTheme.colorScheme.primary)
+        else if (all > 0) Text("${100L * safe / all} %", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        else Icon(painterResource(R.drawable.ic_backup), null, Modifier.size(28.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+        Text(stringResource(if (whole) R.string.all_backed_up else R.string.state_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (all > 0) Text(stringResource(R.string.safe_of, safe, all))
+        if (status.checked > 0 && !status.running) Text(stringResource(R.string.last_check, DateUtils.getRelativeTimeSpanString(status.checked * 1000).toString()),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Pages that belong here, each with a word on what it is for. */
+@Composable
+private fun Links(model: Model) = Card(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    @Composable
+    fun Link(icon: Int, title: Int, text: Int, page: Page) = Row(Modifier.fillMaxWidth().clickable { model.pages += page }.padding(16.dp, 12.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(24.dp), MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(title))
+            Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Link(R.drawable.ic_phone, R.string.phone_folders, R.string.phone_folders_browse, Page.Folders)
+    if (studio == null) Link(R.drawable.ic_computer, R.string.studio_connect, R.string.studio_short, Page.Computer)
+    else Link(R.drawable.ic_computer, R.string.studio, R.string.studio_connected, Page.Computer)
+    Link(R.drawable.ic_info, R.string.about_device, R.string.about_device_short, Page.AboutDevice)
+    Link(R.drawable.ic_notes, R.string.notes, R.string.notes_short, Page.Notes)
 }
 
 @Composable
@@ -240,7 +284,6 @@ private fun Connection(model: Model) = Block(R.string.connection) {
         OutlinedButton({ model.pages += Page.Pairing }) { Text(stringResource(R.string.change)) }
         TextButton({ leave = true }) { Text(stringResource(R.string.disconnect)) }
     }
-    OutlinedButton({ model.pages += Page.AboutDevice }) { Text(stringResource(R.string.about_device)) }
     if (leave) AlertDialog({ leave = false }, title = { Text(stringResource(R.string.disconnect)) },
         text = { Text(stringResource(R.string.disconnect_text)) },
         confirmButton = { TextButton({ leave = false; model.forget() }) { Text(stringResource(R.string.disconnect)) } },

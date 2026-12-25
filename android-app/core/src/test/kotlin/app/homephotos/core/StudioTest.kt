@@ -210,7 +210,7 @@ class StudioTest {
         assertEquals(listOf(ShrinkStep(5, "encode", 0.4f)), studio.shrinks("serial").now)
         fake.call("""{"becomes": "ready"}""")
         val five = studio.shrinks("serial").videos.first()
-        assertEquals(Shrunk(5, ShrinkState.READY, 9_000_000, 3_000_000, 95.4f, listOf("telemetry"), emptyList(), 1, null), five)
+        assertEquals(Shrunk(5, "VID_5.mp4", ShrinkState.READY, 9_000_000, 3_000_000, 95.4f, listOf("telemetry"), emptyList(), 1, null), five)
         studio.shrinkPicture(5, 0, true, "serial", dir.resolve("x"))
         assertTrue(after.readBytes().contentEquals(dir.resolve("x").readBytes()))
         assertEquals("gone", assertFailsWith<ShrinkFailed> { studio.shrinkPicture(5, 1, true, "serial", dir.resolve("y")) }.why)

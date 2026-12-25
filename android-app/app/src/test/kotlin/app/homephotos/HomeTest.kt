@@ -1,5 +1,7 @@
 package app.homephotos
 
+import java.io.ByteArrayOutputStream
+import androidx.media3.datasource.DataSpec
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
@@ -250,5 +252,27 @@ class HomeTest {
         home.auto = false
         BackupWorker.schedule(app)
         assertEquals(0, planned())
+    }
+
+    @Test
+    fun `the player reads a video from Studio piece by piece`() {
+        val whole = ByteArray(1000) { it.toByte() }
+        val asked = mutableListOf<Long>()
+        val source = Pieces(1000) { from -> asked += from; whole.copyOfRange(from.toInt(), minOf(1000, from.toInt() + 300)) }
+        fun read(position: Long, length: Long = -1): ByteArray {
+            val spec = DataSpec.Builder().setUri("studio://1").setPosition(position).setLength(length).build()
+            assertEquals(if (length < 0) 1000 - position else length, source.open(spec))
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(70)
+            while (true) source.read(buffer, 0, 70).let { n -> if (n < 0) null else out.write(buffer, 0, n) } ?: break
+            source.close()
+            return out.toByteArray()
+        }
+        assertArrayEquals(whole, read(0))
+        assertEquals(listOf(0L, 300L, 600L, 900L), asked)
+        assertArrayEquals(whole.copyOfRange(950, 1000), read(950))      // still held
+        assertArrayEquals(whole.copyOfRange(100, 450), read(100, 350))
+        assertEquals(listOf(0L, 300L, 600L, 900L, 100L, 400L), asked)
+        assertEquals(0, read(1000).size)
     }
 }

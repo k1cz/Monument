@@ -79,7 +79,7 @@ enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
  * A video that Studio makes smaller. [score] says how close the picture is to the original (100 is the same), [losses] is what the new file
  * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare.
  */
-data class Shrunk(val id: Long, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
+data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
                   val pictures: Int, val error: String?)
 
 /** What is being done with one of them right now. */
@@ -266,7 +266,7 @@ class Studio(val pairing: StudioPairing) {
         Shrinks(flag("ffmpeg"), flag("gpu"), list("jobs").mapNotNull { j ->
             val o = j as? JsonObject ?: return@mapNotNull null
             val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
-            Shrunk(o.long("id") ?: return@mapNotNull null, state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
+            Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
                 o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"))
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null

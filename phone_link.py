@@ -2,8 +2,8 @@
 """
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky, na
 sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu. Zmenit muze jen ty nazvy a fotky, ulozit do Monumentu novou
-opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove
-sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za original jen po jednom a na vyslovny pokyn.
+opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za
+original jen po jednom a na vyslovny pokyn.
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -380,7 +380,7 @@ def _compress(link, p):
     try:
         if do == "state":
             st = app.compress_status()
-            keep = ("id", "state", "size", "new_size", "score", "losses", "lost", "pictures")
+            keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures")
             return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now")},
                         jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
         if do == "add":

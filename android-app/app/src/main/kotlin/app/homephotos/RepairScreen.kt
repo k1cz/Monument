@@ -105,6 +105,17 @@ class Compared(val before: Bitmap, val after: Bitmap) {
     }
 }
 
+private const val LONGEST = 3000        // two such pictures still fit in the memory of a phone
+
+/** As large as it can be compared with another one. */
+fun large(file: File): Bitmap {
+    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, size)
+    var less = 1
+    while (maxOf(size.outWidth, size.outHeight) / less > LONGEST) less *= 2
+    return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = less }) ?: throw IOException("Not a picture")
+}
+
 /** [phase] is what is being done right now, null when nothing is. */
 data class Repaired(val offer: RepairOffer? = null, val phase: Int? = null, val part: Float = 0f, val result: Compared? = null,
                     val note: Int? = null, val trouble: Int? = null)
@@ -179,11 +190,7 @@ class Repair(private val home: Home, private val scope: CoroutineScope, private 
         val file = File(home.context.cacheDir, "repair.jpg")
         try {
             studio.repairPicture(mark, after, file)
-            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, size)
-            var less = 1
-            while (maxOf(size.outWidth, size.outHeight) / less > LONGEST) less *= 2
-            return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = less }) ?: throw IOException("Not a picture")
+            return large(file)
         } finally {
             file.delete()
         }
@@ -220,7 +227,6 @@ class Repair(private val home: Home, private val scope: CoroutineScope, private 
     }
 
     private companion object {
-        const val LONGEST = 3000        // two such pictures still fit in the memory of a phone
         val PHASES = mapOf("load" to R.string.repair_load, "download" to R.string.repair_download, "wait" to R.string.repair_wait,
             "run" to R.string.repair_run, "finish" to R.string.repair_finish)
     }
@@ -260,7 +266,7 @@ fun RepairScreen(model: Model, item: Item) = Column(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
         val result = s.result
         if (result == null) Picture(remember(item.id, item.version, device) { preview(context, device, item) }, item.name, Modifier.fillMaxSize(), ContentScale.Fit)
-        else Comparison(result, strength / 100f)
+        else Comparison(result, strength / 100f, R.string.repair_after)
     }
     Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(16.dp, 12.dp).navigationBarsPadding(), Arrangement.spacedBy(8.dp)) {
         s.trouble?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
@@ -310,11 +316,11 @@ fun Choice(text: Int, on: Boolean, set: (Boolean) -> Unit) =
     }
 
 /**
- * The original on the left of a line that can be moved, the restored photo on the right. Two fingers or a double tap zoom both, holding a
+ * The original on the left of a line that can be moved, the [changed] one on the right. Two fingers or a double tap zoom both, holding a
  * finger on the photo shows the original everywhere.
  */
 @Composable
-private fun Comparison(c: Compared, strength: Float) {
+fun Comparison(c: Compared, strength: Float, changed: Int) {
     val before = remember(c) { c.before.asImageBitmap() }
     val after = remember(c) { c.after.asImageBitmap() }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -351,7 +357,7 @@ private fun Comparison(c: Compared, strength: Float) {
             if (!held) clipRect(left = line * size.width) { drawImage(after, dstOffset = at, dstSize = whole, alpha = strength, filterQuality = FilterQuality.Medium) }
         }
         Label(R.string.repair_before, Modifier.align(Alignment.TopStart))
-        Label(if (held) R.string.repair_before else R.string.repair_after, Modifier.align(Alignment.TopEnd))
+        Label(if (held) R.string.repair_before else changed, Modifier.align(Alignment.TopEnd))
         val divider = stringResource(R.string.repair_divider)
         Box(Modifier.offset { IntOffset((line * size.width).roundToInt() - 24.dp.roundToPx(), 0) }.width(48.dp).fillMaxHeight()
             .draggable(rememberDraggableState { if (size.width > 0) line = (line + it / size.width).coerceIn(0f, 1f) }, Orientation.Horizontal)

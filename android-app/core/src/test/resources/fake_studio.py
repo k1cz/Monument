@@ -108,7 +108,7 @@ class Compressor:
     def add(self, ids, quality):
         for i in ids:
             self.told.append(["add", i, quality])
-            self.jobs[i] = {"id": i, "state": "queued", "size": 9000000, "at": len(self.jobs)}
+            self.jobs[i] = {"id": i, "name": "VID_{}.mp4".format(i), "state": "queued", "size": 9000000, "at": len(self.jobs)}
         self.turn()
 
     def turn(self):

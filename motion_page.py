@@ -77,7 +77,7 @@ function offer(id){
   };
   b.onclick=()=>{if(busy)return end();busy=true;label('Načítám video');start(false);};
 }
-addEventListener('keydown',e=>{if(e.key.toLowerCase()==='m'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!$('#viewer').hidden&&!dlg.open&&!$('#fix')?.open&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))$('#vMedia .moplay')?.click();});
+addEventListener('keydown',e=>{if(e.key.toLowerCase()==='m'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!$('#viewer').hidden&&!dlg.open&&!$('#fix')?.open&&!$('#ed')?.open&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))$('#vMedia .moplay')?.click();});
 
 /* ---- kos ---- */
 window.moWarn=ids=>{

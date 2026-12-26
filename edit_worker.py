@@ -6,9 +6,11 @@ stahnou vahy modelu.
     python edit_worker.py decode zadani.json     source.heic -> source.jpg
     python edit_worker.py cut    zadani.json     source.jpg -> mask.png (bila = popredi, cerna = pozadi)
     python edit_worker.py erase  zadani.json     source.jpg a tahy stetcem -> patch_<cislo>.png (domalovana mista, jinak pruhledno)
+    python edit_worker.py redraw zadani.json     source.jpg a zadani slovy -> patch_<cislo>.png (cela fotka, pripadne bez popredi)
 
 Model BiRefNet (MIT) urcuje jen, kde je popredi. Samotne body fotky nikdy nemeni, takze lide zustanou presne takovi, jaci jsou.
 Guma (sit LaMa, Apache 2.0, vypocet v erase_fill.py) meni jen body, ktere clovek zacmaral.
+Uprava textem (FLUX.2 klein 4B, Apache 2.0, text_edit.py) prekresluje celou fotku; popredi pri ni muze zustat z originalu.
 """
 import os, sys
 
@@ -107,41 +109,84 @@ def erase(job):
     base.say(phase="done", x=x, y=y, w=x1 - x, h=y1 - y, W=im.width, H=im.height)
 
 
-def cut(job):
+def foreground(im, path):
+    """Maska popredi (bila = popredi, delsi strana nejvys MASK). Vola se uvnitr ai_env.gpu()."""
     import numpy as np
+    import torch
     from PIL import Image
-    im, _ = patched(job)
+    from safetensors.torch import load_file
+    from cutout_model import BiRefNet
     small = np.asarray(im.resize((SIDE, SIDE), Image.Resampling.LANCZOS), np.float32) / 255
+    torch.set_grad_enabled(False)
+    fast = torch.cuda.is_available() and base.free_memory(torch.cuda.mem_get_info()[0] >> 20) >= NEED_MB
+    x = torch.from_numpy((small - np.float32([.485, .456, .406])) / np.float32([.229, .224, .225])).permute(2, 0, 1)[None]
+
+    def run(device, kind):
+        model = BiRefNet().load(load_file(path)).eval().to(device, kind)
+        return model(x.to(device, kind))[0, 0].float().cpu().numpy()
+    out = None
+    if fast:
+        try:
+            out = run("cuda", torch.float16)
+        except torch.cuda.OutOfMemoryError:
+            pass
+        torch.cuda.empty_cache()
+    if out is None or not np.isfinite(out).all():
+        out = run("cpu", torch.float32)
+    k = min(1, MASK / max(im.size))
+    size = max(1, round(im.width * k)), max(1, round(im.height * k))
+    return Image.fromarray((out * 255).round().astype(np.uint8)).resize(size, Image.Resampling.LANCZOS)
+
+
+def cut(job):
+    im, _ = patched(job)
     path = base.weights("cutout", job["models"], MODEL)
     import ai_env
     base.say(phase="wait", part=0)
     with ai_env.gpu():
-        import torch
-        from safetensors.torch import load_file
-        from cutout_model import BiRefNet
         base.say(phase="run", part=0)
-        torch.set_grad_enabled(False)
-        fast = torch.cuda.is_available() and base.free_memory(torch.cuda.mem_get_info()[0] >> 20) >= NEED_MB
-        x = torch.from_numpy((small - np.float32([.485, .456, .406])) / np.float32([.229, .224, .225])).permute(2, 0, 1)[None]
-
-        def run(device, kind):
-            model = BiRefNet().load(load_file(path)).eval().to(device, kind)
-            return model(x.to(device, kind))[0, 0].float().cpu().numpy()
-        out = None
-        if fast:
-            try:
-                out = run("cuda", torch.float16)
-            except torch.cuda.OutOfMemoryError:
-                pass
-            torch.cuda.empty_cache()
-        if out is None or not np.isfinite(out).all():
-            out = run("cpu", torch.float32)
-    k = min(1, MASK / max(im.size))
-    size = max(1, round(im.width * k)), max(1, round(im.height * k))
-    mask = Image.fromarray((out * 255).round().astype(np.uint8)).resize(size, Image.Resampling.LANCZOS)
+        mask = foreground(im, path)
     mask.save(os.path.join(job["dir"], "mask.png"), compress_level=1)
     base.say(phase="done")
 
 
+def redraw(job):
+    import gc
+    import torch
+    from PIL import Image, ImageFilter
+    import ai_env
+    import text_edit
+    im, icc = patched(job)
+    keep, seed = bool(job["keep"]), int(job["seed"])
+    path = base.weights("cutout", job["models"], MODEL) if keep else None
+    text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
+    base.say(phase="wait", part=0)
+
+    def wear():         # kdyz lide zustavaji z originalu, obleceni se zmenit nemuze
+        if not keep and text_edit.child(im, ai_env.MODEL_DIR):
+            raise SystemExit(text_edit.NO_CHILD)
+    with ai_env.gpu():
+        base.say(phase="run", part=0)
+        bare = text_edit.naked(im, ai_env.MODEL_DIR) >= text_edit.NAKED
+        if bare and not keep:
+            raise SystemExit("Lidé na fotce jsou málo oblečení, překreslit je neumím. Zapni Nechat lidi a popředí, jak jsou.")
+        out = text_edit.draw(im, job["text"], ai_env.MODEL_DIR, seed, base.say, wear).resize(im.size, Image.Resampling.LANCZOS)
+        gc.collect()
+        torch.cuda.empty_cache()        # jinak by na popredi nezbyla pamet a pocital by ho procesor
+        if keep:
+            # o par bodu uzsi popredi: okraj a vlasy se vezmou z noveho obrazku, jinak by na nich zustal lem puvodniho pozadi
+            mask = foreground(im, path)
+            r = max(1, round(max(mask.size) / 340))
+            mask = mask.filter(ImageFilter.MinFilter(2 * r + 1)).filter(ImageFilter.GaussianBlur(r)).resize(im.size, Image.Resampling.BILINEAR)
+            look = Image.composite(im, out, mask)
+            out.putalpha(mask.point(lambda v: 255 - v))
+        else:
+            look = out
+        if not bare and text_edit.naked(look, ai_env.MODEL_DIR) >= text_edit.NAKED:
+            raise SystemExit(text_edit.NO_NAKED)
+    out.convert("RGBA").save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
+    base.say(phase="done", x=0, y=0, w=im.width, h=im.height, W=im.width, H=im.height)
+
+
 if __name__ == "__main__":
-    base.main({"decode": decode, "cut": cut, "erase": erase}, "Výpočet se nepovedl: {}")
+    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw}, "Výpočet se nepovedl: {}")

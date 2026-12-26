@@ -2,9 +2,9 @@
 """
 Zalohovani slozek z pocitace do Monumentu a kontrola, co z nich v Monumentu chybi.
 
-Soubory v pocitaci se jen ctou, nikdy se nemeni ani nemazou. Mala fotka a kazde video jde najednou na v2/content,
-fotka od 10 MB po castech na v2/content/chunk jako z Android appky. Appka posila po castech i videa, ale z tech
-Monument pri zkousce 26. 12. 2026 po minute zahodil 22 z 27; poslana vcelku zustala vsechna.
+Soubory v pocitaci se jen ctou, nikdy se nemeni ani nemazou. Mala fotka a video do WHOLE jde najednou na v2/content,
+vetsi soubor po castech na v2/content/chunk jako z Android appky. Appka posila po castech i mala videa, ale z tech
+Monument pri zkousce 26. 12. 2026 po minute zahodil 22 z 27; poslana vcelku zustala vsechna. Moc velke telo odmitne (413).
 
 Co uz v Monumentu je, se pozna podle content.checksum. Overeno na knihovne se 77 tisici polozkami:
 fotky maji SHA-1 celeho souboru, vetsina videi ale jen SHA-1 textu "nazev.velikost" malymi pismeny.
@@ -25,6 +25,7 @@ VIDEOS = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "3gp
           "mpeg": "video/mpeg", "mts": "video/mp2t", "m2ts": "video/mp2t"}
 MIME = dict(IMAGES, **VIDEOS)
 CHUNK = 10 * 1024 * 1024        # stejne jako Android appka: vetsi soubory jdou po castech
+WHOLE = 28 * 1000 * 1000        # nejvetsi video, ktere Monument pri zkousce vzal vcelku; 90 MB uz odmitl
 PIECE = 512 * 1024              # po tolika se cte video, ktere jde na zarizeni vcelku
 FRESH = 60                      # soubor zmeneny pred chvili se mozna jeste kopiruje, pocka na priste
 SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", "node_modules", "appdata"}
@@ -250,7 +251,7 @@ def _upload(path, size, when, send, progress, stop):
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}
     with open(path, "rb") as f:
         whole = ext in VIDEOS
-        if whole or size < CHUNK:
+        if size < (WHOLE if whole else CHUNK):
             tzo = calendar.timegm(time.localtime(when)) // 60 - when // 60     # vcetne letniho casu
             ctype, head, tail = _frame(name, mime, (("taken_at", when), ("filesize", size), ("tzo", tzo)))
             body = FileBody(f, size, head, tail, progress, stop) if whole else head + f.read() + tail
@@ -260,10 +261,11 @@ def _upload(path, size, when, send, progress, stop):
                 if stop():          # preruseni uprostred odesilani hlasi sit jako vypadek spojeni
                     raise InterruptedError
                 raise
-            done, cid, _ = _reply(st, data)
-            if not done:
-                raise BackupError("Zařízení soubor nepřijalo celý")
-            return cid, st == 200
+            if st != 413:
+                done, cid, _ = _reply(st, data)
+                if not done:
+                    raise BackupError("Zařízení soubor nepřijalo celý")
+                return cid, st == 200
         # kolik uz zarizeni ma z minuleho pokusu
         st, hdrs, data = send("v2/content/upload-status", dict(mark, taken_at=str(when)), None)
         if st == 200:

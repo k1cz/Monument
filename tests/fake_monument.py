@@ -253,6 +253,8 @@ class FakeMonument:
         return 200
 
     # ---- nahravani ----
+    limit = 1 << 30     # vetsi soubor vcelku nevezme
+
     def store(self, name, raw, chunked, taken=0, tzo=0):
         """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
         if name.rsplit(".", 1)[-1].lower() in self.unsupported:
@@ -292,6 +294,8 @@ class FakeMonument:
         mark = base64.b64decode(headers["Content-Fingerprint-Encoded"]).decode()
         size = int(mark.rsplit(".", 1)[1])
         if path == "content":
+            if size > self.limit:
+                return 413, {}
             assert int(form["filesize"]) == len(form["file"]) == size
             return self.store(name, form["file"], False, int(form["taken_at"]), int(form["tzo"]))
         have = self.parts.setdefault(mark, b"")

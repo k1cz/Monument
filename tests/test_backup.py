@@ -101,6 +101,16 @@ class BackupTest(unittest.TestCase):
             pb.upload(self.write("b.mp4", raw[::-1]), len(raw), 1000, ms.backup_send, seen.append, lambda: len(seen) > 30)
         self.assertEqual(list(self.dev.files), [cid])
 
+    def test_large_video_goes_in_parts(self):
+        old, pb.WHOLE = pb.WHOLE, 2000
+        self.addCleanup(setattr, pb, "WHOLE", old)
+        self.dev.limit = 1500
+        for size, ways in ((1400, ["content"]), (1800, ["content"] + 2 * ["content/chunk"]), (2500, 3 * ["content/chunk"])):
+            raw = os.urandom(size)
+            cid, _ = pb.upload(self.write("{}.mp4".format(size), raw), size, 1000, ms.backup_send)
+            self.assertEqual((self.uploads(), self.dev.files[cid]), (ways, raw))
+            self.dev.calls.clear()
+
     def test_finds_photo_already_on_device_under_other_name(self):
         self.dev.photo(5, filename="IMG_1.jpg", filesize=4, checksum=hashlib.sha1(b"same").hexdigest())
         self.write("prejmenovana.jpg", b"same")

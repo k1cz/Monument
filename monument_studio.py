@@ -33,6 +33,7 @@ import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
 import original_read
+import quick_import
 import share_read
 from share_page import JS as SHARE_JS
 import video_compress
@@ -2204,6 +2205,23 @@ def open_from_share(cid, start=0, stop=lambda: False):
     return SHARE.open(path, start, stop, lambda: HEALTH.note(False))
 
 
+def own_rows(fresh):
+    rows = backup_rows(fresh)
+    with LOCK:
+        me = my_user_id(CAT)
+        return [r for r in rows if r.get("user_id") == me]
+
+
+def original_piece(cid, start, size):
+    with open_original(cid, start, start + size - 1) as r:
+        return r.read()
+
+
+QUICK = quick_import.QuickImport(os.path.join(CACHE_DIR, "quick_import.json"), SHARE, own_rows, original_piece,
+                                 lambda cid: run_op({"op": "trash", "ids": [cid]}))
+pc_backup.LARGE = QUICK.send
+
+
 def share_save(p):
     """Ulozi nastaveni sitove slozky a zapnutou hned vyzkousi."""
     with LOCK:
@@ -4008,6 +4026,8 @@ const EN={
 'Zařízení nové video nepřijalo jako samostatný soubor':'The device did not accept the new video as a separate file',
 'Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž':'The same video is already in the Monument trash, restore or delete it there first',
 'Monument nové video po nahrání zahodil, originál zůstal':'The Monument dropped the new video after the upload, the original stayed',
+'Monument velké video po nahrání zahodil, originál zůstal. V Nastavení zapni síťovou složku, přes ni projde.':'The Monument dropped the large video after the upload, the original stayed. Turn on the network folder in Settings, large videos get through that way.',
+'Kopírování na síťový disk Monumentu se nepovedlo':'Copying to the network drive of the Monument failed','Monument video ze složky QuickImport nezařadil do knihovny':'The Monument did not add the video from the QuickImport folder to the library',
 'Video už je zkomprimované':'The video is already compressed','Zkomprimováno':'Compressed','kvalita neznámá':'quality unknown','zkoušeno':'tried','Komprese':'Compression','obraz {0}':'picture {0}',
 'Už zkomprimovaná videa vynechám: {0}.':'Videos that are already compressed are left out: {0}.','Zobrazit i zkomprimovaná ({0})':'Show compressed ones too ({0})','Skrýt zkomprimovaná ({0})':'Hide compressed ones ({0})',
 'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
@@ -5769,6 +5789,7 @@ def main():
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()
+    threading.Thread(target=QUICK.recover, args=(lambda: CAT is not None and not NEEDS_FULL and may_start(False),), daemon=True).start()
     copy_to_me.copier(sys.modules[__name__]).start()
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()

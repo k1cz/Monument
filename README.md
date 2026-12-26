@@ -255,7 +255,8 @@ details opens that photo's position on mapy.cz, only when you click it.
 the lowercased `name.size`. A renamed video is therefore recognized by downloading the device's video of the same size and
 comparing it. Videos under 50 MB are uploaded in one piece (`POST v2/content`): the official app sends them in 10 MB parts to
 `v2/content/chunk`, but in a trial the device dropped 22 of 27 such videos a minute later and kept every one sent whole.
-It refuses a 67 MB body (413), so larger videos, and photos of 10 MB and more, still go in parts. A file counts as
+It refuses a 67 MB body (413), so larger videos go through the network folder if it is on, otherwise in parts like
+photos of 10 MB and more. A file counts as
 backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
 it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
 
@@ -267,7 +268,10 @@ compression queue, the "copy to me" queue and the PC backup wait until the devic
 begins at once unless there has been an outage since the app started.
 
 **Network folder:** in Settings, compression can be switched to read videos from the Monument's network folder (Samba) instead of
-downloading them. Studio only reads there, with the same small parts and pauses as above; results are uploaded as before. A file is used only if
+downloading them, with the same small parts and pauses as above. New videos over 50 MB (compression, PC backup, copies) are written to its
+`QuickImport` folder, from which the device files them by itself; in a trial it kept all of them up to 311 MB. The device takes a file
+as soon as it is closed, even an incomplete one, so Studio looks for the new item with the full size in the catalog and moves an
+incomplete copy to the trash. Nothing else is written there. A file is used only if
 its name, size and a 64 kB sample match what the device returns; otherwise, or when the folder is not available, the video is downloaded
 directly, and the compression page says which way was used and why. Leave the user name empty to use the sign-in Windows already has. A password
 is kept in `config.json` encrypted for your Windows account (DPAPI) and is never shown in the page. Windows allows only one sign-in per server, so an
@@ -296,7 +300,7 @@ downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bi
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (reading from the network folder), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

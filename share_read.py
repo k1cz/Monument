@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Cteni originalu ze sitove slozky Monumentu (Samba).
+Cteni originalu ze sitove slozky Monumentu (Samba) a kopirovani novych videi do jeji slozky QuickImport.
 
-Jen cte, do slozky nikdy nic nezapisuje. Originaly jsou v Users/<uzivatel>/<fotoaparat>/<rok>/<mesic>/<nazev>, rok a mesic
+Do Users s originaly nikdy nic nezapisuje. Originaly jsou v Users/<uzivatel>/<fotoaparat>/<rok>/<mesic>/<nazev>, rok a mesic
 podle soucasneho data v Monumentu. Kousky, pauzy, fronta a pokracovani po vypadku jsou spolecne s original_read.
 
 Heslo se uklada zasifrovane pro prihlaseni do Windows (DPAPI), jinam nez do Windows se neposila a stranka ho nikdy nedostane.
@@ -13,6 +13,7 @@ import base64, ctypes, io, ntpath, os, re, subprocess, threading, time
 import original_read
 
 FIND_LIMIT = 60         # tak dlouho (s) smi trvat prihlaseni nebo hledani souboru
+WRITE, WRITE_LIMIT = 4 << 20, 60        # po tolika bajtech se kopiruje do slozky a tak dlouho (s) smi jeden kus trvat
 PROBE = 65536           # tolik bajtu z prostredka se porovna se zarizenim, nez se souboru uveri
 
 
@@ -173,21 +174,61 @@ class Share:
                 raise ShareError("Síťová složka není dostupná. Zkontroluj adresu a že je Monument zapnutý.")
             return err == OTHER_LOGIN
 
-    def users_dir(self):
-        """Slozka Users. Adresa muze ukazovat na cele sdileni i primo na ni."""
+    def top_dir(self, wanted, missing):
+        """Slozka Users nebo QuickImport. Adresa muze ukazovat na cele sdileni i primo na Users."""
         path = self.settings()["path"]
         if ntpath.basename(path).lower() == "users":
-            return path
+            if wanted == "users":
+                return path
+            path = path[:-len("users")].rstrip("\\/")
         try:
             tops = names(path)
         except PermissionError as e:
             raise ShareError("K síťové složce nemám přístup, vyplň jméno a heslo") from e
         except OSError as e:
             raise ShareError("Síťová složka není dostupná. Zkontroluj adresu a že je Monument zapnutý.") from e
-        top = next((n for n in tops if n.lower() == "users"), None)
+        top = next((n for n in tops if n.lower() == wanted), None)
         if not top:
-            raise ShareError("Ve složce chybí Users s originály, zkontroluj adresu")
+            raise ShareError(missing)
         return os.path.join(path, top)
+
+    def users_dir(self):
+        return self.top_dir("users", "Ve složce chybí Users s originály, zkontroluj adresu")
+
+    def import_dir(self):
+        """Slozka, ze ktere si Monument sam zarazuje nove soubory."""
+        if not self.settings().get("on"):
+            raise ShareError("Síťová složka je vypnutá")
+
+        def work():
+            self.connect()
+            return self.top_dir("quickimport", "V síťové složce chybí QuickImport")
+        return limited(work, FIND_LIMIT)
+
+    def drop(self, folder, source, size, progress=lambda sent: None, stop=lambda: False):
+        """Zkopiruje soubor do slozky pod stejnym nazvem. Jen jednim otevrenim: zavreny soubor si Monument hned zaradi."""
+        target = os.path.join(folder, os.path.basename(source))
+        with open(source, "rb") as src:
+            out = limited(lambda: open(target, "xb", buffering=0), FIND_LIMIT)
+            sent = 0
+            try:
+                while sent < size:
+                    if stop():
+                        raise InterruptedError
+                    part = memoryview(src.read(min(WRITE, size - sent)))
+                    if not part:
+                        raise ShareError("Soubor je kratší, než má být")
+                    while part:
+                        n = limited(lambda: out.write(part), WRITE_LIMIT, stop)
+                        part, sent = part[n:], sent + n
+                    progress(sent)
+                limited(out.close, WRITE_LIMIT)
+            except BaseException:
+                try:        # nedopsany soubor pryc; kdyz si ho Monument uz vzal, najde ho quick_import podle katalogu
+                    limited(lambda: (out.close(), os.remove(target)), WRITE_LIMIT)
+                except OSError:
+                    pass
+                raise
 
     def check(self):
         """Vyzkousi pripojeni. Vrati True, kdyz se cte pod jinym prihlasenim, nez je vyplnene."""

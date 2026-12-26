@@ -12,6 +12,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import monument_studio as ms            # noqa: E402
 import original_read                    # noqa: E402
+import pc_backup                        # noqa: E402
+import quick_import                     # noqa: E402
 import share_read as sr                 # noqa: E402
 import test_compress                    # noqa: E402
 import video_compress as vc             # noqa: E402
@@ -22,7 +24,7 @@ NET = "\\\\nas\\Photos"
 class ShareVideoTest(unittest.TestCase):
     video, state, setUpCompress, tearDown = (getattr(test_compress.CompressTest, k) for k in ("video", "state", "setUp", "tearDown"))
     setUpDevice, tearDownDevice = test_compress.CompressTest.setUpDevice, test_compress.CompressTest.tearDownDevice
-    make, ids = test_compress.CompressTest.make, test_compress.CompressTest.ids
+    make, ids, trashed = (getattr(test_compress.CompressTest, k) for k in ("make", "ids", "trashed"))
 
     def setUp(self):
         self.setUpCompress()
@@ -119,6 +121,100 @@ class ShareVideoTest(unittest.TestCase):
             while self.c.work(vc.QUEUED, self.c.make):
                 pass
         self.assertEqual((self.state(), self.c.jobs[1]["via"]), (vc.READY, "share"))
+
+    def big(self, size=6000, name="VID_9.mp4"):
+        """Slozka QuickImport, ze ktere si zarizeni po zavreni bere soubory, a video, ktere vcelku neprojde."""
+        quick, src = os.path.join(self.root, "QuickImport"), os.path.join(self.root, name)
+        for d in (quick, os.path.join(self.root, "Users")):
+            os.makedirs(d, exist_ok=True)
+        with open(src, "wb") as f:
+            f.write(os.urandom(size))
+        self.swallow = False
+
+        def sync():
+            for n in os.listdir(quick):
+                with open(os.path.join(quick, n), "rb") as f:
+                    raw = f.read()
+                os.remove(os.path.join(quick, n))
+                if not self.swallow:
+                    self.dev.store(n, raw, True)
+            return real()
+        real = ms.sync
+        for obj, k, v in ((ms, "sync", sync), (pc_backup, "WHOLE", 5000), (sr, "WRITE", 1000), (quick_import, "WAITS", (0, 0)),
+                          (ms.QUICK, "file", os.path.join(self.root, "quick_import.json"))):
+            p = mock.patch.object(obj, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.dev.calls.clear()
+        return src, quick
+
+    def upload(self, src, **kw):
+        return pc_backup.upload(src, os.path.getsize(src), 1000, ms.backup_send, **kw)
+
+    def uploads(self):
+        return [p for m, p, _ in self.dev.calls if m == "UPLOAD"]
+
+    def test_large_video_goes_through_quick_import(self):
+        src, quick = self.big()
+        seen = []
+        cid, fresh = self.upload(src, progress=seen.append)
+        with open(src, "rb") as f:
+            self.assertEqual((fresh, self.dev.files[cid], self.uploads()), (True, f.read(), []))
+        self.assertEqual((seen, os.listdir(quick), os.path.exists(ms.QUICK.file)), ([1000, 2000, 3000, 4000, 5000, 6000], [], False))
+        self.assertEqual(self.upload(src), (cid, False))        # stejne by zarizeni beze slova zahodilo
+        self.assertEqual(seen[-1], 6000)
+        ms.CONFIG["share"]["path"] = os.path.join(self.root, "Users")
+        self.assertEqual(ms.SHARE.import_dir(), quick)
+
+    def test_incomplete_copy_goes_to_the_trash(self):
+        src, quick = self.big()
+        real, sent = os.remove, []
+
+        def remove(path):       # zarizeni si zavreny soubor vezme driv, nez ho Studio stihne smazat
+            if os.path.dirname(path) == quick and sys._getframe(1).f_code.co_name != "sync":
+                raise PermissionError("in use")
+            real(path)
+        with mock.patch.object(os, "remove", remove), self.assertRaises(InterruptedError):
+            self.upload(src, progress=sent.append, stop=lambda: len(sent) >= 3)
+        half = [r for r in ms.CAT.tables["content"].values() if r["filename"] == "VID_9.mp4"]
+        self.assertEqual([(r["filesize"], bool(r.get("deleted_at"))) for r in half], [(3000, True)])
+        self.assertFalse(os.path.exists(ms.QUICK.file))
+        self.assertTrue(self.upload(src)[1])
+
+    def test_crash_during_copy_is_cleaned_before_next_one(self):
+        src, quick = self.big()
+        with open(src, "rb") as f:
+            raw = f.read()
+        ms.sync()
+        with open(ms.QUICK.file, "w", encoding="utf-8") as f:
+            json.dump({"name": "VID_9.mp4", "size": 6000, "path": src, "after": max(ms.CAT.tables["content"])}, f)
+        self.dev.store("VID_9.mp4", bytes(2500), True)          # tohle neni nase, stejny ma jen nazev
+        ms.QUICK.clean()
+        self.assertEqual(self.trashed(), [])
+        with open(ms.QUICK.file, "w", encoding="utf-8") as f:
+            json.dump({"name": "VID_9.mp4", "size": 6000, "path": src, "after": max(ms.CAT.tables["content"])}, f)
+        self.dev.store("VID_9.mp4", raw[:2000], True)
+        ready = iter((False, True))
+        with mock.patch.object(quick_import, "PAUSE", 0):
+            ms.QUICK.recover(lambda: next(ready))           # po startu Studia
+        self.assertEqual((len(self.trashed()), os.path.exists(ms.QUICK.file)), (1, False))
+        cid, fresh = self.upload(src)
+        self.assertEqual((fresh, self.dev.files[cid] == raw, len(self.trashed())), (True, True, 1))
+
+    def test_video_that_was_not_filed_is_not_sent_again(self):
+        src, _ = self.big()
+        self.swallow = True
+        with self.assertRaises(quick_import.NotFiled):
+            self.upload(src)
+        self.assertEqual(self.uploads(), [])
+
+    def test_without_quick_import_large_video_goes_in_parts(self):
+        src, quick = self.big()
+        os.rmdir(quick)
+        self.assertTrue(self.upload(src)[1])
+        self.assertEqual(set(self.uploads()), {"content/chunk"})
+        ms.CONFIG["share"]["on"] = False
+        self.assertFalse(self.upload(src)[1])
 
     def test_page_never_gets_the_password(self):
         with mock.patch.object(sr, "protect", lambda p: "zasifrovane"), mock.patch.object(sr.Share, "check", lambda s: False):

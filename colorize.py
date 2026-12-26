@@ -8,8 +8,8 @@ zrno i drobne detaily jsou presne ty puvodni. Zazloutly nebo hnedy skan se nejdr
 zustal pod barvami.
 """
 ASK = ("Colorize this old black and white photograph. Realistic, muted, natural colors like a real color photo of that time, "
-       "natural skin tones. Change only the color: every person, face, object, the light, scratches, stains, the paper border "
-       "and the composition stay exactly the same.")
+       "natural skin tones. Change only the color: every person, face, object, the light, scratches, stains and the composition "
+       "stay exactly the same. Color the picture up to its edges, do not add any border or frame.")
 ROWS = 512          # po tolika radcich se fotka sklada, at velky skan nezabere gigabajty
 
 WHITE = .950456, 1, 1.088754

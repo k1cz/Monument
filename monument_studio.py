@@ -28,6 +28,7 @@ import collage
 import copy_to_me
 import file_fix
 import highlights
+import motion_store
 import night
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
@@ -1483,7 +1484,8 @@ def view_cleanup():
                 fine = dict(photo_dates.state()["ok"])      # podezrela data, ktera clovek potvrdil jako spravna
             except photo_dates.DateError:
                 fine = {}
-            key = (REV, LOOKS_REV, len(fine))
+            videos = motion_store.store(sys.modules[__name__])
+            key = (REV, LOOKS_REV, len(fine), videos.rev)
             if CLEANUP["key"] == key:
                 return CLEANUP["data"]
             own = {c["id"]: dict(c) for c in own_items(CAT)}
@@ -1498,12 +1500,13 @@ def view_cleanup():
             for r, pid, sure in face_links(CAT):
                 if pid and sure:
                     people.setdefault(r.get("content_id"), set()).add(pid)
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad)
+            moving = {i for i, c in own.items() if videos.known(c)}
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=frozenset()):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -1540,7 +1543,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
                 "face": bool(people.get(small, set()) - people.get(big, set()))}
         return [k for k, v in lost.items() if v]
 
-    def group(ids):
+    def group(ids, copies=True):
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
         # jista = shodny soubor nebo fotky z jedne chvile; jen ty jde vybrat hromadne
@@ -1551,13 +1554,16 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
                 look_at.setdefault(i, b)
             if any(i in look_at for i in ids) and all(i in faces for i in ids):
                 judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
-        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
-        # pak vetsi a ostrejsi
+        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, u kopii ta s videem (pohybliva fotka), vsichni ostri
+        # a s otevrenyma ocima, pak vetsi a ostrejsi
         big, over = max(map(pixels, ids)), {} if same else reduced(ids)
-        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, copies and i not in moving, judged[i][0] if judged else 0, -pixels(i),
                                          -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
         only = {i: lost for i, lost in ((i, only_small(b, i)) for i, b in over.items()) if lost}
+        if ids[0] not in moving:        # video by s fotkou zmizelo, o tom rozhodne clovek
+            for i in moving.intersection(out["extra"]):
+                only.setdefault(i, []).append("motion")
         if only:
             out["only"] = only
         # zmensenina, ktera zustane, nesmi pripravit o misto svou predlohu
@@ -1589,7 +1595,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
         of.update((i, whole) for i in whole)
     copies = [group(g) for g in {id(g): g for g in of.values()}.values() if len(g) > 1]
     inside = {i: n for n, g in enumerate(copies) for i in g["ids"]}
-    series = [group([k.id for k in g]) for g in similar_groups(photos, SERIES_BITS, 40) if len(g) > 1]
+    series = [group([k.id for k in g], False) for g in similar_groups(photos, SERIES_BITS, 40) if len(g) > 1]
     # serie, ktera je cela mezi temer stejnymi, by se jen opakovala
     series = [g for g in series if len({inside.get(i, -i) for i in g["ids"]}) > 1]
     for part in (copies, series):
@@ -3194,6 +3200,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/compress_file":
             path = get_compress().output(int(q["id"]))
             return self._file(path) if path else self._send(404, {"error": "Položka nenalezena"})
+        if p == "/api/motion_video":
+            return self._file(motion_store.store(sys.modules[__name__]).video(int(q["id"]), "plain" in q))
         if p == "/api/backup":
             return self._send(200, backup_status())
         if p == "/api/backup_files":
@@ -3223,7 +3231,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
-            or night.get(p)
+            or night.get(p) or motion_store.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -3347,7 +3355,7 @@ class Handler(BaseHTTPRequestHandler):
         done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
-                or night.post(p, payload) or photo_kinds.post(p))
+                or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3861,7 +3869,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, have large videos made smaller and hand over videos over 50 MB, which Studio copies to the Monument through the network folder. The original of a smaller video goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -4298,7 +4306,7 @@ function markYear(){let cur=null;const t=$('#photos').scrollTop+10;for(const b o
 /* ---- filtry ---- */
 const noFilter=()=>({people:[],any:false,country:'',places:[],cams:[],tags:[],from:'',to:'',is:[],user:'',box:null});
 let F=noFilter(),KEEPF=false,BASE=[],OF=new Map(),INALB=new Set(),TRIPS=null,PICKP=null;
-const IS={fav:['Oblíbené',i=>i.fav],people:['Jsou na ní známí lidé',i=>OF.has(i.id)],noalbum:['Není v žádném albu',i=>!INALB.has(i.id)],noplace:['Bez polohy',i=>i.la==null&&i.p==null],nodate:['Bez data',i=>i.s==null],nodup:['Skrýt duplicity',i=>!i.dup]};
+const IS={fav:['Oblíbené',i=>i.fav],people:['Jsou na ní známí lidé',i=>OF.has(i.id)],noalbum:['Není v žádném albu',i=>!INALB.has(i.id)],noplace:['Bez polohy',i=>i.la==null&&i.p==null],nodate:['Bez data',i=>i.s==null],nodup:['Skrýt duplicity',i=>!i.dup],motion:['Pohyblivé fotky',i=>window.MO?.has(i.id)]};
 const day=s=>Date.parse(s+'T00:00:00Z')/1000;
 /* skip = skupina, ktera se nepocita; diky tomu ukazuji volby pocet, ktery po kliknuti opravdu pribude */
 function passes(i,skip){
@@ -4616,7 +4624,7 @@ const quiet=()=>{};
 function removeFromAlbum(ids){const id=ROUTE.id;op({op:'album_remove',album:id,ids},'Odebráno z alba',()=>op({op:'album_add',album:id,ids},'Vráceno do alba').catch(quiet)).then(clearSel,quiet);}
 function toTrash(ids,then){
   const foreign=CAT.me!=null&&ids.some(i=>BYID.get(i)?.u!==CAT.me);
-  ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+cleanWarn(ids)+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
+  ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+cleanWarn(ids)+(window.moWarn?.(ids)||'')+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
     ()=>op({op:'trash',ids},'Přesunuto do koše',()=>op({op:'recover',ids},'Obnoveno').catch(quiet)).then(()=>{unselect(ids);then?.();},quiet),true);
 }
 function pickAlbum(ids){
@@ -4753,10 +4761,10 @@ function cleanCell(d,it){
 /* proc je fotka horsi: obliceje, a u fotek z ruzne doby datum a zmenseni */
 const cleanFlaw=m=>m?['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', '):'';
 function cleanNotes(g,it){
-  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady'}[k]));
+  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady',motion:'pohyblivá, vybraná k ponechání není'}[k]));
   if(g.sure||cleanTab()!=='copies')return only;
   const small=cleanFar(g).has(it.id),main=BYID.get(g.small?.[it.id]||g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
-  return [...only,old&&small?t('starší datum'):'',small||only.length?t('zmenšená kopie'):''].filter(Boolean);
+  return [...only,old&&small?t('starší datum'):'',small||g.only?.[it.id]?.some(k=>k!=='motion')?t('zmenšená kopie'):''].filter(Boolean);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -5582,7 +5590,7 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
     (s.app?`<p class="muted" style="margin:12px 0 0">${esc(tf('Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.',s.app))}</p>`:'')+
@@ -5764,6 +5772,7 @@ if(LANG==='en'){
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
+<script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
 </body>
 </html>"""
@@ -5855,6 +5864,7 @@ def main():
     phone_link.link(sys.modules[__name__]).start()
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
+    motion_store.store(sys.modules[__name__]).start()
     if not restarted:       # stranka uz otevrena je a sama se nacte znovu
         try:
             webbrowser.open(url)

@@ -146,4 +146,13 @@ class CleanupTest {
         actions.notPerson(51, 903, 5)
         assertEquals(emptyList(), catalog.guesses(51))
     }
+
+    @Test
+    fun `drawings are told by their colors`() {
+        val white = 0xFFFFFFFF.toInt()
+        assertEquals(1f, sameColors(IntArray(100) { white }))
+        assertEquals(0f, sameColors(IntArray(0)))
+        assertTrue(sameColors(IntArray(1000) { if (it % 4 == 0) it * 7919 else white }) > DRAWN)
+        assertTrue(sameColors(IntArray(1000) { it * 7919 * 31 }) < 0.1f)
+    }
 }

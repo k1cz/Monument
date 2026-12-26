@@ -26,7 +26,7 @@ enum class Access { ALL, ONLY_SELECTED, NO_LOCATION, NONE }
 
 data class Folder(val path: String, val count: Int, val cover: Uri? = null)
 
-/** Photos and videos in the phone. The app has no permission to change them, it can only read. */
+/** Photos and videos in the phone. The app has no permission to change them, it can only read; for the clean-up the system asks the user each time. */
 class Phone(private val context: Context) {
     private fun has(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -50,6 +50,17 @@ class Phone(private val context: Context) {
 
     /** All videos in the phone, whatever folder they are in. */
     fun videos(): List<LocalFile> = files(listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) { _, _ -> true }
+
+    /** All pictures in the phone with where they are. */
+    fun images(): List<PhoneImage> {
+        val c = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val settings = if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaStore.Images.Media.EXPOSURE_TIME, MediaStore.Images.Media.F_NUMBER, MediaStore.Images.Media.ISO) else emptyArray()
+        val more = query(c, arrayOf(MediaColumns._ID, MediaColumns.RELATIVE_PATH) + settings) {
+            ContentUris.withAppendedId(c, it.getLong(0)).toString() to
+                ((it.getString(1) ?: "") to if (settings.isEmpty()) null else (2..4).any { n -> !it.isNull(n) })
+        }.toMap()
+        return files(listOf(c)) { _, _ -> true }.mapNotNull { f -> more[f.key]?.let { (folder, shot) -> PhoneImage(f, folder, shot) } }
+    }
 
     private fun files(from: List<Uri>, wanted: (String?, String) -> Boolean): List<LocalFile> = from.flatMap { c ->
         query(c, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED,

@@ -532,7 +532,7 @@ private fun FastScroll(state: LazyListState, rows: List<Row>, modifier: Modifier
 }
 
 /** Not on its way yet. */
-val Local.free get() = state != State.WAITING
+val Local.free get() = state != State.WAITING && state != State.SAFE
 
 val Local.title get() = when (state) {
     null -> R.string.state_unsure

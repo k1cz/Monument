@@ -1,8 +1,5 @@
 package app.homephotos
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.text.format.Formatter
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -14,13 +11,15 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,12 +28,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +52,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -73,13 +67,10 @@ import app.homephotos.core.Mark
 import app.homephotos.core.Marks
 import app.homephotos.core.Shelf
 import app.homephotos.core.Who
-import java.text.NumberFormat
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -91,6 +82,8 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     var bars by remember { mutableStateOf(true) }
     /** Who is who is shown only when asked for, then in the next photos as well. */
     var who by remember { mutableStateOf(false) }
+    /** Stays open from one photo to the next, and also the next time. */
+    var info by remember { mutableStateOf(model.home.info) }
     var zoomed by remember { mutableStateOf(false) }
     val item = items[pager.currentPage.coerceAtMost(items.lastIndex)]
     fun gone() {
@@ -120,40 +113,40 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).then(pull)) {
-        HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer {
-            translationY = pulled.value
-            val small = 1 - (pulled.value / size.height).coerceIn(0f, 0.4f)
-            scaleX = small
-            scaleY = small
-        }, key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
-            val here = items[n]
-            val faces = marks?.takeIf { who && bars && page.shelf != Shelf.Trash && it.first == here.id && here.id !in turning }?.second
-            if (here.video) {
-                if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, null, {}, {}, {})
-            } else Zoomable(device, here, thumbnailOnly = false,
-                turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+    WithPanel(info, { InfoPanel(model, item) }) {
+        Box(Modifier.fillMaxSize().background(Color.Black).then(if (info) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier).then(pull)) {
+            HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer {
+                translationY = pulled.value
+                val small = 1 - (pulled.value / size.height).coerceIn(0f, 0.4f)
+                scaleX = small
+                scaleY = small
+            }, key = { items[it].id }, userScrollEnabled = !zoomed) { n ->
+                val here = items[n]
+                val faces = marks?.takeIf { who && bars && page.shelf != Shelf.Trash && it.first == here.id && here.id !in turning }?.second
+                if (here.video) {
+                    if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, null, {}, {}, {})
+                } else Zoomable(device, here, thumbnailOnly = false,
+                    turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+            }
+            val found = people == item.id && page.shelf != Shelf.Trash
+            if (bars) Bars(model, page.shelf, item, info, { info = !info; model.home.info = info }, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
         }
-        val found = people == item.id && page.shelf != Shelf.Trash
-        if (bars) Bars(model, page.shelf, item, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
     }
     chosen?.let { FaceSheet(model, item, it) { chosen = null } }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Marks?, onFace: (Who) -> Unit, onWho: (() -> Unit)?, gone: () -> Unit,
+private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: () -> Unit, who: Boolean, faces: Marks?, onFace: (Who) -> Unit, onWho: (() -> Unit)?, gone: () -> Unit,
                  starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var albums by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
-    var info by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
         Action(R.drawable.ic_back, R.string.back) { model.back() }
         Text(item.shot?.let { dateTime(it) } ?: stringResource(R.string.no_date), Modifier.weight(1f), Color.White)
         onWho?.let { Action(R.drawable.ic_people, if (who) R.string.who_hide else R.string.who, tint = if (who) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = it) }
         if (shelf != Shelf.Trash && item.local == null) MoreEdits(model, shelf, listOf(item)) {}
-        Action(R.drawable.ic_info, R.string.details) { info = true }
+        Action(R.drawable.ic_info, if (info) R.string.details_hide else R.string.details, tint = if (info) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = onInfo)
     }
     Box(Modifier.weight(1f))
     // faces whose place in an edited photo is not known
@@ -165,7 +158,6 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Ma
     val local = item.local
     if (local != null) {
         OnlyInPhone(model, item, local)
-        if (info) ModalBottomSheet({ info = false }) { LocalDetails(item, local) }
         return@Column
     }
     // A video has its controls at the bottom, so the buttons stay clear of them on an opaque strip.
@@ -185,7 +177,6 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, who: Boolean, faces: Ma
     }
     if (albums) AlbumPicker(model, listOf(item.id), { albums = false }, { albums = false })
     if (ask) TrashDialog(1, 0, { ask = false }) { ask = false; model.change(R.string.trashed) { trash(listOf(item.id)) }; gone() }
-    if (info) ModalBottomSheet({ info = false }) { Details(model, item) }
 }
 
 /** The bottom of the screen for a photo that is not on the device: what is known about it, and sending it there. */
@@ -202,74 +193,8 @@ private fun OnlyInPhone(model: Model, item: Item, local: Local) =
     }
 
 @Composable
-private fun LocalDetails(item: Item, local: Local) = Column(Modifier.padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
-    Text(item.name, style = MaterialTheme.typography.titleMedium)
-    item.shot?.let { Line(R.string.taken, dateTime(it)) }
-    Line(R.string.size, Formatter.formatShortFileSize(LocalContext.current, local.file.size))
-    Text(stringResource(if (local.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
 private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, ZoneOffset.UTC)
     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale()))
-
-@Composable
-private fun Details(model: Model, item: Item) {
-    val d = read(model, item.id) { it.catalog.details(item.id) }.value ?: return
-    val place by read(model, item.id) { it.library.place(item.id) }
-    val spot by read(model, item.id) { it.library.spot(item.id) }
-    val things = read(model, item.id) { it.library.things(item.id) }.value.orEmpty()
-    val marked = read(model, item.id) { it.catalog.marked(item.id) }.value.orEmpty()
-    val studio by model.home.studio.collectAsStateWithLifecycle()
-    val shrinking by model.shrinking.state.collectAsStateWithLifecycle()
-    val locale = locale()
-    fun number(v: Double) = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 1 }.format(v)
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp, 0.dp, 24.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
-        Text(d.name, style = MaterialTheme.typography.titleMedium)
-        d.shot?.let { Line(R.string.taken, dateTime(it)) }
-        if (d.width > 0) Line(R.string.size, "${d.width} × ${d.height}, ${Formatter.formatShortFileSize(LocalContext.current, d.size)}")
-        if (item.video && studio != null) {
-            LaunchedEffect(Unit) { if (shrinking.all == null) model.shrinking.remember() }
-            shrinkPast(item.name, shrinking.all?.past?.get(item.id), true)?.let { Line(R.string.shrinking, it) }
-        }
-        place?.let { Line(R.string.place, it.shown()) }
-        spot?.let { s ->
-            val context = LocalContext.current
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ model.pages += Page.Map(focus = s) }) { Text(stringResource(R.string.show_on_map)) }
-                // the only way a position can leave the app
-                TextButton({
-                    val at = "%.6f,%.6f".format(Locale.ROOT, s.lat, s.lon)
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, "geo:$at?q=$at".toUri()))
-                    } catch (_: ActivityNotFoundException) {
-                        model.say(R.string.no_map_app)
-                    }
-                }) { Text(stringResource(R.string.other_map)) }
-            }
-        }
-        val exposure = listOfNotNull(d.camera, d.aperture?.takeIf { it > 0 }?.let { "f/" + number(it) },
-            d.exposure?.takeIf { it > 0 }?.let { if (it < 1) "1/${(1 / it).roundToInt()} s" else number(it) + " s" },
-            d.focal?.takeIf { it > 0 }?.let { number(it) + " mm" }, d.iso?.takeIf { it > 0 }?.let { "ISO $it" })
-        if (exposure.isNotEmpty()) Line(R.string.camera, exposure.joinToString(" · "))
-        d.owner?.let { Line(R.string.owner, it) }
-        if (things.isNotEmpty()) Line(R.string.things, things.joinToString())
-        if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.joinToString())
-        marked.forEach { (id, name) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.mark_yours, name), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton({ model.arrange(R.string.who_removed) { mark(id, listOf(item.id), false) } }) { Text(stringResource(R.string.remove)) }
-            }
-        }
-        if (d.albums.isNotEmpty()) Line(R.string.tab_albums, d.albums.joinToString())
-    }
-}
-
-@Composable
-private fun Line(label: Int, value: String) = Column {
-    Text(stringResource(label), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-    Text(value)
-}
 
 @Composable
 private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, onFace: (Who) -> Unit, onTap: () -> Unit,

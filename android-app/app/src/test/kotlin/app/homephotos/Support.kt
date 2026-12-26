@@ -1,5 +1,8 @@
 package app.homephotos
 
+import android.content.Intent
+import android.app.PendingIntent
+import android.content.ClipData
 import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
@@ -78,7 +81,7 @@ class FakeStudio : Closeable {
 /** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
 class FakeMedia : ContentProvider() {
     class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false,
-                val taken: Long = 1_700_000_000) {
+                val taken: Long = 1_700_000_000, val camera: Boolean = true, val drawing: Boolean = false) {
         /** What the system would show as a small picture of it. */
         val thumb: ByteArray by lazy {
             val seed = id.toInt()
@@ -86,6 +89,11 @@ class FakeMedia : ContentProvider() {
             Canvas(bitmap).apply {
                 val sky = Color.HSVToColor(floatArrayOf(seed * 47f % 360, 0.45f, 0.95f))
                 val ground = Color.HSVToColor(floatArrayOf(seed * 83f % 360, 0.5f, 0.45f))
+                if (drawing) {
+                    drawColor(Color.WHITE)
+                    drawCircle(80f, 80f, 40f, Paint().apply { color = ground; strokeWidth = 6f; style = Paint.Style.STROKE })
+                    return@apply
+                }
                 drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, 160f, sky, Color.WHITE, Shader.TileMode.CLAMP) })
                 drawCircle(seed * 31f % 160, 190f, 90f, Paint().apply { color = ground })
             }
@@ -99,7 +107,7 @@ class FakeMedia : ContentProvider() {
     override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?) = MatrixCursor(columns!!).apply {
         val video = "video" in uri.path!!
         val one = uri.lastPathSegment!!.toLongOrNull()
-        entries.filter { it.video == video && (one == null || it.id == one) }.forEach { e ->
+        entries.filter { it !in trash && it.video == video && (one == null || it.id == one) }.forEach { e ->
             addRow(columns.map {
                 when (it) {
                     MediaColumns._ID -> e.id
@@ -113,6 +121,7 @@ class FakeMedia : ContentProvider() {
                     MediaColumns.DURATION -> if (e.video) 75_000 else null
                     MediaColumns.MIME_TYPE -> if (e.video) "video/mp4" else "image/jpeg"
                     MediaColumns.RELATIVE_PATH -> e.folder
+                    MediaStore.Images.Media.EXPOSURE_TIME, MediaStore.Images.Media.F_NUMBER, MediaStore.Images.Media.ISO -> if (e.camera) 1 else null
                     else -> error(it)
                 }
             })
@@ -133,6 +142,23 @@ class FakeMedia : ContentProvider() {
         val e = entries.single { it.id == uri.lastPathSegment!!.toLong() }
         val f = File.createTempFile("thumb", null).apply { writeBytes(e.thumb) }
         return AssetFileDescriptor(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), 0, -1)
+    }
+
+    /** Files in the trash of the phone, and what the system was asked to do with which ones; it happens only after [agree]. */
+    val trash = mutableSetOf<Entry>()
+    var request: Pair<List<Long>, Boolean>? = null
+    fun agree() {
+        val (ids, away) = request!!
+        entries.filter { it.id in ids }.forEach { if (away) trash += it else trash -= it }
+        request = null
+    }
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        check(method == "create_trash_request") { "The app must only read" }
+        @Suppress("DEPRECATION")
+        val uris = extras!!.getParcelable<ClipData>("clip_data")!!.run { List(itemCount) { getItemAt(it).uri } }
+        request = uris.map { it.lastPathSegment!!.toLong() } to (extras.getParcelable<ContentValues>("content_values")!!.getAsInteger("is_trashed") == 1)
+        return Bundle().apply { putParcelable("result", PendingIntent.getActivity(app, 0, Intent("trash"), PendingIntent.FLAG_IMMUTABLE)) }
     }
 
     override fun getType(uri: Uri): String? = null

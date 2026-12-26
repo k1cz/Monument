@@ -320,7 +320,7 @@ class Compressor:
             for j in jobs:
                 self.stopped.discard(j["id"])
                 self.asked.add(j["id"])
-                j.update(state=SEND, error=None)
+                j.update(state=SEND, error=None, halted=False)
             self.save()
         self.wake[SEND].set()
 
@@ -422,17 +422,29 @@ class Compressor:
             tries = job.get("tries", 0) + 1
             if tries >= TRIES:
                 self.update(job, state=ERROR, error=str(e), tries=0)
+                self.halt(state)
             else:
                 self.update(job, tries=tries)
                 studio_log.note("queue", "Compression {}: {}. The queue rests for {} s".format(job["id"], e, REST))
                 self.resting = time.time() + REST       # odpocine si cela fronta, ne jen tohle video
         except Exception as e:
             self.update(job, state=ERROR, error=str(e) or type(e).__name__)
+            self.halt(state)
         finally:
             with self.lock:
                 self.now.pop(state, None)
                 self.stopped.discard(cid)
         return True
+
+    def halt(self, state):
+        """Po nepovedene vymene se dalsi potvrzene videa nenahravaji; vrati se a clovek rozhodne, jestli pokracovat."""
+        if state != SEND:
+            return
+        with self.lock:
+            for j in self.jobs.values():
+                if j["state"] == SEND and not j.get("new_id"):      # co uz v Monumentu je, se dokonci
+                    j.update(state=READY, halted=True)
+            self.save()
 
     def _phase(self, state, phase, total=0):
         """Vrati funkci, ktera hlasi postup teto faze."""

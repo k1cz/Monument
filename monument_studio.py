@@ -3975,7 +3975,10 @@ const EN={
 'Porovnat':'Compare',
 'Nahradit':'Replace',
 'Zahodit':'Discard',
-'Nahradit všechna ({0})':'Replace all ({0})',
+'Nahradit všechna ({0})':'Replace all ({0})','Zastavit všechna ({0})':'Stop all ({0})',
+'Jen po jednom: {0}. Rozdíl v obraze může být vidět, nebo se něco nepřevedlo.':'One by one only: {0}. The picture may look different, or something was not converted.',
+'Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.':'One replacement failed, so the other videos were not replaced. Check the error below, then you can continue.',
+'Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.':'They go one at a time, and the next one starts when the previous one is verified. If one fails, the rest waits for you. Where albums or people are not carried over, both versions stay.',
 'Nepřeneslo se všechno':'Not everything was carried over',
 'Na novém videu chybí: {0}.':'Missing on the new video: {0}.',
 'V Monumentu jsou teď obě verze.':'Both versions are on the Monument now.',
@@ -5436,7 +5439,7 @@ function compressDraw(){
   if(ROUTE.v!=='compress'||!$('#cTop'))return;
   const act=(id,a,label,cls)=>`<button data-act="${a}" data-id="${id}" class="${cls||''}">${t(label)}</button>`;
   const line=(j,text,btns)=>`<div class="row cjob"><img alt="" loading="lazy" src="${img(j.id)}"><div><b>${esc(j.name)}</b><div class="muted">${text}</div></div><span class="row">${btns}</span></div>`;
-  const card=(title,rows,extra='')=>rows.length?`<div class="card"><h2>${t(title)}</h2>${rows.join('')}${extra}</div>`:'';
+  const card=(title,rows,extra='',top='')=>rows.length?`<div class="card"><h2>${t(title)}</h2>${top}${rows.join('')}${extra}</div>`:'';
   const I=CMP.install;let h='';
   if(I.running)h+=`<div class="card"><h2>Stahuji ffmpeg</h2><div class="bar"><i style="width:${I.size?100*I.bytes/I.size:0}%"></i></div><div class="muted">${tf('{0} z {1}',bytes(I.bytes),bytes(I.size))}</div></div>`;
   else if(!CMP.ffmpeg)h+=`<div class="card"><h2>Chybí program ffmpeg</h2><p class="muted" style="margin-top:0">Převod videí dělá volně dostupný program ffmpeg.${CMP.can_install?' '+t('Studio ho stáhne z GitHubu (asi 200 MB) do své složky.'):''}</p>${I.error?`<p style="color:var(--bad)">${esc(t(I.error))}</p>`:''}${CMP.can_install?'<button class="acc" id="cInst">Stáhnout ffmpeg</button>':''}</div>`;
@@ -5446,11 +5449,13 @@ function compressDraw(){
     h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}${n.via?'<br>'+t(n.via==='share'?'Čtu ze síťové složky.':'Stahuji přímo z Monumentu.')+(n.why?' '+esc(t(n.why))+'.':''):''}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
   if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
   else if(CMP.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
-  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join('')+(j.via==='share'||j.via&&CMP.share?'<br>'+t(j.via==='share'?'Originál přečtený ze síťové složky':'Originál stažený přímo z Monumentu'):''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),
-    safe.length>1?`<div class="row" style="margin-top:12px"><button id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button></div>`:'');
+  const all=ready.length<2?'':`<div class="row" style="margin-bottom:12px">${safe.length?`<button class="acc" id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button>`:''}${safe.length<ready.length?`<span class="muted" style="flex:1">${tf('Jen po jednom: {0}. Rozdíl v obraze může být vidět, nebo se něco nepřevedlo.',num(ready.length-safe.length))}</span>`:''}</div>`;
+  if(ready.some(j=>j.halted)&&by('error').length)h+=`<div class="card">${t('Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.')}</div>`;
+  h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join('')+(j.via==='share'||j.via&&CMP.share?'<br>'+t(j.via==='share'?'Originál přečtený ze síťové složky':'Originál stažený přímo z Monumentu'):''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),'',all);
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
   h+=card('Nepovedlo se',by('error').map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
-  h+=card('Potvrzené, čeká na nahrání',by('send').filter(j=>!working.has(j.id)).map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Zastavit','ghost'))));
+  const next=by('send').filter(j=>!working.has(j.id));
+  h+=card('Potvrzené, čeká na nahrání',next.map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Zastavit','ghost'))),'',next.length>1?`<div class="row" style="margin-bottom:12px"><button id="cStop">${tf('Zastavit všechna ({0})',num(next.length))}</button></div>`:'');
   h+=card('Ve frontě',by('queued').filter(j=>!working.has(j.id)).map(j=>line(j,bytes(j.size),act(j.id,'discard','Odebrat','ghost'))));
   h+=card('Zmenšit se nevyplatí',by('nogain').map(j=>line(j,t('Video už je úsporně uložené, originál zůstává.'),act(j.id,'discard','Odebrat','ghost'))));
   const done=by('done'),saved=done.reduce((s,j)=>s+j.size-j.new_size,0);
@@ -5461,6 +5466,7 @@ function compressDraw(){
   $('#cPick').onclick=()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='videos');};
   if($('#cInst'))$('#cInst').onclick=()=>cmp({action:'install'});
   if($('#cAll'))$('#cAll').onclick=()=>compressReplace(safe);
+  if($('#cStop'))$('#cStop').onclick=e=>{e.target.disabled=true;cmp({action:'discard',ids:next.map(j=>j.id)});};
   $('#cTop').querySelectorAll('[data-cmp]').forEach(b=>b.onclick=()=>compressCompare(+b.dataset.cmp));
   $('#cTop').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
     const id=+b.dataset.id,a=b.dataset.act;
@@ -5470,7 +5476,7 @@ function compressDraw(){
   });
 }
 function compressReplace(js){
-  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos')),'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
+  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):''),'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
 }
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
 function compressCompare(id){

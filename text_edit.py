@@ -2,7 +2,7 @@
 """
 Uprava fotky podle textoveho zadani ("udelej z toho zimu"). Spousti ji edit_worker.py v ai-env, fotka pocitac neopusti.
 
-Fotku prekresli FLUX.2 klein 4B (sit je v text_edit_net.py). Zadani cte jeho jazykovy model Qwen3 4B, cestine rozumi primo.
+Fotku prekresli FLUX.2 klein 4B (sit je v text_edit_net.py). Zadani cte jeho jazykovy model Qwen3 4B, cestina jde s prekladem.
 AI prekresluje celou fotku, i obliceje. Volba keep proto nechava popredi z puvodni fotky a z vysledku bere jen okoli.
 
 Nastroj odmitne dve veci: svlekani a sexualni obrazky lidi a zmenu obleceni, kdyz je na fotce dite. Hlida to refuse()
@@ -220,7 +220,9 @@ def draw(im, text, folder, seed, say, wear=lambda: None):
             raise SystemExit(no)
         if clothes:
             wear()
-        words = reader.describe(text if clothes else text + KEEP)
+        # cesky rozumi, ale presna slova plete (akvarel kreslil jako olejomalbu), preklad v zavorce to spravi
+        ask = text if plain(second) == plain(text) else "{}\n({})".format(text, second)
+        words = reader.describe(ask if clothes else ask + KEEP)
         del reader
         gc.collect()
         kind = torch.bfloat16

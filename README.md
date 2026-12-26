@@ -253,9 +253,9 @@ details opens that photo's position on mapy.cz, only when you click it.
 
 **PC backup:** the device's `checksum` is the SHA-1 of the whole file for photos, but for most videos only the SHA-1 of
 the lowercased `name.size`. A renamed video is therefore recognized by downloading the device's video of the same size and
-comparing it. Videos up to 28 MB are uploaded in one piece (`POST v2/content`): the official app sends them in 10 MB parts to
+comparing it. Videos under 50 MB are uploaded in one piece (`POST v2/content`): the official app sends them in 10 MB parts to
 `v2/content/chunk`, but in a trial the device dropped 22 of 27 such videos a minute later and kept every one sent whole.
-It refuses a 90 MB body (413), so larger videos, and photos of 10 MB and more, still go in parts. A file counts as
+It refuses a 67 MB body (413), so larger videos, and photos of 10 MB and more, still go in parts. A file counts as
 backed up only once it shows up in the catalog. The device can take minutes to process an accepted file and sometimes drops
 it; Studio keeps following such files and uploads dropped ones again. The folder list and file hashes are in the local, git‑ignored `backup.json`.
 

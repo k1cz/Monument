@@ -25,7 +25,7 @@ VIDEOS = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "3gp
           "mpeg": "video/mpeg", "mts": "video/mp2t", "m2ts": "video/mp2t"}
 MIME = dict(IMAGES, **VIDEOS)
 CHUNK = 10 * 1024 * 1024        # stejne jako Android appka: vetsi soubory jdou po castech
-WHOLE = 28 * 1000 * 1000        # nejvetsi video, ktere Monument pri zkousce vzal vcelku; 90 MB uz odmitl
+WHOLE = 49950000                # nejvetsi video, ktere Monument pri zkousce vzal vcelku; 67 MB uz odmitl
 PIECE = 512 * 1024              # po tolika se cte video, ktere jde na zarizeni vcelku
 FRESH = 60                      # soubor zmeneny pred chvili se mozna jeste kopiruje, pocka na priste
 SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", "node_modules", "appdata"}

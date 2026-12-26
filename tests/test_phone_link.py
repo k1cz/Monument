@@ -269,6 +269,13 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/marks", {"device": device, "marks": "x"}, key)[0], 400)
         self.assertEqual(len(share(*([7, n + 1, 1, 1000 + n] for n in range(3000)))), 3002)
 
+    def test_phone_learns_which_photos_move(self):
+        self.patch(pl.motion_store, "store", lambda app: types.SimpleNamespace(overview=lambda: ([5, 9], [7])))
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        self.assertEqual(self.ask("/link/motion", {"device": device}, key), (200, {"ids": [5, 9]}))
+        self.assertEqual(self.ask("/link/motion", {"device": "jiny"}, key)[0], 409)
+
     def test_photo_is_restored_only_the_way_the_page_does_it(self):
         pr, calls = pl.photo_repair, []
         def says(name, answer):

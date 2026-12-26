@@ -16,7 +16,7 @@ rozpozna samo (24. 12. 2026 behem par minut, i kdyz uz byla puvodni v kosi), pro
 """
 import hashlib, os, shutil, time
 
-import exif_write, night, people_marks, photo_dates, photo_turns, studio_log
+import exif_write, motion_store, night, people_marks, photo_dates, photo_turns, studio_log
 from copy_to_me import DONE, ERROR, QUEUED, REST, SHOWN, WAITING, CopyError, Copier, InTrash, Unavailable, _live
 from file_fix_page import JS
 from pc_backup import upload
@@ -398,6 +398,7 @@ class Fixer(Copier):
         if job.get("spin") or job.get("turn"):          # jak ma lezet, uz clovek rozhodl
             self.settled({new["id"]: new.get("checksum")})
         photo_dates.keep_too(self.app, row, new)
+        motion_store.store(self.app).carry(row, new)
         self.update(job, lost=lost)
 
     def finish(self, job):
@@ -462,7 +463,7 @@ class Fixer(Copier):
             new = exif_write.stamp(raw, when, pos or app.gps(row), turn)       # polohu dopise, jen kdyz v souboru zadna neni
             for _ in range(job.get("cut", 0) + (not turn)):
                 new = exif_write.trim(new)
-            same = exif_write.picture(raw) == exif_write.picture(new)
+            same = exif_write.same(raw, new)
         except ValueError as e:
             print("Fixes into files: {}: {}".format(cid, e))
             raise FixError(WHY.get(str(e), "Do tohohle souboru opravu zapsat nejde")) from e

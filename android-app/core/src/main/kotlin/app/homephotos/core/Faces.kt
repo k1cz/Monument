@@ -49,7 +49,7 @@ class Faces(private val device: Device, private val catalog: Catalog) {
         val ratio = if (shape.width > 0 && shape.height > 0) shape.width.toFloat() / shape.height else return Marks(raw.map { it.at(null) }, 1f)
         if (!shape.edited || raw.none { it.box != null }) return Marks(raw, ratio)
         val turned = try {
-            rotation(photo)
+            device.rotation(photo)
         } catch (_: DeviceException) {
             null
         }
@@ -57,14 +57,6 @@ class Faces(private val device: Device, private val catalog: Catalog) {
     }
 
     private fun Who.at(box: Box?) = Who(face, person, name, sure, elsewhere, box)
-
-    /** Null when the photo was changed in another way than turned: cropping moves faces too. */
-    private fun rotation(photo: Long): Int? {
-        val path = "content/$photo?size=orig"
-        // An answer with a part of the file may come without the description, then the whole one is begun and left.
-        val header = device.header(path, EDITS, "bytes=0-0") ?: device.header(path, EDITS, null)
-        return header?.let(Turner::rotation)
-    }
 
     /** Has the device moved the boxes along with the turned photo? */
     private fun moved(faces: List<Who>, ratio: Float, turned: Int): Boolean {
@@ -83,7 +75,6 @@ class Faces(private val device: Device, private val catalog: Catalog) {
     private fun upright(ratio: Float, width: Float, height: Float) = abs(ln(width * ratio / height / SHAPE)) < abs(ln(width / ratio / height * SHAPE))
 
     companion object {
-        private const val EDITS = "X-Monument-Edits"
         private const val SHAPE = 0.8f
         private const val ENOUGH = 10
     }
@@ -105,4 +96,14 @@ private fun Catalog.editedShapes(): List<Triple<Float, Float, Float>> = db.query
     "SELECT c.width, c.height, fc.width, fc.height FROM c_content c JOIN c_facecontent fc ON fc.content_id=c.id " +
         "WHERE c.edited<>0 AND c.type=1 AND c.width>0 AND c.height>0 AND fc.width>0 AND fc.height>0") {
     Triple(it.long(0)!!.toFloat() / it.long(1)!!, it.double(2)!!.toFloat(), it.double(3)!!.toFloat())
+}
+
+private const val EDITS = "X-Monument-Edits"
+
+/** How the device has turned the photo. Null when it was not edited, or was changed in another way too: cropping moves faces as well. */
+internal fun Device.rotation(photo: Long): Int? {
+    val path = "content/$photo?size=orig"
+    // An answer with a part of the file may come without the description, then the whole one is begun and left.
+    val header = header(path, EDITS, "bytes=0-0") ?: header(path, EDITS, null)
+    return header?.let(Turner::rotation)
 }

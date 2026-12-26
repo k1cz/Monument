@@ -61,6 +61,10 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
 - **Details** open under the photo (next to it when the phone lies on its side), stay open while you swipe and also the next time, until you turn
   them off. **Compare with others** keeps the details of one photo or video as a second line, wherever the next one is opened from (`InfoPanel.kt`)
+- **Motion photos** from Samsung and Google phones: a mark on the small picture and a button in the opened photo that plays the video inside it. The device does
+  not mark them. A photo from a phone is recognized by the last 64 kB of its original when you stay at it for a moment, and those that Studio has found are taken
+  over; the app never searches the library by itself. Clean-up prefers to keep the motion photo, and before a similar one goes to the trash it checks whether a
+  video would be lost with it (`Motion.kt` in both modules)
 - **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
   guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)

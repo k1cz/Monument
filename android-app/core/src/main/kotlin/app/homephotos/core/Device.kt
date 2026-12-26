@@ -315,10 +315,10 @@ class Device internal constructor(
 
     /**
      * Downloads the original in small parts with pauses. One long answer stalls the device: a big video stopped after
-     * 100 to 200 MB, while the same amount in parts went through. A slow answer makes the next pause longer.
+     * 100 to 200 MB, while the same amount in parts went through. A slow answer makes the next pause longer. [only] is a place inside the file.
      */
-    fun download(id: Long, out: OutputStream, part: Int = PART, stop: () -> Boolean = { false }, pause: (Long) -> Unit = Thread::sleep) {
-        var at = 0L
+    fun download(id: Long, out: OutputStream, part: Int = PART, stop: () -> Boolean = { false }, pause: (Long) -> Unit = Thread::sleep, only: Clip? = null) {
+        var at = only?.at ?: 0L
         var size: Long
         var failures = 0
         do {
@@ -328,7 +328,8 @@ class Device internal constructor(
             try {
                 val (data, total) = piece(id, at, part) { input, start, total ->
                     if (start != at || total == null) throw DeviceException("Parts are not supported")
-                    input.fill(minOf(part.toLong(), total - at).toInt()) to total
+                    val end = if (only == null) total else minOf(total, only.at + only.size)
+                    input.fill(minOf(part.toLong(), end - at).toInt()) to end
                 }
                 size = total
                 if (data.size.toLong() != minOf(part.toLong(), total - at)) throw DeviceException("The answer ended early")

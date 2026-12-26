@@ -15,7 +15,9 @@ import kotlinx.serialization.json.longOrNull
  * phone that is not on the device, see [together].
  */
 data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: Long, val name: String, val version: Long,
-                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f, val local: Local? = null) {
+                val favorite: Boolean, val mine: Boolean, val ratio: Float = 1f, val local: Local? = null,
+                /** Known to have a short video inside, see [Motions]. */
+                val moving: Boolean = false) {
     val date: LocalDate? get() = shot?.let { LocalDate.ofEpochDay(Math.floorDiv(it, 86400L)) }
 }
 
@@ -88,6 +90,7 @@ class Catalog(internal val db: Db, private val clid: String) {
         if (db.query("SELECT name FROM pragma_table_info('c_person')") { it.text(0) }.none { it == "rv" }) {
             db.exec("ALTER TABLE c_person ADD COLUMN rv INTEGER NOT NULL DEFAULT 0")
         }
+        db.exec("CREATE TABLE IF NOT EXISTS b_motion(id INTEGER PRIMARY KEY, sum TEXT NOT NULL, moving INTEGER NOT NULL)")
         db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
         db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
         db.exec("CREATE INDEX IF NOT EXISTS c_size ON c_content(filesize)")
@@ -247,11 +250,11 @@ class Catalog(internal val db: Db, private val clid: String) {
     private fun select(where: String, arg: Any?, order: String): List<Item> {
         val mine = me ?: -1
         // GROUP BY: a photo must appear once even if the device lists a favorite twice
-        return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id, c.width, c.height FROM c_content c " +
-            "LEFT JOIN c_fave f ON f.content_id=c.id AND f.user_id=$mine WHERE c.type>0 AND $where GROUP BY c.id ORDER BY $order",
+        return db.query("SELECT c.id, c.shot, c.type, c.duration, c.filename, c.rv, f.id, c.user_id, c.width, c.height, m.moving FROM c_content c " +
+            "LEFT JOIN c_fave f ON f.content_id=c.id AND f.user_id=$mine LEFT JOIN b_motion m ON m.id=c.id AND m.sum=COALESCE(c.checksum,'') WHERE c.type>0 AND $where GROUP BY c.id ORDER BY $order",
             *listOfNotNull(arg).toTypedArray()) {
             Item(it.long(0)!!, it.long(1), it.long(2) == 2L, it.long(3) ?: 0, it.text(4).orEmpty(), it.long(5) ?: 0,
-                it.long(6) != null, it.long(7) == mine, ratio(it.long(8) ?: 0, it.long(9) ?: 0))
+                it.long(6) != null, it.long(7) == mine, ratio(it.long(8) ?: 0, it.long(9) ?: 0), moving = it.long(10) == 1L)
         }
     }
 

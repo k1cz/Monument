@@ -445,7 +445,7 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
     val context = LocalContext.current
     val item = tile.item
     val large = tile.width >= 56
-    val state = item.local?.let { stringResource(it.title) }
+    val state = item.local?.let { stringResource(it.title) } ?: if (item.moving) stringResource(R.string.motion) else null
     Box(Modifier.offset(tile.x.dp).size(tile.width.dp, height.dp).clip(if (large) LARGE_TILE else SMALL_TILE).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .semantics {
             contentDescription = if (state != null) "${item.name}, $state" else item.name
@@ -466,6 +466,7 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
                 .background(Color(0x99000000), CircleShape).padding(2.dp), Color.White)
         }
         item.local?.let { Box(Modifier.align(Alignment.TopEnd).padding(if (large) 4.dp else 2.dp)) { Badge(Mark(it.state, it.state != null), if (large) 22.dp else 15.dp) } }
+        if (item.moving) MotionMark(Modifier.align(Alignment.TopEnd).padding(if (large) 5.dp else 2.dp).size(if (large) 17.dp else 12.dp))
         if (item.favorite && large) Icon(painterResource(R.drawable.ic_star_full), null,
             Modifier.align(Alignment.BottomStart).padding(4.dp).size(16.dp), MaterialTheme.colorScheme.primary)
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(3.dp).size(minOf(22f, tile.width / 2).dp)
@@ -574,9 +575,14 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
 }
 
 @Composable
-fun TrashDialog(count: Int, foreign: Int, onDismiss: () -> Unit, warning: String? = null, onTrash: () -> Unit) = AlertDialog(onDismiss,
+fun TrashDialog(count: Int, foreign: Int, onDismiss: () -> Unit, warning: String? = null, more: @Composable () -> Unit = {}, onTrash: () -> Unit) = AlertDialog(onDismiss,
     title = { Text(pluralStringResource(R.plurals.trash_title, count, count)) },
-    text = { Text(stringResource(R.string.trash_text) + (if (foreign > 0) "\n\n" + stringResource(R.string.trash_foreign) else "") + warning?.let { "\n\n" + it }.orEmpty()) },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.trash_text) + (if (foreign > 0) "\n\n" + stringResource(R.string.trash_foreign) else "") + warning?.let { "\n\n" + it }.orEmpty())
+            more()
+        }
+    },
     confirmButton = { TextButton(onTrash) { Text(stringResource(R.string.to_trash)) } },
     dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 

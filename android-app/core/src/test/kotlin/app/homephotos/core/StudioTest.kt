@@ -122,8 +122,11 @@ class StudioTest {
         assertFalse(share())
         assertEquals("[[51, 3, 1, 10], [50, 2, 1, 5000], [50, 1, 1, 6001]]", fake.call("marks"))
         assertFailsWith<OtherLibrary> { studio.marks(marks.all(), "other") }
+        fake.call("""{"moving": [7, 12]}""")
+        assertEquals(listOf(7L, 12L), studio.motion("serial"))
         fake.call("old")
         assertEquals(null, studio.marks(emptyList(), "serial"))
+        assertEquals(null, studio.motion("serial"))
     }
 
     @Test

@@ -33,6 +33,7 @@ pl.ai_search.status = lambda: {"installed": data["describe"], "done": {}}
 pl.ai_search.find_text = lambda q: {"text": [{"id": i, "x": ""} for i in data["text"]],
                                     "speech": [{"id": i, "x": "", "t": 1.0} for i in data["said"]]}
 pl.ai_search.find_look = look
+pl.motion_store.store = lambda app: types.SimpleNamespace(overview=lambda: (data.get("moving", []), []))
 
 
 def work(app, job, cid):
@@ -224,7 +225,7 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/motion"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "saved":

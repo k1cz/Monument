@@ -331,6 +331,11 @@ class Catalog(internal val db: Db, private val clid: String) {
         User(it.text(0).orEmpty(), it.long(1) ?: 0, it.long(2) == 1L)
     }
 
+    /** Those of the photos in which somebody with a name was recognized or marked. The others need not be without people. */
+    fun withPeople(ids: Collection<Long>): Set<Long> = ids.chunked(500).flatMapTo(HashSet()) { some ->
+        db.query("SELECT DISTINCT w.photo FROM $WHO w JOIN c_person p ON p.id=w.person WHERE p.name<>'' AND w.photo IN (${some.joinToString()})") { it.long(0)!! }
+    }
+
     fun details(id: Long): Details? {
         val albums = db.query("SELECT DISTINCT a.name FROM c_album a JOIN c_albumcontent ac ON ac.album_id=a.id " +
             "WHERE ac.content_id=? AND COALESCE(a.hidden,0)=0 ORDER BY a.name", id) { it.text(0).orEmpty() }

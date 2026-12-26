@@ -82,6 +82,8 @@ sealed interface Page {
     data object Notes : Page
     data class Faces(val person: Long, val name: String) : Page
     data object Folders : Page
+    /** Drawings, screenshots and what came in messages. */
+    data object Clutter : Page
     /** Without a [path] all videos of the phone. */
     data class PhoneFolder(val path: String?) : Page
 }
@@ -136,6 +138,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     var pinned by mutableStateOf<Pinned?>(null)
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val clutter = Clutter()
+
     val messages = _messages.asSharedFlow()
     fun say(message: Int) = _messages.tryEmit(message)
 

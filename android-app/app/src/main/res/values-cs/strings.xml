@@ -371,6 +371,23 @@
     <string name="info_compare_stop">Zrušit porovnání</string>
     <string name="info_second_line">Druhý řádek: %1$s</string>
     <string name="info_go_on">Teď přejdi na jinou fotku nebo video, údaje uvidíš pod sebou.</string>
+    <string name="clutter">Úklid telefonu</string>
+    <string name="clutter_short">Kresby, snímky obrazovky a co přišlo ve zprávách</string>
+    <string name="clutter_text">Klepnutím obrázek vybereš, podržením ho uvidíš celý. Předem není vybrané nic.</string>
+    <string name="clutter_all">Vybrat všech %1$d</string>
+    <string name="clutter_everything">Vše mimo foťák</string>
+    <string name="clutter_drawn">Vypadá jako kresba</string>
+    <string name="clutter_drawn_text">Obrázky s velkými plochami jedné barvy: kresby, samolepky, snímky obrazovky, dokumenty. Je to odhad, může mezi nimi být i fotka.</string>
+    <string name="clutter_no_camera">Bez údajů z foťáku</string>
+    <string name="clutter_no_camera_text">WhatsApp maže údaje z foťáku i u skutečných fotek, proto si je před smazáním prohlédni.</string>
+    <string name="clutter_no_people">Skrýt známé lidi</string>
+    <string name="clutter_no_people_text">Skryje fotky, na kterých Monument zná pojmenovaného člověka. Na ostatních můžou být lidé taky: Monument je nemá, nebo na nich nikoho nepoznal.</string>
+    <string name="clutter_old_android">Mazání potřebuje Android 11 nebo novější, starší nemá koš</string>
+    <string name="clutter_undo">Vrátit zpět</string>
+    <string name="clutter_safe">Všechny jsou v Monumentu.</string>
+    <string name="clutter_ask_text">Android se ještě zeptá a pak je 30 dní nechá ve svém koši. V Monumentu se nic nezmění.</string>
+    <string name="clutter_most">Najednou jde jen prvních %1$d, ostatní zůstanou vybrané.</string>
+    <string name="clutter_back_up_first">Nejdřív je zálohovat</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -572,6 +589,30 @@
         <item quantity="few">%d fotky z těchto dní v minulých letech</item>
         <item quantity="other">%d fotek z těchto dní v minulých letech</item>
         <item quantity="many">%d fotek z těchto dní v minulých letech</item>
+    </plurals>
+    <plurals name="clutter_delete">
+        <item quantity="one">Smazat z telefonu %1$d (%2$s)</item>
+        <item quantity="few">Smazat z telefonu %1$d (%2$s)</item>
+        <item quantity="other">Smazat z telefonu %1$d (%2$s)</item>
+        <item quantity="many">Smazat z telefonu %1$d (%2$s)</item>
+    </plurals>
+    <plurals name="clutter_ask">
+        <item quantity="one">Smazat z telefonu %1$d obrázek?</item>
+        <item quantity="few">Smazat z telefonu %1$d obrázky?</item>
+        <item quantity="other">Smazat z telefonu %1$d obrázků?</item>
+        <item quantity="many">Smazat z telefonu %1$d obrázků?</item>
+    </plurals>
+    <plurals name="clutter_alone">
+        <item quantity="one">%1$d není v Monumentu, nebo to není jisté. Jinou kopii možná nemáš.</item>
+        <item quantity="few">%1$d nejsou v Monumentu, nebo to není jisté. Jinou kopii možná nemáš.</item>
+        <item quantity="other">%1$d jich není v Monumentu, nebo to není jisté. Jinou kopii možná nemáš.</item>
+        <item quantity="many">%1$d jich není v Monumentu, nebo to není jisté. Jinou kopii možná nemáš.</item>
+    </plurals>
+    <plurals name="clutter_done">
+        <item quantity="one">V koši telefonu je %1$d obrázek</item>
+        <item quantity="few">V koši telefonu jsou %1$d obrázky</item>
+        <item quantity="other">V koši telefonu je %1$d obrázků</item>
+        <item quantity="many">V koši telefonu je %1$d obrázků</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>

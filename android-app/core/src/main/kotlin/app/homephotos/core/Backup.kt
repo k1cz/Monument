@@ -152,6 +152,13 @@ class Backup(
         return Mark(State.MISSING, true)
     }
 
+    /** The number of the file on the device, from what is known by now; the content is not read. */
+    fun there(f: LocalFile): Long? {
+        val sum = db.query("SELECT sum FROM b_file WHERE file=? AND modified=? AND size=? AND sum IS NOT NULL", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
+            ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
+        return (sum?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size)))?.id
+    }
+
     /**
      * Those of the [files] that are not on the device and were not deleted there either, see [lookUp]. A file that cannot be read
      * or that only the device could tell has no state.

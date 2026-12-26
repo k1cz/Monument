@@ -61,6 +61,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
 - **Details** open under the photo (next to it when the phone lies on its side), stay open while you swipe and also the next time, until you turn
   them off. **Compare with others** keeps the details of one photo or video as a second line, wherever the next one is opened from (`InfoPanel.kt`)
+- **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
+  guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
+  After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)
 - Czech and English
 
 Copies from different times and everything else that needs the PC stay in Monument Studio for now.
@@ -80,7 +83,8 @@ from the code, sends the words to nobody else, and refuses a Studio that works w
 the pictures still come from the device.
 
 ## How the backup keeps photos safe
-- Photos in the phone are only read; the app adds nothing but the collages, animations and films you save. It does not even ask for the permission to change or delete photos.
+- The backup only reads the photos in the phone. The app adds nothing but the collages, animations and films you save, and has no permission to change or delete photos:
+  in the phone clean-up it is Android that asks you each time and moves the files to its trash. The app says which of them are not backed up.
 - "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. Videos and
   files from 10 MB count only ten minutes after the upload at the earliest, because the device has thrown videos away a minute after it took
   them. Videos sent by the official app are known to it by name and size alone, so when needed the start and the end are compared as well.

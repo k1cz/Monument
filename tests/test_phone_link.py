@@ -248,10 +248,12 @@ class PhoneLinkTest(unittest.TestCase):
         for text in pl.FILM_TROUBLE:
             self.assertRegex(source, r'(FilmError|OpError)\("' + re.escape(text) + '"')
 
-        with open(os.path.join(pl.APP_DIR, "video_compress.py"), encoding="utf-8") as f:
-            source = f.read()
+        source = ""
+        for name in ("video_compress.py", "quick_import.py"):
+            with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:
+                source += f.read()
         for text in pl.COMPRESS_TROUBLE:
-            self.assertRegex(source, r'(CompressError|Unavailable)\("' + re.escape(text) + '[":]')
+            self.assertRegex(source, r'(CompressError|Unavailable|BackupError|NotFiled)\("' + re.escape(text) + '[":]')
 
     def test_film_is_made_only_the_way_the_page_does_it(self):
         folder = os.path.dirname(pl.FILE)

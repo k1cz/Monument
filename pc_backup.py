@@ -235,6 +235,7 @@ def _reply(status, data):
     raise BackupError(data.get("message") or "HTTP {}".format(status))
 
 
+LARGE = None            # LARGE(cesta, velikost, progress, stop) -> (id, je_novy): jina cesta pro video, ktere vcelku neprojde; None = nejde
 MINE = set()            # co od spusteni nahralo Studio samo; ostatni nove polozky v katalogu prisly odjinud
 
 
@@ -266,6 +267,9 @@ def _upload(path, size, when, send, progress, stop):
                 if not done:
                     raise BackupError("Zařízení soubor nepřijalo celý")
                 return cid, st == 200
+        got = LARGE(path, size, progress, stop) if whole and LARGE else None
+        if got:
+            return got
         # kolik uz zarizeni ma z minuleho pokusu
         st, hdrs, data = send("v2/content/upload-status", dict(mark, taken_at=str(when)), None)
         if st == 200:

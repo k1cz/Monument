@@ -14,7 +14,8 @@ import safe_file, studio_log
 import updates
 import video_tracks
 from ffmpeg_tool import FfmpegError
-from pc_backup import BackupError, checksum, upload
+from pc_backup import WHOLE, BackupError, checksum, upload
+from quick_import import NotFiled
 
 QUALITY = {"high": 24, "normal": 26, "small": 30}      # -cq: vetsi cislo = mensi soubor
 MIN_GAIN = 0.15             # pod touhle usporou nema smysl original menit
@@ -620,6 +621,8 @@ class Compressor:
         for attempt in range(3):
             try:
                 return upload(path, job["new_size"], max(0, int(old.get("taken_at") or 0)), self.dev.send, progress, stop)
+            except NotFiled:
+                raise
             except BackupError:
                 if attempt == 2:
                     raise
@@ -640,6 +643,8 @@ class Compressor:
             drops = job.get("drops", 0) + 1
             self.update(job, new_id=None, drops=drops)
             if drops >= DROPS:
+                if job["new_size"] > WHOLE:
+                    raise CompressError("Monument velké video po nahrání zahodil, originál zůstal. V Nastavení zapni síťovou složku, přes ni projde.")
                 raise CompressError("Monument nové video po nahrání zahodil, originál zůstal")
         elif time.time() - (job.get("since") or 0) > PROCESSING_LIMIT:
             raise CompressError("Zařízení nové video ani po hodině nezařadilo do knihovny")

@@ -3,13 +3,13 @@
 JS = r"""'use strict';
 Object.assign(EN,{
 'Síťová složka Monumentu':'Network folder of the Monument',
-'Komprese může videa číst ze síťové složky (Samba) místo stahování. Do složky nic nezapisuje, hotová videa nahrává jako dosud. Když složka nebo soubor není dostupný, stáhne video přímo.':'Compression can read videos from the network folder (Samba) instead of downloading them. It writes nothing there, and finished videos are uploaded as before. If the folder or the file is not available, the video is downloaded directly.',
-'Číst videa pro kompresi ze síťové složky':'Read videos for compression from the network folder','Adresa složky':'Folder address','Uživatel':'User name','Heslo':'Password',
+'Komprese čte videa ze síťové složky (Samba) místo stahování. Nová videa nad 50 MB Studio kopíruje do složky QuickImport, odkud si je Monument sám zařadí. Jinak se do složky nezapisuje. Když není dostupná, použije se přímé spojení, velká videa ale Monument většinou zahodí.':'Compression reads videos from the network folder (Samba) instead of downloading them. Studio copies new videos over 50 MB to its QuickImport folder and the Monument adds them to the library itself. Nothing else is written there. If the folder is not available, the direct connection is used, but the Monument drops most large videos sent that way.',
+'Používat síťovou složku pro velká videa':'Use the network folder for large videos','Adresa složky':'Folder address','Uživatel':'User name','Heslo':'Password',
 'Uložené, vyplň jen při změně':'Saved, fill in only to change it',
 'Jméno a heslo nastavíš v původní appce Monument u síťového disku. Když složku ve Windows otevřeš bez přihlašování, nech obojí prázdné. Heslo se uloží zašifrované pro tvůj účet ve Windows.':'The user name and password are set in the original Monument app, under the network drive. If Windows opens the folder without asking, leave both empty. The password is stored encrypted for your Windows account.',
 'Zkouším složku':'Trying the folder','Složka funguje, originály vidím.':'The folder works and I can see the originals.',
 'Složka funguje. Windows už jsou k Monumentu přihlášené pod jiným jménem a čte se pod ním, vyplněné jméno se nepoužilo.':'The folder works. Windows is already signed in to the Monument under another name and that one is used, not the name filled in here.',
-'Uloženo. Studio čte videa dál přímo z Monumentu.':'Saved. Studio keeps downloading videos directly from the Monument.','Uloženo, ale složka zatím nefunguje. {0}':'Saved, but the folder does not work yet. {0}',
+'Uloženo. Studio síťovou složku nepoužívá.':'Saved. Studio does not use the network folder.','Uloženo, ale složka zatím nefunguje. {0}':'Saved, but the folder does not work yet. {0}',
 'Čtu ze síťové složky.':'Reading from the network folder.','Stahuji přímo z Monumentu.':'Downloading directly from the Monument.',
 'Originál přečtený ze síťové složky':'Original read from the network folder','Originál stažený přímo z Monumentu':'Original downloaded directly from the Monument',
 'Vyplň adresu síťové složky':'Fill in the address of the network folder','Adresu napiš ve tvaru \\\\server\\složka':'Write the address as \\\\server\\folder',
@@ -27,8 +27,8 @@ async function card(){
   let D;try{D=await api('/api/share');}catch(e){$('#shCard')?.remove();return;}
   const c=$('#shCard');if(!c||ROUTE.v!=='settings')return;
   const f=(id,l,v,ph,type)=>`<label for="${id}">${t(l)}</label><input id="${id}" type="${type||'text'}" value="${esc(v)}" placeholder="${esc(ph||'')}" autocomplete="${type?'new-password':'off'}" spellcheck="false">`;
-  c.innerHTML=`<h2>${t('Síťová složka Monumentu')}</h2><p class="muted" style="margin:0 0 12px">${t('Komprese může videa číst ze síťové složky (Samba) místo stahování. Do složky nic nezapisuje, hotová videa nahrává jako dosud. Když složka nebo soubor není dostupný, stáhne video přímo.')}</p>
-    <label class="row" style="margin-bottom:12px"><input type="checkbox" id="shOn" ${D.on?'checked':''}><span>${t('Číst videa pro kompresi ze síťové složky')}</span></label>
+  c.innerHTML=`<h2>${t('Síťová složka Monumentu')}</h2><p class="muted" style="margin:0 0 12px">${t('Komprese čte videa ze síťové složky (Samba) místo stahování. Nová videa nad 50 MB Studio kopíruje do složky QuickImport, odkud si je Monument sám zařadí. Jinak se do složky nezapisuje. Když není dostupná, použije se přímé spojení, velká videa ale Monument většinou zahodí.')}</p>
+    <label class="row" style="margin-bottom:12px"><input type="checkbox" id="shOn" ${D.on?'checked':''}><span>${t('Používat síťovou složku pro velká videa')}</span></label>
     <div class="kv">${f('shPath','Adresa složky',D.path,'\\\\'+D.host+'\\…')}${f('shUser','Uživatel',D.user)}${f('shPass','Heslo','',D.password?t('Uložené, vyplň jen při změně'):'','password')}</div>
     <p class="muted" style="margin:12px 0">${t('Jméno a heslo nastavíš v původní appce Monument u síťového disku. Když složku ve Windows otevřeš bez přihlašování, nech obojí prázdné. Heslo se uloží zašifrované pro tvůj účet ve Windows.')}</p>
     <div class="row"><button class="acc" id="shGo">${t('Uložit a vyzkoušet')}</button><span id="shMsg" class="muted" role="status" style="flex:1"></span></div>`;
@@ -38,7 +38,7 @@ async function card(){
     try{
       const r=await api('/api/share',{on:$('#shOn').checked,path:$('#shPath').value,user:$('#shUser').value,password:$('#shPass').value});
       $('#shPass').value='';$('#shPass').placeholder=r.password?t('Uložené, vyplň jen při změně'):'';$('#shPath').value=r.path;
-      say(r.error?tf('Uloženo, ale složka zatím nefunguje. {0}',t(r.error)):!r.on?t('Uloženo. Studio čte videa dál přímo z Monumentu.'):t(r.other?'Složka funguje. Windows už jsou k Monumentu přihlášené pod jiným jménem a čte se pod ním, vyplněné jméno se nepoužilo.':'Složka funguje, originály vidím.'),!!r.error);
+      say(r.error?tf('Uloženo, ale složka zatím nefunguje. {0}',t(r.error)):!r.on?t('Uloženo. Studio síťovou složku nepoužívá.'):t(r.other?'Složka funguje. Windows už jsou k Monumentu přihlášené pod jiným jménem a čte se pod ním, vyplněné jméno se nepoužilo.':'Složka funguje, originály vidím.'),!!r.error);
     }catch(x){say(t(x.message),true);}
     b.disabled=false;
   };

@@ -37,7 +37,7 @@ FILES = (           # jmeno v ai-models/textedit, odkud, velikost, SHA-256
      "97b2ce64ec146884b37f98ee7944ca4891aa72f6827dc0cb10684a1cbecd5830"),
 )
 AREA = 1_500_000    # tolik bodu ma obrazek, ktery AI kresli; na velikost fotky se pak zvetsi
-NEED_MB = 3500      # volna pamet karty, kterou vypocet potrebuje
+NEED_MB = 5000      # volna pamet karty, kterou vypocet potrebuje; na RTX 5060 zabral 4,7 GB
 WORDS = 512         # na tolik slov je model uceny
 LAYERS = 9, 18, 27  # vrstvy jazykoveho modelu, ze kterych cte malir
 NAKED = .85         # mez z referencniho kodu FLUX.2
@@ -120,6 +120,7 @@ class Reader:
     def describe(self, text):
         self.tok.padding_side = "right"
         x = self.tok.pad(self._ids([text], truncation=True, max_length=WORDS), padding="max_length", max_length=WORDS)
+        x = x.to(self.device)           # pad() vraci tensory na procesoru
         self.tok.padding_side = "left"
         h = self.net.model(input_ids=x["input_ids"], attention_mask=x["attention_mask"], use_cache=False,
                            output_hidden_states=True).hidden_states
@@ -193,9 +194,9 @@ def naked(im, folder):
 
 
 # ======================= vypocet =======================
-def grid(size, area=AREA, cell=16):
+def grid(size, area=None, cell=16):
     """Rozmery pro sit: delitelne 16 a dohromady nejvys area bodu; mala fotka se nezvetsuje."""
-    k = min(1, (area / (size[0] * size[1])) ** .5)
+    k = min(1, ((area or AREA) / (size[0] * size[1])) ** .5)
     return tuple(max(4, round(v * k / cell)) * cell for v in size)
 
 

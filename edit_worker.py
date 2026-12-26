@@ -151,6 +151,8 @@ def cut(job):
 
 
 def redraw(job):
+    import gc
+    import torch
     from PIL import Image, ImageFilter
     import ai_env
     import text_edit
@@ -169,6 +171,8 @@ def redraw(job):
         if bare and not keep:
             raise SystemExit("Lidé na fotce jsou málo oblečení, překreslit je neumím. Zapni Nechat lidi a popředí, jak jsou.")
         out = text_edit.draw(im, job["text"], ai_env.MODEL_DIR, seed, base.say, wear).resize(im.size, Image.Resampling.LANCZOS)
+        gc.collect()
+        torch.cuda.empty_cache()        # jinak by na popredi nezbyla pamet a pocital by ho procesor
         if keep:
             # o par bodu uzsi popredi: okraj a vlasy se vezmou z noveho obrazku, jinak by na nich zustal lem puvodniho pozadi
             mask = foreground(im, path)

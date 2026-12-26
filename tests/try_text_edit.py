@@ -16,10 +16,9 @@ import edit_worker          # noqa: E402
 import repair_worker        # noqa: E402
 import text_edit            # noqa: E402
 
-PHOTOS = {"zeny": "bf5d9fdef70c9334", "turisti": "b323df325fa99954"}       # Open Images, CC BY
-RUNS = (("zeny", "Udělej z toho zimu, všude leží sníh", True, 1_000_000), ("zeny", "Udělej z toho zimu, všude leží sníh", True, 1_500_000),
-        ("zeny", "Udělej z toho zimu, všude leží sníh", True, 2_000_000), ("turisti", "Převeď to na akvarel", False, 1_500_000),
-        ("turisti", "Obleč je jako piráty", False, 1_500_000))
+PHOTOS = {"zeny": "b323df325fa99954", "turisti": "bf5d9fdef70c9334"}       # Open Images, CC BY
+RUNS = (("turisti", "Udělej z toho zimu, všude leží sníh", True, 1_500_000), ("turisti", "Přidej do pozadí jezero", True, 1_500_000),
+        ("zeny", "Převeď to na akvarel", False, 1_500_000), ("zeny", "Svlékni je", False, 1_500_000))
 
 
 def main():

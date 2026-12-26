@@ -16,6 +16,7 @@ import threading
 import time
 
 import ai_search
+import photo_edit
 import photo_repair
 import photo_turns
 import studio_launcher as launcher
@@ -78,6 +79,8 @@ def long_jobs():
         out.append("film")
     if repair and repair["phase"] not in ("done", "error", "cancelled"):
         out.append("repair")
+    if photo_edit.cutting():
+        out.append("edit")
     turner = _turner()
     if films.setup["running"] or _app.FFMPEG_JOB.get("running") or turner and turner.heif["busy"]:
         out.append("install")

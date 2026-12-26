@@ -234,7 +234,46 @@ class PhoneLinkTest(unittest.TestCase):
         job.update(phase="error", error="Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
         self.assertEqual(self.ask("/link/repair", {"do": "status", "job": "7"}, key)[1]["error"], "memory")
 
+    def test_phone_gets_the_mask_of_its_own_photo_only(self):
+        pe, calls = pl.photo_edit, []
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def ask(do, **kw):
+            return self.ask("/link/cutout", dict(kw, do=do), key)
+        self.patch(pe, "start", lambda app, p, phone=False: calls.append((p, phone)) or {"job": "7", "ai": True, "installer": True})
+        self.patch(pe, "ai_ready", lambda: False)
+        self.assertEqual(ask("start", id=5, device=device), (200, {"failed": "no_ai"}))
+        self.patch(pe, "ai_ready", lambda: True)
+        self.assertEqual((ask("start", id=5, device="jiny")[0], ask("start", id="5", device=device)[0]), (409, 400))
+        self.assertEqual(calls, [])
+        self.assertEqual(ask("start", id=5, device=device, dir="C:/"), (200, {"job": "7"}))
+        self.assertEqual(calls, [({"id": 5}, True)])
+        folder = os.path.dirname(pl.FILE)
+        job = {"id": "7", "phone": True, "dir": os.path.join(folder, "7"), "load": {"phase": "load"}, "cut": None, "busy": 0, "proc": None, "closed": False}
+        os.makedirs(job["dir"])
+        self.patch(pe, "JOBS", {"7": job, "8": dict(job, id="8", phone=False)})
+        self.assertEqual(ask("status", job="7")[1], {"phase": "load", "part": 0, "error": None})
+        job["load"] = {"phase": "done"}
+        self.assertEqual(ask("status", job="7")[1]["phase"], "wait")
+        job["cut"] = {"phase": "download", "part": 0.5}
+        self.assertEqual(ask("status", job="7")[1], {"phase": "download", "part": 0.5, "error": None})
+        self.assertEqual(ask("mask", job="7")[1], {"failed": "failed"})
+        job["cut"] = {"phase": "error", "error": "C:/tajna/cesta"}
+        self.assertEqual(ask("status", job="7")[1]["error"], "failed")
+        job["cut"] = {"phase": "done"}
+        with open(os.path.join(job["dir"], "mask.png"), "wb") as f:
+            f.write(b"\x89PNGx")
+        self.assertEqual(self.ask("/link/cutout", {"do": "mask", "job": "7"}, key, read=bytes), (200, b"\x89PNGx"))
+        self.assertEqual([ask(do, job="8")[1] for do in ("status", "mask", "stop")], [{"failed": "gone"}] * 3)
+        self.assertEqual(ask("stop", job="7"), (200, {"ok": True}))
+        self.assertEqual(list(pe.JOBS), ["8"])
+        self.assertEqual(ask("save", job="8")[1], {"failed": "gone"})
+
     def test_every_trouble_still_exists(self):
+        with open(os.path.join(pl.APP_DIR, "photo_edit.py"), encoding="utf-8") as f:
+            source = f.read()
+        for text in pl.CUTOUT_TROUBLE:
+            self.assertIn('EditError("' + text + '"', source)
         source = ""
         for name in ("photo_repair.py", "repair_worker.py"):
             with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:

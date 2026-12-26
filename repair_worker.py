@@ -35,9 +35,9 @@ def pick_model(mode, scale):
     return "general" if mode == "sharp" else "scunet" if scale == 1 else "swinir"
 
 
-def weights(name, folder):
+def weights(name, folder, models=MODELS):
     """Cesta k vaham modelu. Poprve je stahne a overi otisk, jinak by je slo podvrhnout."""
-    url, want = MODELS[name]
+    url, want = models[name]
     path = os.path.join(folder, os.path.basename(url))
     if os.path.exists(path):
         with open(path, "rb") as f:
@@ -304,7 +304,7 @@ def wait_for_exit(pid):
         time.sleep(1)
 
 
-def main():
+def work(kinds):
     with open(sys.argv[2], encoding="utf-8") as f:
         job = json.load(f)
 
@@ -315,17 +315,22 @@ def main():
         os._exit(1)
     if job.get("parent"):
         threading.Thread(target=parent_gone, daemon=True).start()
-    {"run": run, "save": save}[sys.argv[1]](job)
+    kinds[sys.argv[1]](job)
 
 
-if __name__ == "__main__":
+def main(kinds=None, failed="Oprava se nepovedla: {}"):
+    """Spusti ukol podle prikazove radky; chybu preda aplikaci jako zpravu."""
     try:
-        main()
+        work(kinds or {"run": run, "save": save})
     except SystemExit as e:
         if isinstance(e.code, str):
             say(error=e.code)
             sys.exit(1)
         raise
     except Exception as e:
-        say(error="Oprava se nepovedla: {}".format(e))
+        say(error=failed.format(e))
         raise
+
+
+if __name__ == "__main__":
+    main()

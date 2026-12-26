@@ -208,6 +208,7 @@ class PhoneFoldersTest : Screens() {
             wait("Nahrát 2 soubory")
             shot("h-vyber-ve-slozce")
             app.home.link.value!!.backup.choose(app.home.phone.files(setOf(Phone.CAMERA)).filter { it.name == "VID_1.mp4" || it.name == "PXL_21.jpg" })
+            server.call("""["set", [], {"slow": 0.15}]""")
             val run = thread { app.home.backUp(chosen = true) }
             rule.onNode(hasContentDescription("Zpět")).performClick()
             rule.onNode(hasContentDescription("Zpět")).performClick()
@@ -221,10 +222,21 @@ class PhoneFoldersTest : Screens() {
             run.join()
             wait("Odesláno: 2")
             shot("k-hotovo")
+            media.entries += List(4) { n -> FakeMedia.Entry(60L + n, "VID_WA$n.mp4", ByteArray(9000 + n), "Pictures/WhatsApp Video/", video = true) }
+            server.call("""["photo", [9001, "2025-07-12 18:30:00"], {"filename": "vid_wa0.mp4", "filesize": 9000, "checksum": "${nameSum("vid_wa0.mp4.9000")}"}]""")
+            app.home.link.value!!.run { catalog.sync(device) }
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Videa v telefonu")
+            rule.onNode(hasText("Videa v telefonu")).performScrollTo().performClick()
+            wait("V Monumentu je 1 z 5")
+            wait("Chybí: 3")
+            shot("ka-videa")
         }
         assertEquals(4, app.home.link.value!!.backup.counts()[State.MISSING] ?: 0)
     }
 }
+
+private fun nameSum(text: String) = java.security.MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
 class SearchTest : Screens() {
     @Test
@@ -1101,6 +1113,7 @@ class WidgetTest : Screens() {
         fun view() = shadowOf(AppWidgetManager.getInstance(app)).getViewFor(id)
         fun text(id: Int) = view().findViewById<TextView>(id).run { text.toString().takeIf { visibility == android.view.View.VISIBLE } }
         fun work(vararg tags: String) = runBlocking { TestListenableWorkerBuilder<MemoriesWorker>(app).setTags(tags.toList()).build().doWork() }
+        rule.waitUntil(10_000) { WorkManager.getInstance(app).getWorkInfosForUniqueWork("memories-now").get().all { it.state.isFinished } }   // two at once confuse the made-up launcher
         work()
         assertEquals("Dnes žádné vzpomínky", text(R.id.memory_empty))       // not connected to any device
         start()

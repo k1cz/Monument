@@ -86,6 +86,8 @@ data class Sent(val id: Long?, val fresh: Boolean)
 class Uploader(
     private val device: Device,
     private val part: Int = 10 * 1024 * 1024,
+    /** Up to this size a file goes in one piece. */
+    internal val whole: Long = WHOLE,
     private val pause: (Long) -> Unit = Thread::sleep,
 ) {
     /** Gives the device time to breathe after work that began at [began]. */
@@ -104,19 +106,28 @@ class Uploader(
         return ask()
     }
 
-    /** Photos below one part go in one piece, everything else in parts that can be continued after an interruption. */
+    /**
+     * Files go in one piece, read from the phone on the way. Only what is larger than [whole] goes in parts that can be continued after an
+     * interruption: the device used to take them, but in December 2026 it threw most videos sent like that away a minute later.
+     */
     fun upload(f: LocalFile, takenAt: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent {
         val mark = mapOf("Content-Fingerprint-Encoded" to Base64.getEncoder().encodeToString("${f.name}.${f.size}".toByteArray()))
-        if (!f.isVideo && f.size < part) {
-            val body = f.open().use { it.fill(f.size.toInt()) }
-            if (body.size.toLong() != f.size) throw FileChanged()
+        if (f.size <= whole) {
             val tzo = (Dates.toWall(takenAt) - takenAt) / 60
-            val r = answer(patiently { device.send("POST", "content", form(f, body, progress) {
+            val body = form(f, Whole(f, stop, progress)) {
                 addFormDataPart("taken_at", "$takenAt")
                 addFormDataPart("filesize", "${f.size}")
                 addFormDataPart("tzo", "$tzo")
-            }, mark) })
-            return r.sent ?: throw DeviceException("The device did not take the whole file")
+            }
+            val r = try {
+                answer(patiently { device.send("POST", "content", body, mark, big = true) })
+            } catch (e: Whole.Broken) {
+                throw e.why
+            } catch (e: DeviceException) {
+                if (e.status != TOO_LARGE) throw e
+                null        // nothing was kept, it has to go in parts
+            }
+            if (r != null) return r.sent ?: throw DeviceException("The device did not take the whole file")
         }
         val status = patiently { device.send("GET", "content/upload-status", headers = mark + ("taken_at" to "$takenAt")) }
         var at = if (status.status == 200) {
@@ -134,7 +145,7 @@ class Uploader(
             val body = f.open().use { it.skipFully(at); it.fill(want) }
             if (body.size != want) throw FileChanged()
             val began = System.nanoTime()
-            val a = answer(patiently { device.send("POST", "content/chunk", form(f, body, { progress(at + it) }) {}, mark + ("Content-Offset" to "$at")) })
+            val a = answer(patiently { device.send("POST", "content/chunk", form(f, Counted(body, f.mime.toMediaTypeOrNull()) { progress(at + it) }) {}, mark + ("Content-Offset" to "$at")) })
             a.sent?.let { return it }
             val next = a.next
             if (next == null || next <= at) throw DeviceException("The upload does not move on")
@@ -143,10 +154,42 @@ class Uploader(
         }
     }
 
-    private fun form(f: LocalFile, body: ByteArray, progress: (Long) -> Unit, more: MultipartBody.Builder.() -> Unit) =
+    private fun form(f: LocalFile, body: RequestBody, more: MultipartBody.Builder.() -> Unit) =
         MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", f.name, Counted(body, f.mime.toMediaTypeOrNull(), progress))
+            .addFormDataPart("file", f.name, body)
             .apply(more).build()
+
+    /** A file straight from the phone, so that its size does not matter. */
+    private class Whole(private val f: LocalFile, private val stop: () -> Boolean, private val progress: (Long) -> Unit) : RequestBody() {
+        /** Trouble in the phone. An IOException would look like trouble with the device. */
+        class Broken(val why: Exception) : RuntimeException(why)
+
+        override fun contentType() = f.mime.toMediaTypeOrNull()
+        override fun contentLength() = f.size
+        override fun writeTo(sink: BufferedSink) {
+            val input = try {
+                f.open()
+            } catch (e: IOException) {
+                throw Broken(e)
+            }
+            input.use {
+                val b = ByteArray(SLICE)
+                var at = 0L
+                while (at < f.size) {
+                    if (stop()) throw Broken(Stopped())
+                    val n = try {
+                        it.read(b, 0, minOf(SLICE.toLong(), f.size - at).toInt())
+                    } catch (e: IOException) {
+                        throw Broken(e)
+                    }
+                    if (n < 0) throw Broken(FileChanged())
+                    sink.write(b, 0, n)
+                    at += n
+                    progress(at)
+                }
+            }
+        }
+    }
 
     /** The same bytes as a plain body, only it says how many of them have gone out. */
     private class Counted(private val bytes: ByteArray, private val type: MediaType?, private val progress: (Long) -> Unit) : RequestBody() {
@@ -211,7 +254,10 @@ class Uploader(
         Same.UNKNOWN
     }
 
-    private companion object {
+    internal companion object {
+        /** The largest that went through; 67 MB was refused as too large. */
+        const val WHOLE = 49_950_000L
+        const val TOO_LARGE = 413
         const val NEXT = 2L
         const val DUPLICATE = 3L
         const val UNSUPPORTED = 6L

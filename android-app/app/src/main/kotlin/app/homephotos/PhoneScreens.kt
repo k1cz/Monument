@@ -199,9 +199,9 @@ private val Mark?.missing get() = this?.state in listOf(State.MISSING, State.SKI
 
 /** One folder of the phone with a mark on every photo. Everything is decided in the phone, the device is not asked. */
 @Composable
-fun FolderScreen(model: Model, path: String) = Column {
+fun FolderScreen(model: Model, path: String?) = Column {
     val changes by model.home.changes.collectAsStateWithLifecycle()
-    val files by read(model, path) { model.home.phone.files(setOf(path)).sortedByDescending { it.takenAt ?: it.modified } }
+    val files by read(model, path) { (if (path == null) model.home.phone.videos() else model.home.phone.files(setOf(path))).sortedByDescending { it.takenAt ?: it.modified } }
     val complete by read(model) { it.catalog.complete }
     val marks by produceState(Marks(), files, changes) {
         val backup = model.home.link.value?.backup ?: return@produceState
@@ -228,7 +228,7 @@ fun FolderScreen(model: Model, path: String) = Column {
     val missing = list.filter { marks.of[it.key].missing }
     val unsure = list.filter { marks.of[it.key]?.certain == false }
 
-    Header(path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, model::back) {
+    Header(path?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { "/" } ?: stringResource(R.string.phone_videos), model::back) {
         if (picked.isNotEmpty()) Action(R.drawable.ic_close, R.string.cancel) { picked = emptySet() }
         else if (missing.isNotEmpty()) TextButton({ picked = missing.mapTo(HashSet()) { it.key } }) { Text(stringResource(R.string.pick_missing)) }
     }
@@ -244,6 +244,12 @@ fun FolderScreen(model: Model, path: String) = Column {
         Text(stringResource(R.string.checking_files), Modifier.padding(12.dp, 0.dp, 12.dp, 6.dp), MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
     }
+    if (path == null && marks.done) {
+        val there = list.count { marks.of[it.key]?.state == State.SAFE }
+        Text(stringResource(R.string.phone_videos_found, there, list.size), Modifier.padding(12.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
+    }
+    if (path == null) Text(stringResource(R.string.phone_videos_text), Modifier.padding(12.dp, 0.dp, 12.dp, 8.dp),
+        MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     if (filter == Filter.UNSURE) Text(stringResource(R.string.unsure_text), Modifier.padding(12.dp, 0.dp, 12.dp, 8.dp),
         MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     val shown = when (filter) {

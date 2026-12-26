@@ -231,6 +231,9 @@ class Device internal constructor(
 
     private val slow = client.newBuilder().readTimeout(2, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build()
 
+    /** A big file goes out in one piece and the device may think about it for a while. */
+    private val patient = slow.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
+
     fun url(path: String) = "${base}v2/$path".toHttpUrl()
     fun thumbnail(id: Long) = url("content/$id?size=tn&format=jpeg")
     fun preview(id: Long, video: Boolean) = url("content/$id?size=fs" + if (video) "" else "&format=jpeg")
@@ -263,10 +266,10 @@ class Device internal constructor(
         }
     }
 
-    fun send(method: String, path: String, body: RequestBody? = null, headers: Map<String, String> = emptyMap()): Reply {
+    fun send(method: String, path: String, body: RequestBody? = null, headers: Map<String, String> = emptyMap(), big: Boolean = false): Reply {
         val req = Request.Builder().url(url(path)).apply { headers.forEach { (k, v) -> header(k, v) } }
             .method(method, body ?: if (method == "POST") ByteArray(0).toRequestBody() else null).build()
-        return run(slow.newCall(req)) { r ->
+        return run((if (big) patient else slow).newCall(req)) { r ->
             val h = r.headers
             Reply(r.code, { h[it] }, parse(r.body.string()))
         }

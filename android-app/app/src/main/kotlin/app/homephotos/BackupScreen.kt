@@ -227,6 +227,7 @@ private fun Links(model: Model) = Card(Modifier.fillMaxWidth(), RoundedCornerSha
         Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Link(R.drawable.ic_phone, R.string.phone_folders, R.string.phone_folders_browse, Page.Folders)
+    Link(R.drawable.ic_backup, R.string.phone_videos, R.string.phone_videos_short, Page.PhoneFolder(null))
     if (studio == null) Link(R.drawable.ic_computer, R.string.studio_connect, R.string.studio_short, Page.Computer)
     else Link(R.drawable.ic_computer, R.string.studio, R.string.studio_connected, Page.Computer)
     Link(R.drawable.ic_info, R.string.about_device, R.string.about_device_short, Page.AboutDevice)

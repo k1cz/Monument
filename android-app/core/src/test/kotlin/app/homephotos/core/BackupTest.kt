@@ -16,7 +16,7 @@ class BackupTest {
     private val db = JdbcDb()
     private val catalog = Catalog(db, "1")
     private val pauses = mutableListOf<Long>()
-    private val uploader = Uploader(device, part = 1000, pause = { pauses += it })
+    private val uploader = Uploader(device, part = 1000, whole = 999, pause = { pauses += it })
     private val backup = Backup(db, catalog, device, uploader, now = { clock }, pause = { pauses += it })
 
     @AfterTest
@@ -128,6 +128,81 @@ class BackupTest {
         backup.sendAgain(listOf(p.key))
         backup.run(listOf(p))
         assertEquals(State.SAFE, state(p))
+    }
+
+    @Test
+    fun `videos go in one piece and are believed only after a while`() {
+        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), { clock }, {})
+        fake.set("drops_parts" to true)
+        val v = video(1)
+        val seen = mutableListOf<Long>()
+        backup.run(listOf(v)) { seen += it.sent }
+        assertEquals(1, fake.uploads)
+        assertTrue(v.size in seen)
+        assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
+        assertEquals(State.WAITING, state(v))       // listed already
+        clock += 700
+        backup.run(listOf(v))
+        assertEquals(State.SAFE, state(v))
+        assertEquals(1, fake.uploads)
+        // the same video under another name is not sent again
+        val copy = MemoryFile("copy", "other.mp4", v.bytes, "video/mp4")
+        backup.run(listOf(v, copy))
+        assertEquals(State.SAFE, state(copy))
+        assertEquals(1, fake.uploads)
+        // lost later: the phone does not go on saying that it is there
+        fake.call("add", "Content", listOf(mapOf("id" to only().id)), 20)
+        catalog.sync(device)
+        assertEquals(Mark(State.MISSING, true), backup.lookUp(v, read = true))
+    }
+
+    @Test
+    fun `what the device refuses in one piece goes in parts`() {
+        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), { clock }, {})
+        fake.set("most" to 3000)
+        val v = video(1)
+        backup.run(listOf(v))
+        clock += 700
+        backup.run(listOf(v))
+        assertEquals(State.SAFE, state(v))
+        assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
+        val w = video(2)
+        backup.run(listOf(v, w))
+        clock += 700
+        backup.run(listOf(v, w))
+        assertEquals(State.SAFE, state(w))
+        assertEquals(10, fake.uploads)      // refused once and then four parts, each of them
+    }
+
+    @Test
+    fun `a large video thrown away is not sent over and over`() {
+        fake.set("drops_parts" to true)
+        val v = video(1)
+        runTwice(listOf(v))
+        assertEquals(State.FAILED, state(v))
+        assertEquals(Why.THROWN_AWAY, backup.rows(State.FAILED).single().why)
+        assertEquals(4, fake.uploads)
+        clock += 10_000
+        backup.run(listOf(v))
+        assertEquals(4, fake.uploads)
+        assertEquals(State.FAILED, state(v))
+    }
+
+    @Test
+    fun `a file cut short or a stop on the way is no trouble of the device`() {
+        val backup = Backup(db, catalog, device, Uploader(device, whole = 1_000_000, pause = {}), { clock }, {})
+        val short = object : LocalFile by video(1, size = 200_000) {
+            var opened = 0
+            override fun open() = bytes(1, if (opened++ == 0) 200_000 else 100_000).inputStream()
+        }
+        assertEquals(End.FINISHED, backup.run(listOf(short)))
+        assertEquals(Why.CHANGED, backup.rows(State.FAILED).single().why)
+        val v = video(2, size = 300_000)
+        var going = false
+        assertEquals(End.STOPPED, backup.run(listOf(v), stop = { going }) { if (it.sent > 0) going = true })
+        assertEquals(State.MISSING, state(v))
+        runTwice(listOf(v))
+        assertEquals(State.SAFE, state(v))
     }
 
     @Test

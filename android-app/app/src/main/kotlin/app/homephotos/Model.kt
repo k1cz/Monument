@@ -79,7 +79,8 @@ sealed interface Page {
     data object Notes : Page
     data class Faces(val person: Long, val name: String) : Page
     data object Folders : Page
-    data class PhoneFolder(val path: String) : Page
+    /** Without a [path] all videos of the phone. */
+    data class PhoneFolder(val path: String?) : Page
 }
 
 sealed interface PairState {

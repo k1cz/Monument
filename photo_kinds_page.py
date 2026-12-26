@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Zalozka Uklidu Podle obsahu a lidi. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, num...)."""
+"""Zalozka Uklidu Maluvky, WhatsApp, bez lidi. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, num...)."""
 JS = r"""'use strict';
 Object.assign(EN,{
-'Podle obsahu a lidí':'By content and people','Co to je':'What it is','Kdo na tom je':'Who is in it',
+'Malůvky, WhatsApp, bez lidí':'Drawings, WhatsApp, no people','Co to je':'What it is','Kdo na tom je':'Who is in it',
 'Cokoli':'Anything','Malůvky a kresby':'Drawings and paintings','Obrázky s textem, přání, plakáty':'Pictures with text, greetings, posters','Obrazovky (snímky i fotky)':'Screens (screenshots and photos)',
 'Doklady, účtenky, papíry':'Documents, receipts, papers','Prázdné a jednobarevné':'Blank and single-color','Z WhatsAppu':'From WhatsApp','Fotky bez údajů o foťáku':'Photos without camera data',
 'Kdokoli i nikdo':'Anyone or no one','Nikdo, koho mám pojmenovaného':'No one I have named','Úplně bez obličeje':'No face at all','Obličej, který nemá jméno':'A face without a name',

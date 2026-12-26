@@ -4652,7 +4652,7 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat'],['kinds','Podle obsahu a lidí']];
+const CTABS=[['copies','Téměř stejné'],['kinds','Malůvky, WhatsApp, bez lidí'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke

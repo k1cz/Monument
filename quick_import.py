@@ -16,6 +16,7 @@ from pc_backup import BackupError
 
 WAITS = (2, 3, 5, 5, 10, 10, 15, 20, 20, 30)    # sekundy mezi pohledy do katalogu
 SAMPLE = 65536
+PAUSE = 60              # sekundy mezi pokusy o uklid po padu
 
 
 class NotFiled(BackupError):
@@ -75,6 +76,17 @@ class QuickImport:
             raise NotFiled("Monument video ze složky QuickImport nezařadil do knihovny")
         return new["id"], True
 
+    def recover(self, ready):
+        """Po startu Studia uklidi video, u ktereho kopirovani prerusil pad; bezi ve vlastnim vlakne."""
+        while os.path.exists(self.file):
+            if ready():
+                try:
+                    with self.lock:
+                        return self.clean()
+                except Exception as e:      # zarizeni neodpovida, zkusi se to pozdeji
+                    studio_log.note("share", "QuickImport: clean-up postponed, {}".format(e))
+            time.sleep(PAUSE)
+
     @staticmethod
     def _named(row, name):
         return (row.get("filename") or "").lower() == name.lower()
@@ -95,10 +107,12 @@ class QuickImport:
         except (OSError, ValueError):
             return
         row = self._wait(lambda r: r["id"] > note["after"] and self._named(r, note["name"]) and not r.get("deleted_at"), WAITS[:5])
-        if row and row["filesize"] < note["size"] and self._ours(row, note):
-            self.trash(row["id"])
-            studio_log.note("share", "QuickImport: incomplete copy {} ({} of {} B) moved to the trash".format(
-                row["id"], row["filesize"], note["size"]))
+        if row and row["filesize"] < note["size"]:
+            ours = self._ours(row, note)
+            if ours:
+                self.trash(row["id"])
+            studio_log.note("share", "QuickImport: {} has {} of {} B, {}".format(
+                row["id"], row["filesize"], note["size"], "incomplete copy moved to the trash" if ours else "not proven to be ours, left alone"))
         os.remove(self.file)
 
     def _ours(self, row, note):

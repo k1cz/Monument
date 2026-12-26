@@ -194,6 +194,10 @@ class ShareVideoTest(unittest.TestCase):
         with open(ms.QUICK.file, "w", encoding="utf-8") as f:
             json.dump({"name": "VID_9.mp4", "size": 6000, "path": src, "after": max(ms.CAT.tables["content"])}, f)
         self.dev.store("VID_9.mp4", raw[:2000], True)
+        ready = iter((False, True))
+        with mock.patch.object(quick_import, "PAUSE", 0):
+            ms.QUICK.recover(lambda: next(ready))           # po startu Studia
+        self.assertEqual((len(self.trashed()), os.path.exists(ms.QUICK.file)), (1, False))
         cid, fresh = self.upload(src)
         self.assertEqual((fresh, self.dev.files[cid] == raw, len(self.trashed())), (True, True, 1))
 

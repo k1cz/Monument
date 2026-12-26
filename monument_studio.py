@@ -5789,6 +5789,7 @@ def main():
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()
+    threading.Thread(target=QUICK.recover, args=(lambda: CAT is not None and not NEEDS_FULL and may_start(False),), daemon=True).start()
     copy_to_me.copier(sys.modules[__name__]).start()
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()

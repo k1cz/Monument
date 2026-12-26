@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-Uprava fotky: filtry, ladeni, orez, pozadi a guma. Vysledek je vzdy nova kopie, original se jen cte.
+Uprava fotky: filtry, ladeni, orez, pozadi, guma a uprava textem. Vysledek je vzdy nova kopie, original se jen cte.
 
 Obrazek pocita stranka (photo_edit.js), nahled i ulozeny soubor tedy vznikaji stejnym kodem. Tady je to ostatni:
 open()    stahne original do pracovni slozky, HEIC prevede pomocny proces
 cut()     necha v ai-env najit popredi (edit_worker.py), vysledkem je maska mask.png
 erase()   necha v ai-env domalovat zacmarana mista; vysledkem je zaplata patch_<cislo>.png, kterou na fotku polozi stranka
+redraw()  necha v ai-env fotku prekreslit podle zadani slovy; vysledkem je taky zaplata, jen pres celou fotku
 save()    k hotovemu obrazku prida datum, misto a fotoaparat originalu a ulozi ho do slozky nebo do Monumentu
 Fotka pocitac neopusti. Filtry a orez zadnou AI nepotrebuji.
 """
-import json, os, re, shutil, subprocess, threading, time
+import json, os, random, re, shutil, subprocess, threading, time
 
 import ai_env
 import exif_write
@@ -22,6 +23,7 @@ PAGE = os.path.join(HERE, "photo_edit.js")
 KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, dalsi okno, telefon)
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
+TEXT = 400              # nejdelsi zadani upravy slovy
 OVER = (None, "done", "error", "stopped")
 
 LOCK = threading.Lock()
@@ -146,7 +148,7 @@ def start(app, p, phone=False):
         old = [JOBS.pop(k) for k in [k for k, j in JOBS.items() if phone and j["phone"]]]
         old += [JOBS.pop(k) for k in list(JOBS)[:max(0, len(JOBS) - KEEP + 1)]]
         jid = str(time.time_ns())
-        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None,
+        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None,
                            "patches": {}, "cut_after": [], "stop": False,
                            "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "mime": ""}
         os.makedirs(job["dir"])
@@ -177,7 +179,7 @@ def close(jid):
 
 
 def working(job):
-    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase"))
+    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw"))
 
 
 def ready(job, after):
@@ -221,25 +223,40 @@ def strokes(raw):
     return out
 
 
-def erase(job, raw, after=None):
-    """Necha domalovat zacmarana mista. Po dokonceni je v job["erase"] cislo a poloha zaplaty."""
-    after, raw = ready(job, after), strokes(raw)
+def patch(kind, job, after, **spec):
+    """Spusti vypocet, jehoz vysledkem je zaplata na fotku. Po dokonceni je v job[kind] jeji cislo a poloha."""
+    after = ready(job, after)
     with LOCK:
         if working(job):
             raise EditError("Počkej, až doběhne předchozí výpočet")
-        job["erase"], job["stop"] = {"phase": "wait", "part": 0}, False
+        job[kind], job["stop"] = {"phase": "wait", "part": 0}, False
 
     def work():
         n, got = len(job["patches"]) + 1, {}
-        for msg in spawn("erase", job, rotate=job["rotate"], after=after, strokes=raw, id=n):
+        for msg in spawn(kind, job, rotate=job["rotate"], after=after, id=n, **spec):
             if msg.get("phase") == "done":
                 got = {k: msg[k] for k in "xywhWH"}
             elif msg.get("phase"):
-                job["erase"] = {"phase": msg["phase"], "part": msg.get("part", 0)}
+                job[kind] = {"phase": msg["phase"], "part": msg.get("part", 0)}
         job["patches"][n] = dict(got, id=n)
-        job["erase"] = dict(job["patches"][n], phase="done")
-    background(job, work, "erase")
+        job[kind] = dict(job["patches"][n], phase="done")
+    background(job, work, kind)
     return {"ok": True}
+
+
+def erase(job, raw, after=None):
+    """Necha domalovat zacmarana mista."""
+    return patch("erase", job, after, strokes=strokes(raw))
+
+
+def redraw(job, text, keep=True, after=None):
+    """Necha fotku prekreslit podle zadani. keep = popredi zustane z puvodni fotky; kazdy pokus vyjde trochu jinak."""
+    text = re.sub(r"\s+", " ", text).strip() if isinstance(text, str) else ""
+    if not text:
+        raise EditError("Nejdřív napiš, co se má na fotce změnit")
+    if len(text) > TEXT:
+        raise EditError("Zadání je moc dlouhé, zkus ho zkrátit")
+    return patch("redraw", job, after, text=text, keep=keep is not False, seed=random.randrange(1 << 31))
 
 
 def stop(job):
@@ -332,7 +349,7 @@ def get(app, path, q):
             return "text/javascript; charset=utf-8", f.read()
     if path == "/api/edit_status":
         job = find(q.get("job"))
-        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "edited", "rotate", "wide")}
+        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "edited", "rotate", "wide")}
     if path == "/api/edit_image":
         return picture(find(q.get("job")), q.get("kind"), q.get("n"))
     return None
@@ -350,6 +367,8 @@ def post(app, path, p):
         return cut(find(p.get("job")), p.get("after"))
     if act == "erase":
         return erase(find(p.get("job")), p.get("strokes"), p.get("after"))
+    if act == "redraw":
+        return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"))
     if act == "stop":
         return stop(find(p.get("job")))
     raise EditError("Neznámá akce")

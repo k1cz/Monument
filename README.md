@@ -121,7 +121,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   install; *Edit* in the selection bar applies one look to many photos, and *Auto* judges each of them by itself. **Background** (needs the local AI install): blur it like a portrait
   lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
   foreground is and a brush corrects it; the people themselves are never redrawn.
-  **Eraser** (same install): brush over a stranger, a wire or a date stamp and AI fills the place in from its surroundings; everything else stays as it was. The result is always a **new copy**
+  **Eraser** (same install): brush over a stranger, a wire or a date stamp and AI fills the place in from its surroundings; everything else stays as it was.
+  **Text** (same install): write what should change, in Czech or English (*make it winter*, *turn it into a watercolor*), and AI redraws the photo on your
+  graphics card. By default people and the foreground stay from the original and only the surroundings change; without that AI redraws faces too, so people may look slightly
+  different. The result is always a **new copy**
   with the original's date, place and camera, saved to the Monument or a folder
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
@@ -318,6 +321,12 @@ The eraser fills the brushed area in with [LaMa](https://github.com/advimman/lam
 use, SHA-256 checked; the weights were compared with the authors' own release). LaMa works on a shrunken copy, where it is at its best, and
 the fine texture and grain are then copied from similar places of the same photo at full resolution (`erase_fill.py`). Only the brushed pixels
 are replaced. With too little free memory on the graphics card it runs on the processor.
+Editing by text uses [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0, 16 GB with its language model,
+downloaded from huggingface.co on first use, SHA-256 checked, an interrupted download continues). The weights stay in RAM and go to the card one block at
+a time, so the card does not need room for the whole model. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer
+detail. Two things are always refused and there is no setting for it: undressed or sexual pictures of people, and changing clothes when the
+photo probably shows a child. The instruction is checked by a word list and the language model, the photo by the content search model (without it, changes of clothes are refused),
+and the photo and the result by the [classifier](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache 2.0) that the model's authors use. These checks can make mistakes.
 The foreground is found by [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT, 444 MB, downloaded from huggingface.co on first use, SHA-256
 checked). It takes about 3.5 GB of memory on the graphics card; with less than 4 GB free it runs on the processor instead, which is slower.
 

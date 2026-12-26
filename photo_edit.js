@@ -1,5 +1,5 @@
 'use strict';
-/* Okno Upravit: filtry, ladeni, orez, pozadi a guma. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+/* Okno Upravit: filtry, ladeni, orez, pozadi, guma a uprava textem. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
@@ -31,7 +31,20 @@ Object.assign(EN,{
 'Výpočet skončil předčasně':'The computation ended unexpectedly','Fotka se ještě stahuje':'The photo is still downloading','Obrázek ještě není hotový':'The image is not ready yet',
 'Guma':'Eraser','Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.':'Brush over what should disappear: a stranger, a wire or a date stamp in the corner. Cover all of it including its edge and shadow. Zoom with the mouse wheel.',
 'AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.':'AI fills the place in from its surroundings, it cannot know what was really behind. Outside the brushed area the photo stays as it is.',
-'Vymazat':'Erase','Vrátit poslední mazání':'Undo the last erase','Mažu':'Erasing','Zrušit tahy':'Clear strokes','Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.':'Erased. You can brush over another place or undo it.',
+'Vymazat':'Erase','Vrátit poslední úpravu AI':'Undo the last AI edit','Mažu':'Erasing','Zrušit tahy':'Clear strokes','Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.':'Erased. You can brush over another place or undo it.',
+'Text':'Text','Co se má na fotce změnit?':'What should change in the photo?','Třeba: udělej z toho zimu':'For example: make it winter','Nechat lidi a popředí, jak jsou':'Keep people and the foreground as they are','Překreslit':'Redraw','Překresluju':'Redrawing',
+'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'Only the surroundings change. Turn this off to restyle the whole picture or to change the foreground too.',
+'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.':'AI redraws the whole photo including faces, so people may look slightly different.',
+'Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.':'Done. If it did not turn out well, undo it and try again, each attempt comes out a little different.',
+'Zima':'Winter','Podzim':'Autumn','Noc s hvězdami':'Starry night','Akvarel':'Watercolor','Komiks':'Comic','Olejomalba':'Oil painting',
+'Udělej z toho zimu, všude leží sníh':'Make it winter with snow everywhere','Udělej z toho podzim s barevným listím':'Make it autumn with colorful leaves','Ať je noc a svítí hvězdy':'Make it night with bright stars','Převeď to na akvarel':'Turn it into a watercolor','Udělej z toho komiks':'Turn it into a comic','Převeď to na olejomalbu':'Turn it into an oil painting',
+'Fotku překresluje místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'The photo is redrawn by the local AI on this computer\'s graphics card and never leaves it. It is not installed here yet.',
+'Fotka počítač neopustí. Poprvé se stáhne model, má 16 GB. Jemné detaily překreslených míst budou měkčí než na originálu.':'The photo never leaves this computer. The first use downloads a 16 GB model. Redrawn areas have softer fine detail than the original.',
+'Nejdřív napiš, co se má na fotce změnit':'First write what should change in the photo','Zadání je moc dlouhé, zkus ho zkrátit':'The instruction is too long, try to shorten it',
+'Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří':'I will not do this: this tool does not make undressed or sexual pictures of people',
+'Tohle neudělám: na fotce je nejspíš dítě a oblečení dětí tenhle nástroj nemění':'I will not do this: there is probably a child in the photo and this tool does not change children\'s clothes',
+'Lidé na fotce jsou málo oblečení, překreslit je neumím. Zapni Nechat lidi a popředí, jak jsou.':'The people in the photo wear very little, I cannot redraw them. Turn on Keep people and the foreground as they are.',
+'Model se nepodařilo stáhnout z internetu. Zkus to znovu, naváže se tam, kde to skončilo.':'The model could not be downloaded. Try again, it continues where it stopped.','Výpočet se nepovedl, zkus to znovu':'The calculation failed, try again',
 'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':'You have a brushed area that is not erased yet. Click Erase, or clear the strokes.',
 'Mazání dělá místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'Erasing is done by the local AI on this computer\'s graphics card, the photo never leaves it. It is not installed here yet.',
 'Nejdřív začmárej, co má zmizet':'First brush over what should disappear','Začmárané je skoro všechno, není podle čeho domalovat zbytek':'Almost everything is brushed over, there is nothing left to fill it in from',
@@ -54,7 +67,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .edp{width:330px;flex:none;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px}
 #ePanel{flex:1;min-height:0;overflow:auto;margin-right:-10px;padding-right:10px}#eSave{border-top:1px solid var(--line);margin-top:8px}#eSave h3{margin-top:12px}
 .edp h3{margin:16px 0 8px;font-size:13px}.edp p{margin:8px 0;color:var(--dim)}
-#eTabs{display:flex;gap:6px;margin-bottom:12px}#eTabs button{flex:1}#eTabs button.on{border-color:var(--acc);color:var(--acc)}
+#eTabs{display:flex;gap:4px;margin-bottom:12px}#eTabs button{flex:1 1 auto;padding-left:5px;padding-right:5px;font-size:13px}#eWords{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;padding:8px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}#ePanel .opts+.row{margin-top:12px}#eTabs button.on{border-color:var(--acc);color:var(--acc)}
 .eS{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:9px 0;font-size:13px}.eS input{grid-column:1/3;padding:0;accent-color:var(--acc)}.eS output{color:var(--dim);font-variant-numeric:tabular-nums}
 #eAuto{width:100%}#eAuto.on{border-color:var(--acc);color:var(--acc)}
 #eLooks{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
@@ -318,7 +331,7 @@ async function edLoad(E,it){
 }
 
 /* ======================= okno ======================= */
-const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],rub:null,rubs:[],erased:[],brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
+const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],rub:null,rubs:[],erased:[],words:'',keep:true,brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
 function edOpen(E){
   try{painter();}catch(e){return fail(e);}
   ED=E;$('#eStrip').hidden=!E.many;$('#eStrip').innerHTML='';$('#eRun').hidden=true;edSay('');
@@ -467,6 +480,10 @@ async function edErase(E){
   const n=await edCompute(E,'erase',{strokes:E.rubs.map(q=>({r:q.r,p:q.p})),after:edAfter(E)},'Mažu',async s=>{E.erased.push(s.erase);E.rubs=[];edRubPaint(E);await edPatch(E);});
   if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.'),'ok');
 }
+async function edRedraw(E){
+  const n=await edCompute(E,'redraw',{text:E.words,keep:E.keep,after:edAfter(E)},'Překresluju',async s=>{E.erased.push(s.redraw);await edPatch(E);});
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.'),'ok');
+}
 async function edUnerase(E){
   const last=E.erased.pop();edSay('');E.cutting=true;edPanel();
   try{await edPatch(E);}catch(e){if(ED===E){E.erased.push(last);edSay(t(e.message),'bad');}}
@@ -499,6 +516,8 @@ const edNoAi=(E,why)=>`<p>${t(why)}</p><p>${E.installer?t('Spusť install-ai.bat
 const edSlider=(id,label,value,min=-100,max=100,step=1)=>`<label class="eS"><span>${t(label)}</span><output>${value.toLocaleString(LOC)}${id==='angle'?'°':''}</output><input type="range" data-s="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 function edSliders(box,on,zero={}){box.querySelectorAll('[data-s]').forEach(i=>{const o=i.parentElement.querySelector('output'),go=()=>{o.textContent=(+i.value).toLocaleString(LOC)+(i.dataset.s==='angle'?'°':'');on(i.dataset.s,+i.value);edDraw();};i.oninput=go;i.onchange=()=>{edLooks();edFoot();};i.ondblclick=()=>{i.value=zero[i.dataset.s]??0;go();edFoot();edLooks();};});}
 const edOpts=(name,l,cur)=>`<div class="opts">${l.map(([k,n])=>`<button data-${name}="${k}" class="${String(k)===String(cur)?'on':''}" aria-pressed="${String(k)===String(cur)}">${t(n)}</button>`).join('')}</div>`;
+/* hotova zadani: tlacitko, text a jestli ma popredi zustat */
+const EDIT_IDEAS=[['Zima','Udělej z toho zimu, všude leží sníh',true],['Podzim','Udělej z toho podzim s barevným listím',true],['Noc s hvězdami','Ať je noc a svítí hvězdy',true],['Akvarel','Převeď to na akvarel',false],['Komiks','Udělej z toho komiks',false],['Olejomalba','Převeď to na olejomalbu',false]];
 const EDIT_TOOLS=[
   {id:'look',name:'Vzhled',many:true,panel(E,box){
     const T=E.tune;
@@ -539,11 +558,25 @@ const EDIT_TOOLS=[
     const off=E.cutting||E.saving,none=off||!E.rubs.length;E.brush=off?null:'rub';if(off)$('#eDot')?.remove();
     box.innerHTML=`<p>${t('Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.')}</p>`+edSlider('size','Velikost štětce',E.brushSize,1,40)+
       `<p class="row"><button class="acc" id="eWipe" ${none?'disabled':''}>${t('Vymazat')}</button><button id="eUndo" ${none?'disabled':''}>${t('Zpět o tah')}</button><button id="eNone" ${none?'disabled':''}>${t('Zrušit tahy')}</button></p>`+
-      (E.erased.length?`<p><button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední mazání')}</button></p>`:'')+`<p>${t('AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.')}</p>`;
+      (E.erased.length?`<p><button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button></p>`:'')+`<p>${t('AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.')}</p>`;
     edSliders(box,(k,v)=>{E.brushSize=v;},{size:6});
     const redo=()=>{edRubPaint(E);edPanel();edFoot();};
     $('#eWipe').onclick=()=>edErase(E);$('#eUndo').onclick=()=>{E.rubs.pop();redo();};$('#eNone').onclick=()=>{E.rubs=[];redo();};
     if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
+  }},
+  {id:'text',name:'Text',panel(E,box){
+    if(E.ai===false){box.innerHTML=edNoAi(E,'Fotku překresluje místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.');return;}
+    if(!E.W||!E.full){box.innerHTML='';return;}
+    const off=E.cutting||E.saving||E.rubs.length>0,go=()=>{$('#eDraw').disabled=off||!E.words.trim();};
+    box.innerHTML=`<label>${t('Co se má na fotce změnit?')}<textarea id="eWords" rows="3" maxlength="400" placeholder="${t('Třeba: udělej z toho zimu')}" ${off?'disabled':''}></textarea></label>`+
+      `<div class="opts">${EDIT_IDEAS.map(([n],i)=>`<button data-i="${i}" ${off?'disabled':''}>${t(n)}</button>`).join('')}</div>`+
+      `<label class="row"><input type="checkbox" id="eKeep" ${E.keep?'checked':''} ${off?'disabled':''}> ${t('Nechat lidi a popředí, jak jsou')}</label><p>${t(E.keep?'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.')}</p>`+
+      `<p class="row"><button class="acc" id="eDraw">${t('Překreslit')}</button>${E.erased.length?`<button id="eBack" ${E.cutting||E.saving?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button>`:''}</p>`+
+      `<p>${t(E.rubs.length?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':'Fotka počítač neopustí. Poprvé se stáhne model, má 16 GB. Jemné detaily překreslených míst budou měkčí než na originálu.')}</p>`;
+    const w=$('#eWords');w.value=E.words;w.oninput=()=>{E.words=w.value;go();};w.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!$('#eDraw').disabled)edRedraw(E);};go();
+    box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const [,text,keep]=EDIT_IDEAS[+b.dataset.i];E.words=t(text);E.keep=keep;edPanel();$('#eWords').focus();});
+    $('#eKeep').onchange=e=>{E.keep=e.target.checked;edPanel();$('#eKeep').focus();};
+    $('#eDraw').onclick=()=>edRedraw(E);if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
   }}];
 async function edPhoto(E,load){
   let src;try{src=await load();}catch(e){if(ED===E)edSay(t(e.message==='Velký náhled se nepodařilo načíst.'?e.message:'Tenhle soubor nejde otevřít jako obrázek.'),'bad');return;}

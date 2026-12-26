@@ -36,6 +36,7 @@ from compare_page import PAGE as COMPARE_PAGE
 import original_read
 import quick_import
 import share_read
+from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
@@ -47,6 +48,7 @@ import people_marks
 import photo_dates
 import photo_repair
 import phone_link
+import photo_kinds
 import photo_turns
 import qr_code
 import safe_file
@@ -3189,6 +3191,8 @@ class Handler(BaseHTTPRequestHandler):
                                     if "photos" in q else guessed_faces(pid)})
         if p == "/api/share":
             return self._send(200, share_read.view(CONFIG))
+        if p == "/kinds.js":
+            return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
             return self._send(200, SHARE_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/api/compress":
@@ -3228,6 +3232,8 @@ class Handler(BaseHTTPRequestHandler):
         found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
             or night.get(p) or motion_store.get(app, p, q)
+        if not found and p in ("/api/kinds", "/api/kinds_status"):
+            return self._send(200, photo_kinds.get(app, p))
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -3349,7 +3355,7 @@ class Handler(BaseHTTPRequestHandler):
         done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
-                or night.post(p, payload) or motion_store.post(app, p, payload))
+                or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -4105,7 +4111,7 @@ function askName(title,value,ok,run,label='Název alba'){
 
 /* ---- stav ---- */
 let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,FOUND=null,SECS=null,HIT=new Map(),SHOWHIDDEN=false,CFG={};
-const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
+const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',kSize:'240',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
 const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
@@ -4134,7 +4140,7 @@ function render(){
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
-  $('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
+  $('#fSize').value=PREF[sizeKey()];$('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
@@ -4194,7 +4200,7 @@ function buildList(){
   layout();
   if(allMine)$('#canvas .empty').textContent=t('Všechno, co tu je, už máš zkopírované.');
 }
-for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
+for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id==='fSize'?sizeKey():id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
 let qTimer,qSeq=0;
 $('#q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(async()=>{
   const q=$('#q').value.trim(),seq=++qSeq;
@@ -4211,7 +4217,7 @@ const fmt=(s,f)=>cap(f.format(new Date(s*1000)));
 function layout(){
   LIVE.forEach(e=>e.remove());LIVE.clear();ROWS=[];
   const cv=$('#canvas');cv.querySelectorAll('.empty').forEach(e=>e.remove());
-  const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF.fSize+gap)));
+  const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF[sizeKey()]+gap)));
   const size=(w-gap*(COLS-1))/COLS;let y=0,i=0;
   const clean=ROUTE.v==='cleanup',key=clean?it=>CGROUP.get(it.id)??0:PREF.fGroup==='m'?it=>it.s==null?null:new Date(it.s*1000).toISOString().slice(0,7):it=>it.s==null?null:Math.floor(it.s/86400);
   for(const x of SECS||[]){
@@ -4245,8 +4251,8 @@ function rowEl(r){
   if(r.head){
     d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>`;
     if(cleanPick(d,r))return d;
-    const all0=LIST.slice(r.a,r.b),pick=notMine(all0);
-    d.append(button(pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+    const all0=LIST.slice(r.a,r.b),pick=inKinds()?all0.filter(i=>!i.fav&&!INALB.has(i.id)):notMine(all0);if(!pick.length)return d;
+    d.append(button(!inKinds()&&pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
     return d;
   }
   d.className='gr';d.style.height=r.h+'px';d.style.gridTemplateColumns=`repeat(${COLS},1fr)`;
@@ -4634,9 +4640,10 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
+const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat'],['kinds','Podle obsahu a lidí']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
+const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke
 const cleanGroups=()=>CLEAN&&['copies','series'].includes(cleanTab())?CLEAN[cleanTab()]:null;
 const mb=n=>n>=1073741824?(n/1073741824).toLocaleString(LOC,{maximumFractionDigits:1})+' GB':(n/1048576).toLocaleString(LOC,{maximumFractionDigits:n<10485760?1:0})+' MB';
 const cleanBytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
@@ -4650,14 +4657,17 @@ function cleanList(){
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
-  CUNITS=(g||CLEAN[cleanTab()].filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
-  return CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g))).flatMap(u=>u.list);
+  const out=CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g)));
+  if(inKinds()&&out.length>KMONTHS)out.forEach(u=>CGROUP.set(u.list[0].id,u.m)); // dlouhy seznam po mesicich, at ma "Vybrat vse" rozumny rozsah
+  return out.flatMap(u=>u.list);
 }
 /* Obdobi a druh skupin. Drzi se pri prepinani prehledu, aby slo mesic uklidit cely. */
 const CKINDS={all:['Všechny skupiny',()=>true],marks:['Jen se štítkem',g=>!!g.marks],faces:['Obličeje posouzené',g=>g.faces===true],wait:['Obličeje neposouzené',g=>g.faces===false]};
 let CF={y:'',m:'',kind:'all'},CUNITS=[];
 const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
+const KMONTHS=300;
 const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
@@ -4681,6 +4691,7 @@ function cleanPreselect(){
 function cleanFilt(list){
   const box=$('#cleanFilt');box.innerHTML='';
   if(!CLEAN)return;
+  if(inKinds())window.kindsFilt?.(box);
   const seen=new Set(list.map(i=>i.id));const was=SEL.size;let gone=0; // co filtr skryl, nesmi zustat oznacene
   SEL.forEach(i=>{if(!seen.has(i)){SEL.delete(i);gone+=BYID.has(i);}});
   if(SEL.size<was)selChanged();
@@ -4697,7 +4708,7 @@ function cleanFilt(list){
     pick('Měsíc',CF.m,[['',t('Všechny měsíce'),count(u=>u.m.startsWith(CF.y))],...all.map(m=>[m,cap(name.format(Date.UTC(2020,+m-1,1))),count(u=>u.m===CF.y+'-'+m)]).filter(o=>o[2]||o[0]===CF.m)],v=>{CF.m=v;});
   }
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
-  if(!['videos','bad'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
+  if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   const small=cleanTab()==='videos'?CLEAN.videos.filter(i=>BYID.has(i)&&cmpDone(BYID.get(i))).length:0;
   if(small)box.append(button(tf(PREF.cmpAll?'Skrýt zkomprimovaná ({0})':'Zobrazit i zkomprimovaná ({0})',num(small)),()=>{PREF.cmpAll=!PREF.cmpAll;savePref();buildList();}));
@@ -4721,7 +4732,8 @@ function cleanWhole(a){
 const cleanExtra=g=>{const live=g.ids.filter(i=>BYID.has(i));return g.extra.filter(i=>BYID.has(i)&&i!==live[0]&&!BYID.get(i).fav&&!INALB.has(i));};
 function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
-  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
+  if(!g&&typeof k==='string')return (LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,MON))+' · '+mb(cleanBytes(ids));
+  if(!g)return {kinds:t('Nejnovější první'),blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
   return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+(g.faces==null?'':' · '+t(g.faces?'podle obličejů':'obličeje neposouzené'))+' · '+mb(cleanBytes(ids));
 }
@@ -4761,6 +4773,7 @@ function cleanWarn(ids){
 }
 function cleanEmpty(){
   if(!CLEAN)return 'Hledám, co by šlo uklidit';
+  if(inKinds())return window.kindsEmpty?.()||'';
   if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
   if(cleanTab()==='videos')return 'Žádná videa.';
@@ -4774,6 +4787,7 @@ function cleanActions(){
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;
+  s.hidden=inKinds();if(s.hidden)return; // porovnavani s touhle zalozkou nesouvisi
   const wait=!CSCAN&&!!cleanGroups()&&CLEAN.faces[0]<CLEAN.faces[1],faces=CSCAN?CSCAN.faces:wait&&CLEAN.seen>=CLEAN.photos;
   const done=CSCAN?CSCAN.base+CSCAN.done:faces?CLEAN.faces[0]:CLEAN.seen,all=CSCAN?.all??(faces?CLEAN.faces[1]:CLEAN.photos),left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
   s.innerHTML='';
@@ -5759,6 +5773,7 @@ if(LANG==='en'){
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
+<script src="/kinds.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 

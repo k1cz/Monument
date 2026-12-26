@@ -3,6 +3,7 @@ package app.homephotos.core
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -52,6 +53,18 @@ class EditsTest {
         assertEquals(0, rotation(1))
         assertEquals(listOf(90, 180), drawn)      // the way back needs no new picture
         assertEquals(emptyList(), safe.list()!!.toList())
+    }
+
+    @Test
+    fun `the original comes with how much it has to be turned`() {
+        fill()
+        val file = safe.resolve("original")
+        assertEquals(0, turner.original(1, file) { false })
+        val before = file.readBytes()
+        turner.turn(1, 90)
+        catalog.sync(device)
+        assertEquals(90, turner.original(1, file) { false })
+        assertContentEquals(before, file.readBytes())
     }
 
     @Test

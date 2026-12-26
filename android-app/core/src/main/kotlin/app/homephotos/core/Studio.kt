@@ -48,6 +48,9 @@ data class RepairState(val phase: String, val part: Float, val error: String?, v
 /** Studio understood but did not do it, [why] is one of the words in its phone_link.py. */
 class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
 
+/** The same for finding the foreground of a photo. */
+class CutoutFailed(val why: String) : DeviceException("Cutout: $why", 200)
+
 /** The same for highlights. */
 class FilmFailed(val why: String) : DeviceException("Film: $why", 200)
 
@@ -194,6 +197,11 @@ class Studio(val pairing: StudioPairing) {
         }
     }
 
+    /** The motion photos that Studio has found. */
+    fun motion(serial: String): List<Long>? = shared {
+        ask("motion") { put("device", mark(serial)) }.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+    }
+
     private fun <T> shared(what: () -> T): T? = try {
         what()
     } catch (e: DeviceException) {
@@ -248,6 +256,26 @@ class Studio(val pairing: StudioPairing) {
         put("strength", strength)
         put("lang", language)
     }["new"] as? JsonPrimitive)?.booleanOrNull != false
+
+    // ---- who or what is in front in a photo; the phone then changes the rest by itself ----
+    /** Starts looking for the foreground and returns the mark of the work. */
+    fun cutoutStart(photo: Long, serial: String): String = task("cutout", "start", ::CutoutFailed, client) { photo(photo, serial) }.text("job") ?: throw DeviceException("No job", 502)
+
+    /** What is being done and how much of it is done. The phase "done" means that the mask is ready. */
+    fun cutoutState(job: String): Pair<String, Float> = task("cutout", "status", ::CutoutFailed, client) { put("job", job) }.run {
+        text("error")?.let { throw CutoutFailed(it) }
+        text("phase").orEmpty() to ((this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
+    }
+
+    /** White is the foreground, turned the way the device shows the photo. */
+    fun cutoutMask(job: String, to: File) = picture("cutout", ::CutoutFailed, to) {
+        put("do", "mask")
+        put("job", job)
+    }
+
+    fun cutoutStop(job: String) {
+        task("cutout", "stop", ::CutoutFailed, client) { put("job", job) }
+    }
 
     // ---- highlights; Studio chooses, makes the film and keeps it ----
     fun films(serial: String): Films = film("state") { put("device", mark(serial)) }.run {

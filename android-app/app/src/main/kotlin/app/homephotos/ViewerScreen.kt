@@ -78,7 +78,7 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     var items by remember { mutableStateOf(page.items) }
     val device = LocalContext.current.home.link.value?.device ?: return
     if (items.isEmpty()) return
-    val pager = rememberPagerState(page.start) { items.size }
+    val pager = rememberPagerState(page.at?.let { id -> items.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: page.start) { items.size }
     var bars by remember { mutableStateOf(true) }
     /** Who is who is shown only when asked for, then in the next photos as well. */
     var who by remember { mutableStateOf(false) }
@@ -97,9 +97,11 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     val people by read(model, item.id) { l -> item.id.takeIf { l.faces.any(it) } }
     val marks by read(model, item.id, now?.version, who) { l -> if (who) l.faces.of(item.id)?.let { item.id to it } else null }
     var chosen by remember { mutableStateOf<Who?>(null) }
+    val moves = moves(model, item)
+    val motion = remember(item.id) { MotionState() }
     val turning by model.editor.turning.collectAsStateWithLifecycle()
 
-    LaunchedEffect(item.id) { model.viewed = item.id.takeIf { it != page.items[page.start].id } }
+    LaunchedEffect(item.id) { page.at = item.id; model.viewed = item.id.takeIf { it != page.items[page.start].id } }
     // Pulling the photo down closes it.
     val scope = rememberCoroutineScope()
     val pulled = remember { Animatable(0f) }
@@ -128,16 +130,18 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
                 } else Zoomable(device, here, thumbnailOnly = false,
                     turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
             }
+            motion.clip?.let { MotionPlayer(it) { failed -> motion.clip = null; if (failed) model.say(R.string.motion_failed) } }
             val found = people == item.id && page.shelf != Shelf.Trash
-            if (bars) Bars(model, page.shelf, item, info, { info = !info; model.home.info = info }, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
+            if (bars) Bars(model, page.shelf, item, info, { info = !info; model.home.info = info }, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found },
+                { if (moves && item.id !in turning) MotionButton(model, item, motion) }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
         }
     }
     chosen?.let { FaceSheet(model, item, it) { chosen = null } }
 }
 
 @Composable
-private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: () -> Unit, who: Boolean, faces: Marks?, onFace: (Who) -> Unit, onWho: (() -> Unit)?, gone: () -> Unit,
-                 starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
+private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: () -> Unit, who: Boolean, faces: Marks?, onFace: (Who) -> Unit, onWho: (() -> Unit)?, motion: @Composable () -> Unit,
+                 gone: () -> Unit, starred: () -> Unit) = Column(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var albums by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
@@ -149,6 +153,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
         Action(R.drawable.ic_info, if (info) R.string.details_hide else R.string.details, tint = if (info) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = onInfo)
     }
     Box(Modifier.weight(1f))
+    Box(Modifier.align(Alignment.CenterHorizontally).padding(8.dp)) { motion() }
     // faces whose place in an edited photo is not known
     faces?.faces?.filter { it.box == null }?.takeIf { it.isNotEmpty() }?.let { list ->
         Row(Modifier.fillMaxWidth().background(Color(0x99000000)).horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp)) {
@@ -171,6 +176,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
             }
             Action(R.drawable.ic_add, R.string.add_to_album) { albums = true }
             if (item.mine && !item.video) Action(R.drawable.ic_turn, R.string.turn_right) { model.editor.turn(listOf(item), 90) }
+            if (!item.video) Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(item) }
             Action(R.drawable.ic_share, R.string.share) { model.share(item) { context.startActivity(it) } }
             Action(R.drawable.ic_trash, R.string.to_trash, enabled = item.mine) { ask = true }
         }
@@ -189,6 +195,7 @@ private fun OnlyInPhone(model: Model, item: Item, local: Local) =
         Badge(Mark(local.state, local.state != null))
         Text(stringResource(if (sent) R.string.added_to_backup else local.title), Modifier.weight(1f), Color.White)
         if (local.free && !sent) Button({ sent = true; model.send(listOf(local.file)) }) { Text(stringResource(R.string.back_up)) }
+        if (!item.video) Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(item) }
         Action(R.drawable.ic_share, R.string.share) { model.shareLocal(local) { context.startActivity(it) } }
     }
 

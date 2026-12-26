@@ -33,6 +33,7 @@ pl.ai_search.status = lambda: {"installed": data["describe"], "done": {}}
 pl.ai_search.find_text = lambda q: {"text": [{"id": i, "x": ""} for i in data["text"]],
                                     "speech": [{"id": i, "x": "", "t": 1.0} for i in data["said"]]}
 pl.ai_search.find_look = look
+pl.motion_store.store = lambda app: types.SimpleNamespace(overview=lambda: (data.get("moving", []), []))
 
 
 def work(app, job, cid):
@@ -48,6 +49,31 @@ def work(app, job, cid):
         for kind, path in zip(("before", "after"), data["pictures"]):
             shutil.copyfile(path, os.path.join(job["dir"], kind + ".jpg"))
         job.update(phase="done", w=1200, h=900)
+
+
+def cut_start(app, p, phone):
+    """In place of the search for the foreground: "mask" is the file it ends with, "cutout" the error."""
+    cut_jobs[:] = [{"id": f"j{p['id']}", "load": {"phase": "done"}, "cut": {"phase": "run", "part": 0.4}, "open": True}]
+    return {"job": cut_jobs[0]["id"]}
+
+
+def cut_find(jid, phone):
+    job = next((j for j in cut_jobs if j["id"] == jid and j["open"]), None)
+    if not job:
+        raise pl.photo_edit.EditError("Tahle úprava už tu není, otevři fotku znovu")
+    if not data.get("hold"):
+        job["cut"] = {"phase": "error", "error": data["cutout"]} if data.get("cutout") else {"phase": "done"}
+    return job
+
+
+def cut_close(jid):
+    cut_jobs[0]["open"] = False
+    return {"ok": True}
+
+
+def cut_picture(job, kind):
+    with open(data["mask"], "rb") as f:
+        return "image/png", f.read()
 
 
 def save(app, p):
@@ -168,7 +194,9 @@ photo_repair = pl.photo_repair
 photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["describe"] else None
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
-taken = []
+taken, cut_jobs = [], []
+pl.photo_edit.ai_ready = lambda: data["describe"]
+pl.photo_edit.start, pl.photo_edit.find, pl.photo_edit.close, pl.photo_edit.picture = cut_start, cut_find, cut_close, cut_picture
 pl.phone_videos.WAIT = 0.05
 
 
@@ -224,9 +252,11 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"]
     elif line == "taken":
         answer = json.dumps(taken)
+    elif line == "cut":
+        answer = json.dumps([[j["id"], j["open"]] for j in cut_jobs])
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":

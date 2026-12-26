@@ -219,6 +219,11 @@ for line in sys.stdin:
         out = None
     elif name == "file":        # what the device really holds
         out = fake.files[args[0]].hex()
+    elif name == "hold_file":  # what the device gives as the original
+        fake.files[args[0]] = bytes.fromhex(args[1])
+        out = None
+    elif name == "reads":       # how many pieces of originals were read
+        out = len(fake.reads)
     elif name == "calls":
         out = len(fake.calls)
     elif name == "damage":      # the device kept something else than it was sent

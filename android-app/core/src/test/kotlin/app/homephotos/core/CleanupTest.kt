@@ -155,4 +155,21 @@ class CleanupTest {
         assertTrue(sameColors(IntArray(1000) { if (it % 4 == 0) it * 7919 else white }) > DRAWN)
         assertTrue(sameColors(IntArray(1000) { it * 7919 * 31 }) < 0.1f)
     }
+
+    @Test
+    fun `motion photo is not thrown away in favor of a still`() {
+        fake.call("jpegs")
+        photo(1, 0, 1, more = arrayOf("filesize" to 9000, "width" to 4080))
+        photo(2, 1, 1)
+        photo(3, 2, 1, 0, more = arrayOf("width" to 1000, "height" to 750))      // a reduced copy, but with a video
+        catalog.sync(device)
+        compare()
+        val motions = Motions(device, catalog, db)
+        fun group() = cleanup.suggestions(null).copies.single().let { g -> g.items[0].id to g.extra }
+        assertEquals(1L to setOf(2L, 3L), group())
+        motions.add(listOf(3))
+        assertEquals(1L to setOf(2L), group())
+        motions.add(listOf(2))      // the kept one has a video too
+        assertEquals(2L to setOf(1L, 3L), group())
+    }
 }

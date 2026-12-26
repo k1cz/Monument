@@ -47,14 +47,19 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import app.homephotos.core.Dates
 import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
+import app.homephotos.core.Leveled
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import app.homephotos.core.Studio
+import app.homephotos.core.Tint
+import app.homephotos.core.Tune
 import app.homephotos.core.Turned
 import coil3.SingletonImageLoader
 import java.io.ByteArrayOutputStream
@@ -62,8 +67,12 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -688,6 +697,78 @@ class CleanupTest : Screens() {
     }
 }
 
+class MotionTest : Screens() {
+    private fun box(kind: String, body: ByteArray) = ByteBuffer.allocate(8).putInt(body.size + 8).put(kind.toByteArray()).array() + body
+
+    /** A photo with a video at its end, as Google writes it. */
+    private fun moving(video: ByteArray): ByteArray {
+        val xmp = "http://ns.adobe.com/xap/1.0/\u0000<x GCamera:MicroVideo=\"1\" GCamera:MicroVideoOffset=\"${video.size}\">".toByteArray()
+        return byteArrayOf(-1, -40, -1, -31, 0, (xmp.size + 2).toByte()) + xmp + ByteArray(40) + video
+    }
+
+    @Test
+    fun `motion photos are marked, played and not lost in the clean-up`() {
+        val video = box("ftyp", "mp42isommp42".toByteArray()) + box("mdat", ByteArray(600_000) { it.toByte() })
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        fun add(id: Int, second: Int, raw: ByteArray, width: Int) {
+            server.call("""["alike", [$id, 25, 0], {}]""")
+            server.call("""["hold_file", [$id, "${raw.joinToString("") { "%02x".format(it) }}"], {}]""")
+            server.call("""["photo", [$id], {"taken": "2026-12-20 18:30:%02d", "taken_at": ${1797791400 + second}, "width": $width, "height": 3000, "camera_id": 77,
+                "filesize": ${raw.size}, "filename": "IMG_$id.jpg"}]""".format(second).replace("\n", " "))
+        }
+        server.call("""["add", ["Camera", [{"id": 77, "display_name": "Samsung Galaxy S25 Ultra"}]], {}]""")
+        add(701, 1, ByteArray(600_000) + byteArrayOf(-1, -39), 4080)
+        add(702, 2, moving(video), 4000)
+        start()
+        app.home.decided = true
+        app.home.backUp()
+        val newest = app.home.link.value!!.library.items(Shelf.Library)[0].shot!!
+        media.entries += FakeMedia.Entry(5, "PXL_5.jpg", moving(video), taken = Dates.fromWall(newest) + 60)
+        val link = app.home.link.value!!
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun play() = hasText("Přehrát pohyb")
+            // the one in the phone is known at once
+            rule.waitUntilAtLeastOneExists(hasContentDescription("PXL_5.jpg, Nezálohováno"), 10_000)
+            rule.onNode(hasContentDescription("PXL_5.jpg, Nezálohováno")).performClick()
+            rule.waitUntilAtLeastOneExists(play(), 10_000)
+            shot("zi-pohyb-telefon", 20)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+
+            wait("Alba")
+            tap("Alba")
+            wait("Úklid")
+            tap("Úklid")
+            wait("Porovnat fotky")
+            tap("Porovnat fotky")
+            rule.waitUntil(30_000) { link.cleanup.suggestions(null).run { compared == comparable } }
+            val worse = hasContentDescription("Vybrat IMG_702.jpg")
+            rule.waitUntilAtLeastOneExists(worse, 10_000)
+            rule.onNode(worse).performClick()
+            rule.waitUntilAtLeastOneExists(hasText("Přesunout do koše", substring = true), 10_000)
+            assertEquals(true, link.motions.unknown(702))
+            rule.onNode(hasText("Přesunout do koše", substring = true)).performClick()
+            wait("1 je pohyblivá")
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText("Zjišťuje se", substring = true)).fetchSemanticsNodes().isEmpty() }
+            window("zj-pohyb-uklid")
+            tap("Nechat pohyblivé")
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText("do koše?", substring = true)).fetchSemanticsNodes().isEmpty() }
+            assertEquals(702L, link.cleanup.suggestions(null).copies.first { g -> g.items.any { it.id == 701L } }.items[0].id)       // now it is the one to keep
+            shot("zk-pohyb-kopie", 40)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+
+            tap("Fotky")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("IMG_702.jpg, Pohyblivá fotka"))
+            shot("zl-pohyb-mrizka", 60)
+            rule.onNode(hasContentDescription("IMG_702.jpg, Pohyblivá fotka")).performClick()
+            rule.waitUntilAtLeastOneExists(play(), 10_000)
+            shot("zm-pohyb", 60)
+            rule.onNode(play()).performClick()
+            rule.waitUntil(20_000) { motionFolder(app).listFiles().orEmpty().any { it.name.startsWith("702.") && it.extension == "mp4" } }
+            assertArrayEquals(video, motionFolder(app).listFiles()!!.single { it.name.startsWith("702.") }.readBytes())
+        }
+    }
+}
+
 class FacesTest : Screens() {
     @Test
     fun `suggested faces are confirmed and refused`() {
@@ -1037,6 +1118,138 @@ class RepairTest : Screens() {
             rule.onAllNodesWithText("Opravit znovu").onFirst().performScrollTo().performClick()
             rule.mainClock.autoAdvance = false
             until { pass(); sees("Na grafické kartě") }
+        }
+    }
+}
+
+class RetouchTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `photo gets another look and background and is saved as a new one`() = FakeStudio().use { studio ->
+        val media = FakeMedia.install()
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val link = app.home.link.value!!
+        val one = link.catalog.items(Shelf.Library).first { it.mine && !it.video && it.ratio > 1.2f && link.library.spot(it.id) != null }
+        val mask = File.createTempFile("mask", ".png").apply {
+            val b = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+            Canvas(b).apply { drawColor(Color.BLACK); drawOval(200f, 160f, 440f, 640f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }) }
+            outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        studio.call("""{"mask": "$mask", "hold": true}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun new() = link.catalog.items(Shelf.Library).filter { "_upraveno" in it.name }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.pages += Page.Viewer(listOf(one), 0, Shelf.Library) }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Upravit fotku"), 10_000)
+            shot("ta-prohlizec", 40)
+            rule.onNode(hasContentDescription("Upravit fotku")).performClick()
+            val work = (model.pages.last() as Page.Retouching).work
+            until { work.state.value.run { picture != null || trouble != null } }
+            wait("Živý")
+            /** The picture of the last change is on the screen. */
+            fun settled() {
+                var last: Bitmap? = null
+                until { work.state.value.picture.let { p -> (p === last && p != null).also { last = p } } }
+            }
+            tap("Film")
+            wait("Síla filtru")
+            settled()
+            shot("tb-vzhled", 20)
+            tap("Ladění")
+            tap("Automaticky")
+            assertTrue(work.edit.value.run { before != null && tune.tint == Tint.FILM })
+            shot("tc-automaticky", 20)
+            tap("Automaticky")
+            assertEquals(Retouch(Tune(Tint.FILM)), work.edit.value)
+            rule.onNode(hasContentDescription("Světlo")).performScrollTo().performTouchInput { down(center); moveTo(center.copy(x = width * 0.8f)); up() }
+            assertTrue(work.edit.value.tune.light in 40..80)
+            shot("tc-ladeni", 20)
+
+            tap("Ořez")
+            until { work.state.value.whole }
+            rule.onNode(hasContentDescription("Srovnat horizont")).performTouchInput { down(center); moveTo(center.copy(x = width * 0.65f)); up() }
+            val level = work.edit.value.angle
+            assertTrue(level in 3f..9f)
+            val largest = work.cut()
+            rule.onNode(hasContentDescription("Tažením za rohy", substring = true)).performTouchInput {
+                val whole = Leveled(work.ratio, level).whole
+                val k = (width - 40.dp.toPx()) / whole.width
+                val corner = center + Offset(-largest.width / 2 * k, -largest.height / 2 * k)
+                down(corner)
+                repeat(10) { moveBy(Offset(12f, 12f)) }
+                up()
+            }
+            assertTrue("${work.cut()} of $largest", work.cut().width < largest.width * 0.95f && Leveled(work.ratio, level).holds(work.cut()))
+            settled()
+            shot("td-orez", 20)
+            tap("1:1")
+            assertEquals(1f, work.cut().run { width / height }, 0.001f)
+
+            tap("Pozadí")
+            wait("Najít popředí")
+            shot("te-pozadi", 20)
+            rule.mainClock.autoAdvance = false      // the progress never comes to rest
+            tap("Najít popředí")
+            until { sees("Studio hledá popředí") }
+            studio.call("""{"hold": false}""")
+            until { sees("Rozmazat") }
+            rule.mainClock.autoAdvance = true
+            tap("Rozmazat")
+            wait("Rozmazání")
+            settled()
+            shot("tf-rozmazane", 20)
+            tap("Barva")
+            wait("Barva")
+            settled()
+            shot("tg-barva", 20)
+
+            rule.mainClock.autoAdvance = false
+            tap("Do Monumentu")
+            until { sees("Nová fotka je v Monumentu") }
+            rule.mainClock.autoAdvance = true
+            until { new().isNotEmpty() }
+            assertEquals(listOf(one.name.substringBeforeLast('.') + "_upraveno.jpg" to one.shot), new().map { n -> n.name to n.shot })
+            val copy = File.createTempFile("copy", ".jpg").apply { outputStream().use { out -> link.device.download(new()[0].id, out) } }
+            val exif = ExifInterface(copy)
+            assertEquals(LocalDateTime.ofEpochSecond(one.shot!!, 0, ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")), exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            val place = FloatArray(2)
+            assertTrue(exif.getLatLong(place))
+            assertEquals(link.library.spot(one.id)!!.lat.toFloat(), place[0], 0.0001f)
+            assertEquals(link.library.spot(one.id)!!.lon.toFloat(), place[1], 0.0001f)
+            val saved = BitmapFactory.decodeFile(copy.path)
+            assertEquals(saved.width, saved.height)
+            assertTrue(saved.getPixel(1, 1) and 0xff > 150)     // the white background with a filter
+            assertTrue(link.catalog.item(one.id) != null)
+
+            // without the background it is a PNG for the phone
+            rule.onNode(hasText("Bez pozadí")).performScrollTo().performClick()
+            wait("průhledným pozadím")
+            settled()
+            shot("th-bez-pozadi", 20)
+            rule.mainClock.autoAdvance = false
+            tap("Do telefonu")
+            until { sees("v galerii telefonu") }
+            rule.mainClock.autoAdvance = true
+            val png = BitmapFactory.decodeFile(media.made.single().second.path)
+            assertEquals(0, png.getPixel(1, 1) ushr 24)
+            assertEquals(255, png.getPixel(png.width / 2, png.height * 3 / 4) ushr 24)
+
+            // leaving asks only when something would be lost
+            tap("Začít znovu")
+            tap("Vzhled")
+            tap("Živý")
+            rule.waitForIdle()
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Odejít bez uložení?")
+            tap("Odejít")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Sdílet"), 10_000)
+            until { "false" in studio.call("cut") }
         }
     }
 }

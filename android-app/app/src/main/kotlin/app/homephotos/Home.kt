@@ -17,13 +17,16 @@ import app.homephotos.core.End
 import app.homephotos.core.Faces
 import app.homephotos.core.Journal
 import app.homephotos.core.Library
+import app.homephotos.core.Motions
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
 import app.homephotos.core.Cleanup
 import app.homephotos.core.Redate
+import app.homephotos.core.Sent
 import app.homephotos.core.Studio
 import app.homephotos.core.StudioPairing
 import app.homephotos.core.Turner
+import app.homephotos.core.Uploader
 import app.homephotos.core.search
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -75,6 +78,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String, ca
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
     val faces = Faces(device, catalog)
+    val motions = Motions(device, catalog, db)
     val cleanup = Cleanup(device, catalog, db)
     val redate = Redate(device, catalog, db)
 }
@@ -113,6 +117,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         if (link.value === l && l.library.addTripChoices(trips)) changed()
         val marks = with.marks(l.catalog.marks.all(), serial) ?: return false
         if (link.value === l && l.catalog.marks.merge(marks)) changed()
+        val moving = with.motion(serial) ?: return true      // Studio from before it knew them
+        if (link.value === l && l.motions.add(moving)) changed()
         return true
     }
 
@@ -195,6 +201,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             it.text(0)!!
         }.forEach { db.exec("DROP TABLE $it") }
         context.cacheDir.resolve("pictures").deleteRecursively()
+        motionFolder(context).deleteRecursively()
         context.noBackupFilesDir.resolve(Memories.DIR).deleteRecursively()
         if (MemoriesWidget.ids(context).isNotEmpty()) MemoriesWidget.draw(context, null, java.time.LocalDate.now())
         _backup.value = BackupStatus()
@@ -293,6 +300,18 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             _backup.update { it.copy(running = false) }
             busy.set(false)
             changed()
+        }
+    }
+
+    /** Sends one picture that was made here. Null when a backup is running or waits for the user. */
+    fun put(file: LocalFile, takenAt: Long): Sent? {
+        val l = link.value ?: return null
+        if (halted || !busy.compareAndSet(false, true)) return null
+        try {
+            l.device.wake()
+            return Uploader(l.device).upload(file, takenAt, { leaving }) {}.also { journal.add("Edited photo: " + if (it.fresh) "sent" else "already there") }
+        } finally {
+            busy.set(false)
         }
     }
 

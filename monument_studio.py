@@ -3527,6 +3527,7 @@ dialog input[type=range]{accent-color:var(--acc)}
 #viewer{position:fixed;inset:0;background:#08090c;z-index:60;display:flex;flex-direction:column}
 .vtop{min-height:54px;display:flex;align-items:center;gap:4px;padding:6px 12px}
 .vtop b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#vPos{white-space:nowrap}
 .vbody{flex:1;display:flex;flex-direction:column;min-height:0}
 .stage{flex:1;position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
 .stage img,.stage video{max-width:100%;max-height:100%;object-fit:contain}
@@ -3609,7 +3610,7 @@ a{color:var(--link)}
 .vtop button,#actions button:has(svg){display:inline-flex;align-items:center;gap:7px}.vtop button svg.i{flex:none}#actions svg.i{width:15px;height:15px}
 .vtop button.on{color:var(--acc)}.vtop button.fill svg{fill:currentColor}
 .stage{overflow:hidden}.stage img.hi{position:relative;transition:transform .25s}
-@media(max-width:1320px){.vtop button span{display:none}}
+@media(max-width:1500px){.vtop button span{display:none}}
 /* promitani */
 #show{position:fixed;inset:0;background:#000;z-index:80;overflow:hidden;cursor:none}
 #show.ui{cursor:default}
@@ -4651,7 +4652,7 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat'],['kinds','Podle obsahu a lidí']];
+const CTABS=[['copies','Téměř stejné'],['kinds','Malůvky, WhatsApp, bez lidí'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke

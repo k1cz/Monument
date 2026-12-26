@@ -58,7 +58,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
   and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
   MB) and run locally in the browser; photos never leave the computer
-  The **By content and people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
+  The **Drawings, WhatsApp, no people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
   documents and blank shots (needs the content search index), everything from WhatsApp and photos without camera data. It
   combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
   "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by
@@ -117,10 +117,11 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   "sharper" one draws in detail and can change faces. Scratches and tears are not repaired. It can also
   brighten dark areas, such as faces against the light, without drawing anything in
 - **Edit photos** – the `E` key or the sliders button in the viewer. **Look**: eight filters with adjustable strength, light, contrast, highlights,
-  shadows, warmth, saturation and dark corners. **Crop**: free or a fixed shape, and levelling the horizon. Neither uses AI or needs an
-  install; *Edit* in the selection bar applies one look to many photos. **Background** (needs the local AI install): blur it like a portrait
+  shadows, warmth, saturation and dark corners; *Auto* sets the sliders to suit the photo. **Crop**: free or a fixed shape, and levelling the horizon. Neither uses AI or needs an
+  install; *Edit* in the selection bar applies one look to many photos, and *Auto* judges each of them by itself. **Background** (needs the local AI install): blur it like a portrait
   lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
-  foreground is and a brush corrects it; the people themselves are never redrawn. The result is always a **new copy**
+  foreground is and a brush corrects it; the people themselves are never redrawn.
+  **Eraser** (same install): brush over a stranger, a wire or a date stamp and AI fills the place in from its surroundings; everything else stays as it was. The result is always a **new copy**
   with the original's date, place and camera, saved to the Monument or a folder
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends

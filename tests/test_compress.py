@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -244,6 +245,29 @@ class CompressTest(unittest.TestCase):
         self.c.retry(1)
         self.send()
         self.assertEqual((job["state"], self.trashed()), (vc.DONE, [1]))
+
+    def test_failed_replacement_stops_the_others(self):
+        for i in (2, 3):
+            self.video(i, 9000 + i)
+        ms.sync()
+        self.make(1, 2, 3)
+        self.c.replace([1, 2, 3])
+        order, real = [], self.c.upload
+
+        def upload(path, job, *a):
+            order.append((job["id"], sorted(self.trashed())))
+            if job["id"] == 2:
+                raise vc.CompressError("nejde to")
+            return real(path, job, *a)
+        with mock.patch.object(self.c, "upload", upload):
+            while self.c.work(vc.SEND, self.c.send):
+                pass
+        self.assertEqual(order, [(1, []), (2, [1])])            # druhe az po dokonceni prvniho, treti uz ne
+        self.assertEqual([self.c.jobs[i]["state"] for i in (1, 2, 3)], [vc.DONE, vc.ERROR, vc.READY])
+        self.assertTrue(self.c.jobs[3]["halted"])
+        self.c.replace([3])
+        self.send()
+        self.assertEqual((self.c.jobs[3]["state"], self.c.jobs[3]["halted"]), (vc.DONE, False))
 
     def test_history_survives_and_replaced_video_is_not_offered_again(self):
         self.make()

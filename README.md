@@ -282,7 +282,7 @@ from start to end. After you confirm, it is uploaded, downloaded back and compar
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
 one that had the original's name. If anything could not be carried over (for example tagged people), both versions stay and you
 decide. The picture is also scored against the original (VMAF, if ffmpeg has it); only videos scoring 90 or more with no known loss
-can be replaced in bulk. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
+can be replaced in bulk, one at a time; if one fails, the rest goes back to waiting for you. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
 Tracks that ffmpeg would drop (GoPro telemetry with GPS, DJI and other sensor or subtitle tracks) and the camera's settings are copied into the
 new file byte for byte and compared afterwards; if that is not possible, Studio says so and leaves the video out of bulk replacing. `history.json`

@@ -56,6 +56,11 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
   and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
   MB) and run locally in the browser; photos never leave the computer
+  The **By content and people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
+  documents and blank shots (needs the content search index), everything from WhatsApp and photos without camera data. It
+  combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
+  "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by
+  **Select all**
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
   camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
   neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file
@@ -301,8 +306,12 @@ rules out photos that are clearly upright. The rest (about half on public photos
 downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bin` holds the weights of the first step, trained on
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
+Sorting by content also reuses those image descriptions: `kind_worker.py` compares each one with the sentences in
+`photo_kinds.py` ("a colouring page", "a photo of a child"...), whose vectors are in `photo_kinds.bin`. It reads nothing from the
+device and needs no graphics card.
+
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 

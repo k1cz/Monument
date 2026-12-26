@@ -19,6 +19,7 @@ import ai_search
 import app_apk
 import ffmpeg_tool
 import highlights
+import motion_store
 import people_marks
 import phone_videos
 import photo_repair
@@ -477,9 +478,15 @@ def _query(p):
     return q[:200]
 
 
+def _motion(link, p):
+    """Ktere fotky uz Studio poznalo jako pohyblive; telefon pak nemusi kvuli znacce cist originaly."""
+    _same_device(link, p)
+    return {"ids": motion_store.store(link.app).overview()[0]}
+
+
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video,
-         "/link/marks": _marks}
+         "/link/marks": _marks, "/link/motion": _motion}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM}
 
 

@@ -111,6 +111,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   brighten dark areas, such as faces against the light, without drawing anything in
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
+- **Motion photos** – photos with a short video inside (Samsung, Google and compatible phones) get a badge and a Play motion button
+  (key M). The Monument does not mark them, so Studio recognizes them by the last 64 KB of the original: each phone photo when it is
+  opened, or all of them after Settings → Find motion photos, one at a time and pausable. Writing dates and rotation into files keeps
+  the video, and Clean-up does not preselect a motion photo when the copy to keep is a still.
 - **Highlights** – one click on a trip, album, person or a whole year makes a video: the app picks good photos and short
   video clips (favorites, people, sharpness, every day represented, no near-identical shots), you can swap any of them,
   add a title and your own music, and get a 1080p MP4 in a folder on the PC. Needs [ffmpeg](https://ffmpeg.org); on Windows
@@ -304,7 +308,8 @@ downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bi
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
 (photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
-`highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
+`highlights_page.py` (highlight videos), `motion.py` (the file formats) +
+`motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
 

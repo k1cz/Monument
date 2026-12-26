@@ -58,7 +58,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
   and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
   MB) and run locally in the browser; photos never leave the computer
-  The **By content and people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
+  The **Drawings, WhatsApp, no people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
   documents and blank shots (needs the content search index), everything from WhatsApp and photos without camera data. It
   combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
   "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by

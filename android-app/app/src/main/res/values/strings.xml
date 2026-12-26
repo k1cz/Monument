@@ -361,6 +361,16 @@
     <string name="studio_catalog">Studio is not ready yet, it is tried again next time</string>
     <string name="studio_slow">Studio is still working on it, it is checked next time</string>
     <string name="studio_name">Studio does not take a file of this name or type</string>
+    <string name="details_hide">Hide details</string>
+    <string name="info_file">File</string>
+    <string name="info_pixels">Dimensions</string>
+    <string name="info_length">Length and bitrate</string>
+    <string name="info_exposure">Exposure</string>
+    <string name="info_shrunk">Compression</string>
+    <string name="info_compare">Compare with others</string>
+    <string name="info_compare_stop">Stop comparing</string>
+    <string name="info_second_line">Second line: %1$s</string>
+    <string name="info_go_on">Now move to another photo or video, their details will be one under the other.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>

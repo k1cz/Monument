@@ -361,6 +361,16 @@
     <string name="studio_catalog">Studio ještě není připravené, zkusí se to příště</string>
     <string name="studio_slow">Studio na něm ještě pracuje, ověří se to příště</string>
     <string name="studio_name">Soubor s tímhle názvem nebo typem Studio nevezme</string>
+    <string name="details_hide">Skrýt podrobnosti</string>
+    <string name="info_file">Soubor</string>
+    <string name="info_pixels">Rozměry</string>
+    <string name="info_length">Délka a datový tok</string>
+    <string name="info_exposure">Expozice</string>
+    <string name="info_shrunk">Komprese</string>
+    <string name="info_compare">Porovnat s ostatními</string>
+    <string name="info_compare_stop">Zrušit porovnání</string>
+    <string name="info_second_line">Druhý řádek: %1$s</string>
+    <string name="info_go_on">Teď přejdi na jinou fotku nebo video, údaje uvidíš pod sebou.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>

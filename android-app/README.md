@@ -59,6 +59,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   ones can be picked and sent
 - **Photos not backed up yet** are on the timeline among the others with a mark on them, taken from the folders that are backed up. They
   can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
+- **Details** open under the photo (next to it when the phone lies on its side), stay open while you swipe and also the next time, until you turn
+  them off. **Compare with others** keeps the details of one photo or video as a second line, wherever the next one is opened from (`InfoPanel.kt`)
 - Czech and English
 
 Copies from different times and everything else that needs the PC stay in Monument Studio for now.

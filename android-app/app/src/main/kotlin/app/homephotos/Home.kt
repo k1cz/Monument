@@ -134,6 +134,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     var morning by Setting("morning", false)
     /** Photos that are only in the phone are among the others. */
     var showPhone by Setting("show_phone", true)
+    /** Details are open next to a photo. */
+    var info by Setting("info", false)
     /** The user has decided what to do with the photos that were in the phone before. */
     var decided by Setting("decided", false)
     /** The device stopped answering during an upload. Nothing more is sent until the user says so. */

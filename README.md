@@ -124,7 +124,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   **Eraser** (same install): brush over a stranger, a wire or a date stamp and AI fills the place in from its surroundings; everything else stays as it was.
   **Text** (same install): write what should change, in Czech or English (*make it winter*, *turn it into a watercolor*), and AI redraws the photo on your
   graphics card. By default people and the foreground stay from the original and only the surroundings change; without that AI redraws faces too, so people may look slightly
-  different. The result is always a **new copy**
+  different.
+  **Colors** (same install): AI colors an old black and white photo; yellowed and brown scans work too. The colors are its guess, not the real historical ones. Only the
+  color is added, so faces and details stay from the original, and a slider sets the strength. The result is always a **new copy**
   with the original's date, place and camera, saved to the Monument or a folder
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
@@ -327,6 +329,8 @@ a time, so the card does not need room for the whole model. It needs 5 GB free o
 detail. Two things are always refused and there is no setting for it: undressed or sexual pictures of people, and changing clothes when the
 photo probably shows a child. The instruction is checked by a word list and the language model, the photo by the content search model (without it, changes of clothes are refused),
 and the photo and the result by the [classifier](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache 2.0) that the model's authors use. These checks can make mistakes.
+Coloring old photos uses the same FLUX.2 klein model and the same download, with a fixed instruction (`colorize.py`). The model redraws the whole
+picture, so only the colors (the a and b parts of the Lab color space) are taken from it and the lightness of every pixel comes from the original at full resolution.
 The foreground is found by [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT, 444 MB, downloaded from huggingface.co on first use, SHA-256
 checked). It takes about 3.5 GB of memory on the graphics card; with less than 4 GB free it runs on the processor instead, which is slower.
 

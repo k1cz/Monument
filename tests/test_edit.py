@@ -42,6 +42,10 @@ elif kind == "redraw":
     open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNG%d" % job["keep"] + job["text"].encode() + b"+" * len(job["after"]))
     print(json.dumps({"phase": "done", "x": 0, "y": 0, "w": 40, "h": 30, "W": 40, "H": 30}), flush=True)
     sys.exit()
+elif kind == "color":
+    open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNGcolor" + b"+" * len(job["after"]))
+    print(json.dumps({"phase": "done", "x": 0, "y": 0, "w": 40, "h": 30, "W": 40, "H": 30}), flush=True)
+    sys.exit()
 elif kind == "erase":
     open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNGpatch%d" % job["id"])
     print(json.dumps({"phase": "done", "x": 3, "y": 4, "w": 5, "h": 6, "W": 40, "H": 30, "after": len(job["after"])}), flush=True)
@@ -201,6 +205,23 @@ class EditTest(unittest.TestCase):
             self.assertTrue(photo_edit.cutting())
             ask(do="stop")
             self.wait(jid, "redraw", ("stopped",))
+        self.assertEqual(self.writes(), [])
+
+    def test_old_photo_gets_colors(self):
+        jid = self.open()
+        ask = lambda **p: photo_edit.post(ms, "/api/edit", dict({"job": jid}, **p))
+        for n in (1, 2):
+            ask(do="color", after=list(range(1, n)))
+            self.assertEqual(self.wait(jid, "color", ("done", "error")), {"phase": "done", "id": n, "x": 0, "y": 0, "w": 40, "h": 30, "W": 40, "H": 30})
+            self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "patch", "n": str(n)})[1], b"\x89PNGcolor" + b"+" * (n - 1))
+        with mock.patch.dict(os.environ, EDIT_TEST="slow"):
+            ask(do="color")
+            self.wait(jid, "color", ("run",))
+            self.assertTrue(photo_edit.cutting())
+            with self.assertRaises(photo_edit.EditError):
+                ask(do="erase", strokes=[{"r": .1, "p": [[.5, .5]]}])
+            ask(do="stop")
+            self.wait(jid, "color", ("stopped",))
         self.assertEqual(self.writes(), [])
 
     def test_closing_stops_the_worker_and_cleans_up(self):
@@ -395,6 +416,54 @@ class WholeTest(unittest.TestCase):
         self.assertTrue(fresh)
         self.assertEqual(self.dev.files[cid], raw)
         self.assertFalse([c for c in self.dev.calls if "chunk" in str(c)])
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("numpy", "PIL")), "needs the AI add-on")
+class ColorTest(unittest.TestCase):
+    """Kolorovani: model je nahrazeny, slozeni fotky je skutecny kod."""
+
+    def test_only_the_colors_come_from_the_model(self):
+        import numpy as np
+        from PIL import Image
+        import colorize
+        rng = np.random.default_rng(1)
+        old = Image.fromarray(rng.integers(130, 190, (700, 900), np.uint8))      # drobne zrno, ktere model nikdy nezachova
+        new = Image.new("RGB", (90, 70), (150, 120, 100))
+        out = colorize.join(old, new)
+        self.assertEqual(out.size, old.size)
+        want = colorize.light(np.asarray(old))
+        c = np.asarray(out, np.float32) / 255
+        y = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4) @ np.float32(colorize.XYZ[1])
+        self.assertLess(np.abs(116 * np.cbrt(y) - 16 - want).max(), .5)
+        self.assertLess(np.abs(np.asarray(colorize.lab(out))[1:] - np.asarray(colorize.lab(new))[1:, :1, :1]).max(), 1.5)
+        dark = np.asarray(colorize.lab(colorize.join(Image.new("L", (90, 70), 30), new)))[:, 0, 0]     # stin barvu ztlumi
+        self.assertTrue(0 < dark[2] < .4 * colorize.lab(new)[2][0, 0], dark)
+
+    def test_gray_answer_leaves_the_photo_as_it_was(self):
+        import numpy as np
+        from PIL import Image
+        import colorize
+        old = Image.fromarray(np.tile(np.arange(256, dtype=np.uint8), (600, 1)))
+        out = np.asarray(colorize.join(old, Image.new("RGB", (64, 64), (128, 128, 128)))).astype(int)
+        self.assertLessEqual(np.abs(out - np.asarray(old)[..., None].astype(int)).max(), 1)
+
+    def test_model_gets_a_gray_photo_with_full_contrast(self):
+        import numpy as np
+        from PIL import Image
+        import colorize
+        ramp = np.linspace(.4, .7, 200)[None, :, None] * np.float64([255, 220, 170])        # vybledly hnedy skan
+        seen = []
+
+        def paint(im, brief, folder, seed, say):
+            seen.extend((np.asarray(im).astype(int), brief(None)))
+            return im
+        with mock.patch.object(text_edit, "paint", paint):
+            out = colorize.draw(Image.fromarray(np.tile(ramp, (150, 1, 1)).astype(np.uint8)), "", 1, None)
+        self.assertEqual(out.size, (200, 150))
+        self.assertEqual(np.ptp(seen[0], axis=2).max(), 0)
+        self.assertGreater(np.ptp(seen[0]), 240)
+        self.assertEqual(seen[1], colorize.ASK)
+        self.assertLess(np.ptp(np.asarray(out).astype(int)), 90)         # vysledek ma puvodni, ne zesileny kontrast
 
 
 if __name__ == "__main__":

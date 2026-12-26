@@ -202,6 +202,22 @@ def grid(size, area=None, cell=16):
 
 def draw(im, text, folder, seed, say, wear=lambda: None):
     """Prekresli fotku podle zadani a vrati obrazek pro sit velky. wear() se zavola, kdyz se zadani tyka obleceni."""
+    second = english(text, folder)
+
+    def brief(reader):
+        no, clothes = refuse(text, second, reader.yes)
+        if no:
+            raise SystemExit(no)
+        if clothes:
+            wear()
+        # cesky rozumi, ale presna slova plete (akvarel kreslil jako olejomalbu), preklad v zavorce to spravi
+        ask = text if plain(second) == plain(text) else "{}\n({})".format(text, second)
+        return ask if clothes else ask + KEEP
+    return paint(im, brief, folder, seed, say)
+
+
+def paint(im, brief, folder, seed, say):
+    """Vlastni vypocet; brief(reader) vrati hotove zadani pro malire. Kontroly zadani jsou v draw(), tady uz zadne nejsou."""
     import gc
     import numpy as np
     import torch
@@ -210,20 +226,12 @@ def draw(im, text, folder, seed, say, wear=lambda: None):
     import text_edit_net as net
     torch.set_grad_enabled(False)
     mine = os.path.join(folder, "textedit")
-    second = english(text, folder)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and base.free_memory(torch.cuda.mem_get_info()[0] >> 20) < NEED_MB:
         raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
     try:
         reader = Reader(os.path.join(mine, "reader"), device)
-        no, clothes = refuse(text, second, reader.yes)
-        if no:
-            raise SystemExit(no)
-        if clothes:
-            wear()
-        # cesky rozumi, ale presna slova plete (akvarel kreslil jako olejomalbu), preklad v zavorce to spravi
-        ask = text if plain(second) == plain(text) else "{}\n({})".format(text, second)
-        words = reader.describe(ask if clothes else ask + KEEP)
+        words = reader.describe(brief(reader))
         del reader
         gc.collect()
         kind = torch.bfloat16

@@ -228,10 +228,10 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `hidden.json`, `phones.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
-- Only the page on this computer can start an update; a paired phone cannot.
+- Only the page on this computer can start an update; a paired phone or a signed-in browser cannot.
 
 `python monument_studio.py` therefore runs as two processes: `studio_launcher.py` holds the window and restarts the other one.
 
@@ -248,7 +248,25 @@ download; file names may be in it, so look through it before you post it publicl
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
 **Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, the foreground of a photo found, a highlight video made or large videos made smaller on this computer, hand over videos over 50 MB that the Monument does not take from the phone, and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
 second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, finds the foreground of a photo so that the app can change its background, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, copies large videos from the phone to the Monument through its network folder (`phone_videos.py`), and does nothing else, and
-the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
+does not serve the page of Studio itself (that is a separate switch, see below). The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
+
+## Studio in a phone browser
+Studio's own address, `127.0.0.1:8787`, answers this computer only and has no sign-in, so do not expose it. **Settings → Studio in a phone browser**
+(off by default) opens a second entry for the same page on port 8789 (`web_access.py`), for a phone or another computer at home or over a VPN:
+
+1. Turn it on. If Windows asks about the firewall, allow private networks.
+2. Click **Sign in a device**, scan the code with the phone camera and open the link. The code works once, for 5 minutes.
+3. The browser warns about the certificate, because Studio made it itself. Choose *Advanced* and *Proceed*. The connection is encrypted.
+4. Next time just open `https://<address of the computer>:8789`. Over a VPN it is the same address, as long as the VPN leads to the home network.
+
+A signed-in device can do almost everything the page on the computer can, including deleting photos. Only on the computer: the device key and connection,
+the network folder, Studio updates, the API Explorer, connecting phones and signing in devices. Each device can be signed out on its own and an unused one
+lapses after 90 days. Requests are taken only from private and VPN addresses (`10.x`, `172.16–31.x`, `192.168.x`, `100.64–127.x`), under the numeric
+address of the computer, and writes only from Studio's own page. Do not forward the port to the internet on your router. The list of devices (hashes of
+their keys only) is in the git‑ignored `web_access.json`.
+
+If the phone cannot connect: check that Studio is running and the computer awake, then in *Windows Security → Firewall & network protection → Allow an
+app through firewall* tick Python for private networks, or for public ones if Windows treats the VPN as public.
 
 ## Build a standalone .exe (optional)
 ```bash
@@ -263,7 +281,7 @@ device, adding auth headers and disabling TLS verification (the device cert is f
 the now‑dead `*.device.getmonument.com` domain). The catalog is reconstructed from
 the device's `transactions` change‑log (10 = insert/update, 11 = image changed, 20 = delete,
 21 = delete all) and cached to `cache/catalog.json`; thumbnails cache to `cache/thumbs/`.
-The server only answers requests from its own page on this computer.
+The server only answers requests from its own page on this computer; other devices go through a separate entry with a sign-in, if you turn it on.
 
 **What leaves your network:** nothing, unless you turn on the detailed map or click "Download ffmpeg" (about 200 MB from
 GitHub, checked against the published SHA-256). With the detailed map on, the local server downloads map

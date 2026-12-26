@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Uprava fotky: filtry, ladeni, orez, pozadi, guma a uprava textem. Vysledek je vzdy nova kopie, original se jen cte.
+Uprava fotky: filtry, ladeni, orez, pozadi, guma, uprava textem a kolorovani. Vysledek je vzdy nova kopie, original se jen cte.
 
 Obrazek pocita stranka (photo_edit.js), nahled i ulozeny soubor tedy vznikaji stejnym kodem. Tady je to ostatni:
 open()    stahne original do pracovni slozky, HEIC prevede pomocny proces
 cut()     necha v ai-env najit popredi (edit_worker.py), vysledkem je maska mask.png
 erase()   necha v ai-env domalovat zacmarana mista; vysledkem je zaplata patch_<cislo>.png, kterou na fotku polozi stranka
 redraw()  necha v ai-env fotku prekreslit podle zadani slovy; vysledkem je taky zaplata, jen pres celou fotku
+color()   necha v ai-env obarvit cernobilou fotku; zaplata pres celou fotku, kresba zustava z originalu
 save()    k hotovemu obrazku prida datum, misto a fotoaparat originalu a ulozi ho do slozky nebo do Monumentu
 Fotka pocitac neopusti. Filtry a orez zadnou AI nepotrebuji.
 """
@@ -148,7 +149,7 @@ def start(app, p, phone=False):
         old = [JOBS.pop(k) for k in [k for k, j in JOBS.items() if phone and j["phone"]]]
         old += [JOBS.pop(k) for k in list(JOBS)[:max(0, len(JOBS) - KEEP + 1)]]
         jid = str(time.time_ns())
-        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None,
+        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None,
                            "patches": {}, "cut_after": [], "stop": False,
                            "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "mime": ""}
         os.makedirs(job["dir"])
@@ -179,7 +180,7 @@ def close(jid):
 
 
 def working(job):
-    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw"))
+    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw", "color"))
 
 
 def ready(job, after):
@@ -257,6 +258,11 @@ def redraw(job, text, keep=True, after=None):
     if len(text) > TEXT:
         raise EditError("Zadání je moc dlouhé, zkus ho zkrátit")
     return patch("redraw", job, after, text=text, keep=keep is not False, seed=random.randrange(1 << 31))
+
+
+def color(job, after=None):
+    """Necha obarvit cernobilou fotku; kazdy pokus vyjde trochu jinak."""
+    return patch("color", job, after, seed=random.randrange(1 << 31))
 
 
 def stop(job):
@@ -349,7 +355,7 @@ def get(app, path, q):
             return "text/javascript; charset=utf-8", f.read()
     if path == "/api/edit_status":
         job = find(q.get("job"))
-        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "edited", "rotate", "wide")}
+        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "edited", "rotate", "wide")}
     if path == "/api/edit_image":
         return picture(find(q.get("job")), q.get("kind"), q.get("n"))
     return None
@@ -369,6 +375,8 @@ def post(app, path, p):
         return erase(find(p.get("job")), p.get("strokes"), p.get("after"))
     if act == "redraw":
         return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"))
+    if act == "color":
+        return color(find(p.get("job")), p.get("after"))
     if act == "stop":
         return stop(find(p.get("job")))
     raise EditError("Neznámá akce")

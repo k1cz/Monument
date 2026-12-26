@@ -1,5 +1,5 @@
 'use strict';
-/* Okno Upravit: filtry, ladeni, orez, pozadi, guma a uprava textem. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+/* Okno Upravit: filtry, ladeni, orez, pozadi, guma, uprava textem a kolorovani. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
@@ -36,6 +36,13 @@ Object.assign(EN,{
 'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'Only the surroundings change. Turn this off to restyle the whole picture or to change the foreground too.',
 'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.':'AI redraws the whole photo including faces, so people may look slightly different.',
 'Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.':'Done. If it did not turn out well, undo it and try again, each attempt comes out a little different.',
+'Barvy':'Colors','Kolorovat':'Colorize','Zkusit jiné barvy':'Try other colors','Koloruju':'Colorizing','Síla barev':'Color strength',
+'AI dá staré černobílé fotce barvy. Hodí se i na zažloutlé a hnědé skeny.':'AI gives an old black and white photo colors. It works for yellowed and brown scans too.',
+'Barvy si AI domýšlí, jaké byly ve skutečnosti, nepozná. Obličeje, oblečení a detaily zůstanou z původní fotky, přidá se jen barva.':'The colors are the AI\'s guess, it cannot know the real ones. Faces, clothes and details stay from the original photo, only color is added.',
+'Barevná fotka by přišla o svoje skutečné barvy.':'A color photo would lose its real colors.',
+'Fotka počítač neopustí. Používá stejný model jako Text, poprvé se stáhne (16 GB).':'The photo never leaves this computer. It uses the same model as Text, downloaded on first use (16 GB).',
+'Hotovo. Když ti barvy nesedí, zkus jiné, pokaždé vyjdou trochu jinak.':'Done. If the colors do not look right, try others, each attempt comes out a little different.',
+'Kolorování dělá místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'Colorizing is done by the local AI on this computer\'s graphics card, the photo never leaves it. It is not installed here yet.',
 'Zima':'Winter','Podzim':'Autumn','Noc s hvězdami':'Starry night','Akvarel':'Watercolor','Komiks':'Comic','Olejomalba':'Oil painting',
 'Udělej z toho zimu, všude leží sníh':'Make it winter with snow everywhere','Udělej z toho podzim s barevným listím':'Make it autumn with colorful leaves','Ať je noc a svítí hvězdy':'Make it night with bright stars','Převeď to na akvarel':'Turn it into a watercolor','Udělej z toho komiks':'Turn it into a comic','Převeď to na olejomalbu':'Turn it into an oil painting',
 'Fotku překresluje místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'The photo is redrawn by the local AI on this computer\'s graphics card and never leaves it. It is not installed here yet.',
@@ -67,7 +74,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .edp{width:330px;flex:none;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px}
 #ePanel{flex:1;min-height:0;overflow:auto;margin-right:-10px;padding-right:10px}#eSave{border-top:1px solid var(--line);margin-top:8px}#eSave h3{margin-top:12px}
 .edp h3{margin:16px 0 8px;font-size:13px}.edp p{margin:8px 0;color:var(--dim)}
-#eTabs{display:flex;gap:4px;margin-bottom:12px}#eTabs button{flex:1 1 auto;padding-left:5px;padding-right:5px;font-size:13px}#eWords{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;padding:8px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}#ePanel .opts+.row{margin-top:12px}#eTabs button.on{border-color:var(--acc);color:var(--acc)}
+#eTabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px}#eTabs button{flex:1 1 auto;padding-left:5px;padding-right:5px;font-size:13px}#eWords{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;padding:8px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}#ePanel .opts+.row{margin-top:12px}#eTabs button.on{border-color:var(--acc);color:var(--acc)}
 .eS{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:9px 0;font-size:13px}.eS input{grid-column:1/3;padding:0;accent-color:var(--acc)}.eS output{color:var(--dim);font-variant-numeric:tabular-nums}
 #eAuto{width:100%}#eAuto.on{border-color:var(--acc);color:var(--acc)}
 #eLooks{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
@@ -180,7 +187,7 @@ void main(){
   vec2 at=tile.xy+vec2(v.x,1.-v.y)*tile.zw,q=frame.xy+(at-.5)*frame.zw;float s=sin(angle),t=cos(angle);
   vec2 uv=vec2(q.x*t+q.y*s,q.y*t-q.x*s)/size+.5;
   if(uv.x<-.0005||uv.y<-.0005||uv.x>1.0005||uv.y>1.0005){o=vec4(0.);return;}
-  vec3 c=texture(img,uv).rgb;float m=1.;
+  vec3 c=texture(img,uv).rgb;c=mix(c,vec3(luma(c)),look2.z);float m=1.;
   if(back>0||show)m=texture(mask,uv).r;
   float a=1.;
   if(back>0){
@@ -249,7 +256,7 @@ function painter(){
       gl.uniform4f(g.u('tile'),tile[0]+x/w*tile[2],tile[1]+y/h*tile[3],a/w*tile[2],b/h*tile[3]);
       gl.uniform4f(g.u('frame'),S.frame.cx,S.frame.cy,S.frame.w,S.frame.h);gl.uniform1f(g.u('angle'),S.angle*Math.PI/180);gl.uniform2f(g.u('size'),S.W,S.H);gl.uniform2f(g.u('outSize'),W,H);
       gl.uniform4f(g.u('tune'),T.light/100,T.con/100,T.high/100,T.dark/100);gl.uniform4f(g.u('tune2'),T.warm/100,T.sat/100,T.vig/100,0);
-      gl.uniform4f(g.u('look'),L.con||0,L.sat||0,L.fade||0,L.warm||0);gl.uniform4f(g.u('look2'),L.grain||0,L.gray||0,0,0);gl.uniform1f(g.u('look3'),L.vig||0);gl.uniform3f(g.u('lo'),...(L.lo||[0,0,0]));gl.uniform3f(g.u('hi'),...(L.hi||[0,0,0]));gl.uniform1f(g.u('k'),T.look?T.k:0);
+      gl.uniform4f(g.u('look'),L.con||0,L.sat||0,L.fade||0,L.warm||0);gl.uniform4f(g.u('look2'),L.grain||0,L.gray||0,1-(S.tint??100)/100,0);gl.uniform1f(g.u('look3'),L.vig||0);gl.uniform3f(g.u('lo'),...(L.lo||[0,0,0]));gl.uniform3f(g.u('hi'),...(L.hi||[0,0,0]));gl.uniform1f(g.u('k'),T.look?T.k:0);
       gl.uniform1i(g.u('back'),back);gl.uniform1i(g.u('show'),S.show&&(S.mask||S.rub)?1:0);gl.uniform1i(g.u('plain'),tuned(T)?0:1);
       const c=S.back.color;gl.uniform3f(g.u('color'),...[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255));
       const ph=P.tex.photo;gl.uniform2f(g.u('photoSize'),ph?.w||1,ph?.h||1);
@@ -284,7 +291,8 @@ function edShrink(E,from,to){ // co nejbliz k to, ale porad uvnitr; from uvnitr 
 const edWhole=E=>{const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E));return {cx:0,cy:0,w:E.W*c+E.H*s,h:E.W*s+E.H*c};};
 const edCropped=E=>E.angle!==0||Math.abs(E.crop.w-E.W)>.5||Math.abs(E.crop.h-E.H)>.5;
 const edChanged=E=>E.erased.length>0||tuned(E.tune)||!!(E.many&&E.auto)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
-const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,...more});
+const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,tint:edTinted(E)?E.tint:100,...more});
+const edTinted=E=>E.erased.some(p=>p.color); // fotku obarvila AI, sila barev jde menit
 
 /* ======================= nacteni fotky ======================= */
 const edCanvas=(w,h,wide)=>{const cv=document.createElement('canvas');cv.width=w;cv.height=h;return [cv,cv.getContext('2d',{colorSpace:wide?'display-p3':'srgb'})];};
@@ -331,7 +339,7 @@ async function edLoad(E,it){
 }
 
 /* ======================= okno ======================= */
-const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],rub:null,rubs:[],erased:[],words:'',keep:true,brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
+const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],rub:null,rubs:[],erased:[],words:'',keep:true,tint:80,brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
 function edOpen(E){
   try{painter();}catch(e){return fail(e);}
   ED=E;$('#eStrip').hidden=!E.many;$('#eStrip').innerHTML='';$('#eRun').hidden=true;edSay('');
@@ -347,11 +355,11 @@ function edLeave(){
   $('#ed').close();
 }
 const edOk=E=>!!E.W&&edChanged(E);
-const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id)]);
+const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id),E.tint]);
 $('#eClose').onclick=edLeave;
 $('#ed').addEventListener('cancel',e=>{if(e.target===$('#ed')){e.preventDefault();edLeave();}});
 $('#ed').addEventListener('close',()=>{const E=ED;ED=null;if(E?.job)edRelease(E.job);PAINT?.free();$('#ePanel').innerHTML='';if(!$('#viewer').hidden)$('#vEdit').focus();});
-$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{rubs:[],erased:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
+$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{tint:80,rubs:[],erased:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
 {const b=$('#eOld'),set=on=>{if(ED&&ED.old!==on){ED.old=on;edDraw();}};b.onpointerdown=()=>set(true);b.onpointerup=b.onpointerleave=b.onpointercancel=b.onblur=()=>set(false);
 b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();set(true);}};b.onkeyup=()=>set(false);}
 
@@ -386,7 +394,7 @@ function edPaint(){
   const x=(s.clientWidth-w)/2,y=(s.clientHeight-h)/2;Object.assign(cv.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
   E.view={x,y,w,h,f,tile};
   const S=edScene(E,{frame:f,show:!!E.brush&&!E.old});if(E.tab==='erase'&&E.rub){S.rub=S.show=E.rubs.length>0||!!E.rubbing;}
-  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.rub=S.show=false;}
+  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.tint=100;S.rub=S.show=false;}
   painter().draw(edCtx(cv,E.wide),f.w*k*z*q,f.h*k*z*q,S,tile);
   s.classList.toggle('clear',!E.old&&S.back.mode==='cut'&&!!E.mask&&!E.brush);s.classList.toggle('brush',!!E.brush);
   edCropBox();
@@ -484,6 +492,11 @@ async function edRedraw(E){
   const n=await edCompute(E,'redraw',{text:E.words,keep:E.keep,after:edAfter(E)},'Překresluju',async s=>{E.erased.push(s.redraw);await edPatch(E);});
   if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.'),'ok');
 }
+async function edColor(E){
+  const old=E.erased.at(-1)?.color?1:0; // dalsi pokus predchozi barvy nahradi, pocita se zase z puvodni fotky
+  const n=await edCompute(E,'color',{after:edAfter(E).slice(0,E.erased.length-old)},'Koloruju',async s=>{E.erased.splice(E.erased.length-old,old,{...s.color,color:true});await edPatch(E);});
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když ti barvy nesedí, zkus jiné, pokaždé vyjdou trochu jinak.'),'ok');
+}
 async function edUnerase(E){
   const last=E.erased.pop();edSay('');E.cutting=true;edPanel();
   try{await edPatch(E);}catch(e){if(ED===E){E.erased.push(last);edSay(t(e.message),'bad');}}
@@ -577,6 +590,17 @@ const EDIT_TOOLS=[
     box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const [,text,keep]=EDIT_IDEAS[+b.dataset.i];E.words=t(text);E.keep=keep;edPanel();$('#eWords').focus();});
     $('#eKeep').onchange=e=>{E.keep=e.target.checked;edPanel();$('#eKeep').focus();};
     $('#eDraw').onclick=()=>edRedraw(E);if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
+  }},
+  {id:'color',name:'Barvy',panel(E,box){
+    if(E.ai===false){box.innerHTML=edNoAi(E,'Kolorování dělá místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.');return;}
+    if(!E.W||!E.full){box.innerHTML='';return;}
+    const off=E.cutting||E.saving,on=edTinted(E);
+    box.innerHTML=`<p>${t('AI dá staré černobílé fotce barvy. Hodí se i na zažloutlé a hnědé skeny.')} ${t('Barevná fotka by přišla o svoje skutečné barvy.')}</p>`+
+      `<p class="row"><button class="acc" id="eTint" ${off||E.rubs.length?'disabled':''}>${t(on?'Zkusit jiné barvy':'Kolorovat')}</button>${E.erased.length?`<button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button>`:''}</p>`+
+      (on?edSlider('tint','Síla barev',E.tint,0):'')+`<p>${t('Barvy si AI domýšlí, jaké byly ve skutečnosti, nepozná. Obličeje, oblečení a detaily zůstanou z původní fotky, přidá se jen barva.')}</p>`+
+      `<p>${t(E.rubs.length?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':'Fotka počítač neopustí. Používá stejný model jako Text, poprvé se stáhne (16 GB).')}</p>`;
+    edSliders(box,(k,v)=>{E.tint=v;},{tint:80});
+    $('#eTint').onclick=()=>edColor(E);if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
   }}];
 async function edPhoto(E,load){
   let src;try{src=await load();}catch(e){if(ED===E)edSay(t(e.message==='Velký náhled se nepodařilo načíst.'?e.message:'Tenhle soubor nejde otevřít jako obrázek.'),'bad');return;}

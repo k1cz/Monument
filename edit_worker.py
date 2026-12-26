@@ -7,10 +7,12 @@ stahnou vahy modelu.
     python edit_worker.py cut    zadani.json     source.jpg -> mask.png (bila = popredi, cerna = pozadi)
     python edit_worker.py erase  zadani.json     source.jpg a tahy stetcem -> patch_<cislo>.png (domalovana mista, jinak pruhledno)
     python edit_worker.py redraw zadani.json     source.jpg a zadani slovy -> patch_<cislo>.png (cela fotka, pripadne bez popredi)
+    python edit_worker.py color  zadani.json     cernobila source.jpg -> patch_<cislo>.png (cela fotka v barvach)
 
 Model BiRefNet (MIT) urcuje jen, kde je popredi. Samotne body fotky nikdy nemeni, takze lide zustanou presne takovi, jaci jsou.
 Guma (sit LaMa, Apache 2.0, vypocet v erase_fill.py) meni jen body, ktere clovek zacmaral.
 Uprava textem (FLUX.2 klein 4B, Apache 2.0, text_edit.py) prekresluje celou fotku; popredi pri ni muze zustat z originalu.
+Kolorovani (colorize.py) bere ze stejneho modelu jen barvy, jas kazdeho bodu zustava z originalu.
 """
 import os, sys
 
@@ -184,9 +186,28 @@ def redraw(job):
             look = out
         if not bare and text_edit.naked(look, ai_env.MODEL_DIR) >= text_edit.NAKED:
             raise SystemExit(text_edit.NO_NAKED)
+    whole(job, out, icc)
+
+
+def whole(job, out, icc):
+    """Ulozi zaplatu pres celou fotku."""
     out.convert("RGBA").save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
-    base.say(phase="done", x=0, y=0, w=im.width, h=im.height, W=im.width, H=im.height)
+    base.say(phase="done", x=0, y=0, w=out.width, h=out.height, W=out.width, H=out.height)
+
+
+def color(job):
+    """Kontroly z upravy textem tu nejsou potreba: zadani je pevne a kresba (tela, obleceni) zustava z originalu."""
+    import ai_env
+    import colorize
+    import text_edit
+    im, icc = patched(job)
+    text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
+    base.say(phase="wait", part=0)
+    with ai_env.gpu():
+        base.say(phase="run", part=0)
+        out = colorize.draw(im, ai_env.MODEL_DIR, int(job["seed"]), base.say)
+    whole(job, out, icc)
 
 
 if __name__ == "__main__":
-    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw}, "Výpočet se nepovedl: {}")
+    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw, "color": color}, "Výpočet se nepovedl: {}")

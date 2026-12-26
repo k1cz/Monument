@@ -38,6 +38,7 @@ import app.homephotos.core.Details
 import app.homephotos.core.Item
 import app.homephotos.core.Place
 import app.homephotos.core.Spot
+import app.homephotos.core.State
 import java.text.NumberFormat
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -98,7 +99,7 @@ fun InfoPanel(model: Model, item: Item) = Surface(Modifier.fillMaxSize(), color 
                     MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        known.item.local?.let { Text(stringResource(if (it.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        known.item.local?.takeIf { it.state != State.SAFE }?.let { Text(stringResource(if (it.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Rest(model, known)
     }
 }

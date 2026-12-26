@@ -125,6 +125,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Notes -> NotesScreen(model)
             Page.AboutDevice -> DeviceScreen(model)
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
+            Page.Clutter -> ClutterScreen(model)
             is Page.PhoneFolder -> FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {
                 ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {

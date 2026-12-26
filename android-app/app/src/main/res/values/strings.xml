@@ -371,6 +371,23 @@
     <string name="info_compare_stop">Stop comparing</string>
     <string name="info_second_line">Second line: %1$s</string>
     <string name="info_go_on">Now move to another photo or video, their details will be one under the other.</string>
+    <string name="clutter">Phone clean-up</string>
+    <string name="clutter_short">Drawings, screenshots and what came in messages</string>
+    <string name="clutter_text">Tap to select, hold to see the whole picture. Nothing is selected in advance.</string>
+    <string name="clutter_all">Select all %1$d</string>
+    <string name="clutter_everything">All but the camera</string>
+    <string name="clutter_drawn">Looks like a drawing</string>
+    <string name="clutter_drawn_text">Pictures with large areas of one color: drawings, stickers, screenshots, documents. It is a guess, a photo may be among them.</string>
+    <string name="clutter_no_camera">No camera data</string>
+    <string name="clutter_no_camera_text">WhatsApp removes camera data from real photos too, so look at them before deleting.</string>
+    <string name="clutter_no_people">Hide people I know</string>
+    <string name="clutter_no_people_text">Hides photos in which the Monument knows a person with a name. The rest may show people too: the Monument does not have those pictures or has not recognized anybody in them.</string>
+    <string name="clutter_old_android">Deleting needs Android 11 or newer, because older ones have no trash</string>
+    <string name="clutter_undo">Take back</string>
+    <string name="clutter_safe">The Monument has all of them.</string>
+    <string name="clutter_ask_text">Android will ask you once more and then keep them in its trash for 30 days. Nothing changes on the Monument.</string>
+    <string name="clutter_most">Only the first %1$d go at once, the rest stays selected.</string>
+    <string name="clutter_back_up_first">Back these up first</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -566,6 +583,22 @@
     <plurals name="memories_count">
         <item quantity="one">%d photo from these days in earlier years</item>
         <item quantity="other">%d photos from these days in earlier years</item>
+    </plurals>
+    <plurals name="clutter_delete">
+        <item quantity="one">Delete %1$d from the phone (%2$s)</item>
+        <item quantity="other">Delete %1$d from the phone (%2$s)</item>
+    </plurals>
+    <plurals name="clutter_ask">
+        <item quantity="one">Delete %1$d picture from the phone?</item>
+        <item quantity="other">Delete %1$d pictures from the phone?</item>
+    </plurals>
+    <plurals name="clutter_alone">
+        <item quantity="one">%1$d is not backed up or it is not certain. You may have no other copy.</item>
+        <item quantity="other">%1$d are not backed up or it is not certain. You may have no other copy.</item>
+    </plurals>
+    <plurals name="clutter_done">
+        <item quantity="one">%1$d picture is in the phone\'s trash</item>
+        <item quantity="other">%1$d pictures are in the phone\'s trash</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>

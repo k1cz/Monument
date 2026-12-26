@@ -239,6 +239,79 @@ class PhoneFoldersTest : Screens() {
     }
 }
 
+class ClutterTest : Screens() {
+    @Test
+    fun `pictures from messages are looked through and go to the trash of the phone`() {
+        val wa = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        media.entries += List(6) { FakeMedia.Entry(10L + it, "IMG-WA$it.jpg", ByteArray(700 + it) { n -> (n * it).toByte() }, wa + if (it == 5) "Sent/" else "", camera = false, drawing = it < 3) }
+        media.entries += FakeMedia.Entry(30, "Screenshot_1.jpg", ByteArray(900), "Pictures/Screenshots/", camera = false)
+        start()
+        val library = app.home.link.value!!.library
+        val alena = app.home.link.value!!.catalog.people().first { it.name == "Alena" }.id
+        val photo = library.items(Shelf.OfPerson(alena))[0].id
+        // the Monument has one of them, with a person it knows
+        server.call("""["photo", [$photo, "2026-12-20 10:00:00"], {"filename": "IMG-WA4.jpg", "filesize": 704, "checksum": "${media.entries.single { it.name == "IMG-WA4.jpg" }.bytes.let { java.security.MessageDigest.getInstance("SHA-1").digest(it).joinToString("") { b -> "%02x".format(b) } }}"}]""")
+        app.home.link.value!!.run { catalog.sync(device) }
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            fun tile(name: String) = hasContentDescription("$name, ", substring = true)
+            fun gone(name: String) = rule.waitUntil(10_000) { rule.onAllNodes(tile(name)).fetchSemanticsNodes().isEmpty() }
+            fun answer(yes: Boolean) = activity.onActivity {
+                if (yes) media.agree()
+                val asked = shadowOf(it).nextStartedActivityForResult
+                it.activityResultRegistry.dispatchResult(asked.requestCode, if (yes) android.app.Activity.RESULT_OK else android.app.Activity.RESULT_CANCELED, null)
+            }
+            tap("Záloha")
+            wait("Nastavení")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Úklid telefonu"))
+            rule.onNode(hasText("Úklid telefonu")).performScrollTo().performClick()
+            wait("WhatsApp  6")
+            rule.onAllNodes(tile("PXL_1.jpg")).assertCountEquals(0)
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG-WA4.jpg, Bezpečně", substring = true), 10_000)
+            shot("zf-uklid")
+            tap("Skrýt známé lidi")
+            gone("IMG-WA4.jpg")
+            wait("Na ostatních můžou být lidé taky")
+            tap("Vypadá jako kresba")
+            gone("IMG-WA3.jpg")
+            tap("WhatsApp  6")
+            wait("Vybrat všech 3")
+            tap("Vybrat všech 3")
+            wait("Smazat z telefonu 3")
+            rule.onNode(tile("IMG-WA1.jpg")).performClick()
+            wait("Smazat z telefonu 2")
+            shot("zg-kresby")
+            tap("Skrýt známé lidi")
+            rule.onNode(hasText("Smazat z telefonu 2", substring = true)).performClick()
+            wait("2 nejsou v Monumentu")
+            window("zh-smazat")
+            tap("Přesunout do koše")
+            rule.waitUntil(10_000) { media.request != null }
+            answer(false)
+            rule.waitForIdle()
+            rule.onNode(tile("IMG-WA0.jpg")).assertExists()
+            rule.onNode(hasText("Smazat z telefonu 2", substring = true)).performClick()
+            wait("2 nejsou v Monumentu")
+            tap("Přesunout do koše")
+            rule.waitForIdle()
+            answer(true)
+            gone("IMG-WA0.jpg")
+            assertEquals(setOf(10L, 12L), media.trash.map { it.id }.toSet())
+            wait("V koši telefonu jsou 2 obrázky")
+            tap("Vrátit zpět")
+            rule.waitForIdle()
+            answer(true)
+            rule.waitUntilAtLeastOneExists(tile("IMG-WA0.jpg"), 10_000)
+            assertEquals(emptySet<FakeMedia.Entry>(), media.trash)
+            // held, it opens in full and the page stays as it was
+            rule.onNode(tile("IMG-WA1.jpg")).performTouchInput { longClick() }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Vybrat všech 3")
+        }
+    }
+}
+
 private fun nameSum(text: String) = java.security.MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
 class SearchTest : Screens() {

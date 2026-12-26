@@ -195,7 +195,32 @@ fun FoldersScreen(model: Model) = Column {
 private enum class Filter { ALL, MISSING, UNSURE }
 
 /** What is known about the files of a folder; [done] once the content of those that need it was read. */
-private class Marks(val of: Map<String, Mark> = emptyMap(), val done: Boolean = false)
+class OnDevice(val of: Map<String, Mark> = emptyMap(), val done: Boolean = false)
+
+/** Compares the files with the copy of the catalog: what is certain comes at once, the content of the rest has to be read first. */
+@Composable
+fun compared(model: Model, files: List<LocalFile>?, changes: Int): OnDevice {
+    val found by produceState(OnDevice(), files, changes) {
+        val backup = model.home.link.value?.backup ?: return@produceState
+        val list = files ?: return@produceState
+        withContext(Dispatchers.IO) {
+            val of = HashMap<String, Mark>()
+            for (f in list) of[f.key] = backup.lookUp(f, read = false)
+            value = OnDevice(HashMap(of))
+            for ((n, f) in list.filter { !of.getValue(it.key).certain }.withIndex()) {
+                if (!isActive) return@withContext
+                try {
+                    of[f.key] = backup.lookUp(f, read = true, stop = { !isActive })
+                } catch (_: IOException) {
+                    // cannot be read right now, it stays unsure
+                }
+                if (n % 20 == 19) value = OnDevice(HashMap(of))
+            }
+            value = OnDevice(of, done = true)
+        }
+    }
+    return found
+}
 
 private val Mark?.missing get() = this?.state in listOf(State.MISSING, State.SKIPPED, State.FAILED)
 
@@ -205,25 +230,7 @@ fun FolderScreen(model: Model, path: String?) = Column {
     val changes by model.home.changes.collectAsStateWithLifecycle()
     val files by read(model, path) { (if (path == null) model.home.phone.videos() else model.home.phone.files(setOf(path))).sortedByDescending { it.takenAt ?: it.modified } }
     val complete by read(model) { it.catalog.complete }
-    val marks by produceState(Marks(), files, changes) {
-        val backup = model.home.link.value?.backup ?: return@produceState
-        val list = files ?: return@produceState
-        withContext(Dispatchers.IO) {
-            val found = HashMap<String, Mark>()
-            for (f in list) found[f.key] = backup.lookUp(f, read = false)
-            value = Marks(HashMap(found))
-            for ((n, f) in list.filter { !found.getValue(it.key).certain }.withIndex()) {
-                if (!isActive) return@withContext
-                try {
-                    found[f.key] = backup.lookUp(f, read = true, stop = { !isActive })
-                } catch (_: IOException) {
-                    // cannot be read right now, it stays unsure
-                }
-                if (n % 20 == 19) value = Marks(HashMap(found))
-            }
-            value = Marks(found, done = true)
-        }
-    }
+    val marks = compared(model, files, changes)
     var filter by remember { mutableStateOf(Filter.ALL) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     val list = files.orEmpty()

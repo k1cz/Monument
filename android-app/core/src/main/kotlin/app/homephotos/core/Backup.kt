@@ -114,7 +114,9 @@ class Backup(
         val old = db.query("SELECT state, sum FROM b_file WHERE file=? AND modified=? AND size=? AND name=?", f.key, f.modified, f.size, f.name) {
             State.valueOf(it.text(0)!!) to it.text(1)
         }.firstOrNull()
-        if (old != null && old.first !in listOf(State.MISSING, State.SKIPPED)) return Mark(old.first, true)
+        // It was there at the last backup, but the device may have lost it since.
+        val lost = old?.first == State.SAFE && catalog.bySize(f.size).none { it.video == f.isVideo && !it.trashed }
+        if (old != null && !lost && old.first !in listOf(State.MISSING, State.SKIPPED)) return Mark(old.first, true)
         val named = nameKey(f.name, f.size)
         if (f.isVideo) catalog.bySum(named)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
         val sameSize = catalog.bySize(f.size).filter { it.video == f.isVideo }
@@ -298,7 +300,7 @@ class Backup(
     private fun fail(key: String, why: Why, detail: String? = null) {
         val fails = (db.long("SELECT fails FROM b_file WHERE file=?", key) ?: 0) + 1
         // 15 minutes, 30, 60 ... at most a day: a file that keeps failing is never given up silently
-        val wait = minOf(900L shl minOf(fails.toInt() - 1, 7), 86400L)
+        val wait = if (why == Why.THROWN_AWAY) 86400L else minOf(900L shl minOf(fails.toInt() - 1, 7), 86400L)
         db.exec("UPDATE b_file SET state='FAILED', error=?, fails=?, retry_at=? WHERE file=?",
             why.name + (detail?.let { ":$it" } ?: ""), fails, now() + wait, key)
     }
@@ -364,6 +366,8 @@ class Backup(
                 // Listed, but identified by name only, so its content has to be looked at. Not right after the upload: the
                 // device is still busy converting the video.
                 row != null && exact == null && p.fresh && now() - p.at < PATIENCE -> Unit
+                // The device threw videos away about a minute after it took them, so they are believed only some time later.
+                row != null && p.fresh && (row.video || p.size >= LARGE) && now() - p.at < PATIENCE -> Unit
                 row != null && exact == null -> {
                     val f = files[p.key]
                     if (f == null || f.size != p.size || !f.unchanged()) forget(p)  // changed in the phone, judged anew
@@ -399,7 +403,7 @@ class Backup(
 
     private fun dropped(p: Pending) {
         db.exec("INSERT OR REPLACE INTO b_drop VALUES(?, COALESCE((SELECT n FROM b_drop WHERE sum=?),0)+1)", p.sum, p.sum)
-        if (db.long("SELECT n FROM b_drop WHERE sum=?", p.sum)!! >= DROPS) return lost(p, Why.THROWN_AWAY)
+        if (db.long("SELECT n FROM b_drop WHERE sum=?", p.sum)!! >= if (p.size > uploader.whole) 1 else DROPS) return lost(p, Why.THROWN_AWAY)
         db.tx {
             forget(p)
             db.exec("UPDATE b_file SET state='MISSING' WHERE sum=?", p.sum)
@@ -434,6 +438,7 @@ class Backup(
     private companion object {
         const val PATIENCE = 600L
         const val DROPS = 3
+        const val LARGE = 10L * 1024 * 1024
         const val ROW = "file, name, size, state, error"
     }
 }

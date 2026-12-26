@@ -46,12 +46,17 @@ class Phone(private val context: Context) {
     }.groupBy { it.first }.map { (path, files) -> Folder(path, files.size, files.maxBy { it.third }.second) }.sortedByDescending { it.count }
 
     /** Files that are still being written or are in the phone's trash are left out by the system. */
-    fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = COLLECTIONS.flatMap { c ->
+    fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = files(COLLECTIONS) { path, uri -> path in folders || uri in also }
+
+    /** All videos in the phone, whatever folder they are in. */
+    fun videos(): List<LocalFile> = files(listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) { _, _ -> true }
+
+    private fun files(from: List<Uri>, wanted: (String?, String) -> Boolean): List<LocalFile> = from.flatMap { c ->
         query(c, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED,
             MediaColumns.MIME_TYPE, MediaColumns.DATE_TAKEN, MediaColumns.RELATIVE_PATH, MediaColumns.WIDTH, MediaColumns.HEIGHT,
             MediaColumns.ORIENTATION, MediaColumns.DURATION)) {
             val uri = ContentUris.withAppendedId(c, it.getLong(0))
-            if ((it.getString(6) !in folders && uri.toString() !in also) || it.getLong(2) == 0L) null
+            if (!wanted(it.getString(6), uri.toString()) || it.getLong(2) == 0L) null
             else MediaFile(uri, it.getString(1) ?: "${it.getLong(0)}", it.getLong(2),
                 it.getLong(3), it.getString(4) ?: "image/jpeg", if (it.isNull(5) || it.getLong(5) <= 0) null else it.getLong(5) / 1000,
                 ratio(it.getLong(7), it.getLong(8), it.getLong(9)), it.getLong(10) / 1000)

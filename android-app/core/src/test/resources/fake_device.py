@@ -89,11 +89,67 @@ def picture(cid, size, picture=fake.picture):
 
 
 fake.write, fake.picture = write, picture
-fake.lag, fake.write_fails = 0, False       # how many seconds a change takes, and whether it ends with an error
+fake.drops_parts = False    # like the real device in December 2026: what came in parts is thrown away later
+
+
+def photo(cid, taken="", photo=fake.photo, **kw):
+    """A video sent in one piece is a video too."""
+    if str(kw.get("filename")).lower().endswith(".mp4"):
+        kw["type"] = 2
+    photo(cid, taken, **kw)
+
+
+def store(name, raw, chunked, *rest, store=fake.store):
+    if not (chunked and fake.drops_parts):
+        return store(name, raw, chunked, *rest)
+    hold, fake.hold = fake.hold, True
+    try:
+        return store(name, raw, chunked, *rest)
+    finally:
+        fake.hold = hold
+        fake.release(True)
+
+
+fake.most = 1 << 40        # what does not fit in one piece is refused
+
+
+def receive(path, headers, raw, receive=fake.receive):
+    if path == "content" and len(raw) > fake.most:
+        return 413, {}
+    if path == "content" and fake.chunk_fail:
+        fake.chunk_fail -= 1
+        return 502, {}
+    return receive(path, headers, raw)
+
+
+fake.photo, fake.store, fake.receive = photo, store, receive
+fake.slow, fake.lag, fake.write_fails = 0, 0, False       # how many seconds a change takes, and whether it ends with an error
 server = fake.serve()
 
 
+class Trickle:
+    """Reads what is being sent slowly, like over a weak Wi-Fi."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def read(self, size):
+        out = bytearray()
+        while len(out) < size:
+            time.sleep(fake.slow)
+            out += self.source.read(min(1 << 20, size - len(out)))
+        return bytes(out)
+
+    def __getattr__(self, name):
+        return getattr(self.source, name)
+
+
 class Slow(server.RequestHandlerClass):
+    def do_POST(self):
+        if fake.slow:
+            self.rfile = Trickle(self.rfile)
+        super().do_POST()
+
     def do_PUT(self):
         time.sleep(fake.lag)
         if fake.write_fails:

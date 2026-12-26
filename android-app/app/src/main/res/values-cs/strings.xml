@@ -346,6 +346,10 @@
     <string name="shrink_all_done">Tady už je všechno zmenšené.</string>
     <string name="shrink_show">Zobrazit i zmenšená (%1$d)</string>
     <string name="shrink_hide">Skrýt zmenšená (%1$d)</string>
+    <string name="phone_videos">Videa v telefonu</string>
+    <string name="phone_videos_short">Která z nich Monument opravdu má</string>
+    <string name="phone_videos_found">V Monumentu je %1$d z %2$d</string>
+    <string name="phone_videos_text">Porovnává se se seznamem toho, co Monument má, ať je poslala kterákoli appka. Chybějící a nejistá videa z telefonu nemaž.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>

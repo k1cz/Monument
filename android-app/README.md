@@ -55,6 +55,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Uploads**: which file is on its way and how much of it has gone out, what waits, what is done, what failed and why
 - **Folders of the phone** with a mark on every photo (on the device, missing, waiting, failed, unsure), and picking single
   photos to be uploaded. The marks come from the copy of the catalog in the phone, browsing folders asks the device nothing
+- **Videos in the phone**: which of all of them the Monument really has, whichever app sent them, and which are missing or unsure. Missing
+  ones can be picked and sent
 - **Photos not backed up yet** are on the timeline among the others with a mark on them, taken from the folders that are backed up. They
   can be opened, shared and backed up from there; the look menu hides them. Files deleted on the device stay out (`OnlyHere.kt`)
 - Czech and English
@@ -77,9 +79,11 @@ the pictures still come from the device.
 
 ## How the backup keeps photos safe
 - Photos in the phone are only read; the app adds nothing but the collages, animations and films you save. It does not even ask for the permission to change or delete photos.
-- "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. The device identifies
-  videos by name and size alone, so the start and the end of the video are compared as well, ten minutes after the upload at the
-  earliest.
+- "Accepted" is not "backed up": a file counts as safe only when the device lists it in its catalog. Videos and
+  files from 10 MB count only ten minutes after the upload at the earliest, because the device has thrown videos away a minute after it took
+  them. Videos sent by the official app are known to it by name and size alone, so when needed the start and the end are compared as well.
+- Files up to 50 MB go in one piece. In parts, the way the official app sends videos, the device kept only 5 of 27 in December 2026, but
+  it refuses larger bodies (HTTP 413 for 67 MB). Larger files therefore still go in parts, and one that is thrown away is tried again a day later at the earliest.
 - A file the device accepted and lost is sent again. After three losses, or when anything else keeps failing, a
   notification says so and the file is tried again less and less often.
 - Nothing is sent before the first comparison, which shows how much is missing and asks what to do.
@@ -93,7 +97,7 @@ It is a small computer that stops answering when it is given too much, and needs
 - Every request opens its own connection and closes it, the way the device's own app does it.
 - Rotations and dates wait in one queue, never next to a backup. When the device stops answering, the rest is not sent.
 - Thumbnails for the clean-up are loaded one at a time, resting as long as each of them took, and never during a backup.
-- Requests go one at a time, with a pause after each file and each 10 MB part. Only thumbnails may go two at once, and
+- Requests go one at a time, with a pause after each file, and after each 10 MB part of those above 50 MB. Only thumbnails may go two at once, and
   never next to anything else.
 - After an error or silence nobody asks for 5 seconds, then 10, 20 and so on up to 15 minutes.
 - When the device stops answering during an upload, the backup stops, says so and goes on only after **Back up now**.

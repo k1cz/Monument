@@ -117,8 +117,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   "sharper" one draws in detail and can change faces. Scratches and tears are not repaired. It can also
   brighten dark areas, such as faces against the light, without drawing anything in
 - **Edit photos** – the `E` key or the sliders button in the viewer. **Look**: eight filters with adjustable strength, light, contrast, highlights,
-  shadows, warmth, saturation and dark corners. **Crop**: free or a fixed shape, and levelling the horizon. Neither uses AI or needs an
-  install; *Edit* in the selection bar applies one look to many photos. **Background** (needs the local AI install): blur it like a portrait
+  shadows, warmth, saturation and dark corners; *Auto* sets the sliders to suit the photo. **Crop**: free or a fixed shape, and levelling the horizon. Neither uses AI or needs an
+  install; *Edit* in the selection bar applies one look to many photos, and *Auto* judges each of them by itself. **Background** (needs the local AI install): blur it like a portrait
   lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
   foreground is and a brush corrects it; the people themselves are never redrawn. The result is always a **new copy**
   with the original's date, place and camera, saved to the Monument or a folder

@@ -294,4 +294,40 @@ class StudioTest {
         assertTrue("127.0.0.1" in search(listOf("127.0.0"), fake.port, p.computer.fingerprint, Studio.HELLO))
         assertTrue(search(listOf("127.0.0"), fake.port, "0".repeat(64), Studio.HELLO).isEmpty())
     }
+
+    @Test
+    fun `a video too large for the device goes through the computer`() {
+        val studio = Studio(join())
+        val v = MemoryFile("k", "VID 1.mp4", bytes(1, 9_000_000), "video/mp4")
+        val sent = mutableListOf<Long>()
+        fun carry(user: Long = 100, stop: () -> Boolean = { false }) = studio.carry(v, v.sha1(), user, "serial", stop, { sent += it }) { Thread.sleep(20) }
+        fun trouble(what: () -> Unit) = assertFailsWith<StudioTrouble> { what() }.word
+        assertEquals("catalog", trouble { carry() })
+        fake.call("""{"share": true}""")
+        assertEquals("user", trouble { carry(user = 200) })
+        fake.call("""{"share": false}""")
+        assertEquals("share", trouble { carry() })
+        fake.call("""{"share": true}""")
+        // stopped on the way, then it goes on where it was
+        assertFailsWith<Stopped> { carry { sent.size == 2 } }
+        assertEquals(listOf(0L, 4L shl 20), sent)
+        sent.clear()
+        assertEquals("refused", trouble { carry() })
+        assertEquals(8L shl 20, sent.first())
+        fake.call("""{"filed": 77}""")
+        sent.clear()
+        assertEquals(Sent(77, true), carry())
+        assertEquals(0L, sent.first())
+        assertEquals(v.size, sent.last())
+        assertEquals("""[["VID 1.mp4", "${v.sha1()}"]]""", fake.call("taken"))
+        fake.call("""{"device": "S9"}""")
+        assertEquals("library", trouble { carry() })
+        fake.call("""{"device": "serial"}""")
+        fake.call("old")
+        assertEquals("old", trouble { carry() })
+        fake.call("drop")
+        assertEquals("refused_key", trouble { carry() })
+        fake.call("off")
+        assertEquals("off", trouble { carry() })
+    }
 }

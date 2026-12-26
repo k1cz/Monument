@@ -16,7 +16,7 @@ class BackupTest {
     private val db = JdbcDb()
     private val catalog = Catalog(db, "1")
     private val pauses = mutableListOf<Long>()
-    private val uploader = Uploader(device, part = 1000, whole = 999, pause = { pauses += it })
+    private val uploader = Uploader(device, part = 1000, whole = 4000, pause = { pauses += it })
     private val backup = Backup(db, catalog, device, uploader, now = { clock }, pause = { pauses += it })
 
     @AfterTest
@@ -26,18 +26,21 @@ class BackupTest {
     private fun video(n: Int, name: String = "VID_$n.mp4", size: Int = 3500) = MemoryFile("k$n", name, bytes(n, size), "video/mp4")
 
     /** Videos are confirmed by a later run, once the device had time to convert them. */
-    private fun runTwice(files: List<LocalFile>) {
+    private fun runTwice(files: List<LocalFile>, backup: Backup = this.backup) {
         backup.run(files)
         clock += 700
         assertEquals(End.FINISHED, backup.run(files))
     }
+
+    /** The device knows such a video by its name and size only, like those from the official app and from its network drive. */
+    private val byName = Backup(db, catalog, device, uploader, { Carrier { f, _, _, stop, sent -> Uploader(device, 1000, 999) {}.upload(f, f.modified, stop, sent) } }, { clock }, {})
 
     private fun state(f: LocalFile) = State.entries.single { s -> backup.rows(s).any { it.key == f.key } }
     private fun only() = catalog.items(Shelf.Library).single()
 
     @Test
     fun `sends photos and videos once and byte for byte`() {
-        val files = listOf(photo(1), photo(2, size = 2500), video(3))
+        val files = listOf(photo(1), photo(2, size = 4500), video(3))
         assertEquals(End.FINISHED, backup.run(files))
         assertEquals(mapOf(State.SAFE to 2, State.WAITING to 1), backup.counts())
         clock += 700
@@ -65,7 +68,7 @@ class BackupTest {
 
     @Test
     fun `date is the same whichever way the file was sent`() {
-        backup.run(listOf(photo(1), photo(2, size = 2500)))
+        backup.run(listOf(photo(1), photo(2, size = 4500)))
         assertEquals(1, catalog.items(Shelf.Library).map { it.shot }.distinct().size)
     }
 
@@ -132,7 +135,7 @@ class BackupTest {
 
     @Test
     fun `videos go in one piece and are believed only after a while`() {
-        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), { clock }, {})
+        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), now = { clock }, pause = {})
         fake.set("drops_parts" to true)
         val v = video(1)
         val seen = mutableListOf<Long>()
@@ -158,7 +161,7 @@ class BackupTest {
 
     @Test
     fun `what the device refuses in one piece goes in parts`() {
-        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), { clock }, {})
+        val backup = Backup(db, catalog, device, Uploader(device, part = 1000, whole = 5000, pause = {}), now = { clock }, pause = {})
         fake.set("most" to 3000)
         val v = video(1)
         backup.run(listOf(v))
@@ -175,22 +178,22 @@ class BackupTest {
     }
 
     @Test
-    fun `a large video thrown away is not sent over and over`() {
+    fun `a large photo thrown away is not sent over and over`() {
         fake.set("drops_parts" to true)
-        val v = video(1)
+        val v = photo(1, size = 4500)
         runTwice(listOf(v))
         assertEquals(State.FAILED, state(v))
         assertEquals(Why.THROWN_AWAY, backup.rows(State.FAILED).single().why)
-        assertEquals(4, fake.uploads)
+        assertEquals(5, fake.uploads)
         clock += 10_000
         backup.run(listOf(v))
-        assertEquals(4, fake.uploads)
+        assertEquals(5, fake.uploads)
         assertEquals(State.FAILED, state(v))
     }
 
     @Test
     fun `a file cut short or a stop on the way is no trouble of the device`() {
-        val backup = Backup(db, catalog, device, Uploader(device, whole = 1_000_000, pause = {}), { clock }, {})
+        val backup = Backup(db, catalog, device, Uploader(device, whole = 1_000_000, pause = {}), now = { clock }, pause = {})
         val short = object : LocalFile by video(1, size = 200_000) {
             var opened = 0
             override fun open() = bytes(1, if (opened++ == 0) 200_000 else 100_000).inputStream()
@@ -201,14 +204,53 @@ class BackupTest {
         var going = false
         assertEquals(End.STOPPED, backup.run(listOf(v), stop = { going }) { if (it.sent > 0) going = true })
         assertEquals(State.MISSING, state(v))
-        runTwice(listOf(v))
+        runTwice(listOf(v), backup)
         assertEquals(State.SAFE, state(v))
+    }
+
+    @Test
+    fun `videos too large for the device go through Studio and wait for it`() {
+        class Fake : Carrier {
+            var word: String? = "off"
+            val asked = mutableListOf<String>()
+            override fun carry(f: LocalFile, sum: String, user: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent {
+                asked += f.name
+                word?.let { throw StudioTrouble(it) }
+                assertEquals(100, user)
+                assertEquals(f.sha1(), sum)
+                progress(f.size)
+                fake.call("photo", 70 + asked.size, "2024-01-01 10:00:00", kw = mapOf("filename" to f.name, "filesize" to f.size, "type" to 2, "checksum" to nameKey(f.name, f.size)))
+                return Sent(70L + asked.size, true)
+            }
+        }
+        var studio: Fake? = null
+        val backup = Backup(db, catalog, device, uploader, { studio }, now = { clock }, pause = {})
+        val files = listOf(video(1, size = 5000), video(2, size = 6000), photo(3))
+        fun why() = backup.rows(State.MISSING).map { "${it.why} ${it.detail}" }.distinct()
+        assertEquals(End.FINISHED, backup.run(files))
+        assertEquals(1, fake.uploads)                // the photo did not wait for them
+        assertEquals(mapOf(State.SAFE to 1, State.MISSING to 2), backup.counts())
+        assertEquals(listOf("STUDIO none"), why())
+        studio = Fake()
+        backup.run(files)
+        assertEquals(1, studio.asked.size)           // it is off, so nobody asks about the other one
+        assertEquals(listOf("STUDIO off"), why())
+        studio.word = "copy"
+        backup.run(files)
+        assertEquals(mapOf(State.SAFE to 1, State.FAILED to 2), backup.counts())
+        assertEquals(3, studio.asked.size)
+        studio.word = null
+        clock += 1000
+        backup.run(files)
+        assertEquals(mapOf(State.SAFE to 1, State.WAITING to 2), backup.counts())
+        assertEquals(5, studio.asked.size)
+        assertEquals(1, fake.uploads)
     }
 
     @Test
     fun `failed file is tried again later`() {
         fake.set("chunk_fail" to 1)
-        val v = video(1)
+        val v = photo(1, size = 4500)
         backup.run(listOf(v))
         assertEquals(State.FAILED, state(v))
         clock += 1000
@@ -220,7 +262,7 @@ class BackupTest {
     @Test
     fun `stops bothering a device that does not answer`() {
         fake.set("chunk_fail" to 100)
-        val files = (1..10).map { video(it) }
+        val files = (1..10).map { photo(it, size = 4500) }
         assertEquals(End.BROKE, backup.run(files))
         assertEquals(1, fake.uploads)
         // the next run comes too early and sends nothing at all
@@ -231,35 +273,35 @@ class BackupTest {
 
     @Test
     fun `device gets time to breathe between parts and files`() {
-        backup.run(listOf(photo(1), video(2)))
-        // two of the four parts have a successor of their own, then come the next file and the wait for the list
+        backup.run(listOf(photo(1), photo(2, size = 4500)))
+        // some of the five parts have a successor of their own, then come the next file and the wait for the list
         assertTrue(pauses.count { it >= 1000 } >= 5, "$pauses")
         assertTrue(pauses.all { it >= 1000 }, "$pauses")
     }
 
     @Test
     fun `interrupted upload goes on where it stopped`() {
-        val v = video(1)
+        val v = photo(1, size = 4500)
         var asked = 0
         assertEquals(End.STOPPED, backup.run(listOf(v), stop = { ++asked > 6 }))
         val before = fake.uploads
         assertTrue(before in 1..3, "$before parts")
         runTwice(listOf(v))
         assertEquals(State.SAFE, state(v))
-        assertEquals(4, fake.uploads)
+        assertEquals(5, fake.uploads)
         assertEquals(v.bytes.hex(), fake.call("file", only().id).content)
     }
 
     @Test
     fun `video stored wrongly is not reported as safe`() {
         fake.set("hold" to true)
-        val v = video(1)
-        backup.run(listOf(v))
+        val v = video(1, size = 4500)
+        byName.run(listOf(v))
         fake.call("release")
         catalog.sync(device)
         fake.call("damage", only().id)
         clock += 700
-        backup.run(listOf(v))
+        byName.run(listOf(v))
         assertEquals(State.FAILED, state(v))
     }
 
@@ -385,10 +427,10 @@ class BackupTest {
     @Test
     fun `phone tells what is on the device without asking it`() {
         val p = photo(1)
-        val v = video(2)
+        val v = video(2, size = 4500)
         assertEquals(Mark(null, false), backup.lookUp(p, read = true))      // nothing is known before the first download
         fake.call("photo", 7, "2024-01-01 10:00:00", kw = mapOf("filename" to "edited.jpg", "filesize" to 77))
-        backup.run(listOf(p, v, photo(9, size = 640)))
+        byName.run(listOf(p, v, photo(9, size = 640)))
         val db2 = JdbcDb()
         val other = Catalog(db2, "1").also { it.sync(device) }
         val fresh = Backup(db2, other, device, uploader, pause = {})
@@ -399,7 +441,7 @@ class BackupTest {
         assertEquals(Mark(State.SAFE, true), mark(MemoryFile("a", "renamed.jpg", p.bytes)))
         assertEquals(Mark(State.MISSING, true), mark(photo(5)))
         assertEquals(Mark(State.MISSING, true), mark(photo(6, size = 999), read = false))
-        assertEquals(Mark(null, false), mark(video(8)))                     // same size as another video, content unknown
+        assertEquals(Mark(null, false), mark(video(8, size = 4500)))                     // same size as another video, content unknown
         assertEquals(Mark(null, false), mark(photo(4, "edited.jpg", size = 99)))
     }
 

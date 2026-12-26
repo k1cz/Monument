@@ -26,7 +26,25 @@ enum class State {
 }
 
 /** Why a file failed; the app turns it into words. */
-enum class Why { UNREADABLE, CHANGED, NO_ANSWER, REJECTED, DIFFERENT_THERE, NOT_LISTED, THROWN_AWAY }
+enum class Why { UNREADABLE, CHANGED, NO_ANSWER, REJECTED, DIFFERENT_THERE, NOT_LISTED, THROWN_AWAY,
+    /** Needs Monument Studio, which could not do it; the detail is a word from [StudioTrouble]. */
+    STUDIO }
+
+/** Takes videos that are too large for the device to accept from the phone. Throws [StudioTrouble] when it cannot. */
+fun interface Carrier {
+    fun carry(f: LocalFile, sum: String, user: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent
+}
+
+/** The device is not to blame, so other files can still be sent to it. */
+class StudioTrouble(val word: String) : Exception(word) {
+    /** It would be the same with every other video, and it may be fine the next time. The file is just missing until then. */
+    val lasts get() = word in setOf(NONE, OFF, "old", "share", "space", "user", "catalog", "library", "slow", "refused_key")
+
+    companion object {
+        const val NONE = "none"
+        const val OFF = "off"
+    }
+}
 
 /** What the phone itself knows about a file, without asking the device. */
 data class Mark(val state: State?, val certain: Boolean)
@@ -57,6 +75,8 @@ class Backup(
     private val catalog: Catalog,
     private val device: Device,
     private val uploader: Uploader = Uploader(device),
+    /** Null while no computer is connected. */
+    private val carrier: () -> Carrier? = { null },
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val pause: (Long) -> Unit = Thread::sleep,
 ) {
@@ -307,15 +327,33 @@ class Backup(
 
     private fun sendMissing(files: List<LocalFile>, stop: () -> Boolean, progress: (Progress) -> Unit): Boolean {
         val due = db.query("SELECT file FROM b_file WHERE state='MISSING' OR (state='FAILED' AND retry_at<=?)", now()) { it.text(0)!! }.toHashSet()
-        val todo = files.filter { it.key in due }.sortedByDescending { it.modified }    // the newest photos matter most
+        // the newest photos matter most; videos that go through the computer take long and wait for the rest
+        val todo = files.filter { it.key in due }.sortedWith(compareBy<LocalFile> { viaStudio(it) }.thenByDescending { it.modified })
+        var trouble: StudioTrouble? = null
+        var sent = false
         todo.forEachIndexed { n, f ->
             if (stop()) throw Stopped()
             progress(Progress(n, todo))
             val began = System.nanoTime()
+            trouble?.takeIf { viaStudio(f) }?.let {
+                waits(f.key, it)
+                return@forEachIndexed
+            }
+            sent = true
             try {
                 sendOne(f, stop) { progress(Progress(n, todo, it)) }
             } catch (_: Refused) {
                 set(f.key, State.REFUSED)
+            } catch (e: StudioTrouble) {
+                device.log("Backup: a video of ${f.size} B did not go through Studio, ${e.word}")
+                when {
+                    e.lasts -> {
+                        trouble = e
+                        waits(f.key, e)
+                    }
+                    e.word == "refused" -> fail(f.key, Why.THROWN_AWAY)
+                    else -> fail(f.key, Why.STUDIO, e.word)
+                }
             } catch (e: DifferentDevice) {
                 throw e
             } catch (e: DeviceException) {
@@ -331,15 +369,21 @@ class Backup(
             if (n < todo.lastIndex) uploader.breathe(began)
         }
         progress(Progress(todo.size, todo))
-        return todo.isNotEmpty()
+        return sent
     }
 
+    private fun viaStudio(f: LocalFile) = f.isVideo && f.size > uploader.whole
+
+    private fun waits(key: String, e: StudioTrouble) =
+        db.exec("UPDATE b_file SET state='MISSING', error=? WHERE file=?", "${Why.STUDIO}:${e.word}", key)
+
     private fun sendOne(f: LocalFile, stop: () -> Boolean, progress: (Long) -> Unit) {
+        val carrier = if (viaStudio(f)) carrier() ?: throw StudioTrouble(StudioTrouble.NONE) else null
         val sum = f.sha1(stop)
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
         val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
-        val r = uploader.upload(f, taken, stop, progress)
+        val r = carrier?.carry(f, sum, catalog.me!!, stop, progress) ?: uploader.upload(f, taken, stop, progress)
         if (!f.unchanged()) throw FileChanged()
         db.tx {
             db.exec("INSERT OR REPLACE INTO b_sent VALUES(?,?,?,?,?,?,?,?)",

@@ -3,7 +3,7 @@
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky, na
 sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu a znacky lidi na fotkach. Zmenit muze jen ty, ulozit do Monumentu novou
 opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za
-original jen po jednom a na vyslovny pokyn.
+original jen po jednom a na vyslovny pokyn. Velke video, ktere Monument z telefonu nevezme, od nej prevezme a ulozi (phone_videos.py).
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -20,6 +20,7 @@ import app_apk
 import ffmpeg_tool
 import highlights
 import people_marks
+import phone_videos
 import photo_repair
 import qr_code
 import tls_cert
@@ -426,6 +427,21 @@ def _compress(link, p):
     raise LinkError("Neznámá akce")
 
 
+def _video(link, p):
+    """Velke video z telefonu. Ulozilo by se uzivateli, pod kterym bezi Studio, proto musi byt v telefonu tentyz."""
+    _same_device(link, p)
+    app, name = link.app, p.get("name")
+    if not isinstance(name, str) or not phone_videos.size_ok(p.get("size")) or not phone_videos.sum_ok(p.get("sha1")):
+        raise LinkError("Chybí video")
+    with app.LOCK:
+        me = app.my_user_id(app.CAT) if app.CAT else None
+    if me is None:
+        return {"failed": "catalog"}
+    if p.get("user") != me:
+        return {"failed": "user"}
+    return phone_videos.videos(app).offer(name, p["size"], p["sha1"])
+
+
 def _numbers(ids):
     if not isinstance(ids, list) or any(type(i) is not int for i in ids):
         raise LinkError("Chybí fotky")
@@ -462,7 +478,7 @@ def _query(p):
 
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
-         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress,
+         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video,
          "/link/marks": _marks}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM}
 
@@ -560,8 +576,38 @@ class Handler(BaseHTTPRequestHandler):
         # bez prihlaseni jen tolik, aby appka po zmene adresy pocitac zase nasla podle klice
         self._send(200, {"version": 1}) if self.path == "/link/hello" else self._send(404, {})
 
+    def _known(self, link):
+        scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
+        return key if scheme == "Bearer" and key and link.knows(key) else None
+
+    def _part(self, link):
+        """Kus videa jako hola data. Od neprihlaseneho se nic nedrzi v pameti."""
+        if link.server is not self.server:
+            return
+        try:
+            n, start = int(self.headers.get("Content-Length") or 0), int(self.headers.get("X-From") or 0)
+        except ValueError:
+            n = start = -1
+        bad = 401 if self.headers.get("Origin") or not self._known(link) else 400 if not 0 < n <= phone_videos.MOST_PART or start < 0 else 0
+        if bad:
+            left = min(max(n, 0), phone_videos.MOST_PART)
+            while left:             # precist a zahodit, jinak by se odpoved ztratila
+                left -= len(self.rfile.read(min(left, 1 << 16))) or left
+            return self._send(bad, {})
+        self.connection.asked.cancel()          # znamy telefon smi posilat dele; mlceni utne casovy limit spojeni
+        raw = self.rfile.read(n)
+        if len(raw) != n:
+            return
+        try:
+            with updates.working():
+                self._send(200, phone_videos.videos(link.app).part(self.headers.get("X-Video") or "", start, raw))
+        except updates.Held:
+            self._send(503, {})
+
     def do_POST(self):
         link = self.server.link
+        if self.path == "/link/video_part":
+            return self._part(link)
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -582,8 +628,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/link/pair":
             key = link.pair(p.get("code") or "", p.get("name") or "")
             return self._send(200, {"key": key, "device": link.serial()}) if key else self._send(403, {})
-        scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
-        if scheme != "Bearer" or not key or not link.knows(key):
+        key = self._known(link)
+        if not key:
             return self._send(401, {})
         if self.path not in POSTS:
             return self._send(404, {})

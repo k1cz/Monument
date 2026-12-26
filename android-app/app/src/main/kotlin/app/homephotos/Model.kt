@@ -1,5 +1,8 @@
 package app.homephotos
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -128,6 +131,9 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     /** The photo at which the viewer was left, when it is another one than was opened. The timeline moves to it. */
     var viewed: Long? = null
+
+    /** Others are compared with this photo, wherever they are opened from. */
+    var pinned by mutableStateOf<Pinned?>(null)
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()

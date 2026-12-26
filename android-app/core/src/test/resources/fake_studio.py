@@ -1,6 +1,6 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on, trips, marks, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, taken, trips, marks, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
 import hashlib, json, os, shutil, sys, tempfile, threading, time, types
@@ -168,8 +168,29 @@ photo_repair = pl.photo_repair
 photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["describe"] else None
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
+taken = []
+pl.phone_videos.WAIT = 0.05
+
+
+def share():
+    if data.get("share") is False:
+        raise OSError("off")
+
+
+def quick(path, size, progress):
+    """In place of the network drive: "filed" is the number that the device gives to the video, without it the device takes nothing."""
+    if "filed" not in data:
+        raise pl.phone_videos.NotFiled("?")
+    with open(path, "rb") as f:
+        raw = f.read()
+    progress(size)
+    taken.append([os.path.basename(path), hashlib.sha1(raw).hexdigest()])
+    return data["filed"], True
+
+
 # nobody listens on the first address, like on a network card the phone cannot reach
 app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, LOCK=threading.RLock(), CAT=None, shot_time=lambda c: 0, CACHE_DIR=folder,
+                            my_user_id=lambda cat: 100, may_start=lambda asked: True, SHARE=types.SimpleNamespace(import_dir=lambda: share()), QUICK=types.SimpleNamespace(send=quick),
                             OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
                             get_compress=lambda: compressor, compress_status=lambda: {"ffmpeg": True, "gpu": data["describe"], "resting": False,
                                                                                       "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values()), "past": data.get("past", {})})
@@ -203,7 +224,9 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"]
+    elif line == "taken":
+        answer = json.dumps(taken)
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":
@@ -221,6 +244,8 @@ for line in sys.stdin:
         ms.people_marks.share(app, new.pop("marks", []))
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
+        if "share" in new:
+            app.CAT = types.SimpleNamespace(tables={"content": {}})
         data.update(new)
         compressor.turn()
     print(answer, flush=True)

@@ -327,6 +327,20 @@ fun reason(r: BackupRow): String = when (r.why!!) {
     Why.DIFFERENT_THERE -> stringResource(R.string.why_different)
     Why.NOT_LISTED -> stringResource(R.string.why_not_listed)
     Why.THROWN_AWAY -> stringResource(R.string.why_thrown)
+    Why.STUDIO -> stringResource(when (r.detail) {
+        "none" -> R.string.studio_none
+        "off" -> R.string.studio_off
+        "old" -> R.string.studio_old
+        "refused_key" -> R.string.studio_key
+        "share" -> R.string.studio_share
+        "space" -> R.string.studio_space
+        "user" -> R.string.studio_user
+        "library" -> R.string.studio_library
+        "catalog" -> R.string.studio_catalog
+        "slow" -> R.string.studio_slow
+        "name" -> R.string.studio_name
+        else -> R.string.studio_failed
+    })
 }
 
 val State.title get() = when (this) {

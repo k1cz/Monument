@@ -194,6 +194,11 @@ class Studio(val pairing: StudioPairing) {
         }
     }
 
+    /** The motion photos that Studio has found. */
+    fun motion(serial: String): List<Long>? = shared {
+        ask("motion") { put("device", mark(serial)) }.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+    }
+
     private fun <T> shared(what: () -> T): T? = try {
         what()
     } catch (e: DeviceException) {

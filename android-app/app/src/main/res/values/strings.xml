@@ -388,6 +388,14 @@
     <string name="clutter_ask_text">Android will ask you once more and then keep them in its trash for 30 days. Nothing changes on the Monument.</string>
     <string name="clutter_most">Only the first %1$d go at once, the rest stays selected.</string>
     <string name="clutter_back_up_first">Back these up first</string>
+    <string name="motion">Motion photo</string>
+    <string name="motion_play">Play motion</string>
+    <string name="motion_stop">Stop</string>
+    <string name="motion_loading">Loading the video</string>
+    <string name="motion_failed">The video in this photo could not be played</string>
+    <string name="motion_checking">Checking whether some of them are motion photos, left: %1$d</string>
+    <string name="motion_unknown">The device did not answer, so it is not known whether some of them are motion photos.</string>
+    <string name="motion_keep">Keep the motion photos</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -599,6 +607,10 @@
     <plurals name="clutter_done">
         <item quantity="one">%1$d picture is in the phone\'s trash</item>
         <item quantity="other">%1$d pictures are in the phone\'s trash</item>
+    </plurals>
+    <plurals name="motion_lost">
+        <item quantity="one">%d is a motion photo and the one that stays is not. Its video goes to the trash too.</item>
+        <item quantity="other">%d are motion photos and those that stay are not. Their videos go to the trash too.</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>

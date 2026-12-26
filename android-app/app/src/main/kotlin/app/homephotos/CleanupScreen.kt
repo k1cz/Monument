@@ -207,8 +207,14 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         }
     }
     if (shrink) ShrinkDialog(model, groups.flatMap { it.items }.filter { it.id in shown }, { shrink = false }) { picked = emptyList() }
+    // Photos that would leave behind only others, which may not have the video of a motion photo.
+    val leaving = if (kind != Sort.COPIES && kind != Sort.SERIES) emptyList() else groups.filter { !it.same }.flatMap { g ->
+        val (away, stay) = g.items.partition { it.id in shown }
+        if (stay.isEmpty() || stay.any { it.moving }) emptyList() else away
+    }.distinctBy { it.id }
     if (ask) TrashDialog(shown.size, 0, { ask = false },
-        stringResource(R.string.clean_all_gone).takeIf { kind == Sort.COPIES || kind == Sort.SERIES }?.takeIf { groups.any { g -> g.items.all { it.id in shown } } }) {
+        stringResource(R.string.clean_all_gone).takeIf { kind == Sort.COPIES || kind == Sort.SERIES }?.takeIf { groups.any { g -> g.items.all { it.id in shown } } },
+        { if (leaving.isNotEmpty()) MotionCheck(model, leaving) { lost -> picked = picked - lost; if (shown.all { it in lost }) ask = false } }) {
         ask = false
         model.change(R.string.trashed) { trash(shown) }
         picked = emptyList()
@@ -253,6 +259,7 @@ private fun Candidate(model: Model, item: Item, size: String, keep: Boolean, on:
         .semantics { contentDescription = item.name }) {
         Picture(remember(item.id, item.version, device) { thumbnail(context, device, item.id, item.version) }, null,
             Modifier.fillMaxSize().padding(if (on) 8.dp else 0.dp), ContentScale.Fit)
+        if (item.moving) MotionMark(Modifier.align(Alignment.TopEnd).padding(5.dp).size(17.dp))
         val label = Modifier.padding(4.dp).background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp)
         Text(if (item.video) duration(item.seconds) + " · " + size else size, Modifier.align(Alignment.BottomEnd).then(label), Color.White, style = MaterialTheme.typography.labelSmall)
         if (keep) Text(stringResource(R.string.keep), Modifier.align(Alignment.BottomStart).padding(4.dp)

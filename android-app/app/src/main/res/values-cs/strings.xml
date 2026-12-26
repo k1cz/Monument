@@ -388,6 +388,14 @@
     <string name="clutter_ask_text">Android se ještě zeptá a pak je 30 dní nechá ve svém koši. V Monumentu se nic nezmění.</string>
     <string name="clutter_most">Najednou jde jen prvních %1$d, ostatní zůstanou vybrané.</string>
     <string name="clutter_back_up_first">Nejdřív je zálohovat</string>
+    <string name="motion">Pohyblivá fotka</string>
+    <string name="motion_play">Přehrát pohyb</string>
+    <string name="motion_stop">Zastavit</string>
+    <string name="motion_loading">Načítá se video</string>
+    <string name="motion_failed">Video z téhle fotky se nepodařilo přehrát</string>
+    <string name="motion_checking">Zjišťuje se, jestli některé nejsou pohyblivé, zbývá: %1$d</string>
+    <string name="motion_unknown">Monument neodpověděl, takže se neví, jestli některé nejsou pohyblivé.</string>
+    <string name="motion_keep">Nechat pohyblivé</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -613,6 +621,12 @@
         <item quantity="few">V koši telefonu jsou %1$d obrázky</item>
         <item quantity="other">V koši telefonu je %1$d obrázků</item>
         <item quantity="many">V koši telefonu je %1$d obrázků</item>
+    </plurals>
+    <plurals name="motion_lost">
+        <item quantity="one">%d je pohyblivá, ale ta, která zůstane, není. Do koše půjde i její video.</item>
+        <item quantity="few">%d jsou pohyblivé, ale ty, které zůstanou, nejsou. Do koše půjdou i jejich videa.</item>
+        <item quantity="other">%d jich je pohyblivých, ale ty, které zůstanou, nejsou. Do koše půjdou i jejich videa.</item>
+        <item quantity="many">%d jich je pohyblivých, ale ty, které zůstanou, nejsou. Do koše půjdou i jejich videa.</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>

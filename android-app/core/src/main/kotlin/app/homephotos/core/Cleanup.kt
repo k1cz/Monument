@@ -86,7 +86,10 @@ class Look(val across: Long, val down: Long, val color: Int, val ratio: Double, 
     }
 }
 
-/** Photos that belong together. The first one is the suggestion what to keep; [extra] are the worse ones that nobody put in an album or favorites. */
+/**
+ * Photos that belong together. The first one is the suggestion what to keep; [extra] are the worse ones that nobody put in an album or favorites.
+ * A motion photo is among them only when the kept one has a video as well.
+ */
 class Alike(val items: List<Item>, val same: Boolean, val extra: Set<Long>)
 
 /**
@@ -106,7 +109,7 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
     }
 
     private class Photo(val id: Long, val at: Long?, val video: Boolean, val pixels: Long, val size: Long, val sum: String, val version: Long,
-                        val screenshot: Boolean, val look: Look?, val seen: Boolean)
+                        val screenshot: Boolean, val look: Look?, val seen: Boolean, val moving: Boolean)
 
     /** Years with something to look at, from the newest. */
     fun years(): List<Int> = own(null).mapNotNull { it.at }.map { time(it).year }.distinct().sortedDescending()
@@ -117,7 +120,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
         val from = year?.let { LocalDate.of(it, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MIN_VALUE
         val to = year?.let { LocalDate.of(it + 1, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MAX_VALUE
         return db.query("SELECT c.id, c.shot, c.type, c.width, c.height, c.filesize, c.checksum, c.rv, c.filename, c.camera_id, l.id, l.across, l.down, l.color, " +
-            "l.ratio, l.contrast, l.sharp FROM c_content c LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
+            "l.ratio, l.contrast, l.sharp, m.moving FROM c_content c LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
+            "LEFT JOIN b_motion m ON m.id=c.id AND m.sum=COALESCE(c.checksum,'') " +
             "WHERE c.type>0 AND c.deleted_at IS NULL AND c.user_id=? ORDER BY c.shot, c.id", catalog.me ?: -1) {
             val width = it.long(3) ?: 0
             val height = it.long(4) ?: 0
@@ -125,7 +129,7 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
                 Look(it.long(11) ?: 0, it.long(12) ?: 0, (it.long(13) ?: 0).toInt(), it.double(14) ?: 1.0, it.double(15) ?: 0.0, sharp)
             }
             Photo(it.long(0)!!, it.long(1), it.long(2) == 2L, width * height, it.long(5) ?: 0, it.text(6).orEmpty(), it.long(7) ?: 0,
-                screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null)
+                screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null, it.long(17) == 1L)
         }.filter { year == null || it.at != null && it.at in from until to }
     }
 
@@ -168,11 +172,12 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
         val inAlbum = db.query("SELECT DISTINCT ac.content_id FROM c_albumcontent ac JOIN c_album a ON a.id=ac.album_id") { it.long(0) }.toHashSet()
         fun kept(p: Photo) = p.id in inAlbum || items[p.id]?.favorite == true
         fun alike(group: List<Photo>): Alike {
+            val videos = group.filter { it.moving }.map { it.sum }.toSet()      // the same file has the same video
             val big = group.maxOf { it.pixels }
-            // in an album or a favorite, not a reduced copy, then larger and sharper
-            val sorted = group.sortedWith(compareBy<Photo>({ !kept(it) }, { it.pixels < big / 2 }, { -it.pixels }, { -(it.look?.sharp ?: 0.0) }, { -it.size }, { it.id }))
+            // in an album or a favorite, not a reduced copy, with a video inside, then larger and sharper
+            val sorted = group.sortedWith(compareBy<Photo>({ !kept(it) }, { it.pixels < big / 2 }, { it.sum !in videos }, { -it.pixels }, { -(it.look?.sharp ?: 0.0) }, { -it.size }, { it.id }))
             return Alike(sorted.mapNotNull { items[it.id] }, group.map { it.sum.ifEmpty { "${it.id}" } }.distinct().size == 1,
-                sorted.drop(1).filter { !kept(it) }.map { it.id }.toSet())
+                sorted.drop(1).filter { !kept(it) && (it.sum !in videos || sorted[0].sum in videos) }.map { it.id }.toSet())
         }
 
         val photos = all.filter { !it.video && it.look != null && it.at != null }

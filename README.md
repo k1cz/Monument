@@ -86,7 +86,9 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one
   button confirms all photos, including those where people are still missing. Studio itself remembers whoever the device
   did not find on the new photo
-- **Viewer** – large preview, video playback, photo details, arrow keys, **download original**
+- **Viewer** – large preview, video playback, arrow keys, **download original**. Photo details (the `I` key) open under
+  the picture and stay open while you move on; **Compare with others** (`P`) keeps the details of one item as a second
+  line, also across pages, e.g. a compressed video against its original in the trash
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). A JPEG goes straight
   into a new file in one step through **Fixes into files**: downloaded, rotated without re-encoding, uploaded, and the
   original goes to the trash after you compare both. Other formats are saved on the device the way the Android app saves

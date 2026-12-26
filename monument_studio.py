@@ -3505,14 +3505,23 @@ dialog input[type=range]{accent-color:var(--acc)}
 #viewer{position:fixed;inset:0;background:#08090c;z-index:60;display:flex;flex-direction:column}
 .vtop{min-height:54px;display:flex;align-items:center;gap:4px;padding:6px 12px}
 .vtop b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vbody{flex:1;display:flex;min-height:0}
-.stage{flex:1;position:relative;min-width:0;display:flex;align-items:center;justify-content:center}
+.vbody{flex:1;display:flex;flex-direction:column;min-height:0}
+.stage{flex:1;position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
 .stage img,.stage video{max-width:100%;max-height:100%;object-fit:contain}
 .stage .blur{position:absolute;inset:0;margin:auto;height:100%;filter:blur(8px);opacity:.6}
 .stage>button{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:46px;padding:0;border-radius:50%;font-size:24px;background:#0008;border-color:transparent;z-index:2}
 #vPrev{left:12px}#vNext{right:12px}
-#vInfo{width:310px;flex:none;overflow:auto;background:var(--panel);border-left:1px solid var(--line);padding:16px}
-#vInfo dt{color:var(--dim);font-size:12px;margin-top:13px}#vInfo dd{margin:1px 0 0;overflow-wrap:anywhere}
+/* informace pod fotkou: pevna vyska a pevna mista, aby pri listovani nic neskakalo a hodnoty sly porovnat */
+#vInfo{height:186px;flex:none;overflow:auto;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:24px}
+#vInfo[hidden]{display:none}
+#vInfo dl{margin:0}#vInfo dt{color:var(--dim);font-size:12px}#vInfo dd{margin:1px 0 0;overflow-wrap:anywhere}
+.vfacts{flex:3;min-width:0}.vfacts dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 18px}
+#vInfo .vfacts dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#vInfo .vfacts dd.old{color:var(--dim);font-size:13px}#vInfo .vfacts dd.diff{color:var(--acc)}
+.vfacts em{font-style:normal;font-weight:600;color:var(--ok)}
+.vpin{margin-top:9px;display:flex;gap:8px;align-items:center;font-size:13px;color:var(--dim)}.vpin button{padding:2px 10px;font-size:13px;flex:none}
+.vpin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vmore{flex:2;min-width:0;overflow:auto}.vmore dt:not(:first-child){margin-top:9px}
 a{color:var(--link)}
 #toasts{position:fixed;right:18px;bottom:84px;z-index:100;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .toast{background:#262b36;border:1px solid var(--line);border-radius:10px;padding:10px 14px;box-shadow:0 6px 24px #0009;display:flex;gap:12px;align-items:center;max-width:90vw}
@@ -3618,7 +3627,8 @@ input::placeholder{color:#7f8798}
   #filt{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(310px,100%)}
   .side{width:56px}.brand span,.nav a span,.nav .badge,.foot span:not(.dot){display:none}
   #user{margin:0 4px 6px;padding:5px 2px;font-size:11px;background-image:none}
-  .brand{justify-content:center;padding-inline:0}#vInfo{position:absolute;right:0;top:54px;bottom:0}
+  .brand{justify-content:center;padding-inline:0}
+  #vInfo{height:42vh;flex-direction:column;gap:12px}.vfacts,.vmore{flex:none;overflow:visible}.vfacts dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -4033,6 +4043,9 @@ const EN={
 'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
 'Video v Monumentu se liší od převedeného, originál zůstal na místě':'The video on the Monument differs from the converted one, the original stayed in place',
 };
+Object.assign(EN,{'Rozměry':'Dimensions','Velikost':'Size','Délka a datový tok':'Length and bitrate','Porovnat s ostatními':'Compare with others','Zrušit porovnání':'Stop comparing',
+'Druhý řádek: {0}':'Second line: {0}','Teď přejdi na jinou fotku nebo video, údaje uvidíš pod sebou.':'Now move to another photo or video, the details will show one under the other.',
+'Údaje téhle položky zůstanou vidět i u dalších.':'The details of this item stay visible next to the others.'});
 const t=s=>LANG==='en'&&EN[s]?EN[s]:s;
 const tf=(s,...a)=>t(s).replace(/\{(\d+)\}/g,(_,i)=>a[i]??'');
 const num=n=>n.toLocaleString(LOC);
@@ -5025,17 +5038,21 @@ function personActions(p){
 
 /* ---- prohlizec ---- */
 let VP=-1,VID=null,VSHOWN; // VSHOWN = verze obrazku, ktera je prave videt
+/* Pri rychlem listovani se velke nahledy, videa a obliceje nacitaji az po zastaveni, at Monument nedostane davku dotazu. */
+const QUICK=350;let SETTLE=null,settleT,stepAt=0; // SETTLE = na co cekat, nez se neco velkeho nacte
 function openViewer(n){VP=n;$('#viewer').hidden=false;$('#vClose').focus();show();}
 function closeViewer(){$('#viewer').hidden=true;$('#vMedia').innerHTML='';if(ROUTE.v!=='map')scrollIfAway(VP);VP=-1;}
 function scrollIfAway(n){const r=ROWS.find(r=>!r.head&&r.b>n),s=$('#photos');if(r&&(r.y<s.scrollTop||r.y+r.h>s.scrollTop+s.clientHeight))scrollToItem(n);}
 function show(){
   const it=LIST[VP];if(!it)return closeViewer();VID=it.id;VSHOWN=VER.get(VID);
-  const M=$('#vMedia');M.innerHTML='';
-  if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.src=img(it.id,'fs');v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);}
+  const M=$('#vMedia'),now=Date.now();M.innerHTML='';
+  clearTimeout(settleT);SETTLE=now-stepAt<QUICK?new Promise(ok=>settleT=setTimeout(ok,QUICK)):null;stepAt=now;
+  const calm=(el,go)=>SETTLE?SETTLE.then(()=>{if(el.isConnected)go();}):go();
+  if(it.v){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.poster=img(it.id);v.onerror=()=>{if(v.isConnected)toast('Video nejde přehrát. Zkus stáhnout originál.',{err:true});};M.append(v);calm(v,()=>v.src=img(it.id,'fs'));}
   else{
     const lo=new Image();lo.className='blur';lo.alt='';lo.src=img(it.id);const hi=new Image();hi.alt=it.n||'';hi.className='hi';
-    hi.onload=()=>{lo.remove();turn();};hi.onerror=()=>{if(hi.isConnected)toast('Velký náhled se nepodařilo načíst.',{err:true});};hi.src=img(it.id,'fs');M.append(lo,hi);
-    const nx=LIST[VP+1];if(nx&&!nx.v)new Image().src=img(nx.id,'fs');
+    hi.onload=()=>{lo.remove();turn();};hi.onerror=()=>{if(hi.isConnected)toast('Velký náhled se nepodařilo načíst.',{err:true});};M.append(lo);
+    calm(lo,()=>{hi.src=img(it.id,'fs');M.append(hi);const nx=LIST[VP+1];if(nx&&!nx.v)new Image().src=img(nx.id,'fs');});
   }
   $('#vTitle').textContent=it.s==null?(it.n||''):fmt(it.s,DAY)+' '+new Date(it.s*1000).toISOString().slice(11,16);
   $('#vPos').textContent=num(VP+1)+' / '+num(LIST.length);
@@ -5047,19 +5064,40 @@ function show(){
 }
 function selBtn(){const on=SEL.has(VID),b=iconBtn($('#vSel'),'check',on?'Vybraná':'Vybrat fotku');b.title+=' (X)';b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);}
 function favBtn(it){iconBtn($('#vFav'),'star','Oblíbené').classList.toggle('on',!!it.fav);$('#vFav').classList.toggle('fill',!!it.fav);$('#vFav').setAttribute('aria-pressed',!!it.fav);}
+const VDAY=new Intl.DateTimeFormat(LOC,{weekday:'short',day:'numeric',month:'numeric',year:'numeric',timeZone:'UTC'});
+let PIN=null; // polozka, se kterou se ostatni porovnavaji: {id, d, facts}
+function facts(d,it){
+  const dec=(n,k=1)=>n.toLocaleString(LOC,{maximumFractionDigits:k}),len=it?.dur;
+  const exp=[d.aperture&&'f/'+d.aperture,d.exposure&&(d.exposure<1?'1/'+Math.round(1/d.exposure):d.exposure)+' s',d.focal&&d.focal+' mm',d.iso&&'ISO '+d.iso].filter(Boolean).join(' · ');
+  return [['Soubor',d.name],['Velikost',d.size?dec(d.size/1048576)+' MB':''],
+    ['Rozměry',d.w?`${d.w} × ${d.h}`+(it?.v?'':' · '+dec(d.w*d.h/1e6)+' Mpx'):''],
+    it?.v?['Délka a datový tok',[len&&dur(len),len&&d.size&&dec(d.size*8/len/1e6)+' Mb/s'].filter(Boolean).join(' · ')]:['Expozice',exp],
+    ['Datum',d.s==null?t('Neznámé'):fmt(d.s,VDAY)+' '+new Date(d.s*1000).toISOString().slice(11,19)+(d.guessed?t(' (podle názvu souboru)'):'')],
+    ['Místo',d.place],['Fotoaparát',d.camera],it?.v?['Komprese',cmpPast(it,true).replace(t('Zkomprimováno')+': ','')]:['Vlastník',d.owner]];
+}
+function factsHtml(id,d,own){
+  const old=PIN&&PIN.id!==id?PIN:null,pct=old&&d.size&&old.d.size?Math.round(100*(d.size/old.d.size-1)):0;
+  return '<dl>'+own.map(([k,v],n)=>{const o=old?.facts[n],same=o&&o[0]===k; // jiny druh udaje (video proti fotce) se neporovnava
+    return `<div><dt>${t(k)}</dt><dd title="${esc(v||'')}">${esc(v||'–')}${n===1&&pct?` <em>${pct>0?'+':'−'}${num(Math.abs(pct))} %</em>`:''}</dd>${same?`<dd class="old${o[1]!==v?' diff':''}" title="${esc(o[1]||'')}">${esc(o[1]||'–')}</dd>`:''}</div>`;}).join('')+'</dl>'+
+    `<div class="vpin">${PIN?`<button data-unpin>${t('Zrušit porovnání')}</button><span>${esc(old?tf('Druhý řádek: {0}',old.d.name||''):t('Teď přejdi na jinou fotku nebo video, údaje uvidíš pod sebou.'))}</span>`:`<button data-pin title="${esc(t('Údaje téhle položky zůstanou vidět i u dalších.'))} (P)">${t('Porovnat s ostatními')}</button>`}</div>`;
+}
 async function info(id){
   const box=$('#vInfo');
   try{
     const d=await api('/api/item?id='+id);if(id!==VID)return;
-    const mb=d.size?(d.size/1048576).toLocaleString(LOC,{maximumFractionDigits:1})+' MB':'';
-    const exp=[d.aperture&&'f/'+d.aperture,d.exposure&&(d.exposure<1?'1/'+Math.round(1/d.exposure):d.exposure)+' s',d.focal&&d.focal+' mm',d.iso&&'ISO '+d.iso].filter(Boolean).join(' · ');
-    const rows=[['Soubor',esc(d.name)],['Rozměry a velikost',[d.w&&`${d.w} × ${d.h}`,mb].filter(Boolean).join(' · ')],
-      ['Datum',d.s==null?t('Neznámé'):esc(fmt(d.s,DAY)+' '+new Date(d.s*1000).toISOString().slice(11,16))+(d.guessed?t(' (podle názvu souboru)'):'')],
-      ['Místo',esc(d.place)+(d.lat?`<br><a href="#map" data-map>Ukázat na mapě</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:'')],
-      ['Komprese',BYID.has(id)&&BYID.get(id).v?esc(cmpPast(BYID.get(id),true)):''],['Fotoaparát',esc(d.camera)],['Expozice',esc(exp)],['Vlastník',esc(d.owner)],
-      ['Lidé','<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div><div class="vmarks">'+d.marks.map(m=>`<span><a href="#person/${m.pid}">${esc(m.name)}</a><button data-unmark="${m.pid}" aria-label="${esc(tf('Není to {0}',m.name))}" title="${esc(tf('Není to {0}',m.name))}">×</button></span>`).join('')+(ROUTE.v==='trash'?'':`<button data-mark>${t('Na fotce je i…')}</button>`)+'</div>'],
-      ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')]];
-    box.innerHTML='<dl style="margin:0">'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
+    const it=LIST[VP]?.id===id?LIST[VP]:BYID.get(id),own=facts(d,it),wait=SETTLE;
+    let F=box.querySelector('.vfacts');
+    if(!F){box.innerHTML='<div class="vfacts"></div><div class="vmore"></div>';F=box.querySelector('.vfacts');}
+    const draw=()=>{F.innerHTML=factsHtml(id,d,own);
+      const p=F.querySelector('[data-pin]'),u=F.querySelector('[data-unpin]');
+      if(p)p.onclick=()=>{PIN={id,d,facts:own};draw();};if(u)u.onclick=()=>{PIN=null;draw();};};
+    draw();
+    const M=box.querySelector('.vmore');if(+M.dataset.id!==id)M.innerHTML='';
+    if(wait){await wait;if(id!==VID)return;}
+    const rows=[['Lidé','<div class="vfaces">'+d.faces.map((f,n)=>`<button data-face="${n}" title="${t(f.name?'Zobrazit fotky':'Pojmenovat')}">${crop(f)}${f.name?esc(f.name):`<span class="muted">${t('Kdo je to?')}</span>`}</button>`).join('')+'</div><div class="vmarks">'+d.marks.map(m=>`<span><a href="#person/${m.pid}">${esc(m.name)}</a><button data-unmark="${m.pid}" aria-label="${esc(tf('Není to {0}',m.name))}" title="${esc(tf('Není to {0}',m.name))}">×</button></span>`).join('')+(ROUTE.v==='trash'?'':`<button data-mark>${t('Na fotce je i…')}</button>`)+'</div>'],
+      ['Na mapě',d.lat?`<a href="#map" data-map>${t('Ukázat na mapě')}</a> · <a target="_blank" rel="noopener noreferrer" href="https://mapy.cz/zakladni?q=${+d.lat},${+d.lon}">Mapy.cz</a>`:''],
+      ['Na fotce je',d.tags.map(t=>esc(t)).join(', ')],['Alba',d.albums.map(a=>`<a href="#album/${a.id}">${esc(a.name)}</a>`).join(', ')],['Vlastník',it?.v?esc(d.owner):'']];
+    M.dataset.id=id;M.innerHTML='<dl>'+rows.filter(r=>r[1]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')+'</dl>';
     placeCrops(box);
     box.querySelectorAll('a[href^="#"]').forEach(a=>a.onclick=()=>{if(a.dataset.map!=null)MAPGO=BYID.get(id);closeViewer();if(MAPGO&&ROUTE.v==='map')mapShow();});
     if(box.querySelector('[data-mark]'))box.querySelector('[data-mark]').onclick=()=>markDlg([id]);
@@ -5084,7 +5122,7 @@ addEventListener('keydown',e=>{
   if(dlg.open||$('#fix')?.open)return;
   if(SHOW)return showKey(e);
   if(CV)return cvKey(e);
-  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
+  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='p'&&!e.ctrlKey&&!e.metaKey&&PREF.info)$('#vInfo [data-pin],#vInfo [data-unpin]')?.click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
   else if(e.key==='Escape'&&SEL.size)clearSel();
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
 });
@@ -5096,7 +5134,7 @@ let rotT;
 iconBtn($('#vRotL'),'left','Otočit doleva',true).onclick=()=>rotate(-90);
 iconBtn($('#vRotR'),'right','Otočit doprava',true).onclick=()=>rotate(90);
 iconBtn($('#vPlay'),'play','Promítat').onclick=()=>slideshow(VP);
-iconBtn($('#vAlb'),'album','Do alba');iconBtn($('#vDl'),'down','Stáhnout originál');iconBtn($('#vInf'),'info','Informace');
+iconBtn($('#vAlb'),'album','Do alba');iconBtn($('#vDl'),'down','Stáhnout originál');iconBtn($('#vInf'),'info','Informace').title+=' (I)';
 function rotate(d){
   const it=LIST[VP];if(!it||it.v)return;
   if(CAT.me!=null&&it.u!==CAT.me)return toast('Otočit jde jen vlastní fotky');

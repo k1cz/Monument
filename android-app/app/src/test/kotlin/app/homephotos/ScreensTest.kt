@@ -47,14 +47,19 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import app.homephotos.core.Dates
 import app.homephotos.core.Journal
 import app.homephotos.core.End
 import app.homephotos.core.Filter
+import app.homephotos.core.Leveled
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import app.homephotos.core.Studio
+import app.homephotos.core.Tint
+import app.homephotos.core.Tune
 import app.homephotos.core.Turned
 import coil3.SingletonImageLoader
 import java.io.ByteArrayOutputStream
@@ -62,6 +67,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -1110,6 +1118,138 @@ class RepairTest : Screens() {
             rule.onAllNodesWithText("Opravit znovu").onFirst().performScrollTo().performClick()
             rule.mainClock.autoAdvance = false
             until { pass(); sees("Na grafické kartě") }
+        }
+    }
+}
+
+class RetouchTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `photo gets another look and background and is saved as a new one`() = FakeStudio().use { studio ->
+        val media = FakeMedia.install()
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val link = app.home.link.value!!
+        val one = link.catalog.items(Shelf.Library).first { it.mine && !it.video && it.ratio > 1.2f && link.library.spot(it.id) != null }
+        val mask = File.createTempFile("mask", ".png").apply {
+            val b = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+            Canvas(b).apply { drawColor(Color.BLACK); drawOval(200f, 160f, 440f, 640f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }) }
+            outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        studio.call("""{"mask": "$mask", "hold": true}""")
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun new() = link.catalog.items(Shelf.Library).filter { "_upraveno" in it.name }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.pages += Page.Viewer(listOf(one), 0, Shelf.Library) }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Upravit fotku"), 10_000)
+            shot("ta-prohlizec", 40)
+            rule.onNode(hasContentDescription("Upravit fotku")).performClick()
+            val work = (model.pages.last() as Page.Retouching).work
+            until { work.state.value.run { picture != null || trouble != null } }
+            wait("Živý")
+            /** The picture of the last change is on the screen. */
+            fun settled() {
+                var last: Bitmap? = null
+                until { work.state.value.picture.let { p -> (p === last && p != null).also { last = p } } }
+            }
+            tap("Film")
+            wait("Síla filtru")
+            settled()
+            shot("tb-vzhled", 20)
+            tap("Ladění")
+            tap("Automaticky")
+            assertTrue(work.edit.value.run { before != null && tune.tint == Tint.FILM })
+            shot("tc-automaticky", 20)
+            tap("Automaticky")
+            assertEquals(Retouch(Tune(Tint.FILM)), work.edit.value)
+            rule.onNode(hasContentDescription("Světlo")).performScrollTo().performTouchInput { down(center); moveTo(center.copy(x = width * 0.8f)); up() }
+            assertTrue(work.edit.value.tune.light in 40..80)
+            shot("tc-ladeni", 20)
+
+            tap("Ořez")
+            until { work.state.value.whole }
+            rule.onNode(hasContentDescription("Srovnat horizont")).performTouchInput { down(center); moveTo(center.copy(x = width * 0.65f)); up() }
+            val level = work.edit.value.angle
+            assertTrue(level in 3f..9f)
+            val largest = work.cut()
+            rule.onNode(hasContentDescription("Tažením za rohy", substring = true)).performTouchInput {
+                val whole = Leveled(work.ratio, level).whole
+                val k = (width - 40.dp.toPx()) / whole.width
+                val corner = center + Offset(-largest.width / 2 * k, -largest.height / 2 * k)
+                down(corner)
+                repeat(10) { moveBy(Offset(12f, 12f)) }
+                up()
+            }
+            assertTrue("${work.cut()} of $largest", work.cut().width < largest.width * 0.95f && Leveled(work.ratio, level).holds(work.cut()))
+            settled()
+            shot("td-orez", 20)
+            tap("1:1")
+            assertEquals(1f, work.cut().run { width / height }, 0.001f)
+
+            tap("Pozadí")
+            wait("Najít popředí")
+            shot("te-pozadi", 20)
+            rule.mainClock.autoAdvance = false      // the progress never comes to rest
+            tap("Najít popředí")
+            until { sees("Studio hledá popředí") }
+            studio.call("""{"hold": false}""")
+            until { sees("Rozmazat") }
+            rule.mainClock.autoAdvance = true
+            tap("Rozmazat")
+            wait("Rozmazání")
+            settled()
+            shot("tf-rozmazane", 20)
+            tap("Barva")
+            wait("Barva")
+            settled()
+            shot("tg-barva", 20)
+
+            rule.mainClock.autoAdvance = false
+            tap("Do Monumentu")
+            until { sees("Nová fotka je v Monumentu") }
+            rule.mainClock.autoAdvance = true
+            until { new().isNotEmpty() }
+            assertEquals(listOf(one.name.substringBeforeLast('.') + "_upraveno.jpg" to one.shot), new().map { n -> n.name to n.shot })
+            val copy = File.createTempFile("copy", ".jpg").apply { outputStream().use { out -> link.device.download(new()[0].id, out) } }
+            val exif = ExifInterface(copy)
+            assertEquals(LocalDateTime.ofEpochSecond(one.shot!!, 0, ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")), exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            val place = FloatArray(2)
+            assertTrue(exif.getLatLong(place))
+            assertEquals(link.library.spot(one.id)!!.lat.toFloat(), place[0], 0.0001f)
+            assertEquals(link.library.spot(one.id)!!.lon.toFloat(), place[1], 0.0001f)
+            val saved = BitmapFactory.decodeFile(copy.path)
+            assertEquals(saved.width, saved.height)
+            assertTrue(saved.getPixel(1, 1) and 0xff > 150)     // the white background with a filter
+            assertTrue(link.catalog.item(one.id) != null)
+
+            // without the background it is a PNG for the phone
+            rule.onNode(hasText("Bez pozadí")).performScrollTo().performClick()
+            wait("průhledným pozadím")
+            settled()
+            shot("th-bez-pozadi", 20)
+            rule.mainClock.autoAdvance = false
+            tap("Do telefonu")
+            until { sees("v galerii telefonu") }
+            rule.mainClock.autoAdvance = true
+            val png = BitmapFactory.decodeFile(media.made.single().second.path)
+            assertEquals(0, png.getPixel(1, 1) ushr 24)
+            assertEquals(255, png.getPixel(png.width / 2, png.height * 3 / 4) ushr 24)
+
+            // leaving asks only when something would be lost
+            tap("Začít znovu")
+            tap("Vzhled")
+            tap("Živý")
+            rule.waitForIdle()
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Odejít bez uložení?")
+            tap("Odejít")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Sdílet"), 10_000)
+            until { "false" in studio.call("cut") }
         }
     }
 }

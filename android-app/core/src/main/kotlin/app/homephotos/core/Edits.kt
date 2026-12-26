@@ -90,6 +90,20 @@ class Turner(private val device: Device, private val catalog: Catalog, private v
         }
     }
 
+    /** By how many degrees the device shows the photo turned. Null when it was changed in another way too. */
+    fun turned(id: Long): Int? = if (catalog.db.long("SELECT 1 FROM c_content WHERE id=? AND COALESCE(edited,0)<>0", id) == null) 0 else device.rotation(id)
+
+    /** Downloads the original and says by how many degrees it has to be turned to look like on the device. */
+    fun original(id: Long, to: File, stop: () -> Boolean): Int {
+        val turned = turned(id) ?: throw EditFailed(Problem.EDITED_ELSEWHERE)
+        to.outputStream().use { device.download(id, it, stop = stop, pause = pause) }
+        if (turned == 0) return 0
+        val sum = catalog.db.query("SELECT checksum FROM c_content WHERE id=?", id) { it.text(0) }.firstOrNull().orEmpty()
+        val now = to.sum()
+        // in place of the original the device may hand out a copy that is turned already
+        return if (sum.length == now.length && !sum.equals(now, ignoreCase = true)) 0 else turned
+    }
+
     /** How the photo is turned now, and its original as JPEG. */
     private fun source(id: Long): Pair<Int, ByteArray> {
         val r = device.bytes("content/$id?size=orig&format=jpeg")

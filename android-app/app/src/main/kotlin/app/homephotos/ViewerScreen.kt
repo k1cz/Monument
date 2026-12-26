@@ -78,7 +78,7 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     var items by remember { mutableStateOf(page.items) }
     val device = LocalContext.current.home.link.value?.device ?: return
     if (items.isEmpty()) return
-    val pager = rememberPagerState(page.start) { items.size }
+    val pager = rememberPagerState(page.at?.let { id -> items.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: page.start) { items.size }
     var bars by remember { mutableStateOf(true) }
     /** Who is who is shown only when asked for, then in the next photos as well. */
     var who by remember { mutableStateOf(false) }
@@ -101,7 +101,7 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     val motion = remember(item.id) { MotionState() }
     val turning by model.editor.turning.collectAsStateWithLifecycle()
 
-    LaunchedEffect(item.id) { model.viewed = item.id.takeIf { it != page.items[page.start].id } }
+    LaunchedEffect(item.id) { page.at = item.id; model.viewed = item.id.takeIf { it != page.items[page.start].id } }
     // Pulling the photo down closes it.
     val scope = rememberCoroutineScope()
     val pulled = remember { Animatable(0f) }
@@ -176,6 +176,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
             }
             Action(R.drawable.ic_add, R.string.add_to_album) { albums = true }
             if (item.mine && !item.video) Action(R.drawable.ic_turn, R.string.turn_right) { model.editor.turn(listOf(item), 90) }
+            if (!item.video) Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(item) }
             Action(R.drawable.ic_share, R.string.share) { model.share(item) { context.startActivity(it) } }
             Action(R.drawable.ic_trash, R.string.to_trash, enabled = item.mine) { ask = true }
         }
@@ -194,6 +195,7 @@ private fun OnlyInPhone(model: Model, item: Item, local: Local) =
         Badge(Mark(local.state, local.state != null))
         Text(stringResource(if (sent) R.string.added_to_backup else local.title), Modifier.weight(1f), Color.White)
         if (local.free && !sent) Button({ sent = true; model.send(listOf(local.file)) }) { Text(stringResource(R.string.back_up)) }
+        if (!item.video) Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(item) }
         Action(R.drawable.ic_share, R.string.share) { model.shareLocal(local) { context.startActivity(it) } }
     }
 

@@ -54,7 +54,10 @@ enum class Tab(val title: Int, val icon: Int) {
 /** One step deeper than a tab; the last one is on the screen. */
 sealed interface Page {
     data class Photos(val shelf: Shelf, val title: String) : Page
-    data class Viewer(val items: List<Item>, val start: Int, val shelf: Shelf) : Page
+    data class Viewer(val items: List<Item>, val start: Int, val shelf: Shelf) : Page {
+        /** The photo to come back to from a page opened over it. */
+        var at: Long? = null
+    }
     data object Pairing : Page
     data object Uploads : Page
     data object Search : Page
@@ -70,6 +73,8 @@ sealed interface Page {
     data class Moving(val items: List<Item>) : Page
     /** Restoring a photo in Studio. */
     data class Repairing(val item: Item) : Page
+    /** Changing the look of a photo into a new copy. */
+    data class Retouching(val work: PhotoWork) : Page
     /** Highlights made by Studio. */
     data object Films : Page
     data class Filming(val from: FilmSource, val title: String, val subtitle: String) : Page
@@ -141,7 +146,9 @@ class Model(app: Application) : AndroidViewModel(app) {
     val clutter = Clutter()
 
     val messages = _messages.asSharedFlow()
-    fun say(message: Int) = _messages.tryEmit(message)
+    fun say(message: Int) {
+        _messages.tryEmit(message)
+    }
 
     val asking = Asking(home, viewModelScope)
 
@@ -171,7 +178,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun refresh() = viewModelScope.launch(Dispatchers.IO) { home.refresh(byUser = true) }
 
     fun back() {
-        pages.removeLastOrNull()
+        (pages.removeLastOrNull() as? Page.Retouching)?.work?.close()
     }
 
     /** Runs a change on the device and says so when it failed. */
@@ -360,6 +367,10 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     private fun notes() = "${aboutPhone(getApplication())}\n\n${home.journal.text()}"
+
+    fun retouch(item: Item) {
+        pages += Page.Retouching(PhotoWork(home, viewModelScope, item, asking::trouble, ::say))
+    }
 
     // ---- sharing ----
     /** An empty place for a file that is given to another app. */

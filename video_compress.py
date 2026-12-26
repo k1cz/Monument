@@ -647,7 +647,9 @@ class Compressor:
         return None
 
     def verify(self, job, new, stop):
-        """Stahne nove video zpatky a porovna ho s tim, co vzniklo na tomto pocitaci."""
+        """Porovna nove video s tim, co vzniklo na tomto pocitaci."""
+        if new.get("filesize") == job["new_size"] and self.dev.mine(new) and new.get("checksum") == job["sha1"]:
+            return self.update(job, verified=True)      # otisk si zarizeni spocitalo z celeho souboru, netreba ho stahovat zpatky
         progress, got = self._phase(SEND, "verify", job["new_size"]), 0
         same = new.get("filesize") == job["new_size"] and self.dev.mine(new)
         if same:

@@ -257,8 +257,8 @@ class FakeMonument:
         """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
         if name.rsplit(".", 1)[-1].lower() in self.unsupported:
             return 400, {"status": 6}
-        video = chunked and name.lower().endswith(".mp4")
-        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video else raw).hexdigest()
+        video = name.lower().endswith((".mp4", ".mov"))
+        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video and chunked else raw).hexdigest()
         if value in self.stored:
             return 409, {"status": 3, "contentId": self.stored[value]}
         cid = self.stored[value] = self.new_id()
@@ -371,7 +371,10 @@ class FakeMonument:
                 self.reply(404, b"", "text/html")
 
             def mutate(self):
-                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                if len(raw) < length:
+                    return      # spojeni preruseno uprostred odesilani
                 path = self.path.split("/v2/", 1)[1]
                 if path in ("content", "content/chunk") and self.command == "POST":
                     with fake.lock:

@@ -37,7 +37,7 @@ import share_read
 from share_page import JS as SHARE_JS
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
-from pc_backup import MIME, Backup, BackupError, name_key
+from pc_backup import MIME, Backup, BackupError, FileBody, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
 import people_hidden
@@ -190,6 +190,9 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
     data = None
     if isinstance(body, bytes):
         data = body     # hotove telo, Content-Type je v extra_headers
+    elif isinstance(body, FileBody):
+        data = body
+        h["Content-Length"] = str(body.length)      # bez delky by urllib poslal telo po kouscich a na to zarizeni vraci 500
     elif body is not None:
         data = json.dumps(body).encode("utf-8")
         h["Content-Type"] = "application/json; charset=UTF-8"

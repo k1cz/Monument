@@ -79,13 +79,27 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((job["error"], job["sent"], self.b.errors), (None, 3, {}))
         self.assertEqual(set(self.states().values()), {"ok"})
         self.assertEqual(sorted(self.dev.files.values()), sorted([small, big, video]))
-        self.assertEqual(self.uploads().count("content/chunk"), 4)
+        self.assertEqual(self.uploads().count("content/chunk"), 3)
         self.dev.calls.clear()
         self.b = ms.BACKUP = None
         self.b = ms.get_backup()        # po restartu
         self.assertEqual(self.run_job()["sent"], 0)
         self.assertEqual(self.uploads(), [])
         self.assertEqual(self.content(paths), before)
+
+    def test_video_goes_in_one_piece_and_is_read_gradually(self):
+        old, pb.PIECE = pb.PIECE, 100
+        self.addCleanup(setattr, pb, "PIECE", old)
+        raw, seen = bytes(range(256)) * 10, []
+        path = self.write("clip.mp4", raw)
+        cid, fresh = pb.upload(path, len(raw), 1000, ms.backup_send, seen.append)
+        self.assertEqual((fresh, self.dev.files[cid], self.uploads()), (True, raw, ["content"]))
+        self.assertEqual((seen[0], seen[-1], len(seen)), (100, len(raw), 26))
+        self.assertEqual(pb.upload(path, len(raw), 1000, ms.backup_send), (cid, False))
+
+        with self.assertRaises(InterruptedError):       # preruseni uprostred nic neulozi
+            pb.upload(self.write("b.mp4", raw[::-1]), len(raw), 1000, ms.backup_send, seen.append, lambda: len(seen) > 30)
+        self.assertEqual(list(self.dev.files), [cid])
 
     def test_finds_photo_already_on_device_under_other_name(self):
         self.dev.photo(5, filename="IMG_1.jpg", filesize=4, checksum=hashlib.sha1(b"same").hexdigest())

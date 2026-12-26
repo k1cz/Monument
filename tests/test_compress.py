@@ -220,7 +220,7 @@ class CompressTest(unittest.TestCase):
         ms.sync()
         self.make()
         with open(self.c.output(1), "rb") as f:
-            self.dev.store("VID_1_komprese.mp4", f.read(), True)        # stejny obsah uz v Monumentu je
+            self.dev.store("VID_1_komprese.mp4", f.read(), False)        # stejny obsah uz v Monumentu je
         self.c.replace([1])
         self.send()
         job = self.c.jobs[1]

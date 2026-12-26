@@ -1,5 +1,5 @@
 'use strict';
-/* Okno Upravit: filtry, ladeni, orez a pozadi. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+/* Okno Upravit: filtry, ladeni, orez, pozadi a guma. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
@@ -27,6 +27,13 @@ Object.assign(EN,{
 'Upravit jde jen fotka z knihovny':'Only photos in the library can be edited','Surová data (DNG) Studio upravit neumí':'Studio cannot edit raw data (DNG)','Tenhle formát fotky neumím upravit':'This photo format cannot be edited',
 'Fotky HEIC umí Studio upravit, až když je nainstalovaná místní AI':'Studio can edit HEIC photos only when the local AI is installed','Tahle úprava už tu není, otevři fotku znovu':'This edit is gone, open the photo again',
 'Výpočet skončil předčasně':'The computation ended unexpectedly','Fotka se ještě stahuje':'The photo is still downloading','Obrázek ještě není hotový':'The image is not ready yet',
+'Guma':'Eraser','Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.':'Brush over what should disappear: a stranger, a wire or a date stamp in the corner. Cover all of it including its edge and shadow. Zoom with the mouse wheel.',
+'AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.':'AI fills the place in from its surroundings, it cannot know what was really behind. Outside the brushed area the photo stays as it is.',
+'Vymazat':'Erase','Vrátit poslední mazání':'Undo the last erase','Mažu':'Erasing','Zrušit tahy':'Clear strokes','Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.':'Erased. You can brush over another place or undo it.',
+'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':'You have a brushed area that is not erased yet. Click Erase, or clear the strokes.',
+'Mazání dělá místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'Erasing is done by the local AI on this computer\'s graphics card, the photo never leaves it. It is not installed here yet.',
+'Nejdřív začmárej, co má zmizet':'First brush over what should disappear','Začmárané je skoro všechno, není podle čeho domalovat zbytek':'Almost everything is brushed over, there is nothing left to fill it in from',
+'Počkej, až doběhne předchozí výpočet':'Wait until the previous computation finishes',
 });
 ICON.sliders='<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/>';
 document.head.insertAdjacentHTML('beforeend',`<style>
@@ -193,12 +200,12 @@ function painter(){
     for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){
       const a=Math.min(step,w-x),b=Math.min(step,h-y);if(cv.width!==a||cv.height!==b){cv.width=a;cv.height=b;}
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,a,b);gl.useProgram(g.p);
-      bind(g,0,'img','img');bind(g,1,'mask','mask');bind(g,2,'wide','wide');bind(g,3,'nearB','nearB');bind(g,4,'nearF','nearF');bind(g,5,'photo','photo');
+      bind(g,0,'img',S.first?'first':'img');bind(g,1,'mask',S.rub?'rub':'mask');bind(g,2,'wide','wide');bind(g,3,'nearB','nearB');bind(g,4,'nearF','nearF');bind(g,5,'photo','photo');
       gl.uniform4f(g.u('tile'),tile[0]+x/w*tile[2],tile[1]+y/h*tile[3],a/w*tile[2],b/h*tile[3]);
       gl.uniform4f(g.u('frame'),S.frame.cx,S.frame.cy,S.frame.w,S.frame.h);gl.uniform1f(g.u('angle'),S.angle*Math.PI/180);gl.uniform2f(g.u('size'),S.W,S.H);gl.uniform2f(g.u('outSize'),W,H);
       gl.uniform4f(g.u('tune'),T.light/100,T.con/100,T.high/100,T.dark/100);gl.uniform4f(g.u('tune2'),T.warm/100,T.sat/100,T.vig/100,0);
       gl.uniform4f(g.u('look'),L.con||0,L.sat||0,L.fade||0,L.warm||0);gl.uniform4f(g.u('look2'),L.grain||0,L.gray||0,0,0);gl.uniform1f(g.u('look3'),L.vig||0);gl.uniform3f(g.u('lo'),...(L.lo||[0,0,0]));gl.uniform3f(g.u('hi'),...(L.hi||[0,0,0]));gl.uniform1f(g.u('k'),T.look?T.k:0);
-      gl.uniform1i(g.u('back'),back);gl.uniform1i(g.u('show'),S.show&&S.mask?1:0);gl.uniform1i(g.u('plain'),tuned(T)?0:1);
+      gl.uniform1i(g.u('back'),back);gl.uniform1i(g.u('show'),S.show&&(S.mask||S.rub)?1:0);gl.uniform1i(g.u('plain'),tuned(T)?0:1);
       const c=S.back.color;gl.uniform3f(g.u('color'),...[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255));
       const ph=P.tex.photo;gl.uniform2f(g.u('photoSize'),ph?.w||1,ph?.h||1);
       gl.drawArrays(gl.TRIANGLES,0,3);ctx.drawImage(cv,0,0,a,b,x,y,a,b);
@@ -231,7 +238,7 @@ function edShrink(E,from,to){ // co nejbliz k to, ale porad uvnitr; from uvnitr 
 }
 const edWhole=E=>{const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E));return {cx:0,cy:0,w:E.W*c+E.H*s,h:E.W*s+E.H*c};};
 const edCropped=E=>E.angle!==0||Math.abs(E.crop.w-E.W)>.5||Math.abs(E.crop.h-E.H)>.5;
-const edChanged=E=>tuned(E.tune)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
+const edChanged=E=>E.erased.length>0||tuned(E.tune)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
 const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,...more});
 
 /* ======================= nacteni fotky ======================= */
@@ -279,14 +286,14 @@ async function edLoad(E,it){
 }
 
 /* ======================= okno ======================= */
-const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
+const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],rub:null,rubs:[],erased:[],brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
 function edOpen(E){
   try{painter();}catch(e){return fail(e);}
   ED=E;$('#eStrip').hidden=!E.many;$('#eStrip').innerHTML='';$('#eRun').hidden=true;edSay('');
   if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
   $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
 }
-function edPick(E,it){$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
+function edPick(E,it){E.erased=[];E.rubs=[];E.rub=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
 iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
 window.editMany=ids=>{const l=ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);if(l.length===1)edOpen(edNew({it:l[0]}));else if(l.length)edOpen(edNew({many:l}));};
 function edLeave(){
@@ -295,11 +302,11 @@ function edLeave(){
   $('#ed').close();
 }
 const edOk=E=>!!E.W&&edChanged(E);
-const edMark=E=>JSON.stringify([E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.crop,E.strokes.length]);
+const edMark=E=>JSON.stringify([E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.crop,E.strokes.length,E.erased.map(p=>p.id)]);
 $('#eClose').onclick=edLeave;
 $('#ed').addEventListener('cancel',e=>{if(e.target===$('#ed')){e.preventDefault();edLeave();}});
 $('#ed').addEventListener('close',()=>{const E=ED;ED=null;if(E?.job)edRelease(E.job);PAINT?.free();$('#ePanel').innerHTML='';if(!$('#viewer').hidden)$('#vEdit').focus();});
-$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||!E.W)return;Object.assign(E,{tune:plainTune(),angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edPanel();edFoot();edDraw();edLooks();};
+$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{rubs:[],erased:[],tune:plainTune(),angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
 {const b=$('#eOld'),set=on=>{if(ED&&ED.old!==on){ED.old=on;edDraw();}};b.onpointerdown=()=>set(true);b.onpointerup=b.onpointerleave=b.onpointercancel=b.onblur=()=>set(false);
 b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();set(true);}};b.onkeyup=()=>set(false);}
 
@@ -317,7 +324,8 @@ function edPaint(){
   const cw=Math.max(1,Math.round(w*q)),ch=Math.max(1,Math.round(h*q));if(cv.width!==cw||cv.height!==ch||cv.wide!==E.wide){cv.width=cw;cv.height=ch;}
   const x=(s.clientWidth-w)/2,y=(s.clientHeight-h)/2;Object.assign(cv.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
   E.view={x,y,w,h,f,tile};
-  const S=edScene(E,{frame:f,show:!!E.brush&&!E.old});if(E.old){S.tune=plainTune();S.back={...E.back,mode:''};}
+  const S=edScene(E,{frame:f,show:!!E.brush&&!E.old});if(E.tab==='erase'&&E.rub){S.rub=S.show=E.rubs.length>0||!!E.rubbing;}
+  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.rub=S.show=false;}
   painter().draw(edCtx(cv,E.wide),f.w*k*z*q,f.h*k*z*q,S,tile);
   s.classList.toggle('clear',!E.old&&S.back.mode==='cut'&&!!E.mask&&!E.brush);s.classList.toggle('brush',!!E.brush);
   edCropBox();
@@ -362,10 +370,11 @@ $('#eStage').onwheel=e=>{
   E.z=edClamp(E.z*2**(-e.deltaY/400),1,12);const k=z/E.z;E.vx=px+(E.vx-px)*k;E.vy=py+(E.vy-py)*k;edDraw();edDot(e);
 };
 $('#eStage').onpointerdown=e=>{
-  const E=ED,s=$('#eStage');if(!E?.view||e.button||E.tab==='crop'||E.saving)return;s.setPointerCapture(e.pointerId);
+  const E=ED,s=$('#eStage');if(!E?.view||e.button||E.tab==='crop'||E.saving||E.cutting)return;s.setPointerCapture(e.pointerId);
   if(E.brush){
-    const q={add:E.brush==='add',r:E.brushSize/100*Math.max(E.crop.w,E.crop.h)/2/E.z/Math.max(E.W,E.H),p:[]},put=m=>{for(const c of m.getCoalescedEvents?.()||[m]){const a=edSource(E,edAt(E,c));q.p.push([a.x,a.y]);}edStroke(E,q,Math.max(0,q.p.length-1-(m.getCoalescedEvents?.().length||1)));edMaskUp(E);};
-    q.p.push(Object.values(edSource(E,edAt(E,e))));edStroke(E,q,0);edMaskUp(E);s.onpointermove=m=>{edDot(m);put(m);};s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;E.strokes.push(q);if($('#eUndo'))$('#eUndo').disabled=false;edFoot();};return;
+    const rub=E.brush==='rub',list=rub?E.rubs:E.strokes,m0=rub?E.rub:E.mask,up=rub?edRubUp:edMaskUp;E.rubbing=rub;
+    const q={add:E.brush==='add',r:E.brushSize/100*Math.max(E.crop.w,E.crop.h)/2/E.z/Math.max(E.W,E.H),p:[]},put=m=>{for(const c of m.getCoalescedEvents?.()||[m]){const a=edSource(E,edAt(E,c));q.p.push([a.x,a.y]);}edStroke(m0,q,Math.max(0,q.p.length-1-(m.getCoalescedEvents?.().length||1)),rub);up(E);};
+    q.p.push(Object.values(edSource(E,edAt(E,e))));edStroke(m0,q,0,rub);up(E);s.onpointermove=m=>{edDot(m);put(m);};s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;E.rubbing=false;if(ED!==E)return;list.push(q);if(rub)edPanel();else if($('#eUndo'))$('#eUndo').disabled=false;edFoot();};return;
   }
   let x=e.clientX,y=e.clientY;s.onpointermove=m=>{const V=E.view;E.vx-=(m.clientX-x)/V.w*V.tile[2];E.vy-=(m.clientY-y)/V.h*V.tile[3];x=m.clientX;y=m.clientY;edDraw();};
   s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};
@@ -378,31 +387,67 @@ function edDot(e){
 $('#eStage').onpointermove=edDot;$('#eStage').onpointerleave=()=>$('#eDot')?.remove();
 
 /* ---- maska popredi: co nasla AI a tahy stetcem pres ni ---- */
-function edStroke(E,q,from){
-  const m=E.mask,W=m.cv.width,H=m.cv.height,g=m.g,r=Math.max(.75,q.r*Math.max(W,H));g.save();g.lineCap=g.lineJoin='round';g.strokeStyle=g.fillStyle=q.add?'#fff':'#000';g.shadowColor=g.strokeStyle;g.shadowBlur=r*.35;g.lineWidth=r*1.7;
+function edStroke(m,q,from,hard){ // hard = ostry okraj presne v sirce stetce (guma)
+  const W=m.cv.width,H=m.cv.height,g=m.g,r=Math.max(.75,q.r*Math.max(W,H));g.save();g.lineCap=g.lineJoin='round';g.strokeStyle=g.fillStyle=q.add?'#fff':'#000';g.shadowColor=g.strokeStyle;g.shadowBlur=hard?0:r*.35;g.lineWidth=r*(hard?2:1.7);
   g.beginPath();const P=q.p.slice(from);g.moveTo(P[0][0]*W,P[0][1]*H);if(P.length===1)g.lineTo(P[0][0]*W+.01,P[0][1]*H);for(const [x,y] of P.slice(1))g.lineTo(x*W,y*H);g.stroke();g.restore();
 }
-function edMaskPaint(E){const m=E.mask;m.g.drawImage(m.ai,0,0);for(const q of E.strokes)edStroke(E,q,0);edMaskUp(E);}
+function edMaskPaint(E){const m=E.mask;m.g.drawImage(m.ai,0,0);for(const q of E.strokes)edStroke(m,q,0);edMaskUp(E);}
 function edMaskUp(E){painter().load('mask',E.mask.cv);E.ver++;edDraw();}
-async function edCut(E){
-  const alive=()=>ED===E,paint=(phase,part)=>{$('#ePhase').textContent=t({download:'Stahuji model (jen poprvé)',wait:'Čekám na grafickou kartu',run:'Hledám popředí'}[phase]||'Stahuji fotku ze zařízení')+(phase==='download'?' '+Math.floor(100*(part||0))+' %':'');$('#eRun .bar').hidden=phase!=='download';$('#eRun .bar i').style.width=100*(part||0)+'%';};
+/* ---- guma: zacmarana mista (v E.rub cerne) a zaplaty, ktere na ne namalovala AI ---- */
+function edRubPaint(E){
+  if(!E.rub){const k=Math.min(1,2048/Math.max(E.W,E.H)),[cv,g]=edCanvas(Math.max(1,Math.round(E.W*k)),Math.max(1,Math.round(E.H*k)));E.rub={cv,g};}
+  const m=E.rub;m.g.fillStyle='#fff';m.g.fillRect(0,0,m.cv.width,m.cv.height);for(const q of E.rubs)edStroke(m,q,0,true);edRubUp(E);
+}
+function edRubUp(E){painter().load('rub',E.rub.cv);edDraw();}
+const edAfter=E=>E.erased.map(p=>p.id);
+/* slozi fotku znovu z originalu a zaplat; mimo zaplaty jsou body originalu */
+async function edPatch(E){
+  const s=await api('/api/edit_status?job='+E.job),get=async q=>{const r=await fetch(`/api/edit_image?job=${E.job}&kind=${q}`);if(!r.ok)throw new Error((await r.json()).error);return r.blob();};
+  const src=await edDecode(await get('source'),s.rotate,s.wide),list=[];for(const p of E.erased)list.push([p,await createImageBitmap(await get('patch&n='+p.id))]);
+  if(ED!==E)return;const P=painter();
+  if(!list.length){P.drop('first');edBase(E,src,E.wide);}
+  else{
+    if(!P.tex.first)P.load('first',src,true);
+    const [cv,g]=edCanvas(src.width,src.height,E.wide),k=src.width/list[0][0].W;g.drawImage(src,0,0);src.close?.();
+    for(const [p,im] of list){g.drawImage(im,p.x*k,p.y*k,p.w*k,p.h*k);im.close();}
+    edBase(E,cv,E.wide);cv.width=cv.height=1;
+  }
+  edDraw();edLooks();edPanel();edFoot();
+  if(E.mask)await edCut(E,true); // popredi se musi najit znovu, jinak by v masce zustala vymazana postava
+}
+async function edErase(E){
+  const n=await edCompute(E,'erase',{strokes:E.rubs.map(q=>({r:q.r,p:q.p})),after:edAfter(E)},'Mažu',async s=>{E.erased.push(s.erase);E.rubs=[];edRubPaint(E);await edPatch(E);});
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.'),'ok');
+}
+async function edUnerase(E){
+  const last=E.erased.pop();edSay('');E.cutting=true;edPanel();
+  try{await edPatch(E);}catch(e){if(ED===E){E.erased.push(last);edSay(t(e.message),'bad');}}
+  finally{E.cutting=false;if(ED===E){edPanel();edFoot();}}
+}
+/* spusti vypocet AI, ukazuje prubeh a po dokonceni zavola done(stav); true = povedlo se */
+async function edCompute(E,kind,body,label,done){
+  const alive=()=>ED===E,paint=(phase,part)=>{$('#ePhase').textContent=t({download:'Stahuji model (jen poprvé)',wait:'Čekám na grafickou kartu',run:label}[phase]||'Stahuji fotku ze zařízení')+(phase==='download'?' '+Math.floor(100*(part||0))+' %':'');$('#eRun .bar').hidden=phase!=='download'&&!(phase==='run'&&part);$('#eRun .bar i').style.width=100*(part||0)+'%';};
   E.cutting=true;edPanel();paint('load');$('#eRun').hidden=false;edSay('');$('#eStop').onclick=()=>{E.halt=true;if(E.job)api('/api/edit',{do:'stop',job:E.job}).catch(quiet);};E.halt=false;
   try{
-    if(!await E.ready||!alive()||E.halt)return;
-    await api('/api/edit',{do:'cut',job:E.job});
+    if(!await E.ready||!alive()||E.halt)return false;
+    await api('/api/edit',{do:kind,job:E.job,...body});
     for(;;){
-      const c=(await api('/api/edit_status?job='+E.job)).cut;if(!alive())return;
-      if(c.phase==='error')throw new Error(c.error);if(c.phase==='stopped')return;
-      if(c.phase==='done')break;paint(c.phase,c.part);await edWait(400);
+      const s=await api('/api/edit_status?job='+E.job),c=s[kind];if(!alive())return false;
+      if(c.phase==='error')throw new Error(c.error);if(c.phase==='stopped')return false;
+      if(c.phase==='done'){await done(s);return alive();}paint(c.phase,c.part);await edWait(400);
     }
-    const r=await fetch(`/api/edit_image?job=${E.job}&kind=mask`);if(!r.ok)throw new Error((await r.json()).error);
-    const ai=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none'});if(!alive())return;
-    const [cv,g]=edCanvas(ai.width,ai.height);E.mask={cv,g,ai};E.strokes=[];if(!E.back.mode)E.back.mode='blur';edMaskPaint(E);
-  }catch(e){if(alive())edSay(t(e.message),'bad');}
+  }catch(e){if(alive())edSay(t(e.message),'bad');return false;}
   finally{E.cutting=false;if(alive()){$('#eRun').hidden=true;edPanel();edFoot();}}
 }
+/* najde popredi; again = fotka se pod maskou zmenila, tahy stetcem i zvolene pozadi zustanou */
+const edCut=(E,again)=>edCompute(E,'cut',{after:edAfter(E)},'Hledám popředí',async()=>{
+  const r=await fetch(`/api/edit_image?job=${E.job}&kind=mask`);if(!r.ok)throw new Error((await r.json()).error);
+  const ai=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none'});if(ED!==E)return;
+  const [cv,g]=edCanvas(ai.width,ai.height);E.mask={cv,g,ai};if(!again){E.strokes=[];if(!E.back.mode)E.back.mode='blur';}edMaskPaint(E);
+});
 
 /* ======================= nastroje v panelu ======================= */
+const edNoAi=(E,why)=>`<p>${t(why)}</p><p>${E.installer?t('Spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.'):''}</p>`;
 const edSlider=(id,label,value,min=-100,max=100,step=1)=>`<label class="eS"><span>${t(label)}</span><output>${value.toLocaleString(LOC)}${id==='angle'?'°':''}</output><input type="range" data-s="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 function edSliders(box,on,zero={}){box.querySelectorAll('[data-s]').forEach(i=>{const o=i.parentElement.querySelector('output'),go=()=>{o.textContent=(+i.value).toLocaleString(LOC)+(i.dataset.s==='angle'?'°':'');on(i.dataset.s,+i.value);edDraw();};i.oninput=go;i.onchange=()=>{edLooks();edFoot();};i.ondblclick=()=>{i.value=zero[i.dataset.s]??0;go();edFoot();edLooks();};});}
 const edOpts=(name,l,cur)=>`<div class="opts">${l.map(([k,n])=>`<button data-${name}="${k}" class="${String(k)===String(cur)?'on':''}" aria-pressed="${String(k)===String(cur)}">${t(n)}</button>`).join('')}</div>`;
@@ -425,7 +470,7 @@ const EDIT_TOOLS=[
   }},
   {id:'back',name:'Pozadí',panel(E,box){
     const B=E.back;
-    if(E.ai===false){box.innerHTML=`<p>${t('Pozadí mění místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.')}</p><p>${E.installer?t('Spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.'):''}</p>`;return;}
+    if(E.ai===false){box.innerHTML=edNoAi(E,'Pozadí mění místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.');return;}
     if(!E.mask){box.innerHTML=`<p>${t('AI najde na fotce popředí: lidi, zvířata nebo věci. Samotné popředí se nemění, jen to, co je za ním.')}</p><button class="acc" id="eGo">${t('Najít popředí')}</button>`;$('#eGo').disabled=E.cutting||E.broken||E.ai===undefined;$('#eGo').onclick=()=>edCut(E);return;}
     box.innerHTML=edOpts('b',[['','Beze změny'],['blur','Rozmazat'],['gray','Černobílé'],['color','Barva'],['photo','Jiná fotka'],['cut','Jen postava (PNG)']],B.mode)+
       (B.mode==='blur'?edSlider('blur','Rozmazání',B.blur,1):'')+(B.mode==='color'?`<p><label class="row"><input type="color" id="eColor" value="${B.color}" style="width:60px;height:36px;padding:2px"> ${t('Barva pozadí')}</label></p>`:'')+
@@ -438,6 +483,19 @@ const EDIT_TOOLS=[
     if($('#eLib'))$('#eLib').onclick=()=>edLibrary(E);
     if($('#eFile'))$('#eFile').onclick=()=>{const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>i.files[0]&&edPhoto(E,()=>edDecode(i.files[0]));i.click();};
     if($('#eUndo'))$('#eUndo').onclick=()=>{E.strokes.pop();edMaskPaint(E);edPanel();edFoot();};
+  }},
+  {id:'erase',name:'Guma',panel(E,box){
+    if(E.ai===false){box.innerHTML=edNoAi(E,'Mazání dělá místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.');return;}
+    if(!E.W||!E.full){box.innerHTML='';return;}      // cmarat jde az po originalu, nahled muze mit jine rozmery
+    if(!E.rub)edRubPaint(E);
+    const off=E.cutting||E.saving,none=off||!E.rubs.length;E.brush=off?null:'rub';if(off)$('#eDot')?.remove();
+    box.innerHTML=`<p>${t('Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.')}</p>`+edSlider('size','Velikost štětce',E.brushSize,1,40)+
+      `<p class="row"><button class="acc" id="eWipe" ${none?'disabled':''}>${t('Vymazat')}</button><button id="eUndo" ${none?'disabled':''}>${t('Zpět o tah')}</button><button id="eNone" ${none?'disabled':''}>${t('Zrušit tahy')}</button></p>`+
+      (E.erased.length?`<p><button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední mazání')}</button></p>`:'')+`<p>${t('AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.')}</p>`;
+    edSliders(box,(k,v)=>{E.brushSize=v;},{size:6});
+    const redo=()=>{edRubPaint(E);edPanel();edFoot();};
+    $('#eWipe').onclick=()=>edErase(E);$('#eUndo').onclick=()=>{E.rubs.pop();redo();};$('#eNone').onclick=()=>{E.rubs=[];redo();};
+    if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
   }}];
 async function edPhoto(E,load){
   let src;try{src=await load();}catch(e){if(ED===E)edSay(t(e.message==='Velký náhled se nepodařilo načíst.'?e.message:'Tenhle soubor nejde otevřít jako obrázek.'),'bad');return;}
@@ -466,9 +524,9 @@ function edLooks(){clearTimeout(edLooksT);edLooksT=setTimeout(()=>{ // nahledy f
 
 /* ======================= ulozeni ======================= */
 function edFoot(){
-  const E=ED,box=$('#eSave');if(!E)return;const cut=E.mask&&E.back.mode==='cut',off=E.broken||E.saving||!E.W||!edChanged(E);
+  const E=ED,box=$('#eSave');if(!E)return;const cut=E.mask&&E.back.mode==='cut',open=E.rubs.length>0,off=E.broken||E.saving||E.cutting||open||!E.W||!edChanged(E);
   box.innerHTML=`<h3>${E.many?tf('Uložit nové kopie ({0})',num(E.many.length)):t('Uložit novou kopii')}</h3><div class="row"><button class="${cut?'':'acc'}" id="eMon" ${off||cut?'disabled':''}>${t('Do Monumentu')}</button><button class="${cut?'acc':''}" id="eDir" ${off?'disabled':''}>${t('Do složky')}</button></div>
-    <p>${t(cut?'Fotka se vystřihla jako PNG s průhledným pozadím, uloží se do složky.':!E.broken&&E.W&&!edChanged(E)?'Nejdřív něco uprav, kopie by byla stejná jako originál.':'Originál zůstane beze změny.')}</p>`;
+    <p>${t(open?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':cut?'Fotka se vystřihla jako PNG s průhledným pozadím, uloží se do složky.':!E.broken&&E.W&&!edChanged(E)?'Nejdřív něco uprav, kopie by byla stejná jako originál.':'Originál zůstane beze změny.')}</p>`;
   $('#eMon').onclick=()=>edGo(E,{to:'monument'});
   $('#eDir').onclick=()=>pickFolder(PREF.fixDir||PREF.dir||'',p=>{dlg.close();if(p){PREF.fixDir=p;savePref();edGo(E,{to:'folder',dir:p});}});
 }

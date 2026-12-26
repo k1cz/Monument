@@ -1,4 +1,5 @@
 """Uprava fotek bez opravdove AI: misto vypoctu bezi maly nahradni skript, zbytek je skutecny kod."""
+import importlib.util
 import os
 import struct
 import sys
@@ -29,7 +30,11 @@ if mode == "bad":
     print(json.dumps({"error": "Nejde to"}), flush=True)
     sys.exit(1)
 if kind == "cut":
-    open(os.path.join(job["dir"], "mask.png"), "wb").write(b"\\x89PNG" + str(job["rotate"]).encode())
+    open(os.path.join(job["dir"], "mask.png"), "wb").write(b"\\x89PNG" + str(job["rotate"]).encode() + b"+" * len(job["after"]))
+elif kind == "erase":
+    open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNGpatch%d" % job["id"])
+    print(json.dumps({"phase": "done", "x": 3, "y": 4, "w": 5, "h": 6, "W": 40, "H": 30, "after": len(job["after"])}), flush=True)
+    sys.exit()
 else:
     os.rename(os.path.join(job["dir"], "source.heic"), os.path.join(job["dir"], "source.jpg"))
 print(json.dumps({"phase": "done"}), flush=True)
@@ -135,6 +140,36 @@ class EditTest(unittest.TestCase):
         self.wait(jid, "cut", ("done",))
         self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "mask"}), ("image/png", b"\x89PNG0"))
 
+    def test_eraser_makes_patches_that_build_on_each_other(self):
+        jid, dot = self.open(), [{"r": 0.1, "p": [[0.5, 0.5], [0.6, 0.5]]}]
+        ask = lambda **p: photo_edit.post(ms, "/api/edit", dict({"job": jid}, **p))
+        for bad in (None, [], [{"r": 0.1, "p": []}], [{"r": 0.1, "p": [["a", 1]]}], [{"r": 5, "p": [[0, 0]]}], [{"r": 0.1, "p": [[float("nan"), 0]]}]):
+            with self.assertRaises(photo_edit.EditError):
+                ask(do="erase", strokes=bad)
+        with self.assertRaises(photo_edit.EditError):
+            ask(do="erase", strokes=dot, after=[1])                         # takova zaplata neni
+        with mock.patch.dict(os.environ, EDIT_TEST="slow"):
+            ask(do="erase", strokes=dot)
+            self.wait(jid, "erase", ("run",))
+            self.assertTrue(photo_edit.cutting())
+            for busy in ("erase", "cut"):
+                with self.assertRaises(photo_edit.EditError):
+                    ask(do=busy, strokes=dot)
+            ask(do="stop")
+            self.wait(jid, "erase", ("stopped",))
+        for n in (1, 2):
+            ask(do="erase", strokes=dot, after=list(range(1, n)))
+            self.assertEqual(self.wait(jid, "erase", ("done", "error")), {"phase": "done", "id": n, "x": 3, "y": 4, "w": 5, "h": 6, "W": 40, "H": 30})
+            self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "patch", "n": str(n)}), ("image/png", b"\x89PNGpatch%d" % n))
+        for n in (None, "3", "../1"):
+            with self.assertRaises(photo_edit.EditError):
+                photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "patch", "n": n})
+        for after, mask in (([], b"\x89PNG0"), ([1, 2], b"\x89PNG0++"), ([1, 2], b"\x89PNG0++"), ([], b"\x89PNG0")):    # popredi se hleda na fotce po mazani
+            ask(do="cut", after=after)
+            self.wait(jid, "cut", ("done",))
+            self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "mask"})[1], mask)
+        self.assertEqual(self.writes(), [])
+
     def test_closing_stops_the_worker_and_cleans_up(self):
         jid = self.open()
         folder = photo_edit.JOBS[jid]["dir"]
@@ -212,6 +247,54 @@ class ExifTest(unittest.TestCase):
         self.assertTrue(exif_write.wide_gamut(jpeg(4, 3, (0xE2, icc + "Display P3".encode("utf-16-be")))))
         self.assertFalse(exif_write.wide_gamut(jpeg(4, 3, (0xE2, icc + b"sRGB"))))
         self.assertFalse(exif_write.wide_gamut(b"nic"))
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("torch", "numpy", "PIL")), "needs the AI add-on")
+class FillTest(unittest.TestCase):
+    """Skladani domalovanych mist; misto site LaMa je tu jednobarevna vypln."""
+
+    def setUp(self):
+        import numpy as np
+        import torch
+        import edit_worker
+        import erase_fill
+        self.np, self.worker, self.fill = np, edit_worker, erase_fill
+
+        class Net:
+            device = "cpu"
+
+            def __call__(self, x, m):
+                self.seen = max(getattr(self, "seen", 0), *x.shape[-2:])
+                self.pink = bool(((x[:, 1] < .1) & (m[:, 0] == 0)).any())
+                return x * (1 - m) + m * (x * (1 - m)).sum((2, 3), keepdim=True) / (1 - m).sum()
+        self.net = Net()
+        self.photo = np.random.default_rng(1).integers(90, 160, (1300, 1500, 3), np.uint8)
+
+    def test_only_brushed_pixels_change_and_the_texture_is_full_size(self):
+        np, strokes = self.np, [{"r": .2, "p": [[.5, .5], [.55, .5]]}, {"r": .004, "p": [[0, .05], [1, .06]]}]
+        hole = self.worker.brushed((1500, 1300), strokes)
+        self.assertEqual((bool(hole[650, 460]), bool(hole[650, 440]), bool(hole[940, 780]), bool(hole[960, 780])), (True, False, True, False))
+        self.photo[hole] = (255, 0, 255)            # mazana vec nesmi prosaknout ani do vysledku, ani do toho, co vidi sit
+        out = self.fill.fill(self.photo, hole, self.net)
+        self.assertTrue((out[~hole] == self.photo[~hole]).all())
+        self.assertFalse(self.net.pink)
+        self.assertLess(self.net.seen, 1000)
+        self.assertLess(out[hole][:, 0].max(), 200)
+        self.assertGreater(out[hole][:, 1].min(), 50)
+        middle = out[550:750, 650:850].astype(float)
+        self.assertGreater(np.diff(middle, axis=0).std(), .7 * np.diff(self.photo[1000:1200, 100:300].astype(float), axis=0).std())
+        self.assertGreater(self.fill.memory(hole), 600)
+
+    def test_every_brushed_pixel_belongs_to_a_piece(self):
+        np = self.np
+        for size in ((1, 1), (7, 900), (1300, 1500), (4000, 64)):
+            hole = np.random.default_rng(2).random(size) < .002
+            hole[0, 0] = hole[-1, -1] = True
+            left = hole.copy()
+            for n, unit, box, (a, b, c, d) in self.fill.pieces(hole):
+                self.assertTrue(box[0] <= a < c <= box[2] and box[1] <= b < d <= box[3])
+                left[b:d, a:c] = False
+            self.assertFalse(left.any())
 
 
 class WholeTest(unittest.TestCase):

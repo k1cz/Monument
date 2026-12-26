@@ -8,13 +8,13 @@ pritom necte nic a trva to par sekund. Kategorie je jen odhad, proto se nic nepr
 """
 import json
 import os
-import re
 import subprocess
 import threading
 import zlib
 
 import ai_env
 import ai_search
+import video_source
 
 # Cemu se obrazek podoba nejvic. "photo" jsou obycejne fotky a jejich vety jsou tu hlavne proto, aby se do ostatnich skupin
 # nedostalo, co se jim jen podoba (dite, ktere kresli, clovek u pocitace). Vektory vet jsou v photo_kinds.bin; po zmene vet
@@ -60,8 +60,6 @@ PROMPTS = {
 FILE = os.path.join(ai_env.APP_DIR, "photo_kinds.bin")      # radek pro kazdou vetu, 1152 x float16
 KINDS = [k for k in PROMPTS if k != "photo"]
 SURE = 0.5                  # od jake pravdepodobnosti se obrazek do skupiny zaradi
-# IMG-20201224-WA0003.jpg, VID-..., i s predponou nebo priponou od jinych programu; "WhatsApp Image 2021-..." z pocitace
-_WHATSAPP = re.compile(r"\d-WA\d+|whatsapp", re.I)
 _lock = threading.Lock()
 _job = {"proc": None, "error": None}
 
@@ -109,7 +107,7 @@ def view(app):
         plain = [i for i in photos if not own[i].get("camera_id")]
     known = {i for p in lib["people"] for i in p["ids"]} & photos
     kinds, todo, unread = _sorted(items)
-    kinds.update(wa=[i for i, n in names.items() if _WHATSAPP.search(n)], plain=plain)
+    kinds.update(wa=[i for i, n in names.items() if video_source.WHATSAPP.search(n)], plain=plain)
     nobody = photos - known
     return dict(status(), rev=rev, kinds=kinds, todo=todo, unread=unread, stranger=sorted(nobody & faces),
                 noface=sorted(nobody - faces), size={i: size[i] for i in nobody.union(*kinds.values())})

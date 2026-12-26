@@ -39,6 +39,7 @@ import share_read
 from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
 import video_compress
+import video_source
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, FileBody, name_key
 from tag_names import TAG_CS
@@ -1500,8 +1501,11 @@ def view_cleanup():
             for r, pid, sure in face_links(CAT):
                 if pid and sure:
                     people.setdefault(r.get("content_id"), set()).add(pid)
+            cams = {k: camera_name(v) for k, v in CAT.tables["camera"].items() if v.get("display_name") or v.get("model")}
             moving = {i for i, c in own.items() if videos.known(c)}
+        made_by = video_source.sources(own.values(), lambda c: cams.get(c.get("camera_id")), shot_time)
         CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving)
+        CLEANUP["data"]["from"] = made_by
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
@@ -1604,7 +1608,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=
     skip = set(shots)
     blurry = sorted((i for i, v in looks.items() if v[4] < BLUR_LIMIT and i not in skip and own[i]["type"] == 1),
                     key=lambda i: (looks[i][4], i))
-    videos = sorted((i for i, c in own.items() if c["type"] == 2), key=lambda i: (-size(i), i))[:500]
+    videos = sorted((i for i, c in own.items() if c["type"] == 2), key=lambda i: (-size(i), i))
     broken = sorted((i for i, v in bad.items() if not v[1]), key=lambda i: (-(times[i] or 0), -i))
     used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos, broken)
     return {"rev": key[0], "copies": copies, "series": series, "blurry": blurry, "shots": shots, "videos": videos,
@@ -3887,6 +3891,7 @@ const EN={
 'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Všechny roky':'All years','Všechny měsíce':'All months','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
 'podle obličejů':'by faces','obličeje neposouzené':'faces not judged','Skupin: {0}':'Groups: {0}','návrh podle obličejů: {0}':'suggested by faces: {0}',
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
+'Všechna zařízení':'All devices','Neznámé zařízení':'Unknown device','U většiny videí Monument zařízení nezná. Studio ho pozná podle názvu souboru a podle fotek ze stejné doby.':'The Monument does not know the device for most videos. Studio tells it from the file name and from photos taken around the same time.',
 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.':'Nothing here. Try another period or kind of groups.',
 'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Marks the worse photos in the groups you see now. From different dates it takes only clear smaller copies. Skips favorites and album photos. Deletes nothing.',
 'zmenšená kopie':'smaller copy','starší datum':'older date','datum jen tady':'only this one has a date','místo jen tady':'only this one has a place','potvrzený obličej jen tady':'confirmed face only here','Převzít datum':'Take over the date','Větší fotka má datum menší kopie.':'The larger photo now has the date of the smaller copy.',
@@ -4659,16 +4664,18 @@ function cleanList(){
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
   CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
-  const out=CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g)));
+  const out=CUNITS.filter(u=>inPeriod(u)&&inSource(u)&&(!g||CKINDS[CF.kind][1](u.g)));
   if(inKinds()&&out.length>KMONTHS)out.forEach(u=>CGROUP.set(u.list[0].id,u.m)); // dlouhy seznam po mesicich, at ma "Vybrat vse" rozumny rozsah
   return out.flatMap(u=>u.list);
 }
 /* Obdobi a druh skupin. Drzi se pri prepinani prehledu, aby slo mesic uklidit cely. */
 const CKINDS={all:['Všechny skupiny',()=>true],marks:['Jen se štítkem',g=>!!g.marks],faces:['Obličeje posouzené',g=>g.faces===true],wait:['Obličeje neposouzené',g=>g.faces===false]};
-let CF={y:'',m:'',kind:'all'},CUNITS=[];
+let CF={y:'',m:'',kind:'all',src:null},CUNITS=[];
 const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
 const KMONTHS=300;
-const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
+/* Zarizeni, ktere video natocilo; prazdny nazev = nezname. */
+const inSource=u=>cleanTab()!=='videos'||CF.src===null||CLEAN.from[u.list[0].id]===CF.src;
+const cleanFiltered=()=>!!CF.y||(cleanTab()==='videos'&&CF.src!==null)||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
 const cleanFar=g=>new Set(Object.keys(g.small||{}).filter(i=>BYID.has(g.small[i])).map(Number)); // predloha musi v knihovne porad byt
@@ -4696,7 +4703,7 @@ function cleanFilt(list){
   SEL.forEach(i=>{if(!seen.has(i)){SEL.delete(i);gone+=BYID.has(i);}});
   if(SEL.size<was)selChanged();
   if(gone)toast(tf('Z výběru zmizelo, co teď není vidět: {0}.',items(gone)));
-  const g=cleanGroups(),kind=CUNITS.filter(u=>!g||CKINDS[CF.kind][1](u.g)),count=f=>kind.filter(f).length;
+  const g=cleanGroups(),kind=CUNITS.filter(u=>inSource(u)&&(!g||CKINDS[CF.kind][1](u.g))),count=f=>kind.filter(f).length;
   const pick=(label,value,opts,set)=>{const s=document.createElement('select');s.setAttribute('aria-label',t(label));
     opts.forEach(([v,name,n])=>s.add(new Option(name+(n==null?'':' ('+num(n)+')'),v,false,v===value)));
     s.onchange=()=>{set(s.value);ANCHOR=null;$('#photos').scrollTop=0;buildList();};box.append(s);};
@@ -4706,6 +4713,12 @@ function cleanFilt(list){
   if(CF.y&&CF.y!=='none'){
     const name=new Intl.DateTimeFormat(LOC,{month:'long',timeZone:'UTC'}),all=[...Array(12).keys()].map(n=>String(n+1).padStart(2,'0'));
     pick('Měsíc',CF.m,[['',t('Všechny měsíce'),count(u=>u.m.startsWith(CF.y))],...all.map(m=>[m,cap(name.format(Date.UTC(2020,+m-1,1))),count(u=>u.m===CF.y+'-'+m)]).filter(o=>o[2]||o[0]===CF.m)],v=>{CF.m=v;});
+  }
+  if(cleanTab()==='videos'){
+    const by=new Map(CF.src===null?[]:[[CF.src,[]]]),all=CUNITS.filter(inPeriod).map(u=>u.list[0].id),sum=ids=>' ('+num(ids.length)+' · '+mb(cleanBytes(ids))+')';
+    all.forEach(i=>{const k=CLEAN.from[i]??'';by.has(k)?by.get(k).push(i):by.set(k,[i]);});
+    pick('Zařízení',CF.src===null?'all':'='+CF.src,[['all',t('Všechna zařízení')+sum(all)],...[...by].sort((a,b)=>cleanBytes(b[1])-cleanBytes(a[1])).map(([k,ids])=>['='+k,(k||t('Neznámé zařízení'))+sum(ids)])],v=>{CF.src=v==='all'?null:v.slice(1);});
+    box.lastChild.title=t('U většiny videí Monument zařízení nezná. Studio ho pozná podle názvu souboru a podle fotek ze stejné doby.');
   }
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
   if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');

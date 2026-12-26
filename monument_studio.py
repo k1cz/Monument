@@ -57,6 +57,7 @@ import safe_file
 import studio_launcher
 import studio_log
 import updates
+import web_access
 
 # ======================= CONFIG (vychozi hodnoty) =======================
 CONFIG = {
@@ -260,8 +261,8 @@ def phone_code():
 
 
 # ======================= hledani zarizeni v mistni siti =======================
-def local_ips():
-    """Adresy tohoto pocitace v soukromych sitich, prvni je ta, pres kterou chodi ven."""
+def local_ips(vpn=False):
+    """Adresy tohoto pocitace v soukromych sitich, prvni je ta, pres kterou chodi ven. vpn prida i rozsah, ktery rozdava Tailscale."""
     ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -283,7 +284,8 @@ def local_ips():
         if len(o) != 4 or ip.startswith("127."):
             continue
         private = (o[0] == "10" or (o[0] == "192" and o[1] == "168") or
-                   (o[0] == "172" and o[1].isdigit() and 16 <= int(o[1]) <= 31))
+                   (o[0] == "172" and o[1].isdigit() and 16 <= int(o[1]) <= 31) or
+                   (vpn and o[0] == "100" and o[1].isdigit() and 64 <= int(o[1]) <= 127))
         if private and ip not in out:
             out.append(ip)
     return out
@@ -3235,7 +3237,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data)
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
-            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
+            or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
             or night.get(p) or motion_store.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
@@ -3362,7 +3364,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         done = (photo_repair.post(app, p, payload) or photo_edit.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
-                or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
+                or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
         if done:
             return self._send(200, done)
@@ -3423,6 +3425,7 @@ input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px;margin:0}
 label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);cursor:pointer;white-space:nowrap}
 .muted{color:var(--dim)}
 .app{display:flex;height:100%}
+.remote #updBtn,.remote .nav a[href="#explorer"]{display:none}
 .side{width:210px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .brand{padding:17px 16px 11px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:9px}
 .brand i{width:11px;height:11px;border-radius:3px;background:var(--acc)}
@@ -3652,7 +3655,24 @@ input::placeholder{color:#7f8798}
   #user{margin:0 4px 6px;padding:5px 2px;font-size:11px;background-image:none}
   .brand{justify-content:center;padding-inline:0}
   #vInfo{height:42vh;flex-direction:column;gap:12px}.vfacts,.vmore{flex:none;overflow:visible}.vfacts dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .nav{padding-inline:4px}.foot{padding:9px 4px;text-align:center}
+  /* tlacitka a filtry v jednom radku, ktery jde posouvat prstem, at na fotky zbyde misto */
+  .top{flex-wrap:wrap;gap:6px 10px;padding:8px 12px}#title{flex:0 1 auto;max-width:none;min-width:0}#sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}.top .sp{display:none}
+  #syncBtn,#updBtn{padding:5px 9px;font-size:13px;margin-left:auto}#q{order:-2}#fBtn{order:-1}
+  #actions{order:9;width:100%}#actions:empty{display:none}
+  #actions,.tools,#chips,.selbar{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}
+  :is(#actions,.tools,#chips,.selbar)>*{flex:none}:is(#actions,.tools,#chips,.selbar)::-webkit-scrollbar{display:none}
+  .tools{padding:8px 12px}.tools input[type=search]{width:210px}#cScanBox{margin-left:0}
+  .scroll{padding:12px}#photos{padding:0 46px 0 12px}#years{right:4px}
+  .gh{white-space:nowrap;overflow:hidden;font-size:13px}.gh span{font-size:12px}.gh button{position:sticky;right:0;flex:none;margin-left:auto}
+  .tiles,.tiles.wide,.tiles.round{grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:16px 12px}
+  .card{padding:14px}.kv{grid-template-columns:minmax(80px,2fr) 3fr}
+  .selbar{bottom:10px;width:calc(100% - 16px);max-width:none}
+  #viewer .vtop{flex-wrap:wrap;gap:0;padding:4px 6px}#viewer .vtop .sp{order:1;flex:0 0 100%}#viewer .vtop .sp~button{order:2;flex:1;justify-content:center;padding:9px 0}
+  #vTitle{flex:1;min-width:0}#vPos{padding-right:8px}.stage>button{width:40px;height:40px}#vPrev{left:4px}#vNext{right:4px}
 }
+/* bez mysi neni jak na neco najet, proto je videt hned */
+@media(hover:none){.cell .chk,.gh button{opacity:1}.cell .chk::before{content:"";position:absolute;inset:-9px}.cell:hover img.ld,.tile:hover .ph img{transform:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -3743,6 +3763,7 @@ input::placeholder{color:#7f8798}
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
+const REMOTE=document.body.classList.contains('remote');      // stranka otevrena z jineho zarizeni, viz web_access.py
 /* ---- zaznam chyb: stranka je posila Studiu, ktere je zapise do logs/studio.log ---- */
 const PLOG=[],OPEN=new Map();let plogT=0;
 function pageLog(text){if(PLOG.length<50)PLOG.push({text:String(text).slice(0,1500),at:location.hash.slice(1),t:Date.now()});plogT=plogT||setTimeout(plogSend,1500);}
@@ -3878,6 +3899,14 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
+'Studio v prohlížeči mobilu':'Studio in a phone browser','Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče, aktualizace Studia a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.':'This page then opens on a phone or another computer too, at home or over a VPN. Each device signs in once with a code from this screen and can do almost everything you can here, including deleting photos. Keys, Studio updates and signing in more devices stay on this computer only. Do not open the port to the internet on your router.',
+'Adresa':'Address','Povolit přístup z jiných zařízení':'Allow access from other devices','Povolit přístup z jiných zařízení?':'Allow access from other devices?','Přihlásit zařízení':'Sign in a device','přihlášené {0}':'signed in {0}','Odhlásit':'Sign out','Odhlásit zařízení?':'Sign out the device?',
+'Studio začne odpovídat i mimo tenhle počítač, ale jen přihlášeným zařízením z domácí sítě a VPN. Windows se může zeptat na povolení, stačí soukromé sítě.':'Studio will also answer outside this computer, but only signed-in devices from the home network and VPN. Windows may ask for permission; private networks are enough.',
+'Naskenuj kód fotoaparátem mobilu a otevři odkaz. Prohlížeč napřed varuje, že certifikát nezná: Studio si ho vyrobilo samo. Zvol Rozšířená nastavení a Pokračovat.':'Scan the code with the phone camera and open the link. The browser first warns that it does not know the certificate: Studio made it itself. Choose Advanced and Proceed.',
+'Kód platí jen jednou a za 5 minut zmizí. Kdo ho naskenuje, dostane se do Studia.':'The code works once and disappears in 5 minutes. Whoever scans it gets into Studio.','Pro další použití ho bude potřeba znovu přihlásit kódem.':'To use it again you will need to sign it in with a code.',
+'Studio z jiného zařízení':'Studio from another device','Připojení k Monumentu, síťová složka, aktualizace Studia a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.':'The connection to the Monument, the network folder, Studio updates and signed-in devices are set only on the computer that runs Studio.',
+'Tohle jde jen přímo na počítači se Studiem':'This works only on the computer that runs Studio','Tohle zařízení není přihlášené':'This device is not signed in',
+'Soubor web_access.json je poškozený, přístup z jiných zařízení je vypnutý':'The file web_access.json is damaged, access from other devices is off','Nejdřív přístup z jiných zařízení zapni':'Turn on access from other devices first','Přihlášených zařízení už je moc, nějaké nejdřív odhlas':'Too many devices are signed in, sign one out first',
 'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, have large videos made smaller and hand over videos over 50 MB, which Studio copies to the Monument through the network folder. The original of a smaller video goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
@@ -4093,6 +4122,7 @@ async function api(path,body,signal){
   }catch(e){if(!signal?.aborted)pageLog(path+' failed after '+took()+': '+e);throw new Error('Monument Studio neodpovídá. Běží ještě jeho okno?');}
   finally{clearTimeout(late);OPEN.delete(key);}
   if(Date.now()-start>5000)pageLog(path+' took '+took());
+  if(REMOTE&&r.status===401)location.replace('/pair');
   if(!r.ok)throw new Error(d.error||tf('Chyba {0}',r.status));
   return d;
 }
@@ -5157,6 +5187,14 @@ async function info(id){
 }
 const step=d=>{if(LIST[VP+d]){VP+=d;show();}};
 $('#vClose').onclick=closeViewer;$('#vPrev').onclick=()=>step(-1);$('#vNext').onclick=()=>step(1);
+{ // tahnuti prstem do strany listuje; priblizenou stranku a ovladani videa nechava byt
+  const s=$('#viewer .stage');let from=null;
+  s.addEventListener('touchstart',e=>{from=e.touches.length===1&&e.target.tagName!=='VIDEO'&&(window.visualViewport?.scale||1)<1.05?e.touches[0]:null;},{passive:true});
+  s.addEventListener('touchend',e=>{
+    if(!from)return;const p=e.changedTouches[0],x=p.clientX-from.clientX,y=p.clientY-from.clientY;from=null;
+    if(Math.abs(x)>60&&Math.abs(x)>2*Math.abs(y)){const b=$(x<0?'#vNext':'#vPrev');if(!b.hidden)b.click();}
+  });
+}
 $('#vInf').onclick=()=>{PREF.info=!PREF.info;savePref();$('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(VID);};
 $('#vDl').onclick=()=>{const a=document.createElement('a');a.href=img(VID,'orig')+'&dl=1';a.download='';a.click();};
 $('#vSel').onclick=()=>{SEL.has(VID)?SEL.delete(VID):SEL.add(VID);selChanged();};
@@ -5596,12 +5634,13 @@ function explorerPage(){
   $('#xF').onsubmit=async e=>{e.preventDefault();$('#xO').textContent='Čekám na odpověď';try{const r=await api('/api/raw?path='+encodeURIComponent($('#xP').value.trim()));$('#xO').textContent=`HTTP ${r.status} · ${r.content_type}\n\n`+(r.json!=null?JSON.stringify(r.json,null,2):r.text||t('(prázdné)'));}catch(x){$('#xO').textContent=x.message;}};
   $('#page').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{$('#xP').value=b.dataset.p;$('#xF').requestSubmit();});
 }
-async function phoneCode(url,where,warn){
-  let rows;try{rows=(await api(url,{})).rows;}catch(e){return fail(e);}
+async function phoneCode(url,where,warn,body={}){
+  let got;try{got=await api(url,body);}catch(e){return fail(e);}
+  const rows=got.rows;
   const n=rows.length+8;
   let path='';rows.forEach((r,y)=>[...r].forEach((v,x)=>{if(v==='1')path+=`M${x+4} ${y+4}h1v1h-1z`;}));
-  openDlg(`<h2>Připojit telefon</h2><p>${t(where)}</p><svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR kód" shape-rendering="crispEdges" style="display:block;width:min(100%,340px);margin:0 auto;border-radius:8px"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${path}"/></svg><p style="margin:14px 0 0;color:var(--bad)">${t(warn)}</p><div class="btns"><button data-close>Zavřít</button></div>`);
-  const timer=setTimeout(()=>dlg.close(),120000);
+  openDlg(`<h2>Připojit telefon</h2><p>${t(where)}</p><svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR kód" shape-rendering="crispEdges" style="display:block;width:min(100%,340px);margin:0 auto;border-radius:8px"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${path}"/></svg>${got.url?`<p style="margin:12px 0 0;overflow-wrap:anywhere;font-size:12px;user-select:all">${esc(got.url)}</p>`:''}<p style="margin:14px 0 0;color:var(--bad)">${t(warn)}</p><div class="btns"><button data-close>Zavřít</button></div>`);
+  const timer=setTimeout(()=>dlg.close(),(got.life||120)*1000);
   dlg.addEventListener('close',()=>{clearTimeout(timer);dlg.innerHTML='';},{once:true});
 }
 let plTimer;
@@ -5625,7 +5664,39 @@ async function phonesCard(){
   c.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>ask('Odpojit telefon?','Pro další použití ho bude potřeba znovu připojit kódem.','Odpojit',()=>act({do:'drop',id:b.dataset.drop})));
   plTimer=setTimeout(phonesCard,5000);
 }
+let waTimer,waHost='';
+/* Studio v prohlizeci jineho zarizeni, viz web_access.py */
+async function webCard(){
+  clearTimeout(waTimer);let s;try{s=await api('/api/web');}catch(e){return;}
+  const c=$('#waCard');if(!c)return;
+  if(c.contains(document.activeElement)&&document.activeElement.tagName==='SELECT'){waTimer=setTimeout(webCard,5000);return;}
+  const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
+  if(!s.hosts.includes(waHost))waHost=s.hosts[0]||'';
+  c.innerHTML=`<h2>${t('Studio v prohlížeči mobilu')}</h2><p class="muted" style="margin:0 0 12px">${t('Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče, aktualizace Studia a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.')}</p>`+
+    (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
+    (s.on&&waHost?`<p>${t('Adresa')}: <b style="user-select:all">https://${esc(waHost)}:${s.port}</b></p>`:'')+
+    `<div class="row"><button data-wa="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit přístup z jiných zařízení')}</button>${s.on?`<button data-wa="code" class="acc">${t('Přihlásit zařízení')}</button>`:''}${s.on&&s.hosts.length>1?`<select aria-label="${t('Adresa')}">${s.hosts.map(h=>`<option${h===waHost?' selected':''}>${esc(h)}</option>`).join('')}</select>`:''}</div>`+
+    (s.phones.length?`<div class="kv" style="margin-top:14px">${s.phones.map(p=>`<div>${esc(p.name)}</div><div>${esc(p.seen?tf('naposledy {0}',day(p.seen)):tf('přihlášené {0}',day(p.added)))} <button data-drop="${esc(p.id)}">${t('Odhlásit')}</button></div>`).join('')}</div>`:'');
+  const act=b=>api('/api/web',b).then(webCard,e=>{fail(e);webCard();});
+  c.querySelector('[data-wa=switch]').onclick=()=>{
+    if(s.on)return act({do:'switch',on:false});
+    ask('Povolit přístup z jiných zařízení?','Studio začne odpovídat i mimo tenhle počítač, ale jen přihlášeným zařízením z domácí sítě a VPN. Windows se může zeptat na povolení, stačí soukromé sítě.','Povolit',()=>act({do:'switch',on:true}));
+  };
+  const code=c.querySelector('[data-wa=code]'),pick=c.querySelector('select');
+  if(code)code.onclick=()=>phoneCode('/api/web_code','Naskenuj kód fotoaparátem mobilu a otevři odkaz. Prohlížeč napřed varuje, že certifikát nezná: Studio si ho vyrobilo samo. Zvol Rozšířená nastavení a Pokračovat.','Kód platí jen jednou a za 5 minut zmizí. Kdo ho naskenuje, dostane se do Studia.',{host:waHost});
+  if(pick)pick.onchange=()=>{waHost=pick.value;pick.blur();webCard();};
+  c.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>ask('Odhlásit zařízení?','Pro další použití ho bude potřeba znovu přihlásit kódem.','Odhlásit',()=>act({do:'drop',id:b.dataset.drop})));
+  waTimer=setTimeout(webCard,5000);
+}
+function logCard(){
+  $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Záznam chyb</h2><p class="muted">Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.</p><button id="cLog">Stáhnout záznam</button></div>');
+  $('#cLog').onclick=()=>{location.href='/api/log';};
+}
 function settingsPage(){
+  if(REMOTE){
+    $('#page').innerHTML=`<div class="card"><h2>${t('Studio z jiného zařízení')}</h2><p class="muted" style="margin:0">${t('Připojení k Monumentu, síťová složka, aktualizace Studia a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.')}</p></div>`;
+    return logCard();
+  }
   const f=(id,l,v,ph,t)=>`<label for="${id}">${l}</label><input id="${id}" type="${t||'text'}" value="${esc(v)}" placeholder="${ph||''}" autocomplete="off">`;
   const keep=CFG.configured?'Uloženo, vyplň jen při změně':'';
   $('#page').innerHTML=`<form class="card"><h2>Připojení k zařízení</h2><div class="kv">${f('cHost','IP adresa',CFG.host)}${f('cPort','Port',CFG.port)}${f('cSer','Sériové číslo',CFG.serial)}${f('cClid','clid','',keep)}${f('cAuth','Authorization','',keep,'password')}</div><div class="row" style="margin-top:12px"><button type="button" id="cScan">Najít v síti</button><span id="cScanMsg" class="muted"></span></div><div id="cScanRes" class="row" style="margin-top:8px"></div><div class="row" style="margin-top:16px"><button class="acc">Uložit a vyzkoušet</button></div><p class="muted" style="margin:14px 0 0">Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.</p></form>`;
@@ -5634,9 +5705,9 @@ function settingsPage(){
     $('#cPhone').onclick=()=>phoneCode('/api/phone_code','V appce klepni na Naskenovat kód a namiř na obrazovku.','V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.');
     $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();
   }
+  $('#page').insertAdjacentHTML('beforeend','<div class="card" id="waCard"></div>');webCard();
   $('#page').insertAdjacentHTML('beforeend','<div class="card" id="upCard"></div>');window.updateCard?.();
-  $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Záznam chyb</h2><p class="muted">Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.</p><button id="cLog">Stáhnout záznam</button></div>');
-  $('#cLog').onclick=()=>{location.href='/api/log';};
+  logCard();
   $('#cScan').onclick=async()=>{
     const b=$('#cScan'),m=$('#cScanMsg'),r=$('#cScanRes');b.disabled=true;r.innerHTML='';
     m.textContent=tf('Hledám na portu {0}…',(+$('#cPort').value||8201));
@@ -5883,6 +5954,7 @@ def main():
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()
     phone_link.link(sys.modules[__name__]).start()
+    web_access.access(sys.modules[__name__]).start()
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
     motion_store.store(sys.modules[__name__]).start()

@@ -22,7 +22,7 @@ Object.assign(EN,{
 'Heslo umím uložit jen ve Windows. Složku připoj v systému a jméno i heslo nech prázdné.':'The password can be saved only on Windows. Connect the folder in the system and leave the user name and password empty.'});
 (()=>{
 const plain=settingsPage;
-settingsPage=()=>{plain();const c=document.createElement('form');c.className='card';c.id='shCard';$('#page').append(c);card();};
+settingsPage=()=>{plain();if(REMOTE)return;const c=document.createElement('form');c.className='card';c.id='shCard';$('#page').append(c);card();};
 async function card(){
   let D;try{D=await api('/api/share');}catch(e){$('#shCard')?.remove();return;}
   const c=$('#shCard');if(!c||ROUTE.v!=='settings')return;

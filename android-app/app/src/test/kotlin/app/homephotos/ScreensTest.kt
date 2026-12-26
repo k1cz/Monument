@@ -38,6 +38,8 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -189,7 +191,7 @@ class PhoneFoldersTest : Screens() {
         assertEquals(End.FINISHED, app.home.backUp())
         media.entries += List(4) { n -> FakeMedia.Entry(n + 20L, "PXL_2$n.jpg", ByteArray(3000 + n) { (it * 3 + n).toByte() }) }
         media.entries += FakeMedia.Entry(30, "PXL_3.jpg", ByteArray(4000))
-        media.entries += FakeMedia.Entry(40, "VID_1.mp4", ByteArray(55_000_000) { (it / 7).toByte() }, video = true)
+        media.entries += FakeMedia.Entry(40, "VID_1.mp4", ByteArray(45_000_000) { (it / 7).toByte() }, video = true)
         media.entries += List(3) { n -> FakeMedia.Entry(n + 50L, "IMG-WA$n.jpg", ByteArray(700 + n), "Pictures/WhatsApp Images/") }
         ActivityScenario.launch(MainActivity::class.java).use {
             wait("Alba")
@@ -222,7 +224,7 @@ class PhoneFoldersTest : Screens() {
             run.join()
             wait("Odesláno: 2")
             shot("k-hotovo")
-            media.entries += List(4) { n -> FakeMedia.Entry(60L + n, "VID_WA$n.mp4", ByteArray(9000 + n), "Pictures/WhatsApp Video/", video = true) }
+            media.entries += List(4) { n -> FakeMedia.Entry(60L + n, "VID_WA$n.mp4", ByteArray(if (n == 3) 50_000_000 else 9000 + n), "Pictures/WhatsApp Video/", video = true) }
             server.call("""["photo", [9001, "2025-07-12 18:30:00"], {"filename": "vid_wa0.mp4", "filesize": 9000, "checksum": "${nameSum("vid_wa0.mp4.9000")}"}]""")
             app.home.link.value!!.run { catalog.sync(device) }
             rule.onNode(hasContentDescription("Zpět")).performClick()
@@ -230,9 +232,83 @@ class PhoneFoldersTest : Screens() {
             rule.onNode(hasText("Videa v telefonu")).performScrollTo().performClick()
             wait("V Monumentu je 1 z 5")
             wait("Chybí: 3")
+            wait("nad 50 MB: 1")
             shot("ka-videa")
         }
         assertEquals(4, app.home.link.value!!.backup.counts()[State.MISSING] ?: 0)
+    }
+}
+
+class ClutterTest : Screens() {
+    @Test
+    fun `pictures from messages are looked through and go to the trash of the phone`() {
+        val wa = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        media.entries += List(6) { FakeMedia.Entry(10L + it, "IMG-WA$it.jpg", ByteArray(700 + it) { n -> (n * it).toByte() }, wa + if (it == 5) "Sent/" else "", camera = false, drawing = it < 3) }
+        media.entries += FakeMedia.Entry(30, "Screenshot_1.jpg", ByteArray(900), "Pictures/Screenshots/", camera = false)
+        start()
+        val library = app.home.link.value!!.library
+        val alena = app.home.link.value!!.catalog.people().first { it.name == "Alena" }.id
+        val photo = library.items(Shelf.OfPerson(alena))[0].id
+        // the Monument has one of them, with a person it knows
+        server.call("""["photo", [$photo, "2026-12-20 10:00:00"], {"filename": "IMG-WA4.jpg", "filesize": 704, "checksum": "${media.entries.single { it.name == "IMG-WA4.jpg" }.bytes.let { java.security.MessageDigest.getInstance("SHA-1").digest(it).joinToString("") { b -> "%02x".format(b) } }}"}]""")
+        app.home.link.value!!.run { catalog.sync(device) }
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            fun tile(name: String) = hasContentDescription("$name, ", substring = true)
+            fun gone(name: String) = rule.waitUntil(10_000) { rule.onAllNodes(tile(name)).fetchSemanticsNodes().isEmpty() }
+            fun answer(yes: Boolean) = activity.onActivity {
+                if (yes) media.agree()
+                val asked = shadowOf(it).nextStartedActivityForResult
+                it.activityResultRegistry.dispatchResult(asked.requestCode, if (yes) android.app.Activity.RESULT_OK else android.app.Activity.RESULT_CANCELED, null)
+            }
+            tap("Záloha")
+            wait("Nastavení")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Úklid telefonu"))
+            rule.onNode(hasText("Úklid telefonu")).performScrollTo().performClick()
+            wait("WhatsApp  6")
+            rule.onAllNodes(tile("PXL_1.jpg")).assertCountEquals(0)
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG-WA4.jpg, Bezpečně", substring = true), 10_000)
+            shot("zf-uklid")
+            tap("Skrýt známé lidi")
+            gone("IMG-WA4.jpg")
+            wait("Na ostatních můžou být lidé taky")
+            tap("Vypadá jako kresba")
+            gone("IMG-WA3.jpg")
+            tap("WhatsApp  6")
+            wait("Vybrat všech 3")
+            tap("Vybrat všech 3")
+            wait("Smazat z telefonu 3")
+            rule.onNode(tile("IMG-WA1.jpg")).performClick()
+            wait("Smazat z telefonu 2")
+            shot("zg-kresby")
+            tap("Skrýt známé lidi")
+            rule.onNode(hasText("Smazat z telefonu 2", substring = true)).performClick()
+            wait("2 nejsou v Monumentu")
+            window("zh-smazat")
+            tap("Přesunout do koše")
+            rule.waitUntil(10_000) { media.request != null }
+            answer(false)
+            rule.waitForIdle()
+            rule.onNode(tile("IMG-WA0.jpg")).assertExists()
+            rule.onNode(hasText("Smazat z telefonu 2", substring = true)).performClick()
+            wait("2 nejsou v Monumentu")
+            tap("Přesunout do koše")
+            rule.waitForIdle()
+            answer(true)
+            gone("IMG-WA0.jpg")
+            assertEquals(setOf(10L, 12L), media.trash.map { it.id }.toSet())
+            wait("V koši telefonu jsou 2 obrázky")
+            tap("Vrátit zpět")
+            rule.waitForIdle()
+            answer(true)
+            rule.waitUntilAtLeastOneExists(tile("IMG-WA0.jpg"), 10_000)
+            assertEquals(emptySet<FakeMedia.Entry>(), media.trash)
+            // held, it opens in full and the page stays as it was
+            rule.onNode(tile("IMG-WA1.jpg")).performTouchInput { longClick() }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Podrobnosti"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Vybrat všech 3")
+        }
     }
 }
 
@@ -308,6 +384,22 @@ class SearchTest : Screens() {
             rule.onNode(hasContentDescription("Podrobnosti")).performClick()
             wait("Fotoaparát")
             window("s-podrobnosti")
+            rule.waitUntil(20_000) { rule.onAllNodesWithText("Výlet má novou hlavní fotku").fetchSemanticsNodes().isEmpty() }     // the message covers the button
+            tap("Porovnat s ostatními")
+            wait("Teď přejdi")
+            rule.onRoot().performTouchInput { swipe(Offset(width * 0.9f, height * 0.3f), Offset(width * 0.1f, height * 0.3f)) }
+            wait("Druhý řádek: ")
+            shot("sa-porovnani", 40)
+            assertTrue(app.home.info)
+            // stays open in the next photo that is opened, until it is turned off
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_", substring = true), 10_000)
+            photo().performClick()
+            wait("Fotoaparát")
+            rule.onNode(hasContentDescription("Skrýt podrobnosti")).performClick()
+            rule.onNode(hasContentDescription("Podrobnosti")).assertExists()
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Fotoaparát").fetchSemanticsNodes().isEmpty() }
+            assertTrue(!app.home.info)
         }
     }
 }

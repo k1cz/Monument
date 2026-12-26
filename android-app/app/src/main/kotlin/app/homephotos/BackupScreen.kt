@@ -228,6 +228,7 @@ private fun Links(model: Model) = Card(Modifier.fillMaxWidth(), RoundedCornerSha
     }
     Link(R.drawable.ic_phone, R.string.phone_folders, R.string.phone_folders_browse, Page.Folders)
     Link(R.drawable.ic_backup, R.string.phone_videos, R.string.phone_videos_short, Page.PhoneFolder(null))
+    Link(R.drawable.ic_trash, R.string.clutter, R.string.clutter_short, Page.Clutter)
     if (studio == null) Link(R.drawable.ic_computer, R.string.studio_connect, R.string.studio_short, Page.Computer)
     else Link(R.drawable.ic_computer, R.string.studio, R.string.studio_connected, Page.Computer)
     Link(R.drawable.ic_info, R.string.about_device, R.string.about_device_short, Page.AboutDevice)
@@ -327,6 +328,20 @@ fun reason(r: BackupRow): String = when (r.why!!) {
     Why.DIFFERENT_THERE -> stringResource(R.string.why_different)
     Why.NOT_LISTED -> stringResource(R.string.why_not_listed)
     Why.THROWN_AWAY -> stringResource(R.string.why_thrown)
+    Why.STUDIO -> stringResource(when (r.detail) {
+        "none" -> R.string.studio_none
+        "off" -> R.string.studio_off
+        "old" -> R.string.studio_old
+        "refused_key" -> R.string.studio_key
+        "share" -> R.string.studio_share
+        "space" -> R.string.studio_space
+        "user" -> R.string.studio_user
+        "library" -> R.string.studio_library
+        "catalog" -> R.string.studio_catalog
+        "slow" -> R.string.studio_slow
+        "name" -> R.string.studio_name
+        else -> R.string.studio_failed
+    })
 }
 
 val State.title get() = when (this) {

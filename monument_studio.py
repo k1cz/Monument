@@ -28,6 +28,7 @@ import collage
 import copy_to_me
 import file_fix
 import highlights
+import motion_store
 import night
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
@@ -35,6 +36,7 @@ from compare_page import PAGE as COMPARE_PAGE
 import original_read
 import quick_import
 import share_read
+from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
 import video_compress
 from highlights_page import PAGE as FILM_PAGE
@@ -47,6 +49,7 @@ import photo_dates
 import photo_edit
 import photo_repair
 import phone_link
+import photo_kinds
 import photo_turns
 import qr_code
 import safe_file
@@ -1482,7 +1485,8 @@ def view_cleanup():
                 fine = dict(photo_dates.state()["ok"])      # podezrela data, ktera clovek potvrdil jako spravna
             except photo_dates.DateError:
                 fine = {}
-            key = (REV, LOOKS_REV, len(fine))
+            videos = motion_store.store(sys.modules[__name__])
+            key = (REV, LOOKS_REV, len(fine), videos.rev)
             if CLEANUP["key"] == key:
                 return CLEANUP["data"]
             own = {c["id"]: dict(c) for c in own_items(CAT)}
@@ -1497,12 +1501,13 @@ def view_cleanup():
             for r, pid, sure in face_links(CAT):
                 if pid and sure:
                     people.setdefault(r.get("content_id"), set()).add(pid)
-        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad)
+            moving = {i for i, c in own.items() if videos.known(c)}
+        CLEANUP["data"], CLEANUP["faces"] = build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving)
         CLEANUP["key"] = key
         return CLEANUP["data"]
 
 
-def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
+def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=frozenset()):
     times = {i: shot_time(c) for i, c in own.items()}
     kept = {i["id"] for i in lib["items"] if i.get("fav")}.union(*(a["ids"] for a in lib["albums"]))
     photos = [_Look(i, times[i], v) for i, v in looks.items() if own[i]["type"] == 1]
@@ -1539,7 +1544,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
                 "face": bool(people.get(small, set()) - people.get(big, set()))}
         return [k for k, v in lost.items() if v]
 
-    def group(ids):
+    def group(ids, copies=True):
         when = [times[i] for i in ids]
         same = len({own[i].get("checksum") or i for i in ids}) == 1
         # jista = shodny soubor nebo fotky z jedne chvile; jen ty jde vybrat hromadne
@@ -1550,13 +1555,16 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
                 look_at.setdefault(i, b)
             if any(i in look_at for i in ids) and all(i in faces for i in ids):
                 judged = judge_faces(ids, faces, looks[ids[0]][2] if ids[0] in looks else 1)
-        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, vsichni ostri a s otevrenyma ocima,
-        # pak vetsi a ostrejsi
+        # prvni je navrh, co nechat: v albu nebo oblibena, ne zmensenina, u kopii ta s videem (pohybliva fotka), vsichni ostri
+        # a s otevrenyma ocima, pak vetsi a ostrejsi
         big, over = max(map(pixels, ids)), {} if same else reduced(ids)
-        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, judged[i][0] if judged else 0, -pixels(i),
+        ids = sorted(ids, key=lambda i: (i not in kept, i in over or pixels(i) < big / 2, copies and i not in moving, judged[i][0] if judged else 0, -pixels(i),
                                          -judged[i][1] if judged else 0, -looks[i][4] if i in looks else 0, -size(i), i))
         out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept]}
         only = {i: lost for i, lost in ((i, only_small(b, i)) for i, b in over.items()) if lost}
+        if ids[0] not in moving:        # video by s fotkou zmizelo, o tom rozhodne clovek
+            for i in moving.intersection(out["extra"]):
+                only.setdefault(i, []).append("motion")
         if only:
             out["only"] = only
         # zmensenina, ktera zustane, nesmi pripravit o misto svou predlohu
@@ -1588,7 +1596,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad):
         of.update((i, whole) for i in whole)
     copies = [group(g) for g in {id(g): g for g in of.values()}.values() if len(g) > 1]
     inside = {i: n for n, g in enumerate(copies) for i in g["ids"]}
-    series = [group([k.id for k in g]) for g in similar_groups(photos, SERIES_BITS, 40) if len(g) > 1]
+    series = [group([k.id for k in g], False) for g in similar_groups(photos, SERIES_BITS, 40) if len(g) > 1]
     # serie, ktera je cela mezi temer stejnymi, by se jen opakovala
     series = [g for g in series if len({inside.get(i, -i) for i in g["ids"]}) > 1]
     for part in (copies, series):
@@ -3184,6 +3192,8 @@ class Handler(BaseHTTPRequestHandler):
                                     if "photos" in q else guessed_faces(pid)})
         if p == "/api/share":
             return self._send(200, share_read.view(CONFIG))
+        if p == "/kinds.js":
+            return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
             return self._send(200, SHARE_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/api/compress":
@@ -3191,6 +3201,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/compress_file":
             path = get_compress().output(int(q["id"]))
             return self._file(path) if path else self._send(404, {"error": "Položka nenalezena"})
+        if p == "/api/motion_video":
+            return self._file(motion_store.store(sys.modules[__name__]).video(int(q["id"]), "plain" in q))
         if p == "/api/backup":
             return self._send(200, backup_status())
         if p == "/api/backup_files":
@@ -3220,7 +3232,9 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
-            or night.get(p)
+            or night.get(p) or motion_store.get(app, p, q)
+        if not found and p in ("/api/kinds", "/api/kinds_status"):
+            return self._send(200, photo_kinds.get(app, p))
         if found:
             return self._send(200, found[1], found[0])
         return self._send(404, {"error": "Nenalezeno"})
@@ -3345,7 +3359,7 @@ class Handler(BaseHTTPRequestHandler):
         done = (photo_repair.post(app, p, payload) or photo_edit.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
-                or night.post(p, payload))
+                or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3859,7 +3873,7 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, and have large videos made smaller. An original goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
+'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, have large videos made smaller and hand over videos over 50 MB, which Studio copies to the Monument through the network folder. The original of a smaller video goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
 'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
@@ -4101,7 +4115,7 @@ function askName(title,value,ok,run,label='Název alba'){
 
 /* ---- stav ---- */
 let CAT=null,BYID=new Map(),TRASH=[],REV=-1,ROUTE={v:'library'},LIST=[],SEL=new Set(),ANCHOR=null,HITS=null,FOUND=null,SECS=null,HIT=new Map(),SHOWHIDDEN=false,CFG={};
-const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
+const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],fGroup:'d',fSize:'160',kSize:'240',info:false,albSort:'date',user:''},JSON.parse(localStorage.getItem('studio')||'{}'));
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
 const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
@@ -4130,7 +4144,7 @@ function render(){
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
-  $('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
+  $('#fSize').value=PREF[sizeKey()];$('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
@@ -4190,7 +4204,7 @@ function buildList(){
   layout();
   if(allMine)$('#canvas .empty').textContent=t('Všechno, co tu je, už máš zkopírované.');
 }
-for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
+for(const id of ['fSort','fType','fGroup','fSize'])$('#'+id).onchange=e=>{PREF[id==='fSize'?sizeKey():id]=e.target.value;savePref();$('#photos').scrollTop=0;buildList();};
 let qTimer,qSeq=0;
 $('#q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(async()=>{
   const q=$('#q').value.trim(),seq=++qSeq;
@@ -4207,7 +4221,7 @@ const fmt=(s,f)=>cap(f.format(new Date(s*1000)));
 function layout(){
   LIVE.forEach(e=>e.remove());LIVE.clear();ROWS=[];
   const cv=$('#canvas');cv.querySelectorAll('.empty').forEach(e=>e.remove());
-  const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF.fSize+gap)));
+  const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF[sizeKey()]+gap)));
   const size=(w-gap*(COLS-1))/COLS;let y=0,i=0;
   const clean=ROUTE.v==='cleanup',key=clean?it=>CGROUP.get(it.id)??0:PREF.fGroup==='m'?it=>it.s==null?null:new Date(it.s*1000).toISOString().slice(0,7):it=>it.s==null?null:Math.floor(it.s/86400);
   for(const x of SECS||[]){
@@ -4241,8 +4255,8 @@ function rowEl(r){
   if(r.head){
     d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>`;
     if(cleanPick(d,r))return d;
-    const all0=LIST.slice(r.a,r.b),pick=notMine(all0);
-    d.append(button(pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
+    const all0=LIST.slice(r.a,r.b),pick=inKinds()?all0.filter(i=>!i.fav&&!INALB.has(i.id)):notMine(all0);if(!pick.length)return d;
+    d.append(button(!inKinds()&&pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
     return d;
   }
   d.className='gr';d.style.height=r.h+'px';d.style.gridTemplateColumns=`repeat(${COLS},1fr)`;
@@ -4296,7 +4310,7 @@ function markYear(){let cur=null;const t=$('#photos').scrollTop+10;for(const b o
 /* ---- filtry ---- */
 const noFilter=()=>({people:[],any:false,country:'',places:[],cams:[],tags:[],from:'',to:'',is:[],user:'',box:null});
 let F=noFilter(),KEEPF=false,BASE=[],OF=new Map(),INALB=new Set(),TRIPS=null,PICKP=null;
-const IS={fav:['Oblíbené',i=>i.fav],people:['Jsou na ní známí lidé',i=>OF.has(i.id)],noalbum:['Není v žádném albu',i=>!INALB.has(i.id)],noplace:['Bez polohy',i=>i.la==null&&i.p==null],nodate:['Bez data',i=>i.s==null],nodup:['Skrýt duplicity',i=>!i.dup]};
+const IS={fav:['Oblíbené',i=>i.fav],people:['Jsou na ní známí lidé',i=>OF.has(i.id)],noalbum:['Není v žádném albu',i=>!INALB.has(i.id)],noplace:['Bez polohy',i=>i.la==null&&i.p==null],nodate:['Bez data',i=>i.s==null],nodup:['Skrýt duplicity',i=>!i.dup],motion:['Pohyblivé fotky',i=>window.MO?.has(i.id)]};
 const day=s=>Date.parse(s+'T00:00:00Z')/1000;
 /* skip = skupina, ktera se nepocita; diky tomu ukazuji volby pocet, ktery po kliknuti opravdu pribude */
 function passes(i,skip){
@@ -4616,7 +4630,7 @@ const quiet=()=>{};
 function removeFromAlbum(ids){const id=ROUTE.id;op({op:'album_remove',album:id,ids},'Odebráno z alba',()=>op({op:'album_add',album:id,ids},'Vráceno do alba').catch(quiet)).then(clearSel,quiet);}
 function toTrash(ids,then){
   const foreign=CAT.me!=null&&ids.some(i=>BYID.get(i)?.u!==CAT.me);
-  ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+cleanWarn(ids)+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
+  ask('Přesunout do koše?',tf('Přesune se {0}. Z koše je jde obnovit.',items(ids.length))+cleanWarn(ids)+(window.moWarn?.(ids)||'')+(foreign?t(' Výběr obsahuje fotky jiného uživatele, ty zařízení nejspíš smazat nedovolí.'):''),'Do koše',
     ()=>op({op:'trash',ids},'Přesunuto do koše',()=>op({op:'recover',ids},'Obnoveno').catch(quiet)).then(()=>{unselect(ids);then?.();},quiet),true);
 }
 function pickAlbum(ids){
@@ -4632,9 +4646,10 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
+const CTABS=[['copies','Téměř stejné'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat'],['kinds','Podle obsahu a lidí']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
+const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke
 const cleanGroups=()=>CLEAN&&['copies','series'].includes(cleanTab())?CLEAN[cleanTab()]:null;
 const mb=n=>n>=1073741824?(n/1073741824).toLocaleString(LOC,{maximumFractionDigits:1})+' GB':(n/1048576).toLocaleString(LOC,{maximumFractionDigits:n<10485760?1:0})+' MB';
 const cleanBytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
@@ -4648,14 +4663,17 @@ function cleanList(){
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
-  CUNITS=(g||CLEAN[cleanTab()].filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
-  return CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g))).flatMap(u=>u.list);
+  const out=CUNITS.filter(u=>inPeriod(u)&&(!g||CKINDS[CF.kind][1](u.g)));
+  if(inKinds()&&out.length>KMONTHS)out.forEach(u=>CGROUP.set(u.list[0].id,u.m)); // dlouhy seznam po mesicich, at ma "Vybrat vse" rozumny rozsah
+  return out.flatMap(u=>u.list);
 }
 /* Obdobi a druh skupin. Drzi se pri prepinani prehledu, aby slo mesic uklidit cely. */
 const CKINDS={all:['Všechny skupiny',()=>true],marks:['Jen se štítkem',g=>!!g.marks],faces:['Obličeje posouzené',g=>g.faces===true],wait:['Obličeje neposouzené',g=>g.faces===false]};
 let CF={y:'',m:'',kind:'all'},CUNITS=[];
 const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
+const KMONTHS=300;
 const cleanFiltered=()=>!!CF.y||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
@@ -4679,6 +4697,7 @@ function cleanPreselect(){
 function cleanFilt(list){
   const box=$('#cleanFilt');box.innerHTML='';
   if(!CLEAN)return;
+  if(inKinds())window.kindsFilt?.(box);
   const seen=new Set(list.map(i=>i.id));const was=SEL.size;let gone=0; // co filtr skryl, nesmi zustat oznacene
   SEL.forEach(i=>{if(!seen.has(i)){SEL.delete(i);gone+=BYID.has(i);}});
   if(SEL.size<was)selChanged();
@@ -4695,7 +4714,7 @@ function cleanFilt(list){
     pick('Měsíc',CF.m,[['',t('Všechny měsíce'),count(u=>u.m.startsWith(CF.y))],...all.map(m=>[m,cap(name.format(Date.UTC(2020,+m-1,1))),count(u=>u.m===CF.y+'-'+m)]).filter(o=>o[2]||o[0]===CF.m)],v=>{CF.m=v;});
   }
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
-  if(!['videos','bad'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
+  if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   const small=cleanTab()==='videos'?CLEAN.videos.filter(i=>BYID.has(i)&&cmpDone(BYID.get(i))).length:0;
   if(small)box.append(button(tf(PREF.cmpAll?'Skrýt zkomprimovaná ({0})':'Zobrazit i zkomprimovaná ({0})',num(small)),()=>{PREF.cmpAll=!PREF.cmpAll;savePref();buildList();}));
@@ -4719,7 +4738,8 @@ function cleanWhole(a){
 const cleanExtra=g=>{const live=g.ids.filter(i=>BYID.has(i));return g.extra.filter(i=>BYID.has(i)&&i!==live[0]&&!BYID.get(i).fav&&!INALB.has(i));};
 function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
-  if(!g)return {blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
+  if(!g&&typeof k==='string')return (LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,MON))+' · '+mb(cleanBytes(ids));
+  if(!g)return {kinds:t('Nejnovější první'),blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
   return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+(g.faces==null?'':' · '+t(g.faces?'podle obličejů':'obličeje neposouzené'))+' · '+mb(cleanBytes(ids));
 }
@@ -4747,10 +4767,10 @@ function cleanCell(d,it){
 /* proc je fotka horsi: obliceje, a u fotek z ruzne doby datum a zmenseni */
 const cleanFlaw=m=>m?['zavřené oči','rozmazaný obličej','chybí obličej'].map((n,k)=>m[k]?(m[k]>1?m[k]+'× ':'')+t(n):'').filter(Boolean).join(', '):'';
 function cleanNotes(g,it){
-  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady'}[k]));
+  const only=(g.only?.[it.id]||[]).map(k=>t({date:'datum jen tady',place:'místo jen tady',face:'potvrzený obličej jen tady',motion:'pohyblivá, vybraná k ponechání není'}[k]));
   if(g.sure||cleanTab()!=='copies')return only;
   const small=cleanFar(g).has(it.id),main=BYID.get(g.small?.[it.id]||g.ids[0]),old=main?.s!=null&&it.s!=null&&it.s<main.s-86400;
-  return [...only,old&&small?t('starší datum'):'',small||only.length?t('zmenšená kopie'):''].filter(Boolean);
+  return [...only,old&&small?t('starší datum'):'',small||g.only?.[it.id]?.some(k=>k!=='motion')?t('zmenšená kopie'):''].filter(Boolean);
 }
 function cleanWarn(ids){
   if(ROUTE.v!=='cleanup'||!cleanGroups())return '';
@@ -4759,6 +4779,7 @@ function cleanWarn(ids){
 }
 function cleanEmpty(){
   if(!CLEAN)return 'Hledám, co by šlo uklidit';
+  if(inKinds())return window.kindsEmpty?.()||'';
   if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
   if(cleanTab()==='videos')return 'Žádná videa.';
@@ -4772,6 +4793,7 @@ function cleanActions(){
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;
+  s.hidden=inKinds();if(s.hidden)return; // porovnavani s touhle zalozkou nesouvisi
   const wait=!CSCAN&&!!cleanGroups()&&CLEAN.faces[0]<CLEAN.faces[1],faces=CSCAN?CSCAN.faces:wait&&CLEAN.seen>=CLEAN.photos;
   const done=CSCAN?CSCAN.base+CSCAN.done:faces?CLEAN.faces[0]:CLEAN.seen,all=CSCAN?.all??(faces?CLEAN.faces[1]:CLEAN.photos),left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
   s.innerHTML='';
@@ -5574,7 +5596,7 @@ async function phonesCard(){
   clearTimeout(plTimer);let s;try{s=await api('/api/phones');}catch(e){return;}
   const c=$('#plCard');if(!c)return;
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
-  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, a zmenšit velká videa. Originál videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v telefonu')}</h2><p class="muted" style="margin:0 0 12px">${t('Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     `<div class="row"><button data-pl="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit telefonu přístup')}</button>${s.on?`<button data-pl="code" class="acc">${t('Připojit telefon ke Studiu')}</button>`:''}</div>`+
     (s.app?`<p class="muted" style="margin:12px 0 0">${esc(tf('Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.',s.app))}</p>`:'')+
@@ -5757,6 +5779,8 @@ if(LANG==='en'){
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
+<script src="/motion.js" onerror="LOST=true"></script>
+<script src="/kinds.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
@@ -5847,6 +5871,7 @@ def main():
     phone_link.link(sys.modules[__name__]).start()
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
+    motion_store.store(sys.modules[__name__]).start()
     if not restarted:       # stranka uz otevrena je a sama se nacte znovu
         try:
             webbrowser.open(url)

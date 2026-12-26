@@ -2,6 +2,8 @@
 """Zapis data porizeni, polohy a otoceni do EXIF v JPEG. Obrazova data se nemeni, prepisuje se jen hlavicka."""
 import re, struct, time
 
+import motion
+
 DROP = {0x9010, 0x9011, 0x9012, 0x9290, 0x9291, 0x9292}     # casove pasmo a zlomky sekund patrily ke starym hodinam
 
 
@@ -141,6 +143,12 @@ def picture(raw):
     return raw[segs[-1][2] if segs else 2:]
 
 
+def same(old, new):
+    """Zustal po prepsani hlavicky stejny obraz, a u pohyblive fotky i jeji video? Jeho natoceni a odkaz na nej se zmenit smi."""
+    a, b = motion.video(old), motion.video(new)
+    return picture(motion.bare(old)) == picture(motion.bare(new)) and (a is None) == (b is None)
+
+
 def trim(raw):
     """JPEG bez posledniho radku bodu (nebo sloupce): zmensi se jen rozmer v hlavicce, zadny bod se neprepocitava.
 
@@ -244,6 +252,7 @@ def stamp(raw, when, pos=None, turn=0):
     if len(body) > 65533:
         raise ValueError("EXIF je moc velky")
     out = raw[:a] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + raw[b:]
+    out = motion.moved(out, len(out) - len(raw), turn)
     return _xmp_turned(out, turn) if turn else out
 
 

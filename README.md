@@ -56,6 +56,11 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   **Judge faces** then looks at groups with people in full-screen size and prefers the shot where everyone is sharp
   and has open eyes, and labels what is wrong with the others. It uses Google's MediaPipe model, downloaded once (10
   MB) and run locally in the browser; photos never leave the computer
+  The **By content and people** tab finds what is not really a photo: drawings, pictures with text and greetings, screens,
+  documents and blank shots (needs the content search index), everything from WhatsApp and photos without camera data. It
+  combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
+  "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by
+  **Select all**
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
   camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
   neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file
@@ -117,6 +122,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   with the original's date, place and camera, saved to the Monument or a folder
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
+- **Motion photos** – photos with a short video inside (Samsung, Google and compatible phones) get a badge and a Play motion button
+  (key M). The Monument does not mark them, so Studio recognizes them by the last 64 KB of the original: each phone photo when it is
+  opened, or all of them after Settings → Find motion photos, one at a time and pausable. Writing dates and rotation into files keeps
+  the video, and Clean-up does not preselect a motion photo when the copy to keep is a still.
 - **Highlights** – one click on a trip, album, person or a whole year makes a video: the app picks good photos and short
   video clips (favorites, people, sharpness, every day represented, no near-identical shots), you can swap any of them,
   add a title and your own music, and get a 1080p MP4 in a folder on the PC. Needs [ffmpeg](https://ffmpeg.org); on Windows
@@ -234,8 +243,8 @@ download; file names may be in it, so look through it before you post it publicl
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
-**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, the foreground of a photo found, a highlight video made or large videos made smaller on this computer and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, finds the foreground of a photo so that the app can change its background, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, and does nothing else, and
+**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, the foreground of a photo found, a highlight video made or large videos made smaller on this computer, hand over videos over 50 MB that the Monument does not take from the phone, and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, finds the foreground of a photo so that the app can change its background, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, copies large videos from the phone to the Monument through its network folder (`phone_videos.py`), and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)
@@ -311,10 +320,15 @@ rules out photos that are clearly upright. The rest (about half on public photos
 downloaded on first use, SHA-256 checked) on the processor. `orientation_head.bin` holds the weights of the first step, trained on
 1,500 photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html).
 
+Sorting by content also reuses those image descriptions: `kind_worker.py` compares each one with the sentences in
+`photo_kinds.py` ("a colouring page", "a photo of a child"...), whose vectors are in `photo_kinds.bin`. It reads nothing from the
+device and needs no graphics card.
+
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
-`highlights_page.py` (highlight videos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
+`highlights_page.py` (highlight videos), `motion.py` (the file formats) +
+`motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.
 

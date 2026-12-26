@@ -71,7 +71,7 @@ internal fun InputStream.fill(size: Int): ByteArray {
     return if (at == size) out else out.copyOf(at)
 }
 
-private fun InputStream.skipFully(count: Long) {
+internal fun InputStream.skipFully(count: Long) {
     var left = count
     while (left > 0) {
         val n = skip(left)
@@ -107,8 +107,8 @@ class Uploader(
     }
 
     /**
-     * Files go in one piece, read from the phone on the way. Only what is larger than [whole] goes in parts that can be continued after an
-     * interruption: the device used to take them, but in December 2026 it threw most videos sent like that away a minute later.
+     * Files go in one piece, read from the phone on the way. Only a photo larger than [whole] goes in parts that can be continued after an
+     * interruption: the device used to take videos like that too, but in December 2026 it threw most of them away a minute later, see [Carrier].
      */
     fun upload(f: LocalFile, takenAt: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent {
         val mark = mapOf("Content-Fingerprint-Encoded" to Base64.getEncoder().encodeToString("${f.name}.${f.size}".toByteArray()))
@@ -254,14 +254,14 @@ class Uploader(
         Same.UNKNOWN
     }
 
-    internal companion object {
+    companion object {
         /** The largest that went through; 67 MB was refused as too large. */
         const val WHOLE = 49_950_000L
-        const val TOO_LARGE = 413
-        const val NEXT = 2L
-        const val DUPLICATE = 3L
-        const val UNSUPPORTED = 6L
-        const val PROBE = 256 * 1024
-        const val SLICE = 64 * 1024
+        internal const val TOO_LARGE = 413
+        internal const val NEXT = 2L
+        internal const val DUPLICATE = 3L
+        internal const val UNSUPPORTED = 6L
+        internal const val PROBE = 256 * 1024
+        internal const val SLICE = 64 * 1024
     }
 }

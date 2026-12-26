@@ -47,6 +47,7 @@ from world_map import WORLD
 import people_hidden
 import people_marks
 import photo_dates
+import photo_edit
 import photo_repair
 import phone_link
 import photo_kinds
@@ -3233,7 +3234,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is not None:
                 return self._send(200, data)
         app = sys.modules[__name__]
-        found = photo_repair.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
+        found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or updates.get(p) \
             or night.get(p) or motion_store.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
@@ -3269,6 +3270,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/collage_save":   # telo je hotova kolaz, nebo snimky animace za sebou
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             return self._send(200, collage.save(sys.modules[__name__], q, body))
+        if u.path == "/api/edit_save":      # telo je primo upravena fotka
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            return self._send(200, photo_edit.save(sys.modules[__name__], q, body))
         self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
 
     def _post(self, p, payload):
@@ -3356,7 +3360,7 @@ class Handler(BaseHTTPRequestHandler):
                 EXPORT_JOBS[payload["id"]]["cancel"] = True
             return self._send(200, {"ok": True})
         app = sys.modules[__name__]
-        done = (photo_repair.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
+        done = (photo_repair.post(app, p, payload) or photo_edit.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload)
                 or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
@@ -3718,7 +3722,7 @@ input::placeholder{color:#7f8798}
   <div class="vtop">
     <button class="ghost" id="vClose">✕ Zavřít</button><b id="vTitle"></b><span class="sp"></span>
     <span class="muted" id="vPos"></span>
-    <button class="ghost" id="vSel"></button><button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
+    <button class="ghost" id="vSel"></button><button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vEdit"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
     <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb"></button>
     <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button>
     <button class="ghost" id="vInf"></button>
@@ -4603,6 +4607,8 @@ function selChanged(){
     if(window.seriesDlg&&ids.some(i=>BYID.has(i)&&(CAT.me==null||BYID.get(i).u===CAT.me)))bar.append(button('Opravit datum',()=>seriesDlg(ids)));
     bar.append(button('Export',()=>exportDlg(ids)));
     if(ids.length>1)bar.append(button('Koláž / GIF',()=>collageDlg({ids,exact:true})));
+    const pics=ids.filter(i=>BYID.has(i)&&!BYID.get(i).v);
+    if(window.editMany&&pics.length)bar.append(button('Upravit',()=>editMany(pics)));
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
     if(vids.length)bar.append(button('Zkomprimovat',()=>compressDlg(vids)));
     if(ids.length>4)bar.append(button('Sestřih',()=>filmDlg({ids})));
@@ -5096,7 +5102,7 @@ function show(){
   $('#vPos').textContent=num(VP+1)+' / '+num(LIST.length);
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
   const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=$('#vPlay').hidden=tr;
-  $('#vRotL').hidden=$('#vRotR').hidden=$('#vFix').hidden=tr||!!it.v;
+  $('#vRotL').hidden=$('#vRotR').hidden=$('#vFix').hidden=$('#vEdit').hidden=tr||!!it.v;
   selBtn();favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
   $('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(it.id);
 }
@@ -5157,10 +5163,10 @@ $('#vAlb').onclick=()=>pickAlbum([VID]);
 $('#vFav').onclick=()=>{const f=LIST[VP].fav;op({op:f?'fav_remove':'fav_add',ids:[VID]},f?'Odebráno z oblíbených':'Přidáno do oblíbených').catch(quiet);};
 $('#vDel').onclick=()=>ROUTE.v==='trash'?op({op:'recover',ids:[VID]},'Obnoveno').catch(quiet):toTrash([VID]);
 addEventListener('keydown',e=>{
-  if(dlg.open||$('#fix')?.open)return;
+  if(dlg.open||$('#fix')?.open||$('#ed')?.open)return;
   if(SHOW)return showKey(e);
   if(CV)return cvKey(e);
-  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='p'&&!e.ctrlKey&&!e.metaKey&&PREF.info)$('#vInfo [data-pin],#vInfo [data-unpin]')?.click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);}
+  if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='p'&&!e.ctrlKey&&!e.metaKey&&PREF.info)$('#vInfo [data-pin],#vInfo [data-unpin]')?.click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);else if(e.key.toLowerCase()==='e'&&!e.ctrlKey&&!e.metaKey&&!$('#vEdit').hidden)$('#vEdit').click();}
   else if(e.key==='Escape'&&SEL.size)clearSel();
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
 });
@@ -5776,6 +5782,7 @@ if(LANG==='en'){
 </script>
 <script src="/ai.js" onerror="LOST=true"></script>
 <script src="/repair.js" onerror="LOST=true"></script>
+<script src="/edit.js" onerror="LOST=true"></script>
 <script src="/dates.js" onerror="LOST=true"></script>
 <script src="/series.js" onerror="LOST=true"></script>
 <script src="/finder.js" onerror="LOST=true"></script>

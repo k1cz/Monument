@@ -116,6 +116,12 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   with the original's date and place, the original is only read. The default method stays close to the source; the
   "sharper" one draws in detail and can change faces. Scratches and tears are not repaired. It can also
   brighten dark areas, such as faces against the light, without drawing anything in
+- **Edit photos** – the `E` key or the sliders button in the viewer. **Look**: eight filters with adjustable strength, light, contrast, highlights,
+  shadows, warmth, saturation and dark corners. **Crop**: free or a fixed shape, and levelling the horizon. Neither uses AI or needs an
+  install; *Edit* in the selection bar applies one look to many photos. **Background** (needs the local AI install): blur it like a portrait
+  lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
+  foreground is and a brush corrects it; the people themselves are never redrawn. The result is always a **new copy**
+  with the original's date, place and camera, saved to the Monument or a folder
 - **Slideshow** – full screen, from an album, memories, a trip, a person or any filtered list; 3–15 s per photo, shuffle,
   videos play to the end. Space pauses, arrows move, Esc ends
 - **Motion photos** – photos with a short video inside (Samsung, Google and compatible phones) get a badge and a Play motion button
@@ -239,14 +245,14 @@ download; file names may be in it, so look through it before you post it publicl
 ## Android app
 [`android-app/`](android-app/) holds an independent Android app for the same device: timeline, albums, people, trash and
 automatic upload of new photos. **Settings → Connect a phone** shows a code it can scan. See its [README](android-app/README.md).
-**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, a highlight video made or large videos made smaller on this computer, hand over videos over 50 MB that the Monument does not take from the phone, and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
-second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, copies large videos from the phone to the Monument through its network folder (`phone_videos.py`), and does nothing else, and
+**Settings → Studio on the phone** lets the app ask Studio for content search, have a photo restored, the foreground of a photo found, a highlight video made or large videos made smaller on this computer, hand over videos over 50 MB that the Monument does not take from the phone, and share the names and main photos of trips and the people added to photos. It is off by default. When turned on, Studio opens a
+second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, finds the foreground of a photo so that the app can change its background, makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, copies large videos from the phone to the Monument through its network folder (`phone_videos.py`), and does nothing else, and
 the page of Studio itself stays on this computer only. The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
 ## Build a standalone .exe (optional)
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --add-data "ai_search.js;." --name MonumentStudio monument_studio.py
+pyinstaller --onefile --add-data "ai_search.js;." --add-data "photo_edit.js;." --name MonumentStudio monument_studio.py
 ```
 Output: `dist/MonumentStudio.exe` — double‑click, no Python needed.
 
@@ -306,6 +312,10 @@ Restoring photos runs on this computer's graphics card. The only download is the
 use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://github.com/JingyunLiang/SwinIR) (Apache 2.0),
 [SCUNet](https://github.com/cszn/SCUNet) (Apache 2.0) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause).
 
+Photo editing draws the picture in the browser on the graphics card (WebGL 2), so the preview and the saved copy come from the same code.
+The foreground is found by [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT, 444 MB, downloaded from huggingface.co on first use, SHA-256
+checked). It takes about 3.5 GB of memory on the graphics card; with less than 4 GB free it runs on the processor instead, which is slower.
+
 Finding rotated photos first reuses the image descriptions made by content search, so it needs nothing from the device, and
 rules out photos that are clearly upright. The rest (about half on public photos) are then loaded as thumbnails and judged by
 [deep-image-orientation-detection](https://github.com/duartebarbosadev/deep-image-orientation-detection) (MIT, 80 MB,
@@ -317,7 +327,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

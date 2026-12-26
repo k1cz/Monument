@@ -1,0 +1,514 @@
+'use strict';
+/* Okno Upravit: filtry, ladeni, orez a pozadi. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+   Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
+   Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
+Object.assign(EN,{
+'Upravit':'Edit','Úprava fotky':'Edit photo','Vzhled':'Look','Ořez':'Crop','Podržet a vidět původní':'Hold to see the original','Začít znovu':'Start over',
+'Světlo':'Light','Kontrast':'Contrast','Světlá místa':'Highlights','Tmavá místa':'Shadows','Teplota barev':'Warmth','Sytost barev':'Saturation','Tmavé rohy':'Dark corners','Síla filtru':'Filter strength',
+'Živý':'Vivid','Film':'Film','Teplý':'Warm','Studený':'Cool','Vybledlý':'Faded','Sépie':'Sepia','Černobílý':'Black and white','Dramatický':'Dramatic','Bez filtru':'No filter',
+'Poměr stran':'Shape','Volný':'Free','Původní':'Original','Srovnat horizont':'Level the horizon','Dvojklik na posuvník ho vrátí na začátek.':'Double-click a slider to reset it.',
+'Tažením za rohy fotku ořízneš, tažením uprostřed výřez posuneš.':'Drag the corners to crop, drag inside to move the crop.','Roh výřezu':'Crop corner','Výřez':'Crop area',
+'Beze změny':'Unchanged','Rozmazat':'Blur','Barva':'Color','Jiná fotka':'Another photo','Jen postava (PNG)':'Cut-out only (PNG)','Rozmazání':'Blur strength','Barva pozadí':'Background color',
+'AI najde na fotce popředí: lidi, zvířata nebo věci. Samotné popředí se nemění, jen to, co je za ním.':'AI finds the foreground: people, animals or things. The foreground itself does not change, only what is behind it.',
+'Najít popředí':'Find the foreground','Hledám popředí':'Finding the foreground','Opravit výběr štětcem':'Correct the selection with a brush','Přidat do popředí':'Add to foreground','Ubrat z popředí':'Remove from foreground',
+'Velikost štětce':'Brush size','Zpět o tah':'Undo stroke','Pozadí je teď červené. Maluj po fotce, kolečkem myši ji přiblížíš.':'The background is now red. Paint on the photo, zoom with the mouse wheel.',
+'Vybrat z knihovny':'Choose from the library','Soubor z počítače':'File from this computer','Vybrat fotku na pozadí':'Choose a background photo','Zobrazit další':'Show more','Tenhle soubor nejde otevřít jako obrázek.':'This file cannot be opened as an image.',
+'Uložit novou kopii':'Save a new copy','Fotka se vystřihla jako PNG s průhledným pozadím, uloží se do složky.':'The cut-out is a PNG with a transparent background, it is saved to a folder.',
+'Uložit nové kopie ({0})':'Save new copies ({0})','Filtr a ladění se použijí na všechny vybrané fotky. Klikni dole na fotku a uvidíš ji.':'The filter and adjustments apply to all the selected photos. Click a photo below to see it.',
+'Ukládám {0} z {1}':'Saving {0} of {1}','Uloženo {0} z {1}.':'Saved {0} of {1}.','Nepovedlo se: {0}':'Failed: {0}','Zastaveno po třech chybách za sebou.':'Stopped after three failures in a row.',
+'Kopie jsou nahrané. V knihovně se objeví, až je Monument zpracuje, může to trvat několik minut.':'The copies are uploaded. They appear in the library once the Monument has processed them, which can take a few minutes.',
+'Nejdřív něco uprav, kopie by byla stejná jako originál.':'Change something first, the copy would be the same as the original.',
+'Stahuji originál ze zařízení, zatím vidíš menší náhled.':'Downloading the original from the device, this is a smaller preview for now.',
+'Zavřít bez uložení?':'Close without saving?','Úpravy téhle fotky se zahodí.':'The changes to this photo will be lost.','Zahodit úpravy':'Discard changes',
+'Tenhle prohlížeč neumí WebGL 2, bez kterého fotku upravit nejde.':'This browser does not support WebGL 2, which editing needs.','Obrázek se nepodařilo vytvořit':'The image could not be created',
+'Fotka je na tenhle počítač moc velká, kopie bude mít delší stranu {0} bodů.':'The photo is too large for this computer, the longer side of the copy will be {0} pixels.',
+'Fotka je upravená v mobilu (ořez, filtr). Tady se upravuje původní originál bez těch změn.':'The photo was edited on the phone (crop, filter). Here you edit the original without those changes.',
+'Pozadí mění místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.':'The background is changed by the local AI on this computer\'s graphics card, the photo never leaves it. It is not installed here yet.',
+'Upravit jde jen fotka z knihovny':'Only photos in the library can be edited','Surová data (DNG) Studio upravit neumí':'Studio cannot edit raw data (DNG)','Tenhle formát fotky neumím upravit':'This photo format cannot be edited',
+'Fotky HEIC umí Studio upravit, až když je nainstalovaná místní AI':'Studio can edit HEIC photos only when the local AI is installed','Tahle úprava už tu není, otevři fotku znovu':'This edit is gone, open the photo again',
+'Výpočet skončil předčasně':'The computation ended unexpectedly','Fotka se ještě stahuje':'The photo is still downloading','Obrázek ještě není hotový':'The image is not ready yet',
+});
+ICON.sliders='<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/>';
+document.head.insertAdjacentHTML('beforeend',`<style>
+#ed{width:100vw;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;padding:0;background:#08090c}
+#ed[open]{display:flex;flex-direction:column}
+#ed .vbody{overflow:hidden;flex-direction:row}
+.edl{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+#eStage{flex:1;position:relative;min-height:0;overflow:hidden;touch-action:none;user-select:none}
+#eStage canvas{position:absolute;display:block}
+#eStage.clear canvas{background:repeating-conic-gradient(#8a8d95 0 25%,#c4c6cc 0 50%) 0 0/22px 22px}
+#eStage.brush{cursor:crosshair}
+#eCrop{position:absolute;box-shadow:0 0 0 4000px #000a;cursor:move;padding:0;border:0;border-radius:0;outline:1px solid #fff;outline-offset:0;background:linear-gradient(#fff7,#fff7) 33.33% 0/1px 100% no-repeat,linear-gradient(#fff7,#fff7) 66.66% 0/1px 100% no-repeat,linear-gradient(#fff7,#fff7) 0 33.33%/100% 1px no-repeat,linear-gradient(#fff7,#fff7) 0 66.66%/100% 1px no-repeat}
+#eCrop:hover{background-color:transparent}
+.eH{position:absolute;width:26px;height:26px;margin:-13px;padding:0;border-radius:50%;border:2px solid #fff;background:#0009;touch-action:none}
+#eDot{position:absolute;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none;transform:translate(-50%,-50%)}
+.edp{width:330px;flex:none;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px}
+#ePanel{flex:1;min-height:0;overflow:auto;margin-right:-10px;padding-right:10px}#eSave{border-top:1px solid var(--line);margin-top:8px}#eSave h3{margin-top:12px}
+.edp h3{margin:16px 0 8px;font-size:13px}.edp p{margin:8px 0;color:var(--dim)}
+#eTabs{display:flex;gap:6px;margin-bottom:12px}#eTabs button{flex:1}#eTabs button.on{border-color:var(--acc);color:var(--acc)}
+.eS{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:9px 0;font-size:13px}.eS input{grid-column:1/3;padding:0;accent-color:var(--acc)}.eS output{color:var(--dim);font-variant-numeric:tabular-nums}
+#eLooks{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+#eLooks button{padding:0 0 4px;overflow:hidden;font-size:12px;white-space:normal;display:block}#eLooks button.on{border-color:var(--acc);color:var(--acc)}
+#eLooks canvas{display:block;width:100%;height:62px;object-fit:cover;margin-bottom:3px}
+#eStrip{display:flex;gap:5px;overflow-x:auto;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
+#eStrip button{padding:0;border:2px solid transparent;border-radius:6px;overflow:hidden;flex:none;width:76px;height:58px}#eStrip button.on{border-color:var(--acc)}
+#eStrip img{width:100%;height:100%;object-fit:cover;display:block}
+#eMsg.bad{color:#ffc4ca}#eMsg.ok{color:var(--ok)}
+#eGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:5px;height:52vh;overflow:auto;align-content:start}
+#eGrid button{padding:0;border:0;border-radius:5px;overflow:hidden;height:84px}#eGrid img{width:100%;height:100%;object-fit:cover;display:block}
+@media(max-width:760px){#ed .vbody{flex-direction:column}.edp{width:auto;height:46%;border-left:0;border-top:1px solid var(--line)}}
+</style>`);
+document.body.insertAdjacentHTML('beforeend',`<dialog id="ed" aria-label="Úprava fotky">
+<div class="vtop"><button class="ghost" id="eClose">✕ Zavřít</button><b id="eTitle">Úprava fotky</b><span class="sp"></span><button class="ghost" id="eOld">Podržet a vidět původní</button><button class="ghost" id="eReset">Začít znovu</button></div>
+<div class="vbody"><div class="edl"><div id="eStage"><canvas></canvas></div><div id="eStrip" hidden></div></div>
+<div class="edp"><div id="eTabs"></div><div id="ePanel"></div><div id="eRun" hidden><p id="ePhase" role="status"></p><div class="bar"><i></i></div><button id="eStop">Zastavit</button></div><p id="eMsg" role="status"></p><div id="eSave"></div></div></div></dialog>`);
+
+/* ======================= filtry ======================= */
+/* con kontrast, sat sytost, fade zvednuta cerna, warm teplota, lo/hi zabarveni stinu a svetel, gray cernobila, grain zrno, vig tmave rohy */
+const LOOKS=[['','Bez filtru',{}],
+  ['vivid','Živý',{con:.35,sat:.45}],
+  ['film','Film',{con:.2,sat:-.12,fade:.05,lo:[-.012,.008,.03],hi:[.035,.012,-.035],grain:.035}],
+  ['warm','Teplý',{con:.1,sat:.1,warm:.55,hi:[.02,.005,-.02]}],
+  ['cool','Studený',{con:.12,sat:-.08,warm:-.5,lo:[-.01,0,.025]}],
+  ['faded','Vybledlý',{con:-.15,sat:-.35,fade:.11,lo:[.02,0,.02],hi:[.02,.012,-.02]}],
+  ['sepia','Sépie',{gray:1,con:.05,fade:.04,lo:[.045,.012,-.03],hi:[.045,.012,-.055]}],
+  ['bw','Černobílý',{gray:1,con:.15}],
+  ['drama','Dramatický',{gray:1,con:.75,grain:.05,vig:.4}]];
+const LOOK=new Map(LOOKS.map(([k,,v])=>[k,v]));
+const SLIDERS=[['light','Světlo'],['con','Kontrast'],['high','Světlá místa'],['dark','Tmavá místa'],['warm','Teplota barev'],['sat','Sytost barev'],['vig','Tmavé rohy']];
+const plainTune=()=>({look:'',k:1,light:0,con:0,high:0,dark:0,warm:0,sat:0,vig:0});
+const plainBack=()=>({mode:'',blur:45,color:'#ffffff',photo:null});
+
+/* ======================= kresleni ======================= */
+const ED_VS=`#version 300 es
+in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
+const ED_HEAD=`#version 300 es
+precision highp float;precision highp int;in vec2 v;out vec4 o;
+uniform sampler2D img,mask;
+`;
+/* Popredi a pozadi se rozmazavaji kazde zvlast a jen z bodu, ktere k nim jiste patri; jinak by kolem postavy byla zare. */
+const ED_PART=ED_HEAD+`uniform float want;
+void main(){float m=texture(mask,v).r,w=smoothstep(.55,.98,want>.5?m:1.-m);vec3 c=pow(texture(img,v).rgb,vec3(2.2));o=vec4(c*w,w);}`;
+/* Rozmazani kruhem jako u objektivu: body ve spirale, svetla dostanou vetsi vahu, aby z nich byla kolecka. */
+const ED_BLUR=ED_HEAD+`uniform vec2 px;uniform float r,lod,glow;
+void main(){vec4 s=vec4(0.);for(int i=0;i<128;i++){float f=float(i)+.5,a=f*2.39996323;
+  vec4 c=textureLod(img,v+px*r*sqrt(f/128.)*vec2(cos(a),sin(a)),lod);
+  float l=c.a>.001?dot(c.rgb,vec3(.3,.59,.11))/c.a:0.;s+=c*(1.+glow*smoothstep(.55,1.,l));}
+  o=s.a>1e-4?vec4(s.rgb/s.a,min(1.,s.a/8.)):vec4(0.);}`;
+const ED_FINAL=ED_HEAD+`uniform sampler2D wide,nearB,nearF,photo;
+uniform vec4 tile,frame,tune,tune2,look,look2;uniform vec3 lo,hi,color;uniform vec2 size,photoSize,outSize;uniform float angle,look3,k;uniform int back;uniform bool show,plain;
+float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+vec3 gam(vec3 c){return pow(max(c,0.),vec3(1./2.2));}
+vec3 contrast(vec3 c,float a){return a>0.?mix(c,c*c*(3.-2.*c),a):mix(c,vec3(.5)+(c-.5)*.35,-a);}
+vec3 warmth(vec3 c,float a){float l=luma(c);c*=vec3(1.+.16*a,1.+.02*a,1.-.18*a);float n=luma(c);return n>.0001?c*l/n:c;}
+vec3 satur(vec3 c,float a){float l=luma(c),s=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));return mix(vec3(l),c,1.+(a>0.?a*(1.2-s):a));}
+float noise(vec2 q){return fract(sin(dot(floor(q),vec2(12.9898,78.233)))*43758.5453);}
+vec3 toned(vec3 c,vec2 at){
+  if(tune.x!=0.)c=pow(c,vec3(exp2(-tune.x*.9)));
+  float l=luma(c);
+  if(tune.w!=0.){float n=l*(1.+(tune.w>0.?1.6:.9)*tune.w*pow(1.-l,3.));c*=l>.0001?n/l:1.;l=n;}
+  if(tune.z!=0.){float n=l+tune.z*.9*l*l*l*(1.-l);c*=l>.0001?n/l:1.;}
+  c=clamp(c,0.,1.);
+  if(tune2.x!=0.)c=warmth(c,tune2.x);
+  if(tune.y!=0.)c=contrast(clamp(c,0.,1.),tune.y*.8);
+  if(tune2.y!=0.)c=satur(c,tune2.y);
+  c=clamp(c,0.,1.);
+  vec3 d=c;float edge=length((at-.5)*vec2(1.,1.))*1.41421;
+  if(look2.y>0.)d=vec3(luma(d));
+  if(look.w!=0.)d=warmth(d,look.w);
+  d=contrast(clamp(d,0.,1.),look.x);d=satur(d,look.y);
+  l=luma(d);d+=lo*(1.-l)+hi*l;d=look.z+d*(1.-look.z);
+  if(look2.x>0.){vec2 q=at*outSize*min(1.,1800./max(outSize.x,outSize.y));d+=(noise(q)+noise(q*.5+7.)-1.)*look2.x*(1.-abs(2.*l-1.)*.6);}
+  d*=1.-look3*smoothstep(.35,1.,edge);
+  c=mix(c,d,k);
+  c*=1.-tune2.z*.9*smoothstep(.3,1.05,edge);
+  return clamp(c,0.,1.);
+}
+void main(){
+  vec2 at=tile.xy+vec2(v.x,1.-v.y)*tile.zw,q=frame.xy+(at-.5)*frame.zw;float s=sin(angle),t=cos(angle);
+  vec2 uv=vec2(q.x*t+q.y*s,q.y*t-q.x*s)/size+.5;
+  if(uv.x<-.0005||uv.y<-.0005||uv.x>1.0005||uv.y>1.0005){o=vec4(0.);return;}
+  vec3 c=texture(img,uv).rgb;float m=1.;
+  if(back>0||show)m=texture(mask,uv).r;
+  float a=1.;
+  if(back>0){
+    if(back==2)c=mix(vec3(luma(c)),c,m);
+    else{
+      vec3 f=c;
+      if(m>.004&&m<.996){ // na okraji (vlasy) je v bodu primichane stare pozadi, to se odecte
+        vec4 F=texture(nearF,uv),B=texture(nearB,uv);
+        if(F.a>.02&&B.a>.02){vec3 g=gam(F.rgb),b=gam(B.rgb);f=clamp(g+m*(c-m*g-(1.-m)*b),0.,1.);}
+      }
+      if(back==5){a=m;c=f;}
+      else{
+        vec3 b=color;
+        if(back==1){vec4 w=texture(wide,uv);b=w.a>.0005?gam(w.rgb):c;}
+        if(back==4){float r=outSize.x/outSize.y,p=photoSize.x/photoSize.y;b=texture(photo,(at-.5)*(r>p?vec2(1.,p/r):vec2(r/p,1.))+.5).rgb;}
+        c=m>.996?c:mix(b,f,m);
+      }
+    }
+  }
+  if(!plain)c=toned(c,at);
+  if(show)c=mix(mix(c,vec3(1.,.12,.16),.55),c,m);
+  o=vec4(c*a,a);
+}`;
+const ED_BACKS={blur:1,gray:2,color:3,photo:4,cut:5};
+let PAINT=null;
+function painter(){
+  if(PAINT)return PAINT;
+  const cv=document.createElement('canvas'),gl=cv.getContext('webgl2',{alpha:true,preserveDrawingBuffer:true,antialias:false});
+  if(!gl)throw new Error('Tenhle prohlížeč neumí WebGL 2, bez kterého fotku upravit nejde.');
+  gl.getExtension('EXT_color_buffer_float');gl.getExtension('EXT_color_buffer_half_float');
+  const prog=fs=>{const p=gl.createProgram();for(const [k,s] of [[gl.VERTEX_SHADER,ED_VS],[gl.FRAGMENT_SHADER,fs]]){const h=gl.createShader(k);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error('shader: '+gl.getShaderInfoLog(h));gl.attachShader(p,h);}
+    gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('shader: '+gl.getProgramInfoLog(p));const at=new Map();return {p,u:n=>{if(!at.has(n))at.set(n,gl.getUniformLocation(p,n));return at.get(n);}};};
+  const P={cv,gl,max:Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),16384),part:prog(ED_PART),blur:prog(ED_BLUR),final:prog(ED_FINAL),tex:{},key:''};
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  const params=mip=>{gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);};
+  P.drop=name=>{const x=P.tex[name];if(x){gl.deleteTexture(x.t);if(x.f)gl.deleteFramebuffer(x.f);delete P.tex[name];}};
+  P.load=(name,src,mip)=>{P.drop(name);const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,src);if(mip)gl.generateMipmap(gl.TEXTURE_2D);params(mip);P.tex[name]={t,w:src.width,h:src.height};P.key='';};
+  P.space=wide=>{const s=wide?'display-p3':'srgb';if('unpackColorSpace' in gl){gl.unpackColorSpace=s;gl.drawingBufferColorSpace=s;}};
+  const target=(name,w,h,mip)=>{
+    P.drop(name);const t=gl.createTexture(),f=gl.createFramebuffer();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);params(mip);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){gl.bindFramebuffer(gl.FRAMEBUFFER,null);throw new Error('Tenhle prohlížeč neumí WebGL 2, bez kterého fotku upravit nejde.');}
+    gl.viewport(0,0,w,h);P.tex[name]={t,f,w,h};};
+  const bind=(g,unit,uniform,name)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,P.tex[name]?.t||P.tex.none.t);gl.uniform1i(g.u(uniform),unit);};
+  const dot=document.createElement('canvas');dot.width=dot.height=1;P.load('none',dot);
+  /* rozmazane vrstvy; pocitaji se znovu, jen kdyz se zmeni fotka, maska nebo sila */
+  P.layers=(back,ver)=>{
+    const key=[ver,back.mode==='blur'?back.blur:-1].join();if(P.key===key)return;
+    const s=P.tex.img,z=Math.min(1,1600/Math.max(s.w,s.h)),w=Math.max(1,Math.round(s.w*z)),h=Math.max(1,Math.round(s.h*z));
+    for(const [name,want] of [['partB',0],['partF',1]]){target(name,w,h,true);const g=P.part;gl.useProgram(g.p);bind(g,0,'img','img');bind(g,1,'mask','mask');gl.uniform1f(g.u('want'),want);gl.drawArrays(gl.TRIANGLES,0,3);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,P.tex[name].t);gl.generateMipmap(gl.TEXTURE_2D);}
+    const long=Math.max(w,h),run=(name,from,r,glow)=>{target(name,w,h);const g=P.blur;gl.useProgram(g.p);bind(g,0,'img',from);gl.uniform2f(g.u('px'),1/w,1/h);gl.uniform1f(g.u('r'),r);gl.uniform1f(g.u('lod'),Math.max(0,Math.log2(r/6)));gl.uniform1f(g.u('glow'),glow);gl.drawArrays(gl.TRIANGLES,0,3);};
+    run('nearB','partB',long*.012,0);run('nearF','partF',long*.012,0);
+    if(back.mode==='blur')run('wide','partB',long*(.003+.037*(back.blur/100)**1.5),3);else P.drop('wide');
+    P.drop('partB');P.drop('partF');gl.bindFramebuffer(gl.FRAMEBUFFER,null);P.key=key;
+  };
+  /* vykresli cast (tile, v podilech) vysledku velkeho W x H bodu do platna ctx */
+  P.draw=(ctx,W,H,S,tile=[0,0,1,1])=>{
+    const back=S.mask?ED_BACKS[S.back.mode]||0:0,T=S.tune,L=LOOK.get(T.look)||{},g=P.final;
+    if(back&&back!==2)P.layers(S.back,S.ver);
+    const w=ctx.canvas.width,h=ctx.canvas.height,step=Math.min(2048,P.max);ctx.clearRect(0,0,w,h);
+    for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){
+      const a=Math.min(step,w-x),b=Math.min(step,h-y);if(cv.width!==a||cv.height!==b){cv.width=a;cv.height=b;}
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,a,b);gl.useProgram(g.p);
+      bind(g,0,'img','img');bind(g,1,'mask','mask');bind(g,2,'wide','wide');bind(g,3,'nearB','nearB');bind(g,4,'nearF','nearF');bind(g,5,'photo','photo');
+      gl.uniform4f(g.u('tile'),tile[0]+x/w*tile[2],tile[1]+y/h*tile[3],a/w*tile[2],b/h*tile[3]);
+      gl.uniform4f(g.u('frame'),S.frame.cx,S.frame.cy,S.frame.w,S.frame.h);gl.uniform1f(g.u('angle'),S.angle*Math.PI/180);gl.uniform2f(g.u('size'),S.W,S.H);gl.uniform2f(g.u('outSize'),W,H);
+      gl.uniform4f(g.u('tune'),T.light/100,T.con/100,T.high/100,T.dark/100);gl.uniform4f(g.u('tune2'),T.warm/100,T.sat/100,T.vig/100,0);
+      gl.uniform4f(g.u('look'),L.con||0,L.sat||0,L.fade||0,L.warm||0);gl.uniform4f(g.u('look2'),L.grain||0,L.gray||0,0,0);gl.uniform1f(g.u('look3'),L.vig||0);gl.uniform3f(g.u('lo'),...(L.lo||[0,0,0]));gl.uniform3f(g.u('hi'),...(L.hi||[0,0,0]));gl.uniform1f(g.u('k'),T.look?T.k:0);
+      gl.uniform1i(g.u('back'),back);gl.uniform1i(g.u('show'),S.show&&S.mask?1:0);gl.uniform1i(g.u('plain'),tuned(T)?0:1);
+      const c=S.back.color;gl.uniform3f(g.u('color'),...[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255));
+      const ph=P.tex.photo;gl.uniform2f(g.u('photoSize'),ph?.w||1,ph?.h||1);
+      gl.drawArrays(gl.TRIANGLES,0,3);ctx.drawImage(cv,0,0,a,b,x,y,a,b);
+    }
+  };
+  P.free=()=>{for(const n of Object.keys(P.tex))if(n!=='none')P.drop(n);P.key='';cv.width=cv.height=1;};
+  cv.addEventListener('webglcontextlost',()=>{if(PAINT===P)PAINT=null;if(ED)edSay(t('Obrázek se nepodařilo vytvořit'),'bad');});
+  return PAINT=P;
+}
+const tuned=T=>!!T.look||SLIDERS.some(([k])=>T[k]);
+
+/* ======================= stav ======================= */
+let ED=null; // otevrena uprava; souradnice vyrezu jsou v bodech fotky od jejiho stredu, uz po srovnani horizontu
+const edSay=(text,cls='')=>{$('#eMsg').textContent=text;$('#eMsg').className=cls;};
+const edWait=ms=>new Promise(ok=>setTimeout(ok,ms));
+const edClamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const rad=E=>E.angle*Math.PI/180;
+/* sedi cely vyrez uvnitr natocene fotky? */
+function edInside(E,r){
+  const s=Math.sin(rad(E)),c=Math.cos(rad(E)),e=.01+1e-6*E.W;
+  return [[-1,-1],[1,-1],[-1,1],[1,1]].every(([a,b])=>{const x=r.cx+a*r.w/2,y=r.cy+b*r.h/2;return Math.abs(x*c+y*s)<=E.W/2+e&&Math.abs(y*c-x*s)<=E.H/2+e;});
+}
+/* nejvetsi vyrez uprostred s pomerem stran a */
+function edBiggest(E,a=E.aspect||E.W/E.H){
+  const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E)),h=Math.min(E.W/(a*c+s),E.H/(a*s+c));return {cx:0,cy:0,w:a*h,h};
+}
+function edShrink(E,from,to){ // co nejbliz k to, ale porad uvnitr; from uvnitr je
+  if(edInside(E,to))return to;let a=0,b=1;const mix=k=>Object.fromEntries(['cx','cy','w','h'].map(n=>[n,from[n]+(to[n]-from[n])*k]));
+  for(let i=0;i<18;i++){const m=(a+b)/2;edInside(E,mix(m))?a=m:b=m;}return mix(a);
+}
+const edWhole=E=>{const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E));return {cx:0,cy:0,w:E.W*c+E.H*s,h:E.W*s+E.H*c};};
+const edCropped=E=>E.angle!==0||Math.abs(E.crop.w-E.W)>.5||Math.abs(E.crop.h-E.H)>.5;
+const edChanged=E=>tuned(E.tune)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
+const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,...more});
+
+/* ======================= nacteni fotky ======================= */
+const edCanvas=(w,h,wide)=>{const cv=document.createElement('canvas');cv.width=w;cv.height=h;return [cv,cv.getContext('2d',{colorSpace:wide?'display-p3':'srgb'})];};
+/* z orientace v souboru a otoceni v Monumentu udela rovnou fotku; moc velkou zmensi na to, co karta unese */
+async function edDecode(blob,turn=0,wide=false){
+  const im=await createImageBitmap(blob),k=Math.min(1,painter().max/Math.max(im.width,im.height));if(!turn&&k===1)return im;
+  const w=Math.round(im.width*k),h=Math.round(im.height*k),[cv,g]=edCanvas(turn%180?h:w,turn%180?w:h,wide);
+  g.imageSmoothingQuality='high';g.translate(cv.width/2,cv.height/2);g.rotate(turn*Math.PI/180);g.drawImage(im,-w/2,-h/2,w,h);im.close();return cv;
+}
+/* vymeni fotku pod upravami; vyrez a maska zustavaji na stejnem miste */
+function edBase(E,src,wide){
+  const P=painter(),k=src.width/(E.W||src.width),same=E.W&&Math.abs(src.width/src.height-E.W/E.H)<.01*E.W/E.H;
+  P.space(wide);P.load('img',src,true);E.wide=wide;E.ver++;E.W=src.width;E.H=src.height;
+  if(same&&E.crop){for(const n of ['cx','cy','w','h'])E.crop[n]*=k;if(!edInside(E,E.crop))E.crop=edShrink(E,edBiggest(E,E.crop.w/E.crop.h),E.crop);}else{E.angle=0;E.aspect=null;E.crop=edBiggest(E);}
+  src.close?.();
+}
+async function edFs(it){const r=await fetch(img(it.id,'fs'));if(!r.ok)throw new Error('Velký náhled se nepodařilo načíst.');return edDecode(await r.blob());}
+/* otevre fotku na serveru a pocka na original; alive() = jeste o ni nekdo stoji */
+async function edOriginal(id,alive,opened=()=>{}){
+  const o=await api('/api/edit',{do:'open',id});opened(o);
+  for(;;){
+    if(!alive())return null;
+    const s=await api('/api/edit_status?job='+o.job);
+    if(s.load.phase==='error')throw new Error(s.load.error);
+    if(s.load.phase==='done'){
+      const r=await fetch(`/api/edit_image?job=${o.job}&kind=source`);if(!r.ok)throw new Error((await r.json()).error);
+      const src=await edDecode(await r.blob(),s.rotate,s.wide);return alive()?{job:o.job,src,wide:s.wide,edited:s.edited}:null;
+    }
+    await edWait(300);
+  }
+}
+const edRelease=job=>job&&api('/api/edit',{do:'close',job}).catch(quiet);
+async function edLoad(E,it){
+  const turn=++E.turn,alive=()=>ED===E&&E.turn===turn;E.it=it;$('#eTitle').textContent=it.n||t('Úprava fotky');
+  E.ready=null;
+  const quick=edFs(it).then(src=>{if(alive()&&!E.full){edBase(E,src,false);edDraw();edLooks();}},()=>{});
+  if(E.many){await quick;if(alive()&&!E.W)edSay(t('Velký náhled se nepodařilo načíst.'),'bad');return;}
+  edSay(t('Stahuji originál ze zařízení, zatím vidíš menší náhled.'));
+  E.ready=edOriginal(it.id,alive,o=>{if(!alive())return edRelease(o.job);E.job=o.job;E.ai=o.ai;E.installer=o.installer;if(E.tab==='back')edPanel();}).then(o=>{
+    if(!o)return false;E.full=true;edBase(E,o.src,o.wide);edDraw();edLooks();
+    edSay(t(o.edited?'Fotka je upravená v mobilu (ořez, filtr). Tady se upravuje původní originál bez těch změn.':''));if(Math.max(E.W,E.H)===painter().max)edSay(tf('Fotka je na tenhle počítač moc velká, kopie bude mít delší stranu {0} bodů.',num(painter().max)));
+    edPanel();edFoot();return true;
+  },e=>{if(alive()){E.broken=true;edSay(t(e.message),'bad');edFoot();}return false;});
+}
+
+/* ======================= okno ======================= */
+const edNew=o=>({turn:0,tab:'look',tune:plainTune(),back:plainBack(),angle:0,aspect:null,crop:null,W:0,H:0,ver:0,mask:null,strokes:[],brush:null,brushSize:6,z:1,vx:.5,vy:.5,job:null,...o});
+function edOpen(E){
+  try{painter();}catch(e){return fail(e);}
+  ED=E;$('#eStrip').hidden=!E.many;$('#eStrip').innerHTML='';$('#eRun').hidden=true;edSay('');
+  if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
+  $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
+}
+function edPick(E,it){$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
+iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
+window.editMany=ids=>{const l=ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);if(l.length===1)edOpen(edNew({it:l[0]}));else if(l.length)edOpen(edNew({many:l}));};
+function edLeave(){
+  const E=ED;if(!E||E.saving)return;
+  if(edOk(E)&&E.saved!==edMark(E))return ask(t('Zavřít bez uložení?'),t('Úpravy téhle fotky se zahodí.'),t('Zahodit úpravy'),()=>$('#ed').close(),true);
+  $('#ed').close();
+}
+const edOk=E=>!!E.W&&edChanged(E);
+const edMark=E=>JSON.stringify([E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.crop,E.strokes.length]);
+$('#eClose').onclick=edLeave;
+$('#ed').addEventListener('cancel',e=>{if(e.target===$('#ed')){e.preventDefault();edLeave();}});
+$('#ed').addEventListener('close',()=>{const E=ED;ED=null;if(E?.job)edRelease(E.job);PAINT?.free();$('#ePanel').innerHTML='';if(!$('#viewer').hidden)$('#vEdit').focus();});
+$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||!E.W)return;Object.assign(E,{tune:plainTune(),angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edPanel();edFoot();edDraw();edLooks();};
+{const b=$('#eOld'),set=on=>{if(ED&&ED.old!==on){ED.old=on;edDraw();}};b.onpointerdown=()=>set(true);b.onpointerup=b.onpointerleave=b.onpointercancel=b.onblur=()=>set(false);
+b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();set(true);}};b.onkeyup=()=>set(false);}
+
+/* ---- nahled ---- */
+let edFrame=0;
+function edDraw(){if(!edFrame)edFrame=requestAnimationFrame(()=>{edFrame=0;try{edPaint();}catch(e){if(ED)edSay(t(e.message),'bad');}});}
+function edPaint(){
+  const E=ED,s=$('#eStage'),cv=s.firstElementChild;if(!E||!E.W)return;
+  const crop=E.tab==='crop'&&!E.old,f=crop?edWhole(E):E.crop,pad=crop?26:0,W=s.clientWidth-2*pad,H=s.clientHeight-2*pad;if(W<20||H<20)return;
+  const k=Math.min(W/f.w,H/f.h),z=crop?1:E.z,w=Math.min(W,f.w*k*z),h=Math.min(H,f.h*k*z),tw=w/(f.w*k*z),th=h/(f.h*k*z);
+  if(!crop){E.vx=edClamp(E.vx,tw/2,1-tw/2);E.vy=edClamp(E.vy,th/2,1-th/2);}
+  const tile=crop?[0,0,1,1]:[E.vx-tw/2,E.vy-th/2,tw,th],d=Math.min(2,devicePixelRatio||1);
+  // spocitat vic bodu, nez jich fotka ma, je zbytecne
+  const q=Math.min(d,Math.max(1,E.W/(f.w*k*z)));
+  const cw=Math.max(1,Math.round(w*q)),ch=Math.max(1,Math.round(h*q));if(cv.width!==cw||cv.height!==ch||cv.wide!==E.wide){cv.width=cw;cv.height=ch;}
+  const x=(s.clientWidth-w)/2,y=(s.clientHeight-h)/2;Object.assign(cv.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+  E.view={x,y,w,h,f,tile};
+  const S=edScene(E,{frame:f,show:!!E.brush&&!E.old});if(E.old){S.tune=plainTune();S.back={...E.back,mode:''};}
+  painter().draw(edCtx(cv,E.wide),f.w*k*z*q,f.h*k*z*q,S,tile);
+  s.classList.toggle('clear',!E.old&&S.back.mode==='cut'&&!!E.mask&&!E.brush);s.classList.toggle('brush',!!E.brush);
+  edCropBox();
+}
+function edCtx(cv,wide){ // barevny prostor platna jde zvolit jen jednou, pri zmene se platno vymeni
+  if(cv.wide===undefined||cv.wide===wide){cv.wide=wide;return cv.getContext('2d',{colorSpace:wide?'display-p3':'srgb'});}
+  const n=document.createElement('canvas');n.width=cv.width;n.height=cv.height;n.style.cssText=cv.style.cssText;n.wide=wide;cv.replaceWith(n);return n.getContext('2d',{colorSpace:wide?'display-p3':'srgb'});
+}
+new ResizeObserver(edDraw).observe($('#eStage'));
+/* bod na obrazovce -> bod ve vysledku (od stredu fotky, po srovnani) */
+function edAt(E,e){const r=$('#eStage').getBoundingClientRect(),V=E.view;return {x:V.f.cx+(V.tile[0]+(e.clientX-r.left-V.x)/V.w*V.tile[2]-.5)*V.f.w,y:V.f.cy+(V.tile[1]+(e.clientY-r.top-V.y)/V.h*V.tile[3]-.5)*V.f.h};}
+const edSource=(E,p)=>{const s=Math.sin(rad(E)),c=Math.cos(rad(E));return {x:(p.x*c+p.y*s)/E.W+.5,y:(p.y*c-p.x*s)/E.H+.5};};
+
+/* ---- orez ---- */
+function edCropBox(){
+  const E=ED,s=$('#eStage'),on=E.tab==='crop'&&!E.old&&E.crop;let b=$('#eCrop');
+  if(!on){b?.remove();return;}
+  if(!b){
+    b=document.createElement('div');b.id='eCrop';b.tabIndex=0;b.setAttribute('role','group');b.setAttribute('aria-label',t('Výřez'));s.append(b);
+    for(const [sx,sy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){const h=document.createElement('button');h.className='eH';h.style.cssText=`left:${sx<0?0:100}%;top:${sy<0?0:100}%;cursor:${sx===sy?'nwse':'nesw'}-resize`;h.setAttribute('aria-label',t('Roh výřezu'));
+      const size=(r,x,y)=>{const min=.04*Math.max(ED.W,ED.H),fx=r.cx-sx*r.w/2,fy=r.cy-sy*r.h/2;let w=Math.max(min,(x-fx)*sx),h=Math.max(min,(y-fy)*sy);const a=ED.aspect;if(a){w=Math.max(w,h*a);h=w/a;}return {cx:fx+sx*w/2,cy:fy+sy*h/2,w,h};};
+      edDrag(h,(r,p,q)=>edShrink(ED,r,size(r,r.cx+sx*r.w/2+p.x-q.x,r.cy+sy*r.h/2+p.y-q.y)));
+      h.onkeydown=e=>edNudge(e,(r,x,y)=>edShrink(ED,r,size(r,r.cx+sx*r.w/2+x,r.cy+sy*r.h/2+y)));b.append(h);}
+    const move=(r,x,y)=>{let m={...r};for(const d of [{cx:r.cx+x},{cy:r.cy+y}])m=edShrink(ED,m,{...m,...d});return m;};
+    edDrag(b,(r,p,q)=>move(r,p.x-q.x,p.y-q.y));b.onkeydown=e=>edNudge(e,move);
+  }
+  const V=E.view,c=E.crop,X=x=>V.x+((x-V.f.cx)/V.f.w+.5)*V.w,Y=y=>V.y+((y-V.f.cy)/V.f.h+.5)*V.h;
+  Object.assign(b.style,{left:X(c.cx-c.w/2)+'px',top:Y(c.cy-c.h/2)+'px',width:c.w/V.f.w*V.w+'px',height:c.h/V.f.h*V.h+'px'});
+}
+function edDrag(el,to){
+  el.onpointerdown=e=>{if(e.button||!ED||ED.saving)return;e.stopPropagation();e.preventDefault();el.focus();el.setPointerCapture(e.pointerId);const r={...ED.crop},q=edAt(ED,e);
+    el.onpointermove=m=>{if(!ED)return;ED.crop=to(r,edAt(ED,m),q);ED.own=true;edCropBox();edInfo();};};
+  el.onpointerup=el.onpointercancel=()=>{if(el.onpointermove){el.onpointermove=null;edFoot();}};
+}
+function edNudge(e,to){const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d||ED.saving)return;e.preventDefault();e.stopPropagation();const k=.01*Math.max(ED.W,ED.H);ED.crop=to({...ED.crop},d[0]*k,d[1]*k);ED.own=true;edCropBox();edInfo();edFoot();}
+function edInfo(){const x=$('#eSize');if(x&&ED?.crop)x.textContent=`${num(Math.round(ED.crop.w))} × ${num(Math.round(ED.crop.h))}`;}
+
+/* ---- mys na fotce: stetec, posun a priblizeni ---- */
+$('#eStage').onwheel=e=>{
+  const E=ED;if(!E?.view||E.tab==='crop')return;e.preventDefault();
+  const V=E.view,r=$('#eStage').getBoundingClientRect(),u=(e.clientX-r.left-V.x)/V.w,v=(e.clientY-r.top-V.y)/V.h,px=V.tile[0]+u*V.tile[2],py=V.tile[1]+v*V.tile[3],z=E.z;
+  E.z=edClamp(E.z*2**(-e.deltaY/400),1,12);const k=z/E.z;E.vx=px+(E.vx-px)*k;E.vy=py+(E.vy-py)*k;edDraw();edDot(e);
+};
+$('#eStage').onpointerdown=e=>{
+  const E=ED,s=$('#eStage');if(!E?.view||e.button||E.tab==='crop'||E.saving)return;s.setPointerCapture(e.pointerId);
+  if(E.brush){
+    const q={add:E.brush==='add',r:E.brushSize/100*Math.max(E.crop.w,E.crop.h)/2/E.z/Math.max(E.W,E.H),p:[]},put=m=>{for(const c of m.getCoalescedEvents?.()||[m]){const a=edSource(E,edAt(E,c));q.p.push([a.x,a.y]);}edStroke(E,q,Math.max(0,q.p.length-1-(m.getCoalescedEvents?.().length||1)));edMaskUp(E);};
+    q.p.push(Object.values(edSource(E,edAt(E,e))));edStroke(E,q,0);edMaskUp(E);s.onpointermove=m=>{edDot(m);put(m);};s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;E.strokes.push(q);if($('#eUndo'))$('#eUndo').disabled=false;edFoot();};return;
+  }
+  let x=e.clientX,y=e.clientY;s.onpointermove=m=>{const V=E.view;E.vx-=(m.clientX-x)/V.w*V.tile[2];E.vy-=(m.clientY-y)/V.h*V.tile[3];x=m.clientX;y=m.clientY;edDraw();};
+  s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};
+};
+function edDot(e){
+  let d=$('#eDot');const E=ED,s=$('#eStage');if(!E?.brush||!E.view){d?.remove();return;}
+  if(!d){d=document.createElement('div');d.id='eDot';s.append(d);}
+  const r=s.getBoundingClientRect(),V=E.view,w=E.brushSize/100*Math.max(E.crop.w,E.crop.h)/E.z*V.w/(V.f.w*V.tile[2]);Object.assign(d.style,{left:e.clientX-r.left+'px',top:e.clientY-r.top+'px',width:w+'px',height:w+'px'});
+}
+$('#eStage').onpointermove=edDot;$('#eStage').onpointerleave=()=>$('#eDot')?.remove();
+
+/* ---- maska popredi: co nasla AI a tahy stetcem pres ni ---- */
+function edStroke(E,q,from){
+  const m=E.mask,W=m.cv.width,H=m.cv.height,g=m.g,r=Math.max(.75,q.r*Math.max(W,H));g.save();g.lineCap=g.lineJoin='round';g.strokeStyle=g.fillStyle=q.add?'#fff':'#000';g.shadowColor=g.strokeStyle;g.shadowBlur=r*.35;g.lineWidth=r*1.7;
+  g.beginPath();const P=q.p.slice(from);g.moveTo(P[0][0]*W,P[0][1]*H);if(P.length===1)g.lineTo(P[0][0]*W+.01,P[0][1]*H);for(const [x,y] of P.slice(1))g.lineTo(x*W,y*H);g.stroke();g.restore();
+}
+function edMaskPaint(E){const m=E.mask;m.g.drawImage(m.ai,0,0);for(const q of E.strokes)edStroke(E,q,0);edMaskUp(E);}
+function edMaskUp(E){painter().load('mask',E.mask.cv);E.ver++;edDraw();}
+async function edCut(E){
+  const alive=()=>ED===E,paint=(phase,part)=>{$('#ePhase').textContent=t({download:'Stahuji model (jen poprvé)',wait:'Čekám na grafickou kartu',run:'Hledám popředí'}[phase]||'Stahuji fotku ze zařízení')+(phase==='download'?' '+Math.floor(100*(part||0))+' %':'');$('#eRun .bar').hidden=phase!=='download';$('#eRun .bar i').style.width=100*(part||0)+'%';};
+  E.cutting=true;edPanel();paint('load');$('#eRun').hidden=false;edSay('');$('#eStop').onclick=()=>{E.halt=true;if(E.job)api('/api/edit',{do:'stop',job:E.job}).catch(quiet);};E.halt=false;
+  try{
+    if(!await E.ready||!alive()||E.halt)return;
+    await api('/api/edit',{do:'cut',job:E.job});
+    for(;;){
+      const c=(await api('/api/edit_status?job='+E.job)).cut;if(!alive())return;
+      if(c.phase==='error')throw new Error(c.error);if(c.phase==='stopped')return;
+      if(c.phase==='done')break;paint(c.phase,c.part);await edWait(400);
+    }
+    const r=await fetch(`/api/edit_image?job=${E.job}&kind=mask`);if(!r.ok)throw new Error((await r.json()).error);
+    const ai=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none'});if(!alive())return;
+    const [cv,g]=edCanvas(ai.width,ai.height);E.mask={cv,g,ai};E.strokes=[];if(!E.back.mode)E.back.mode='blur';edMaskPaint(E);
+  }catch(e){if(alive())edSay(t(e.message),'bad');}
+  finally{E.cutting=false;if(alive()){$('#eRun').hidden=true;edPanel();edFoot();}}
+}
+
+/* ======================= nastroje v panelu ======================= */
+const edSlider=(id,label,value,min=-100,max=100,step=1)=>`<label class="eS"><span>${t(label)}</span><output>${value.toLocaleString(LOC)}${id==='angle'?'°':''}</output><input type="range" data-s="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+function edSliders(box,on,zero={}){box.querySelectorAll('[data-s]').forEach(i=>{const o=i.parentElement.querySelector('output'),go=()=>{o.textContent=(+i.value).toLocaleString(LOC)+(i.dataset.s==='angle'?'°':'');on(i.dataset.s,+i.value);edDraw();};i.oninput=go;i.onchange=()=>{edLooks();edFoot();};i.ondblclick=()=>{i.value=zero[i.dataset.s]??0;go();edFoot();edLooks();};});}
+const edOpts=(name,l,cur)=>`<div class="opts">${l.map(([k,n])=>`<button data-${name}="${k}" class="${String(k)===String(cur)?'on':''}" aria-pressed="${String(k)===String(cur)}">${t(n)}</button>`).join('')}</div>`;
+const EDIT_TOOLS=[
+  {id:'look',name:'Vzhled',many:true,panel(E,box){
+    const T=E.tune;
+    box.innerHTML=(E.many?`<p>${t('Filtr a ladění se použijí na všechny vybrané fotky. Klikni dole na fotku a uvidíš ji.')}</p>`:'')+`<div id="eLooks">${LOOKS.map(([k,n])=>`<button data-l="${k}" class="${T.look===k?'on':''}" aria-pressed="${T.look===k}"><canvas width="132" height="84"></canvas>${t(n)}</button>`).join('')}</div>`+
+      (T.look?edSlider('k','Síla filtru',Math.round(T.k*100),0):'')+SLIDERS.map(([k,n])=>edSlider(k,n,T[k],k==='vig'?0:-100)).join('')+`<p>${t('Dvojklik na posuvník ho vrátí na začátek.')}</p>`;
+    box.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{T.look=b.dataset.l;T.k=1;edPanel();edFoot();edDraw();box.querySelector(`[data-l="${T.look}"]`)?.focus();});
+    edSliders(box,(k,v)=>{T[k]=k==='k'?v/100:v;},{k:100});edLooks();
+  }},
+  {id:'crop',name:'Ořez',panel(E,box){
+    const R=[['','Volný'],['o','Původní'],['1','1:1'],[4/3,'4:3'],[3/2,'3:2'],[16/9,'16:9'],[3/4,'3:4'],[2/3,'2:3'],[9/16,'9:16']],cur=E.aspectKey??'';
+    box.innerHTML=`<p>${t('Tažením za rohy fotku ořízneš, tažením uprostřed výřez posuneš.')}</p><h3>${t('Poměr stran')}</h3>${edOpts('a',R,cur)}${edSlider('angle','Srovnat horizont',E.angle,-20,20,.1)}<p id="eSize"></p>`;
+    box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{E.aspectKey=b.dataset.a;E.aspect=E.aspectKey==='o'?E.W/E.H:+E.aspectKey||null;if(E.aspect){E.crop=edBiggest(E);}edPanel();edFoot();edDraw();});
+    edSliders(box,(k,v)=>{E.angle=v;
+      if(!E.own)E.crop=edBiggest(E);
+      else if(!edInside(E,E.crop)){const c=E.crop;let q={...edBiggest(E,c.w/c.h)};if(q.w>c.w){q.w=c.w;q.h=c.h;}E.crop=edShrink(E,q,c);}
+      edInfo();});edInfo();
+  }},
+  {id:'back',name:'Pozadí',panel(E,box){
+    const B=E.back;
+    if(E.ai===false){box.innerHTML=`<p>${t('Pozadí mění místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.')}</p><p>${E.installer?t('Spusť install-ai.bat ve složce Monument Studia (stáhne několik GB) a pak tohle okno otevři znovu.'):''}</p>`;return;}
+    if(!E.mask){box.innerHTML=`<p>${t('AI najde na fotce popředí: lidi, zvířata nebo věci. Samotné popředí se nemění, jen to, co je za ním.')}</p><button class="acc" id="eGo">${t('Najít popředí')}</button>`;$('#eGo').disabled=E.cutting||E.broken||E.ai===undefined;$('#eGo').onclick=()=>edCut(E);return;}
+    box.innerHTML=edOpts('b',[['','Beze změny'],['blur','Rozmazat'],['gray','Černobílé'],['color','Barva'],['photo','Jiná fotka'],['cut','Jen postava (PNG)']],B.mode)+
+      (B.mode==='blur'?edSlider('blur','Rozmazání',B.blur,1):'')+(B.mode==='color'?`<p><label class="row"><input type="color" id="eColor" value="${B.color}" style="width:60px;height:36px;padding:2px"> ${t('Barva pozadí')}</label></p>`:'')+
+      (B.mode==='photo'?`<p class="row"><button id="eLib">${t('Vybrat z knihovny')}</button><button id="eFile">${t('Soubor z počítače')}</button></p>`:'')+
+      `<h3>${t('Opravit výběr štětcem')}</h3>${edOpts('p',[['add','Přidat do popředí'],['del','Ubrat z popředí']],E.brush)}`+(E.brush?edSlider('size','Velikost štětce',E.brushSize,1,40)+`<p>${t('Pozadí je teď červené. Maluj po fotce, kolečkem myši ji přiblížíš.')}</p><button id="eUndo" ${E.strokes.length?'':'disabled'}>${t('Zpět o tah')}</button>`:'');
+    box.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{B.mode=b.dataset.b;E.brush=null;edPanel();edFoot();edDraw();if(B.mode==='photo'&&!B.photo)edLibrary(E);});
+    box.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{E.brush=E.brush===b.dataset.p?null:b.dataset.p;edPanel();edDraw();});
+    edSliders(box,(k,v)=>{if(k==='size')E.brushSize=v;else B[k]=v;},{blur:45,size:6});
+    if($('#eColor'))$('#eColor').oninput=e=>{B.color=e.target.value;edDraw();edFoot();};
+    if($('#eLib'))$('#eLib').onclick=()=>edLibrary(E);
+    if($('#eFile'))$('#eFile').onclick=()=>{const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>i.files[0]&&edPhoto(E,()=>edDecode(i.files[0]));i.click();};
+    if($('#eUndo'))$('#eUndo').onclick=()=>{E.strokes.pop();edMaskPaint(E);edPanel();edFoot();};
+  }}];
+async function edPhoto(E,load){
+  let src;try{src=await load();}catch(e){if(ED===E)edSay(t(e.message==='Velký náhled se nepodařilo načíst.'?e.message:'Tenhle soubor nejde otevřít jako obrázek.'),'bad');return;}
+  if(ED!==E)return;const P=painter();P.load('photo',src,true);src.close?.();E.back.photo=true;edSay('');edDraw();edFoot();
+}
+function edLibrary(E){
+  const opts=[['view',$('#title').textContent],...(CAT.items.some(i=>i.fav)?[['fav',t('Oblíbené')]]:[]),...CAT.albums.filter(a=>a.ids.length).map(a=>[a.id,a.name])];let n=0,list=[];
+  openDlg(`<h2>${t('Vybrat fotku na pozadí')}</h2><select id="eFrom" aria-label="${t('Alba')}" style="margin-bottom:10px">${opts.map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select><div id="eGrid"></div><div class="btns"><button id="eMore">${t('Zobrazit další')}</button><button data-close>${t('Zrušit')}</button></div>`);
+  const more=()=>{for(const it of list.slice(n,n+60)){const b=button('',()=>{dlg.close();edPhoto(E,()=>edFs(it));});b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eGrid').append(b);}n+=60;$('#eMore').hidden=n>=list.length;};
+  const fill=()=>{const v=$('#eFrom').value;list=(v==='view'?LIST:v==='fav'?CAT.items.filter(i=>i.fav):album(+v).ids.map(i=>BYID.get(i))).filter(i=>i&&!i.v&&i.id!==E.it.id);n=0;$('#eGrid').innerHTML='';more();};
+  $('#eFrom').onchange=fill;$('#eMore').onclick=more;fill();
+}
+function edPanel(){
+  const E=ED;if(!E)return;const tabs=EDIT_TOOLS.filter(x=>!E.many||x.many),box=$('#eTabs');box.innerHTML='';box.hidden=tabs.length<2;
+  for(const x of tabs){const b=button(t(x.name),()=>{if(E.saving)return;E.tab=x.id;E.brush=null;$('#eDot')?.remove();edPanel();edDraw();});b.classList.toggle('on',E.tab===x.id);b.setAttribute('aria-pressed',E.tab===x.id);box.append(b);}
+  if(!E.W&&E.tab==='crop'){$('#ePanel').innerHTML='';return;}
+  EDIT_TOOLS.find(x=>x.id===E.tab).panel(E,$('#ePanel'));$('#ePanel').inert=!!E.saving;
+}
+let edLooksT=0;
+function edLooks(){clearTimeout(edLooksT);edLooksT=setTimeout(()=>{ // nahledy filtru
+  const E=ED;if(!E?.W||E.tab!=='look'||E.saving)return;const f=E.crop,z=132/Math.max(f.w,f.h);
+  document.querySelectorAll('#eLooks [data-l]').forEach(b=>{const cv=b.firstElementChild;cv.width=Math.max(1,Math.round(f.w*z));cv.height=Math.max(1,Math.round(f.h*z));
+    // zrno by v malem nahledu jen rusilo
+    const S=edScene(E,{tune:{...E.tune,look:b.dataset.l,k:1}});painter().draw(cv.getContext('2d'),cv.width,cv.height,S);});
+},60);}
+
+/* ======================= ulozeni ======================= */
+function edFoot(){
+  const E=ED,box=$('#eSave');if(!E)return;const cut=E.mask&&E.back.mode==='cut',off=E.broken||E.saving||!E.W||!edChanged(E);
+  box.innerHTML=`<h3>${E.many?tf('Uložit nové kopie ({0})',num(E.many.length)):t('Uložit novou kopii')}</h3><div class="row"><button class="${cut?'':'acc'}" id="eMon" ${off||cut?'disabled':''}>${t('Do Monumentu')}</button><button class="${cut?'acc':''}" id="eDir" ${off?'disabled':''}>${t('Do složky')}</button></div>
+    <p>${t(cut?'Fotka se vystřihla jako PNG s průhledným pozadím, uloží se do složky.':!E.broken&&E.W&&!edChanged(E)?'Nejdřív něco uprav, kopie by byla stejná jako originál.':'Originál zůstane beze změny.')}</p>`;
+  $('#eMon').onclick=()=>edGo(E,{to:'monument'});
+  $('#eDir').onclick=()=>pickFolder(PREF.fixDir||PREF.dir||'',p=>{dlg.close();if(p){PREF.fixDir=p;savePref();edGo(E,{to:'folder',dir:p});}});
+}
+/* spocita vysledek v plne velikosti; fotka uz musi byt nactena v painter() */
+async function edRender(S,wide,type){
+  const [cv,g]=edCanvas(Math.max(1,Math.round(S.frame.w)),Math.max(1,Math.round(S.frame.h)),wide);painter().draw(g,cv.width,cv.height,S);
+  const b=await new Promise(ok=>cv.toBlob(ok,type,.94));cv.width=cv.height=1;if(!b)throw new Error('Obrázek se nepodařilo vytvořit');return b;
+}
+async function edSend(job,blob,to){
+  const r=await fetch('/api/edit_save?'+new URLSearchParams({job,lang:LANG,...to}),{method:'POST',body:blob}),d=await r.json();if(!r.ok)throw new Error(d.error);return d;
+}
+async function edGo(E,to){
+  const busy=on=>{E.saving=on;$('#eClose').disabled=$('#eReset').disabled=on;edPanel();edFoot();};busy(true);E.brush=null;edDraw();
+  try{
+    if(E.many)await edGoMany(E,to);
+    else{
+      edSay(t('Stahuji fotku ze zařízení'));if(!await E.ready||ED!==E)return;edSay(t('Ukládám'));await edWait(30);
+      const mark=edMark(E),r=await edSend(E.job,await edRender(edScene(E),E.wide,E.mask&&E.back.mode==='cut'?'image/png':'image/jpeg'),to);if(ED!==E)return;E.saved=mark;
+      edSay(r.path?tf('Uloženo: {0}',r.path):t(r.new?'Kopie je nahraná. V knihovně se objeví, až ji Monument zpracuje, může to trvat několik minut.':'Úplně stejná kopie už v Monumentu je.'),'ok');
+    }
+  }catch(e){if(ED===E)edSay(t(e.message),'bad');}
+  finally{if(ED===E){busy(false);edDraw();}}
+}
+async function edGoMany(E,to){
+  let ok=0,row=0,halt=false;const bad=[],now=E.it,alive=()=>ED===E&&!halt;E.turn++;
+  $('#eRun').hidden=false;$('#eRun .bar').hidden=false;$('#eStop').onclick=()=>{halt=true;};edSay('');
+  for(const [n,it] of E.many.entries()){
+    if(!alive()||row>=3)break;
+    $('#ePhase').textContent=tf('Ukládám {0} z {1}',num(n+1),num(E.many.length));$('#eRun .bar i').style.width=100*n/E.many.length+'%';
+    let job=null;
+    try{
+      if(n)await edWait(1000);      // at si zarizeni mezi fotkami odpocine
+      const o=await edOriginal(it.id,alive,x=>{job=x.job;});if(!o)break;
+      E.crop=null;E.W=0;edBase(E,o.src,o.wide);await edSend(o.job,await edRender(edScene(E),o.wide,'image/jpeg'),to);ok++;row=0;
+    }catch(e){bad.push((it.n||it.id)+': '+t(e.message));row++;}
+    finally{edRelease(job);}
+  }
+  if(ED!==E)return;$('#eRun').hidden=true;if(ok===E.many.length)E.saved=edMark(E);
+  await edLoad(E,now);if(ED!==E)return;
+  if(ok===E.many.length)E.saved=edMark(E);
+  const text=[tf('Uloženo {0} z {1}.',num(ok),num(E.many.length)),ok&&to.to==='monument'?t('Kopie jsou nahrané. V knihovně se objeví, až je Monument zpracuje, může to trvat několik minut.'):'',row>=3?t('Zastaveno po třech chybách za sebou.'):'',bad.length?tf('Nepovedlo se: {0}',bad.slice(0,5).join('; ')+(bad.length>5?'…':'')):''].filter(Boolean).join(' ');
+  edSay(text,bad.length?'bad':'ok');
+}

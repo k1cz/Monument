@@ -15,7 +15,7 @@ Object.assign(EN,{
 'Studio se aktualizuje':'Studio is updating','Čekám, až skončí: {0}.':'Waiting for: {0}.','Dokončuji rozdělanou práci: {0}.':'Finishing work in progress: {0}.',
 'Dokončuji rozdělanou práci.':'Finishing work in progress.','Restartuji. Stránka se sama načte znovu.':'Restarting. The page reloads by itself.',
 'Restart trvá déle než obvykle. Podívej se do okna Studia.':'The restart is taking longer than usual. Look into the window of Studio.',
-'export':'export','sestřih':'highlight video','oprava fotky':'photo repair','instalace':'installation','otáčení fotky':'turning a photo','kopie fotky':'copying a photo',
+'export':'export','sestřih':'highlight video','oprava fotky':'photo repair','úprava fotky':'photo editing','instalace':'installation','otáčení fotky':'turning a photo','kopie fotky':'copying a photo',
 'zápis do souboru':'writing into a file','zmenšení videa':'video compression','záloha':'backup','požadavek stránky nebo telefonu':'a request of the page or the phone',
 'Studio je aktualizované.':'Studio is updated.','Běží zase předchozí verze.':'The previous version is running again.',
 'Nová verze se nespustila, běží zase předchozí.':'The new version did not start, the previous one is running again.','Aktualizace se nepovedla: {0}':'The update failed: {0}',
@@ -28,7 +28,7 @@ Object.assign(EN,{
 'Není na co přejít, zkontroluj nové verze znovu':'There is nothing to move to, check for new versions again',
 'Nejnovější appka na tomhle počítači: {0}. Spárovaný telefon si ji odsud může stáhnout.':'The newest app on this computer: {0}. A paired phone can download it from here.'});
 (()=>{
-const JOBS={export:'export',film:'sestřih',repair:'oprava fotky',install:'instalace',turn:'otáčení fotky',copy:'kopie fotky',fix:'zápis do souboru',compress:'zmenšení videa',backup:'záloha',ask:'požadavek stránky nebo telefonu'};
+const JOBS={export:'export',film:'sestřih',repair:'oprava fotky',edit:'úprava fotky',install:'instalace',turn:'otáčení fotky',copy:'kopie fotky',fix:'zápis do souboru',compress:'zmenšení videa',backup:'záloha',ask:'požadavek stránky nebo telefonu'};
 const when=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium',timeStyle:'short'}));
 let watching=false;
 const list=u=>`<ul style="margin:0 0 12px;padding-left:20px;max-height:38vh;overflow:auto">${u.changes.map(c=>`<li>${esc(c.text)}${c.app?` <span class="muted">(${t('appka')})</span>`:''}</li>`).join('')}</ul>`+

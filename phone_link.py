@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 Vstup pro telefon: Android appka (android-app/) se pres nej pta Studia na to, co sama neumi, na hledani podle obsahu, na opravu fotky, na
-sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu a znacky lidi na fotkach. Zmenit muze jen ty, ulozit do Monumentu novou
-opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za
-original jen po jednom a na vyslovny pokyn. Velke video, ktere Monument z telefonu nevezme, od nej prevezme a ulozi (phone_videos.py).
+nalezeni popredi (nove pozadi si slozi sama), na sestrihy a na zmenseni videi, a ma s nim spolecne nazvy a hlavni fotky vyletu a znacky
+lidi na fotkach. Zmenit muze jen ty, ulozit do Monumentu novou opravenou kopii, nechat v pocitaci slozit novy sestrih a stahnout hotove
+sestrihy i svou novou verzi (app_apk.py). Zmensene video vymeni za original jen po jednom a na vyslovny pokyn. Velke video, ktere Monument
+z telefonu nevezme, od nej prevezme a ulozi (phone_videos.py).
 
 Stranka Studia zustava jen na 127.0.0.1. Tohle je druhy, oddeleny server v mistni siti; vychozi stav je vypnuto a
 zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pres nej ven nedostane.
@@ -21,6 +22,7 @@ import ffmpeg_tool
 import highlights
 import motion_store
 import people_marks
+import photo_edit
 import phone_videos
 import photo_repair
 import qr_code
@@ -271,6 +273,38 @@ def _repair(link, p):
     raise LinkError("Neznámá akce")
 
 
+# Totez pro hledani popredi.
+CUTOUT_TROUBLE = {
+    "Tahle úprava už tu není, otevři fotku znovu": "gone",
+    "Tenhle formát fotky neumím upravit": "format",
+    "Surová data (DNG) Studio upravit neumí": "format",
+}
+
+
+def _cutout(link, p):
+    """Kde je na fotce popredi. Maska je PNG (bila = popredi) a sedi na fotku tak, jak ji ukazuje Monument; pozadi si appka vymeni sama."""
+    do, app = p.get("do"), link.app
+    try:
+        if do == "start":
+            _same_device(link, p)
+            if type(p.get("id")) is not int:
+                raise LinkError("Chybí fotka")
+            if not photo_edit.ai_ready():
+                return {"failed": "no_ai"}
+            return {"job": photo_edit.start(app, {"id": p["id"]}, phone=True)["job"]}
+        job = photo_edit.find(str(p.get("job") or ""), phone=True)
+        if do == "stop":
+            return photo_edit.close(job["id"])
+        if do == "status":
+            now = job["load"] if job["load"]["phase"] != "done" else job["cut"] or {"phase": "wait"}
+            return {"phase": now["phase"], "part": now.get("part", 0), "error": CUTOUT_TROUBLE.get(now["error"], "failed") if now.get("error") else None}
+        if do == "mask":
+            return photo_edit.picture(job, "mask")[1]
+    except photo_edit.EditError as e:
+        return {"failed": CUTOUT_TROUBLE.get(str(e), "failed")}
+    raise LinkError("Neznámá akce")
+
+
 # Totez pro sestrihy.
 FILM_TROUBLE = {
     "Chybí program ffmpeg": "no_ffmpeg",
@@ -486,7 +520,7 @@ def _motion(link, p):
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video,
-         "/link/marks": _marks, "/link/motion": _motion}
+         "/link/marks": _marks, "/link/cutout": _cutout, "/link/motion": _motion}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM}
 
 
@@ -554,7 +588,7 @@ class Handler(BaseHTTPRequestHandler):
         picture = isinstance(data, bytes)
         raw = data if picture else json.dumps(data).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "image/jpeg" if picture else "application/json")
+        self.send_header("Content-Type", ("image/png" if data[:4] == b"\x89PNG" else "image/jpeg") if picture else "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")

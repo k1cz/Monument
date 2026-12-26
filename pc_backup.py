@@ -239,19 +239,20 @@ LARGE = None            # LARGE(cesta, velikost, progress, stop) -> (id, je_novy
 MINE = set()            # co od spusteni nahralo Studio samo; ostatni nove polozky v katalogu prisly odjinud
 
 
-def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False):
-    """Nahraje soubor a vrati (id obsahu, je_novy). send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json)."""
-    cid, fresh = _upload(path, size, when, send, progress, stop)
+def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False, whole=False):
+    """Nahraje soubor a vrati (id obsahu, je_novy). send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json).
+    whole = i velkou fotku poslat vcelku; po castech Monument zahazoval videa a u fotek se to nevi."""
+    cid, fresh = _upload(path, size, when, send, progress, stop, whole)
     MINE.add(cid)
     return cid, fresh
 
 
-def _upload(path, size, when, send, progress, stop):
+def _upload(path, size, when, send, progress, stop, whole):
     name = os.path.basename(path)
     ext = name.rsplit(".", 1)[-1].lower()
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}
     with open(path, "rb") as f:
-        whole = ext in VIDEOS
+        whole = whole or ext in VIDEOS
         if size < (WHOLE if whole else CHUNK):
             tzo = calendar.timegm(time.localtime(when)) // 60 - when // 60     # vcetne letniho casu
             ctype, head, tail = _frame(name, mime, (("taken_at", when), ("filesize", size), ("tzo", tzo)))
@@ -267,7 +268,7 @@ def _upload(path, size, when, send, progress, stop):
                 if not done:
                     raise BackupError("Zařízení soubor nepřijalo celý")
                 return cid, st == 200
-        got = LARGE(path, size, progress, stop) if whole and LARGE else None
+        got = LARGE(path, size, progress, stop) if ext in VIDEOS and LARGE else None
         if got:
             return got
         # kolik uz zarizeni ma z minuleho pokusu

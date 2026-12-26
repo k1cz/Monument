@@ -167,6 +167,71 @@ def trim(raw):
     raise ValueError("rozmer JPEG nejde zmensit")
 
 
+def _exif(raw):
+    """(zacatek, konec) segmentu s EXIF, nebo None."""
+    return next(((a, b) for kind, a, b in _segments(raw) if kind == 0xE1 and raw[a + 4:a + 10] == b"Exif\0\0"), None)
+
+
+def taken(raw):
+    """Datum porizeni z EXIF jako text, nebo None."""
+    try:
+        a, b = _exif(raw) or (0, 0)
+        tiff = raw[a + 10:b]
+        order = {b"II*\0": "<", b"MM\0*": ">"}[tiff[:4]]
+        main = _ifd(tiff, order, struct.unpack_from(order + "I", tiff, 4)[0])[0]
+        sub = _ifd(tiff, order, struct.unpack(order + "I", main[0x8769][8:])[0])[0]
+        at = struct.unpack(order + "I", sub[0x9003][8:])[0]
+        return tiff[at:at + 19].decode("ascii")
+    except (ValueError, KeyError, struct.error):
+        return None
+
+
+def wide_gamut(raw):
+    """Ma JPEG barevny profil Display P3 (bezny u mobilu)?"""
+    try:
+        return any(kind == 0xE2 and raw[a + 4:a + 16] == b"ICC_PROFILE\0" and
+                   (b"Display P3" in raw[a:b] or "Display P3".encode("utf-16-be") in raw[a:b]) for kind, a, b in _segments(raw))
+    except ValueError:
+        return False
+
+
+def carry(raw, source):
+    """Hotovy JPEG raw s EXIF ze souboru source. Obrazek uz je natoceny a muze mit jiny rozmer, proto se orientace srovna,
+    rozmery prepisou a stary maly nahled odpoji. Ostatni bajty zustanou na miste, plati tak i poznamky vyrobce (MakerNote)."""
+    try:
+        old = _exif(source)
+        if not old:
+            return raw
+        tiff = bytearray(source[old[0] + 10:old[1]])
+        order = {b"II*\0": "<", b"MM\0*": ">"}[bytes(tiff[:4])]
+        first = struct.unpack_from(order + "I", tiff, 4)[0]
+        main, _ = _ifd(tiff, order, first)
+        size = next(struct.unpack_from(">HH", raw, a + 5) for kind, a, _ in _segments(raw)
+                    if 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC))
+
+        def put(at, rows, values):
+            for n, tag in enumerate(rows):
+                if tag in values:
+                    struct.pack_into(order + "HHII", tiff, at + 2 + 12 * n, tag, 4, 1, values[tag])
+        place = lambda at: [struct.unpack_from(order + "H", tiff, at + 2 + 12 * n)[0] for n in range(struct.unpack_from(order + "H", tiff, at)[0])]
+        rows = place(first)
+        put(first, rows, {0x0100: size[1], 0x0101: size[0]})
+        if 0x0112 in rows:
+            struct.pack_into(order + "HHIHH", tiff, first + 2 + 12 * rows.index(0x0112), 0x0112, 3, 1, 1, 0)
+        struct.pack_into(order + "I", tiff, first + 2 + 12 * len(rows), 0)
+        if 0x8769 in main:
+            sub = struct.unpack(order + "I", main[0x8769][8:])[0]
+            put(sub, place(sub), {0xA002: size[1], 0xA003: size[0]})
+    except (ValueError, KeyError, StopIteration, struct.error):
+        return raw          # poskozeny EXIF se neprenasi, datum a misto doplni katalog
+    segs, mine = _segments(raw), _exif(raw)
+    if mine:
+        raw = raw[:mine[0]] + raw[mine[1]:]
+    at = segs[0][2] if segs and segs[0][0] == 0xE0 else 2
+    body = b"Exif\0\0" + bytes(tiff)
+    return raw[:at] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + raw[at:]
+
+
 def stamp(raw, when, pos=None, turn=0):
     """Vrati JPEG s novym datem (mistni cas v sekundach, jako by slo o UTC; None = datum nechat) a s polohou, pokud
     zadnou nema. turn = o kolik stupnu po smeru hodin se ma fotka proti dosavadnimu zobrazeni otocit."""

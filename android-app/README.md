@@ -65,6 +65,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   not mark them. A photo from a phone is recognized by the last 64 kB of its original when you stay at it for a moment, and those that Studio has found are taken
   over; the app never searches the library by itself. Clean-up prefers to keep the motion photo, and before a similar one goes to the trash it checks whether a
   video would be lost with it (`Motion.kt` in both modules)
+- **Photo editing**: filters, sliders with an Auto button, crop, leveling and a new background, always saved as a new photo next to the original. Everything is
+  counted on the phone's processor, the same way for the preview and the file (`Tone.kt`, `Backdrop.kt` in the core, `Render.kt`, `PhotoWork.kt` in the app), with
+  the same formulas as Studio (`photo_edit.js`; `ToneTest` compares the colors). Only the mask of the foreground comes from Studio (`/link/cutout`)
 - **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
   guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)

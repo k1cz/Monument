@@ -1,5 +1,11 @@
 package app.homephotos
 
+import app.homephotos.core.Leveled
+import app.homephotos.core.Cut
+import android.graphics.Paint
+import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import androidx.media3.datasource.DataSpec
 import android.Manifest
@@ -274,5 +280,28 @@ class HomeTest {
         assertArrayEquals(whole.copyOfRange(100, 450), read(100, 350))
         assertEquals(listOf(0L, 300L, 600L, 900L, 100L, 400L), asked)
         assertEquals(0, read(1000).size)
+    }
+
+    @Test
+    fun `photo is cut and turned the same way at any size`() {
+        // four colors, each in its corner
+        val b = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val colors = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.WHITE)
+        Canvas(b).apply { colors.forEachIndexed { n, c -> drawRect(40f * (n % 2), 20f * (n / 2), 40f * (n % 2) + 40, 20f * (n / 2) + 20, Paint().apply { color = c }) } }
+        fun corners(p: Bitmap) = listOf(2 to 2, p.width - 3 to 2, 2 to p.height - 3, p.width - 3 to p.height - 3).map { (x, y) -> colors.indexOf(p.getPixel(x, y)) }
+        val whole = Leveled(2f, 0f).whole
+        assertEquals(listOf(0, 1, 2, 3), corners(render(b, 0, Retouch(), whole, null, 80, 40)))
+        assertEquals(listOf(0, 1, 2, 3), corners(render(b, 0, Retouch(), whole, null, 800, 400)))
+        val side = Leveled(0.5f, 0f).whole
+        assertEquals(listOf(2, 0, 3, 1), corners(render(b, 90, Retouch(), side, null, 400, 800)))
+        assertEquals(listOf(1, 3, 0, 2), corners(render(b, 270, Retouch(), side, null, 40, 80)))
+        // only the upper right quarter
+        val quarter = Cut(0.25f, -0.125f, 0.4f, 0.2f)
+        assertEquals(listOf(1, 1, 1, 1), corners(render(b, 0, Retouch(), quarter, null, 200, 100)))
+        // no empty corner inside of the largest frame, and empty ones around it
+        val level = Leveled(2f, 10f)
+        val turned = render(b, 0, Retouch(angle = 10f), level.largest(), null, 300, 150)
+        assertTrue((0 until 300).all { x -> (0 until 150).all { y -> turned.getPixel(x, y) ushr 24 == 255 } })
+        assertEquals(0, render(b, 0, Retouch(angle = 10f), level.whole, null, 300, 150, open = true).getPixel(0, 0))
     }
 }

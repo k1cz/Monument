@@ -1,8 +1,10 @@
 package app.homephotos.core
 
 import java.io.Closeable
+import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -127,6 +129,31 @@ class StudioTest {
         fake.call("old")
         assertEquals(null, studio.marks(emptyList(), "serial"))
         assertEquals(null, studio.motion("serial"))
+    }
+
+    @Test
+    fun `the foreground of a photo comes as a mask`() {
+        val studio = Studio(join())
+        val mask = File.createTempFile("mask", ".png").apply { writeBytes(ByteArray(300) { it.toByte() }) }
+        fun why(what: () -> Unit) = assertFailsWith<CutoutFailed> { what() }.why
+        fake.call("""{"mask": "$mask", "hold": true}""")
+        val job = studio.cutoutStart(7, "serial")
+        assertEquals("run" to 0.4f, studio.cutoutState(job))
+        fake.call("""{"hold": false}""")
+        assertEquals("done" to 0f, studio.cutoutState(job))
+        val got = File.createTempFile("got", ".png")
+        studio.cutoutMask(job, got)
+        assertContentEquals(mask.readBytes(), got.readBytes())
+        studio.cutoutStop(job)
+        assertEquals("""[["j7", false]]""", fake.call("cut"))
+        assertEquals("gone", why { studio.cutoutState(job) })
+        fake.call("""{"cutout": "Surová data (DNG) Studio upravit neumí"}""")
+        assertEquals("format", why { studio.cutoutState(studio.cutoutStart(8, "serial")) })
+        assertFailsWith<OtherLibrary> { studio.cutoutStart(8, "other") }
+        fake.call("""{"describe": false}""")
+        assertEquals("no_ai", why { studio.cutoutStart(8, "serial") })
+        fake.call("old")
+        assertEquals("old", why { studio.cutoutStart(8, "serial") })
     }
 
     @Test

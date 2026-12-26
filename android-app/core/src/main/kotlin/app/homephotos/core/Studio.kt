@@ -21,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -366,6 +367,56 @@ class Studio(val pairing: StudioPairing) {
         }
     }
 
+    // ---- videos that the device does not take from the phone; Studio copies them to its network drive ----
+    /**
+     * Sends the video to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
+     * the computer has.
+     */
+    fun carry(f: LocalFile, sum: String, user: Long, serial: String, stop: () -> Boolean, progress: (Long) -> Unit, pause: (Long) -> Unit = Thread::sleep): Sent = try {
+        val offer = buildJsonObject {
+            put("device", mark(serial))
+            put("user", user)
+            put("name", f.name)
+            put("size", f.size)
+            put("sha1", sum)
+        }
+        var told = post("video", offer)
+        var copied = -1L
+        var still = 0
+        var lost = 0
+        while (true) {
+            if (stop()) throw Stopped()
+            val from = told.long("from")
+            told.long("id")?.let { return Sent(it, told.flag("new")) }
+            told = if (told.text("failed") == "gone" && lost++ < 3) post("video", offer)
+            else if (told.text("failed") != null) throw StudioTrouble(told.text("failed")!!)
+            else if (from != null) {
+                if (from !in 0 until f.size) throw StudioTrouble("copy")
+                progress(from)
+                val want = minOf(PART, f.size - from).toInt()
+                val part = f.open().use { it.skipFully(from); it.fill(want) }
+                if (part.size != want) throw FileChanged()
+                turn {
+                    client.post(pairing.computer, "link/video_part", part.toRequestBody(), headers(pairing.key) + mapOf("X-Video" to told.text("key").orEmpty(), "X-From" to "$from"),
+                        works, { works = it }, ::json)
+                }
+            } else {
+                progress(f.size)
+                val sent = told.long("sent") ?: throw StudioTrouble("copy")
+                still = if (sent == copied) still + 1 else 0
+                copied = sent
+                if (still > STILL) throw StudioTrouble("slow")      // it goes on without the phone, the next run finds the result
+                pause(3000)
+                post("video", offer)
+            }
+        }
+        @Suppress("UNREACHABLE_CODE") throw IllegalStateException()
+    } catch (e: DeviceException) {
+        throw StudioTrouble(when (e.status) { 0, 503 -> StudioTrouble.OFF; 401 -> "refused_key"; 404 -> "old"; 409 -> "library"; else -> "copy" })
+    }
+
+    private fun post(what: String, question: JsonObject) = turn { client.post(pairing.computer, "link/$what", question, pairing.key, works) { works = it } }
+
     // ---- the app itself ----
     /** The newest version that the computer has, not necessarily newer than this one. Null when it has none or is too old to offer it. */
     fun newestApp(): AppOffer? = try {
@@ -455,6 +506,8 @@ class Studio(val pairing: StudioPairing) {
         const val HELLO = "link/hello"
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 
+        private const val PART = 4L shl 20
+        private const val STILL = 200           // ten minutes
         private const val MOST_SHOTS = 15000
         private const val MOST_MARKS = 10000
         private const val MOST_VIDEOS = 100
@@ -494,16 +547,23 @@ private val JSON = "application/json".toMediaType()
 
 /** Only a computer that does not answer is replaced by its next address; an answer, even a refusal, is final. */
 private fun OkHttpClient.post(computer: Computer, path: String, body: JsonObject, key: String?, first: String?, answered: (String) -> Unit): JsonObject =
-    post(computer, path, body, key, first, answered) { r -> parse(r.body.string()) as? JsonObject ?: throw DeviceException("HTTP ${r.code}", 502) }
+    post(computer, path, body, key, first, answered, ::json)
+
+private fun json(r: Response) = parse(r.body.string()) as? JsonObject ?: throw DeviceException("HTTP ${r.code}", 502)
+
+private fun headers(key: String?) = if (key == null) emptyMap() else mapOf("Authorization" to "Bearer $key")
 
 private fun <T> OkHttpClient.post(computer: Computer, path: String, body: JsonObject, key: String?, first: String?, answered: (String) -> Unit,
+                                  read: (Response) -> T): T =
+    post(computer, path, body.toString().toRequestBody(JSON), headers(key), first, answered, read)
+
+private fun <T> OkHttpClient.post(computer: Computer, path: String, body: RequestBody, headers: Map<String, String>, first: String?, answered: (String) -> Unit,
                                   read: (Response) -> T): T {
     var silent: IOException? = null
     for (host in listOfNotNull(first) + (computer.hosts - setOfNotNull(first))) {
         try {
             val url = HttpUrl.Builder().scheme("https").host(host).port(computer.port).addPathSegments(path).build()
-            val request = Request.Builder().url(url).post(body.toString().toRequestBody(JSON))
-                .apply { key?.let { header("Authorization", "Bearer $it") } }.build()
+            val request = Request.Builder().url(url).post(body).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
             newCall(request).execute().use { r ->
                 answered(host)
                 if (!r.isSuccessful) throw DeviceException("HTTP ${r.code}", r.code)

@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import androidx.core.content.edit
 import app.homephotos.core.Actions
 import app.homephotos.core.Backup
+import app.homephotos.core.Carrier
 import app.homephotos.core.Catalog
 import app.homephotos.core.Device
 import app.homephotos.core.DeviceException
@@ -67,10 +68,10 @@ open class HomeApp : Application(), SingletonImageLoader.Factory {
 val Context.home get() = (applicationContext as HomeApp).home
 
 /** Everything that exists only while the app is paired with a device. */
-class Link(context: Context, val device: Device, db: AndroidDb, clid: String) {
+class Link(context: Context, val device: Device, db: AndroidDb, clid: String, carrier: () -> Carrier?) {
     val catalog = Catalog(db, clid)
     val library = Library(catalog, db)
-    val backup = Backup(db, catalog, device)
+    val backup = Backup(db, catalog, device, carrier = carrier)
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
     val faces = Faces(device, catalog)
@@ -92,7 +93,9 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     val phone = Phone(context)
 
     val link = MutableStateFlow(vault.load()?.let(::connect))
-    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint, journal::add), db, p.who.clid)
+    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint, journal::add), db, p.who.clid) {
+        studio.value?.let { s -> Carrier { f, sum, user, stop, progress -> s.carry(f, sum, user, p.who.serial, stop, progress) } }
+    }
 
     /** Monument Studio on a computer. The app works without it, only the search by content does not. */
     val studio = MutableStateFlow(vault.studio()?.let(::Studio))

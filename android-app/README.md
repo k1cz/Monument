@@ -73,7 +73,7 @@ two minutes. Do not photograph or share it.
 ### Connecting to Monument Studio
 Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
 there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
-which can only ask for a search, have a photo restored and saved as a copy, have highlights and smaller videos made, replace one video at a time once you confirm it, and share the names and main photos of trips and the people added to photos (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+which can only ask for a search, have a photo restored and saved as a copy, have highlights and smaller videos made, replace one video at a time once you confirm it, hand over videos over 50 MB, and share the names and main photos of trips and the people added to photos (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
 from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
 the pictures still come from the device.
 
@@ -83,7 +83,9 @@ the pictures still come from the device.
   files from 10 MB count only ten minutes after the upload at the earliest, because the device has thrown videos away a minute after it took
   them. Videos sent by the official app are known to it by name and size alone, so when needed the start and the end are compared as well.
 - Files up to 50 MB go in one piece. In parts, the way the official app sends videos, the device kept only 5 of 27 in December 2026, but
-  it refuses larger bodies (HTTP 413 for 67 MB). Larger files therefore still go in parts, and one that is thrown away is tried again a day later at the earliest.
+  it refuses larger bodies (HTTP 413 for 67 MB). Larger videos therefore go to Monument Studio on the computer, which checks their SHA-1 and
+  copies them to the `QuickImport` folder of the device's network drive. While the computer is off or not connected they stay marked as not
+  backed up and wait for the next run. The app compares the start and the end of the stored video with its own before it says it is safe.
 - A file the device accepted and lost is sent again. After three losses, or when anything else keeps failing, a
   notification says so and the file is tried again less and less often.
 - Nothing is sent before the first comparison, which shows how much is missing and asks what to do.
@@ -97,7 +99,7 @@ It is a small computer that stops answering when it is given too much, and needs
 - Every request opens its own connection and closes it, the way the device's own app does it.
 - Rotations and dates wait in one queue, never next to a backup. When the device stops answering, the rest is not sent.
 - Thumbnails for the clean-up are loaded one at a time, resting as long as each of them took, and never during a backup.
-- Requests go one at a time, with a pause after each file, and after each 10 MB part of those above 50 MB. Only thumbnails may go two at once, and
+- Requests go one at a time, with a pause after each file, and after each 10 MB part of photos above 50 MB. Only thumbnails may go two at once, and
   never next to anything else.
 - After an error or silence nobody asks for 5 seconds, then 10, 20 and so on up to 15 minutes.
 - When the device stops answering during an upload, the backup stops, says so and goes on only after **Back up now**.

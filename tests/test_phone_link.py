@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import hashlib, http.client, json, os, re, socket, ssl, sys, tempfile, threading, time, types, unittest, warnings
+import hashlib, http.client, json, os, re, socket, ssl, sys, tempfile, threading, time, types, unittest, unittest.mock, warnings
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import monument_studio as ms            # noqa: E402
@@ -76,6 +76,93 @@ class PhoneLinkTest(unittest.TestCase):
             self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"], "from": start}, key)[0], 400)
         self.assertEqual(self.ask("/link/app", {})[0], 401)
         self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"]})[0], 401)
+
+    def test_large_video_is_saved_through_the_network_drive(self):
+        pv, drive, share = pl.phone_videos, [], [True]
+
+        def quick(path, size, progress):
+            with open(path, "rb") as f:
+                drive.append((os.path.basename(path), f.read()))
+            if not results:
+                raise pv.NotFiled("?")
+            return results.pop(0)
+
+        def import_dir():
+            if not share[0]:
+                raise OSError("off")
+        results, root = [None, (9, True)], os.path.join(os.path.dirname(pl.FILE), "phone")
+        self.patch(pv, "_videos", None)
+        self.patch(pv, "WAIT", 0.01)
+        may = iter((False, True))
+        self.app.__dict__.update(CACHE_DIR=os.path.dirname(root), LOCK=threading.RLock(), CAT=object(), my_user_id=lambda cat: 5, may_start=lambda asked: next(may, True),
+                                 SHARE=types.SimpleNamespace(import_dir=import_dir), QUICK=types.SimpleNamespace(send=quick))
+        self.link.switch(True)
+        key, raw = self.pair(), os.urandom(5000)
+        video = {"device": self.link.serial(), "user": 5, "name": "VID.mp4", "size": 5000, "sha1": hashlib.sha1(raw).hexdigest()}
+
+        def offer(**kw):
+            return self.ask("/link/video", dict(video, **kw), key)[1]
+
+        def part(mark, start, body, key=key, **kw):
+            c = ssl.create_default_context()
+            c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
+            h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=10)
+            self.addCleanup(h.close)
+            h.request("POST", "/link/video_part", body, dict({"Authorization": "Bearer " + key, "X-Video": mark, "X-From": str(start)}, **kw))
+            r = h.getresponse()
+            return r.status, json.loads(r.read())
+
+        def wait(**kw):
+            for _ in range(300):
+                out = offer(**kw)
+                if "sent" not in out:
+                    return out
+                time.sleep(0.01)
+        for bad in ("../VID.mp4", "a\\VID.mp4", ".VID.mp4", "con.mp4", "VID.exe", "a:b.mp4", "VID.mp4 "):
+            self.assertEqual(offer(name=bad), {"failed": "name"})
+        self.assertEqual(offer(user=6), {"failed": "user"})
+        for kw in ({"size": 0}, {"size": True}, {"sha1": "x"}, {"sha1": None}, {"name": 5}):
+            self.assertEqual(self.ask("/link/video", dict(video, **kw), key)[0], 400)
+        self.assertEqual(self.ask("/link/video", dict(video, device="x"), key)[0], 409)
+        self.assertEqual(self.ask("/link/video", video)[0], 401)
+        share[0] = False
+        self.assertEqual(offer(), {"failed": "share"})
+        share[0] = True
+        with unittest.mock.patch.object(pv, "RESERVE", 1 << 60):
+            self.assertEqual(offer(), {"failed": "space"})
+        mark = offer()["key"]
+        self.assertEqual(part(mark, 0, raw[:2000]), (200, {"key": mark, "from": 2000}))
+        self.assertEqual(part(mark, 0, raw[:2000])[1]["from"], 2000)            # podruhe totez
+        self.assertEqual(part(mark, 2000, raw)[1]["from"], 2000)                # vic, nez kolik ma mit
+        self.assertEqual(part("jine", 0, raw)[1], {"failed": "gone"})
+        self.assertEqual(part(mark, 2000, raw[2000:], key="spatny")[0], 401)
+        self.assertEqual(part(mark, 2000, raw[2000:], Origin="http://x")[0], 401)
+        self.assertEqual(part(mark, -1, raw)[0], 400)
+        with unittest.mock.patch.object(pv, "MOST_PART", 100):
+            self.assertEqual(part(mark, 2000, raw[2000:])[0], 400)
+        pv._videos = None               # Studio mezitim zacalo znovu
+        self.assertEqual(part(mark, 2000, raw[2000:])[1], {"failed": "gone"})
+        self.assertEqual(offer(), {"key": mark, "from": 2000})
+        self.assertEqual(drive, [])
+        part(mark, 2000, raw[2000:])
+        self.assertEqual(wait(), {"failed": "share"})           # slozka mezitim vypadla, video tu zustalo
+        self.assertEqual(wait(), {"id": 9, "new": True})
+        self.assertEqual(drive, [("VID.mp4", raw)] * 2)
+        self.assertEqual((os.listdir(root), offer()), ([], {"id": 9, "new": True}))
+
+        # jiny obsah, nez telefon ohlasil, se nikam neposle
+        other = offer(name="B.mp4")["key"]
+        part(other, 0, bytes(5000))
+        self.assertEqual((wait(name="B.mp4"), len(drive), os.listdir(root)), ({"failed": "damaged"}, 2, []))
+        part(offer(name="B.mp4")["key"], 0, raw)
+        self.assertEqual((wait(name="B.mp4"), os.listdir(root)), ({"failed": "refused"}, []))
+
+        # nedoposlane se po case uklidi
+        part(offer(name="C.mp4")["key"], 0, raw[:10])
+        with unittest.mock.patch.object(pv, "KEEP", -1):
+            offer(name="D.mp4")
+        self.assertEqual(len(os.listdir(root)), 1)
+        self.assertEqual(offer(name="C.mp4")["from"], 0)
 
     def test_phone_cannot_update_studio_and_waits_during_restart(self):
         self.link.switch(True)

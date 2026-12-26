@@ -187,7 +187,7 @@
     <string name="studio_silent">Studio does not answer. Is it running, and is the phone at home?</string>
     <string name="studio_dropped">This phone was disconnected in Studio. Disconnect it here too and scan a new code.</string>
     <string name="studio_other">This Studio works with a different device than this app</string>
-    <string name="studio_failed">Studio could not finish the request</string>
+    <string name="studio_failed">Studio did not manage to copy it to the Monument, it will try again</string>
     <string name="studio_bad_code">The code is not valid. Show a new one in Studio under Studio on the phone.</string>
     <string name="studio_ready">Studio answers</string>
     <string name="studio_no_look">Studio answers, but the search by content is not installed in it</string>
@@ -234,7 +234,7 @@
     <string name="gif_normal">Normal</string>
     <string name="gif_fast">Fast</string>
     <string name="gif_back">There and back</string>
-    <string name="studio_old">This Studio does not share everything with the app yet. Update it and start it again.</string>
+    <string name="studio_old">Over 50 MB, waits for a newer version of Studio on the computer</string>
     <string name="repair">Restore photo</string>
     <string name="repair_make">Restore on the computer</string>
     <string name="repair_start">Restore</string>
@@ -350,6 +350,17 @@
     <string name="phone_videos_short">Which of them the Monument really has</string>
     <string name="phone_videos_found">In the Monument: %1$d of %2$d</string>
     <string name="phone_videos_text">Compared with the list of what the Monument has, whichever app sent them. Do not delete those that are missing or unsure from the phone.</string>
+    <string name="phone_videos_large">Missing videos over 50 MB: %1$d. The Monument does not take them from the phone, they go through Studio on the computer.</string>
+    <string name="studio_none">Over 50 MB, needs Studio on the computer. Connect it in Backup.</string>
+    <string name="studio_off">Over 50 MB, waits until Studio on the computer is running</string>
+    <string name="studio_key">Studio no longer knows this phone, connect it again</string>
+    <string name="studio_share">Studio cannot reach the network folder of the Monument, turn it on in its settings</string>
+    <string name="studio_space">There is not enough space on the computer</string>
+    <string name="studio_user">Studio works for another user of the Monument, it would save the video to them</string>
+    <string name="studio_library">Studio works with another Monument</string>
+    <string name="studio_catalog">Studio is not ready yet, it is tried again next time</string>
+    <string name="studio_slow">Studio is still working on it, it is checked next time</string>
+    <string name="studio_name">Studio does not take a file of this name or type</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -529,7 +540,7 @@
     <string name="why_rejected">The device refused it: %1$s</string>
     <string name="why_different">The device has a different or damaged file under this name</string>
     <string name="why_not_listed">The device accepted it but never listed it</string>
-    <string name="why_thrown">The device accepted it three times and lost it</string>
+    <string name="why_thrown">The device accepted it and then lost it</string>
     <string name="channel_running">Running backup</string>
     <string name="channel_problem">Backup problems</string>
     <string name="backing_up">Backing up photos</string>

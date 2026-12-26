@@ -63,6 +63,8 @@ import app.homephotos.core.LocalFile
 import app.homephotos.core.Mark
 import app.homephotos.core.Progress
 import app.homephotos.core.State
+import app.homephotos.core.Uploader
+import app.homephotos.core.isVideo
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.compose.AsyncImage
@@ -159,7 +161,7 @@ fun UploadsScreen(model: Model) = Column {
         section(R.string.failed_list, failed.size)
         items(failed, key = { it.key }) { FileRow(it.key, it.name, { Text(if (it.why != null) reason(it) else stringResource(it.state.title), color = MaterialTheme.colorScheme.error) }) }
         section(R.string.in_queue, waiting.size)
-        items(waiting, key = { it.key }) { f -> FileRow(f.key, f.name, { Text(size(f.size)) }) }
+        items(waiting, key = { it.key }) { f -> FileRow(f.key, f.name, { Text(rows?.get(f.key)?.takeIf { it.why != null }?.let { reason(it) } ?: size(f.size)) }) }
         section(R.string.sent_files, sent.size)
         items(sent.asReversed(), key = { it.key }) { FileRow(it.key, it.name, { Text(stringResource(it.state.title)) }) { Badge(Mark(it.state, true)) } }
     }
@@ -247,6 +249,8 @@ fun FolderScreen(model: Model, path: String?) = Column {
     if (path == null && marks.done) {
         val there = list.count { marks.of[it.key]?.state == State.SAFE }
         Text(stringResource(R.string.phone_videos_found, there, list.size), Modifier.padding(12.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
+        val large = missing.count { it.isVideo && it.size > Uploader.WHOLE }
+        if (large > 0) Text(stringResource(R.string.phone_videos_large, large), Modifier.padding(12.dp, 0.dp, 12.dp, 4.dp), style = MaterialTheme.typography.bodySmall)
     }
     if (path == null) Text(stringResource(R.string.phone_videos_text), Modifier.padding(12.dp, 0.dp, 12.dp, 8.dp),
         MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

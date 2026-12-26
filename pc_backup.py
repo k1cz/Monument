@@ -2,8 +2,9 @@
 """
 Zalohovani slozek z pocitace do Monumentu a kontrola, co z nich v Monumentu chybi.
 
-Soubory v pocitaci se jen ctou, nikdy se nemeni ani nemazou. Nahravani odpovida Android appce:
-mala fotka jde najednou na v2/content, video a velky soubor po castech na v2/content/chunk.
+Soubory v pocitaci se jen ctou, nikdy se nemeni ani nemazou. Mala fotka a video do WHOLE jde najednou na v2/content,
+vetsi soubor po castech na v2/content/chunk jako z Android appky. Appka posila po castech i mala videa, ale z tech
+Monument pri zkousce 26. 12. 2026 po minute zahodil 22 z 27; poslana vcelku zustala vsechna. Moc velke telo odmitne (413).
 
 Co uz v Monumentu je, se pozna podle content.checksum. Overeno na knihovne se 77 tisici polozkami:
 fotky maji SHA-1 celeho souboru, vetsina videi ale jen SHA-1 textu "nazev.velikost" malymi pismeny.
@@ -24,6 +25,8 @@ VIDEOS = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "3gp
           "mpeg": "video/mpeg", "mts": "video/mp2t", "m2ts": "video/mp2t"}
 MIME = dict(IMAGES, **VIDEOS)
 CHUNK = 10 * 1024 * 1024        # stejne jako Android appka: vetsi soubory jdou po castech
+WHOLE = 49950000                # nejvetsi video, ktere Monument pri zkousce vzal vcelku; 67 MB uz odmitl
+PIECE = 512 * 1024              # po tolika se cte video, ktere jde na zarizeni vcelku
 FRESH = 60                      # soubor zmeneny pred chvili se mozna jeste kopiruje, pocka na priste
 SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", "node_modules", "appdata"}
 # OneDrive a spol.: soubor je jen v cloudu a cteni by ho cele stahlo
@@ -170,15 +173,43 @@ def fingerprint(name, size):
     return base64.b64encode("{}.{}".format(name, size).encode("utf-8")).decode("ascii")
 
 
-def multipart(name, mime, data, fields=()):
-    """(content_type, telo) se souborem a pripadnymi poli."""
+def _frame(name, mime, fields=()):
+    """(content_type, zacatek tela, konec tela); mezi ne patri obsah souboru."""
     mark = "----MonumentStudio" + os.urandom(12).hex()
     safe = name.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
     head = '--{}\r\nContent-Disposition: form-data; name="file"; filename="{}"\r\nContent-Type: {}\r\n\r\n'.format(
         mark, safe, mime)
     tail = "".join('\r\n--{}\r\nContent-Disposition: form-data; name="{}"\r\n\r\n{}'.format(mark, k, v) for k, v in fields)
-    return ("multipart/form-data; boundary=" + mark,
-            head.encode("utf-8") + data + (tail + "\r\n--" + mark + "--\r\n").encode("utf-8"))
+    return "multipart/form-data; boundary=" + mark, head.encode("utf-8"), (tail + "\r\n--" + mark + "--\r\n").encode("utf-8")
+
+
+def multipart(name, mime, data, fields=()):
+    """(content_type, telo) se souborem a pripadnymi poli."""
+    ctype, head, tail = _frame(name, mime, fields)
+    return ctype, head + data + tail
+
+
+class FileBody:
+    """Telo pozadavku se souborem, ktery se cte az behem odesilani; velke video se tak nemusi vejit do pameti."""
+
+    def __init__(self, f, size, head, tail, progress, stop):
+        self.f, self.size, self.head, self.tail, self.progress, self.stop = f, size, head, tail, progress, stop
+        self.length = len(head) + size + len(tail)
+
+    def __iter__(self):
+        yield self.head
+        self.f.seek(0)
+        sent = 0
+        while sent < self.size:
+            if self.stop():
+                raise InterruptedError
+            part = self.f.read(min(PIECE, self.size - sent))
+            if not part:
+                raise BackupError("Soubor se během nahrávání změnil")
+            yield part
+            sent += len(part)
+            self.progress(sent)
+        yield self.tail
 
 
 def _reply(status, data):
@@ -219,14 +250,22 @@ def _upload(path, size, when, send, progress, stop):
     ext = name.rsplit(".", 1)[-1].lower()
     mime, mark = MIME[ext], {"Content-Fingerprint-Encoded": fingerprint(name, size)}
     with open(path, "rb") as f:
-        if ext in IMAGES and size < CHUNK:
+        whole = ext in VIDEOS
+        if size < (WHOLE if whole else CHUNK):
             tzo = calendar.timegm(time.localtime(when)) // 60 - when // 60     # vcetne letniho casu
-            ctype, body = multipart(name, mime, f.read(), (("taken_at", when), ("filesize", size), ("tzo", tzo)))
-            st, _, data = send("v2/content", dict(mark, **{"Content-Type": ctype}), body)
-            done, cid, _ = _reply(st, data)
-            if not done:
-                raise BackupError("Zařízení soubor nepřijalo celý")
-            return cid, st == 200
+            ctype, head, tail = _frame(name, mime, (("taken_at", when), ("filesize", size), ("tzo", tzo)))
+            body = FileBody(f, size, head, tail, progress, stop) if whole else head + f.read() + tail
+            try:
+                st, _, data = send("v2/content", dict(mark, **{"Content-Type": ctype}), body)
+            except BackupError:
+                if stop():          # preruseni uprostred odesilani hlasi sit jako vypadek spojeni
+                    raise InterruptedError
+                raise
+            if st != 413:
+                done, cid, _ = _reply(st, data)
+                if not done:
+                    raise BackupError("Zařízení soubor nepřijalo celý")
+                return cid, st == 200
         # kolik uz zarizeni ma z minuleho pokusu
         st, hdrs, data = send("v2/content/upload-status", dict(mark, taken_at=str(when)), None)
         if st == 200:

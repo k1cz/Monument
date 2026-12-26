@@ -253,12 +253,14 @@ class FakeMonument:
         return 200
 
     # ---- nahravani ----
+    limit = 1 << 30     # vetsi soubor vcelku nevezme
+
     def store(self, name, raw, chunked, taken=0, tzo=0):
         """Ulozi soubor jako zarizeni; stejny otisk stejneho uzivatele je duplikat."""
         if name.rsplit(".", 1)[-1].lower() in self.unsupported:
             return 400, {"status": 6}
-        video = chunked and name.lower().endswith(".mp4")
-        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video else raw).hexdigest()
+        video = name.lower().endswith((".mp4", ".mov"))
+        value = hashlib.sha1("{}.{}".format(name.lower(), len(raw)).encode() if video and chunked else raw).hexdigest()
         if value in self.stored:
             return 409, {"status": 3, "contentId": self.stored[value]}
         cid = self.stored[value] = self.new_id()
@@ -292,6 +294,8 @@ class FakeMonument:
         mark = base64.b64decode(headers["Content-Fingerprint-Encoded"]).decode()
         size = int(mark.rsplit(".", 1)[1])
         if path == "content":
+            if size > self.limit:
+                return 413, {}
             assert int(form["filesize"]) == len(form["file"]) == size
             return self.store(name, form["file"], False, int(form["taken_at"]), int(form["tzo"]))
         have = self.parts.setdefault(mark, b"")
@@ -371,7 +375,10 @@ class FakeMonument:
                 self.reply(404, b"", "text/html")
 
             def mutate(self):
-                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                if len(raw) < length:
+                    return      # spojeni preruseno uprostred odesilani
                 path = self.path.split("/v2/", 1)[1]
                 if path in ("content", "content/chunk") and self.command == "POST":
                     with fake.lock:

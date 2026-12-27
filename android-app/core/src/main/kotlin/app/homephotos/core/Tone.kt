@@ -192,8 +192,11 @@ class Toner(private val tune: Tune, private val width: Int, private val height: 
     }
 }
 
-/** What was painted with a finger: a line [r] thick to each side, in parts of the longer side of the photo, through points in parts of its width and height. */
-data class Line(val r: Float, val points: List<Pair<Float, Float>>, val add: Boolean = true)
+/**
+ * What was painted with a finger: a line [r] thick to each side, in parts of the longer side of the photo, through points in parts of its width and height.
+ * [ink] is the color of a line that stays on the photo, as "#rrggbb"; an empty one takes away what was painted before it.
+ */
+data class Line(val r: Float, val points: List<Pair<Float, Float>>, val add: Boolean = true, val ink: String? = null)
 
 /** What stays of a photo: a frame around [x], [y] from its middle, after the photo was turned by [angle] degrees. The longer side of the photo is 1. */
 data class Cut(val x: Float, val y: Float, val width: Float, val height: Float)

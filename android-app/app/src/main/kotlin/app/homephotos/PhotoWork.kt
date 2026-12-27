@@ -44,7 +44,7 @@ import kotlinx.coroutines.withContext
 
 /** [picture] is the changed photo, or all of it before cutting. [phase] is what is being done right now, null when nothing is. */
 data class Retouched(/** As it was opened, and with what Studio painted on it. */ val first: Bitmap? = null, val photo: Bitmap? = null,
-                     val picture: Bitmap? = null, /** The picture is of the whole photo, for the frame. */ val whole: Boolean = false, val looks: Map<Tint, Bitmap> = emptyMap(),
+                     val picture: Bitmap? = null, /** The picture is of the whole photo, for the frame. */ val whole: Boolean = false, /** What is painted on the picture already. */ val inked: List<Line> = emptyList(), val looks: Map<Tint, Bitmap> = emptyMap(),
                      val mask: Bitmap? = null, val other: Bitmap? = null, val phase: Int? = null, val part: Float = 0f, /** The phase can be stopped. */ val stops: Boolean = false,
                      val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null)
 
@@ -119,7 +119,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 val whole = now.whole
                 val photo = now.photo ?: return@collect      // another one is being opened
                 val picture = withContext(Dispatchers.Default) { draw(now, photo) }
-                _state.update { it.copy(picture = picture, whole = whole) }
+                _state.update { it.copy(picture = picture, whole = whole, inked = now.edit.paint) }
             }
         }
     }
@@ -189,7 +189,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     private fun Retouch.suited(photo: Bitmap): Tune {
         val c = cut ?: (photo.width.toFloat() / photo.height).let { Leveled(it, angle).largest(shape.of(it) ?: it) }
         val k = 256 / maxOf(c.width, c.height)
-        val b = render(photo, 0, copy(tune = Tune()), c, null, maxOf(1, (c.width * k).roundToInt()), maxOf(1, (c.height * k).roundToInt()))
+        val b = render(photo, 0, copy(tune = Tune(), paint = emptyList()), c, null, maxOf(1, (c.width * k).roundToInt()), maxOf(1, (c.height * k).roundToInt()))
         return autoTune(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }, tune)
     }
 
@@ -211,9 +211,10 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     fun color(c: Int) = _edit.update { it.copy(behind = Behind.COLOR, color = c) }
     fun tint(v: Int) = _edit.update { it.copy(tint = v) }
 
-    /** A finished line: a correction of the foreground, or what is to be erased. */
-    fun paint(line: Line) = if (masking.value) _edit.update { it.copy(strokes = it.strokes + line) } else _lines.update { it + line }
+    /** A finished line: a painted one, a correction of the foreground, or what is to be erased. */
+    fun paint(line: Line) = if (line.ink != null) _edit.update { it.copy(paint = it.paint + line) } else if (masking.value) _edit.update { it.copy(strokes = it.strokes + line) } else _lines.update { it + line }
     fun unpaint() = if (masking.value) _edit.update { it.copy(strokes = it.strokes.dropLast(1)) } else _lines.update { it.dropLast(1) }
+    fun unink(all: Boolean) = _edit.update { it.copy(paint = if (all) emptyList() else it.paint.dropLast(1)) }
     fun clearLines() {
         _lines.value = emptyList()
     }
@@ -346,11 +347,16 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     }
 
     /** Has a patch painted and puts it on the photo in place of the last [instead] ones. */
-    private fun patch(step: Step, label: Int, note: Int, instead: Int = 0, start: (Studio, String, List<Int>) -> Unit) = work(note) { studio ->
+    private fun patch(step: Step, label: Int, note: Int, instead: Int = 0, paint: List<Line> = emptyList(), start: (Studio, String, List<Int>) -> Unit) = work(note) { studio ->
         val mark = ready(studio)
         val kept = _edit.value.patches.dropLast(instead)
-        ask { start(studio, mark, kept.map { it.id }) }
-        val new = wait(studio, mark, step, label) ?: throw IOException("No patch")
+        val new = try {
+            ask { start(studio, mark, kept.map { it.id }) }
+            wait(studio, mark, step, label)?.copy(paint = paint) ?: throw IOException("No patch")
+        } catch (e: DeviceException) {
+            if (step != Step.PAINT) throw e
+            throw if (e.status == 400) EditingFailed("old") else if (e is EditingFailed && e.why == "bare") EditingFailed("bare_paint") else e
+        }
         _state.update { it.copy(phase = R.string.retouch_studio_fetch, part = 0f, stops = false) }
         ask {
             patches.mkdirs()
@@ -360,6 +366,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val before = _state.value.mask
         _edit.update { it.copy(patches = kept + new) }
         relay()
+        if (step == Step.PAINT && instead == 0) unink(all = true)
         if (before == null) return@work
         // only the colors have changed, so everything stays in its place
         if (step == Step.COLORS) masks[used] = before else refresh(studio)
@@ -393,11 +400,21 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     /** Another try replaces the colors of the one before. */
     fun colors() = patch(Step.COLORS, R.string.colors_run, R.string.colors_done, if (_edit.value.patches.lastOrNull()?.colors == true) 1 else 0) { studio, mark, after -> studio.editColors(mark, after) }
 
-    /** Takes back the last thing that Studio painted. */
+    /** The last thing was made of a painting and nothing has been painted since, so another try would replace it. */
+    fun again(e: Retouch = _edit.value) = e.paint.isEmpty() && e.patches.lastOrNull()?.paint.orEmpty().isNotEmpty()
+
+    /** Studio makes a real thing of what is painted. */
+    fun real(text: String) {
+        val again = again()
+        val what = _edit.value.run { if (again) patches.last().paint else paint }
+        if (what.any { !it.ink.isNullOrEmpty() }) patch(Step.PAINT, R.string.real_run, R.string.real_done, if (again) 1 else 0, what) { studio, mark, after -> studio.editPaint(mark, what, text, after) }
+    }
+
+    /** Takes back the last thing that Studio painted. A painting it was made of comes back, so that it can be corrected. */
     fun unpatch() {
         if (_state.value.phase != null || _edit.value.patches.isEmpty()) return
         val had = _state.value.mask != null
-        _edit.update { it.copy(patches = it.patches.dropLast(1)) }
+        _edit.update { it.copy(patches = it.patches.dropLast(1), paint = it.patches.last().paint + it.paint) }
         val known = masks[used]
         _state.update { it.copy(mask = known, note = null, trouble = null) }
         if (had && known == null) work(null) { studio ->
@@ -585,7 +602,7 @@ private class Made(private val file: File, override val mime: String) : LocalFil
 }
 
 /** Nothing would be different. A frame around the whole photo counts as a change, it is hardly ever set by chance. */
-val Retouch.same get() = tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
+val Retouch.same get() = paint.none { !it.ink.isNullOrEmpty() } && tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
 
 private fun Bitmap.fit(size: Int): Bitmap {
     val k = size / maxOf(width, height).toFloat()
@@ -604,6 +621,8 @@ private val EditingFailed.text get() = when (why) {
     "naked" -> R.string.editing_naked
     "child" -> R.string.editing_child
     "bare" -> R.string.editing_bare
+    "bare_paint" -> R.string.real_bare
+    "describe" -> R.string.real_describe
     "memory" -> R.string.repair_memory
     "download" -> R.string.editing_download
     else -> R.string.editing_failed

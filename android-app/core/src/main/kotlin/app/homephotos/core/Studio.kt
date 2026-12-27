@@ -56,10 +56,11 @@ class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
 class EditingFailed(val why: String) : DeviceException("Editing: $why", 200)
 
 /** What Studio can do with an open photo. */
-enum class Step(internal val word: String) { OPEN("load"), FRONT("cut"), ERASE("erase"), WORDS("redraw"), COLORS("color") }
+enum class Step(internal val word: String) { OPEN("load"), FRONT("cut"), ERASE("erase"), WORDS("redraw"), COLORS("color"), PAINT("paint") }
 
-/** A piece of a photo painted by Studio: where it belongs on the photo of [photoWidth] x [photoHeight] points. [colors] only add color. */
-data class Patch(val id: Int, val x: Int, val y: Int, val width: Int, val height: Int, val photoWidth: Int, val photoHeight: Int, val colors: Boolean = false)
+/** A piece of a photo painted by Studio: where it belongs on the photo of [photoWidth] x [photoHeight] points. [colors] only add color, [paint] is what a real thing was made of. */
+data class Patch(val id: Int, val x: Int, val y: Int, val width: Int, val height: Int, val photoWidth: Int, val photoHeight: Int, val colors: Boolean = false,
+                 val paint: List<Line> = emptyList())
 
 /** The [phase] "done" means that the mask or the [patch] is ready. */
 class Edited(val phase: String, val part: Float, val patch: Patch?)
@@ -324,13 +325,21 @@ class Studio(val pairing: StudioPairing) {
     fun editFront(job: String, after: List<Int>) = start(Step.FRONT, job, after)
 
     /** Removes what the lines cover and paints there what may be behind it. */
-    fun editErase(job: String, lines: List<Line>, after: List<Int>) = start(Step.ERASE, job, after) {
-        putJsonArray("strokes") {
-            lines.forEach { l ->
-                addJsonObject {
-                    put("r", l.r)
-                    putJsonArray("p") { l.points.forEach { (x, y) -> addJsonArray { add(x); add(y) } } }
-                }
+    fun editErase(job: String, lines: List<Line>, after: List<Int>) = start(Step.ERASE, job, after) { strokes(lines) }
+
+    /** Makes a real thing of what is painted. [words] say what it is, they may be empty. */
+    fun editPaint(job: String, lines: List<Line>, words: String, after: List<Int>) = start(Step.PAINT, job, after) {
+        strokes(lines)
+        put("text", words)
+    }
+
+    private fun JsonObjectBuilder.strokes(lines: List<Line>) = putJsonArray("strokes") {
+        fun short(v: Float) = Math.round(v * 10_000.0) / 10_000.0      // a long painting has to fit in one question
+        lines.forEach { l ->
+            addJsonObject {
+                l.ink?.let { put("c", it) }
+                put("r", maxOf(.0001, short(l.r)))
+                putJsonArray("p") { l.points.forEach { (x, y) -> addJsonArray { add(short(x)); add(short(y)) } } }
             }
         }
     }

@@ -1411,8 +1411,9 @@ class RetouchStudioTest : Screens() {
             fun run(button: String, working: String, name: String? = null) {
                 wait(button)
                 studio.call("""{"hold": true}""")
+                rule.onNode(hasText(button) and hasClickAction()).performScrollTo()
                 rule.mainClock.autoAdvance = false      // the progress never comes to rest
-                rule.onNode(hasText(button) and hasClickAction()).performScrollTo().performClick()
+                rule.onNode(hasText(button) and hasClickAction()).performClick()
                 until { sees(working) }
                 name?.let { shot(it, 5) }
                 studio.call("""{"hold": false}""")
@@ -1488,12 +1489,49 @@ class RetouchStudioTest : Screens() {
             rule.onNode(hasText("Vrátit poslední úpravu")).performScrollTo().performClick()
             until { work.state.value.phase == null && work.edit.value.patches.size == 2 }
 
+            // painting is over everything, also over the white background
+            rule.onNode(hasText("Malování") and hasClickAction()).performScrollTo().performClick()
+            wait("Maluj prstem")
+            rule.onNode(hasContentDescription("Modrá")).performScrollTo().performClick()
+            // the photo is still zoomed in from before
+            fun draw() = rule.onNode(hasContentDescription("Jedním prstem maluj", substring = true)).performTouchInput { down(Offset(width * .1f, height * .3f)); repeat(10) { moveBy(Offset(width * .02f, 0f)) }; up() }
+            draw()
+            val blue = Color.parseColor("#1e88e5")
+            until { work.state.value.inked.size == 1 }
+            val (x, y) = work.edit.value.paint.single().run { assertEquals("#1e88e5", ink); points[points.size / 2] }
+            assertEquals(blue, at(x, y))
+            tap("Gumovat malbu")
+            draw()
+            until { work.state.value.inked.size == 2 }
+            assertEquals(Color.WHITE, at(x, y))
+            tap("Zpět o tah")
+            until { work.state.value.inked.size == 1 }
+            shot("ug-malba", 20)
+            rule.onNode(hasText("Co jsi namaloval?")).performScrollTo()
+            shot("uh-malba-dole", 20)
+            studio.call("""{"editing": "Napiš, co jsi namaloval. Na fotce je nejspíš dítě a bez popisu to neudělám."}""")
+            rule.onNode(hasText("Proměnit")).performScrollTo()
+            rule.mainClock.autoAdvance = false
+            rule.onNode(hasText("Proměnit")).performClick()
+            until { sees("Na fotce je nejspíš dítě") }
+            rule.mainClock.autoAdvance = true
+            studio.call("""{"editing": ""}""")
+            assertEquals(1, work.edit.value.paint.size)
+            run("Proměnit", "Studio proměňuje malbu")
+            assertEquals(3 to 0, work.edit.value.run { patches.size to paint.size })
+            run("Zkusit jinou verzi", "Studio proměňuje malbu")
+            assertEquals(3 to 0, work.edit.value.run { patches.size to paint.size })
+            rule.onNode(hasText("Vrátit poslední úpravu")).performScrollTo().performClick()
+            until { work.state.value.phase == null && work.edit.value.run { patches.size == 2 && paint.size == 1 } }
+            until { work.state.value.inked.size == 1 }
+
             tap("Do telefonu")
             until { sees("v galerii telefonu") }
             val saved = BitmapFactory.decodeFile(media.made.single().second.path)
             assertEquals(1600 to 1200, saved.width to saved.height)
             assertTrue(saved.getPixel(800, 600).let { c -> Color.green(c) > 230 && Color.red(c) < 40 })
             assertTrue(Color.red(saved.getPixel(10, 10)) > 240)
+            assertTrue(saved.getPixel((1600 * x).toInt(), (1200 * y).toInt()).let { c -> Color.blue(c) > 210 && Color.red(c) < 50 })
             rule.onNode(hasContentDescription("Zpět")).performClick()
             until { studio.call("open") == "0" }
             assertTrue(bytes.contentEquals(media.entries.single().bytes))

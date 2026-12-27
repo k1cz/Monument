@@ -2,6 +2,7 @@ package app.homephotos
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,6 +15,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.media.ExifInterface
 import androidx.core.graphics.scale
+import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withClip
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
 import app.homephotos.core.Layers
@@ -43,7 +46,8 @@ data class Auto(val before: Tune, val base: Tune)
 data class Retouch(val tune: Tune = Tune(), val angle: Float = 0f, val shape: Shape = Shape.FREE, val cut: Cut? = null, val behind: Behind = Behind.NOTHING, val blur: Int = 45,
                    val color: Int = 0xffffffff.toInt(), val auto: Auto? = null,
                    /** What Studio painted, from the first; the colors it gave to a gray photo are used at the [tint] of 0 to 100. */ val patches: List<Patch> = emptyList(), val tint: Int = 80,
-                   /** Corrections of the foreground by a finger. */ val strokes: List<Line> = emptyList())
+                   /** Corrections of the foreground by a finger. */ val strokes: List<Line> = emptyList(),
+                   /** Painted over the photo and all its changes, so the colors stay exact. */ val paint: List<Line> = emptyList())
 
 enum class Shape(val ratio: Float?, val title: String?) {
     FREE(null, null), ORIGINAL(null, null), SQUARE(1f, "1:1"), WIDE(4f / 3, "4:3"), PHOTO(3f / 2, "3:2"), FILM(16f / 9, "16:9"), TALL(3f / 4, "3:4"), PORTRAIT(2f / 3, "2:3"), STORY(9f / 16, "9:16");
@@ -133,10 +137,48 @@ fun render(photo: Bitmap, turn: Int, edit: Retouch, frame: Cut, back: Backdrop?,
                 pixels[i] = (pixels[i] and 0xff000000.toInt()) or one(16, 255) or one(8, 31) or one(0, 41)
             }
         }
+        if (edit.paint.isNotEmpty()) {
+            band.eraseColor(0)
+            canvas.withClip(0, 0, width, rows) {
+                // points of the photo, its longer side is 1
+                concat(Matrix().apply {
+                    postTranslate(-level.width / 2, -level.height / 2)
+                    postRotate(edit.angle)
+                    postTranslate(-frame.x, -frame.y)
+                    postScale(width / frame.width, height / frame.height)
+                    postTranslate(width / 2f, height / 2f - top)
+                })
+                clipRect(0f, 0f, level.width, level.height)
+                edit.paint.forEach { stroke(it, level.width, level.height) }
+            }
+            val ink = IntArray(width * rows).also { band.getPixels(it, 0, width, 0, 0, width, rows) }
+            for (i in pixels.indices) if (ink[i] ushr 24 > 0) pixels[i] = over(ink[i], pixels[i])
+        }
         out.setPixels(pixels, 0, width, 0, top, width, rows)
         band.recycle()
     }
     return out
+}
+
+private fun Canvas.stroke(l: Line, width: Float, height: Float) = drawPath(path(l, width, height), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+    strokeWidth = 2 * l.r * maxOf(width, height)
+    if (l.ink.isNullOrEmpty()) blendMode = BlendMode.CLEAR else color = l.ink!!.toColorInt()
+})
+
+private fun path(l: Line, width: Float, height: Float) = Path().apply {
+    l.points.forEachIndexed { n, (x, y) -> if (n == 0) moveTo(x * width, y * height).also { rLineTo(.01f * width / 1000, 0f) } else lineTo(x * width, y * height) }
+}
+
+/** The color [a] lying on [b]. */
+private fun over(a: Int, b: Int): Int {
+    val top = (a ushr 24) / 255f
+    val under = (b ushr 24) / 255f * (1 - top)
+    val all = top + under
+    fun one(shift: Int) = (((a shr shift and 255) * top + (b shr shift and 255) * under) / all).roundToInt() shl shift
+    return ((all * 255).roundToInt() shl 24) or one(16) or one(8) or one(0)
 }
 
 /** Takes a part of the color away, with 1 all of it stays. */

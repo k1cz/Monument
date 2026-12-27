@@ -16,6 +16,8 @@ import app.homephotos.core.Cut
 import app.homephotos.core.End
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
+import app.homephotos.core.Tune
+import app.homephotos.core.Tint
 import app.homephotos.core.Patch
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
@@ -32,6 +34,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -320,6 +323,12 @@ class HomeTest {
         }
         // the strength of the colors
         val b = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        // paint keeps its color under a filter, moves with the photo and does not leave it
+        val red = Line(.1f, listOf(.25f to .5f), ink = "#ff0000")
+        fun inked(vararg l: Line, angle: Float = 0f) = render(b, 0, Retouch(Tune(Tint.GRAY), paint = l.toList(), angle = angle), Leveled(2f, angle).whole, null, 400, 200, open = true)
+        inked(red).let { p -> assertEquals(Color.RED, p.getPixel(100, 100)); assertNotEquals(Color.RED, p.getPixel(150, 100)) }
+        assertNotEquals(Color.RED, inked(red, red.copy(ink = "")).getPixel(100, 100))
+        inked(Line(.1f, listOf(0f to .5f), ink = "#ff0000"), angle = 20f).let { p -> assertEquals(0, p.getPixel(0, 0)) }
         fun tinted(v: Int) = render(b, 0, Retouch(patches = listOf(patch.copy(colors = true)), tint = v), Leveled(2f, 0f).whole, null, 40, 20).getPixel(5, 5)
         assertEquals(Color.RED, tinted(100))
         assertEquals(Color.rgb(76, 76, 76), tinted(0))

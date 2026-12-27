@@ -70,7 +70,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Without a Monument** the app is a gallery of the phone: all its photos by date, folders, details from the file, collages, animations, the photo
   editor and the phone clean-up. Edits are saved as new files in the phone. Studio can be connected for the AI tools of the editor, it does not need
   a Monument for them either. A Monument can be connected at any time on the page **More**, everything that depends on it is hidden until then
-- **Photo editing**: filters, sliders with an Auto button, crop, leveling, a new background, an eraser, changes described in words and colors for
+- **Photo editing**: filters, sliders with an Auto button, crop, leveling, a new background, painting with a finger (Studio can make a real thing of it), an eraser, changes described in words and colors for
   black and white photos, always saved as a new photo next to the original. Two fingers zoom in, one paints. It works for photos on the device and
   for those only in the phone; a filter and the sliders can be given to more photos at once. The picture is computed on the phone's processor in bands
   (`Render.kt`), the same way for the screen and the file, with the same formulas as Studio (`photo_edit.js`; `ToneTest` compares the colors). What

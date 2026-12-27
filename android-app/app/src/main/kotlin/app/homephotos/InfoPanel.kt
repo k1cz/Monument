@@ -2,6 +2,7 @@ package app.homephotos
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.media.ExifInterface
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,9 +38,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Details
 import app.homephotos.core.Item
+import app.homephotos.core.LocalFile
 import app.homephotos.core.Place
 import app.homephotos.core.Spot
 import app.homephotos.core.State
+import java.io.IOException
 import java.text.NumberFormat
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -47,6 +51,8 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** One thing known about a photo. Each has its own place in the panel, so that nothing jumps when another photo comes. */
 data class Fact(val label: Int, val value: String?)
@@ -56,6 +62,23 @@ data class Pinned(val id: Long, val name: String, val size: Long, val facts: Lis
 
 /** What the phone's copy of the catalog says about one photo, read at once. */
 private class Known(val item: Item, val details: Details?, val place: Place?, val spot: Spot?, val things: List<String>, val marked: List<Pair<Long, String>>)
+
+/** What a photo of the phone says about itself. */
+private fun fromFile(item: Item, file: LocalFile): Known {
+    val exif = if (item.video) null else try {
+        file.open().use { ExifInterface(it) }
+    } catch (_: IOException) {
+        null        // not every kind of picture has it
+    }
+    fun long(tag: String) = exif?.getAttributeInt(tag, 0)?.toLong() ?: 0
+    fun number(tag: String) = exif?.getAttributeDouble(tag, 0.0)?.takeIf { it > 0 }
+    val place = FloatArray(2)
+    val camera = listOfNotNull(exif?.getAttribute(ExifInterface.TAG_MAKE), exif?.getAttribute(ExifInterface.TAG_MODEL)).map { it.trim() }
+        .let { if (it.size == 2 && it[1].startsWith(it[0], ignoreCase = true)) it.drop(1) else it }.joinToString(" ").ifEmpty { null }
+    val details = Details(item.name, file.size, long(ExifInterface.TAG_IMAGE_WIDTH), long(ExifInterface.TAG_IMAGE_LENGTH), item.shot, null, null, camera, emptyList(), emptyList(),
+        number(ExifInterface.TAG_F_NUMBER), number(ExifInterface.TAG_EXPOSURE_TIME), number(ExifInterface.TAG_FOCAL_LENGTH), long("ISOSpeedRatings").takeIf { it > 0 })
+    return Known(item, details, null, if (exif?.getLatLong(place) == true) Spot(place[0].toDouble(), place[1].toDouble()) else null, emptyList(), emptyList())
+}
 
 /** The picture with the panel under it, or next to it when the phone lies on its side. Turning the phone does not start a video again. */
 @Composable
@@ -75,11 +98,14 @@ fun WithPanel(open: Boolean, panel: @Composable () -> Unit, picture: @Composable
 /** Everything about the photo on the screen. It stays while the user goes from one to the next. */
 @Composable
 fun InfoPanel(model: Model, item: Item) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
-    val read by read(model, item) { l ->
-        if (item.local != null) Known(item, null, null, null, emptyList(), emptyList())
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
+    val own by produceState<Known?>(null, item) { value = item.local?.let { withContext(Dispatchers.IO) { fromFile(item, it.file) } } }
+    val there by read(model, item) { l ->
+        if (item.local != null) null
         else Known(item, l.catalog.details(item.id), l.library.place(item.id), l.library.spot(item.id), l.library.things(item.id), l.catalog.marked(item.id))
     }
     var shown by remember { mutableStateOf<Known?>(null) }
+    val read = if (item.local != null) own else there
     LaunchedEffect(read) { read?.let { shown = it } }       // the previous one stays until the next one is read
     val known = shown ?: return@Surface
     val facts = facts(model, known)
@@ -99,7 +125,7 @@ fun InfoPanel(model: Model, item: Item) = Surface(Modifier.fillMaxSize(), color 
                     MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        known.item.local?.takeIf { it.state != State.SAFE }?.let { Text(stringResource(if (it.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        known.item.local?.takeIf { !alone && it.state != State.SAFE }?.let { Text(stringResource(if (it.state == null) R.string.unsure_text else R.string.only_here_text), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Rest(model, known)
     }
 }
@@ -126,6 +152,7 @@ private fun difference(size: Long, other: Long): String? {
 /** The same things in the same order as in Studio. */
 @Composable
 private fun facts(model: Model, known: Known): List<Fact> {
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
     val item = known.item
     val d = known.details
     val size = item.local?.file?.size ?: d?.size ?: 0
@@ -142,7 +169,7 @@ private fun facts(model: Model, known: Known): List<Fact> {
     }
     val length = item.seconds.takeIf { it > 0 }?.let { duration(it) + if (size > 0) " · ${number(size * 8 / 1e6 / it)} Mb/s" else "" }
     fun fact(label: Int, value: String?) = Fact(label, value?.ifEmpty { null })
-    return listOf(
+    return listOfNotNull(
         fact(R.string.info_file, item.name),
         fact(R.string.size, size.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(LocalContext.current, it) }),
         fact(R.string.info_pixels, pixels),
@@ -150,16 +177,17 @@ private fun facts(model: Model, known: Known): List<Fact> {
         fact(R.string.taken, item.shot?.let { shortTime(it) }),
         fact(R.string.place, known.place?.shown()),
         fact(R.string.camera, d?.camera),
-        if (item.video) fact(R.string.info_shrunk, if (item.local == null) shrinkPast(item.name, shrinking.all?.past?.get(item.id), false) else null) else fact(R.string.owner, d?.owner),
+        if (item.video) fact(R.string.info_shrunk, if (item.local == null) shrinkPast(item.name, shrinking.all?.past?.get(item.id), false) else null) else fact(R.string.owner, d?.owner).takeIf { !alone },
     )
 }
 
 @Composable
 private fun Rest(model: Model, known: Known) {
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
     known.spot?.let { s ->
         val context = LocalContext.current
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ model.pages += Page.Map(focus = s) }) { Text(stringResource(R.string.show_on_map)) }
+            if (!alone) OutlinedButton({ model.pages += Page.Map(focus = s) }) { Text(stringResource(R.string.show_on_map)) }
             // the only way a position can leave the app
             TextButton({
                 val at = "%.6f,%.6f".format(Locale.ROOT, s.lat, s.lon)
@@ -168,7 +196,7 @@ private fun Rest(model: Model, known: Known) {
                 } catch (_: ActivityNotFoundException) {
                     model.say(R.string.no_map_app)
                 }
-            }) { Text(stringResource(R.string.other_map)) }
+            }) { Text(stringResource(if (alone) R.string.show_on_map else R.string.other_map)) }
         }
     }
     val d = known.details ?: return

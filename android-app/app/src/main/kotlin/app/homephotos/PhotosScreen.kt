@@ -1,6 +1,7 @@
 package app.homephotos
 
 import android.text.format.DateFormat
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -31,8 +32,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -110,22 +113,22 @@ import kotlinx.coroutines.withContext
 @Composable
 fun locale(): Locale = LocalConfiguration.current.locales[0]
 
-/** The picture for the whole screen. The thumbnail stands in for it until it comes. */
-fun preview(context: coil3.PlatformContext, device: Device, item: Item) =
+/** The picture for the whole screen. Those of the phone do not need any [device]. The thumbnail stands in for it until it comes. */
+fun preview(context: coil3.PlatformContext, device: Device?, item: Item) =
     item.local?.let { l ->
         ImageRequest.Builder(context).data(l.file.key).memoryCacheKey("${l.file.key}.${item.version}").placeholderMemoryCacheKey(l.small(item)).build()
-    } ?: ImageRequest.Builder(context).data(device.preview(item.id, false).toString()).memoryCacheKey("fs${item.id}.${item.version}")
+    } ?: ImageRequest.Builder(context).data(device?.preview(item.id, false)?.toString()).memoryCacheKey("fs${item.id}.${item.version}")
         .diskCacheKey("fs${item.id}.${item.version}").placeholderMemoryCacheKey("tn${item.id}.${item.version}").build()
 
 private fun Local.small(item: Item) = "small ${file.key}.${item.version}"
 
-fun thumbnail(context: coil3.PlatformContext, device: Device, item: Item) =
+fun thumbnail(context: coil3.PlatformContext, device: Device?, item: Item) =
     item.local?.let { ImageRequest.Builder(context).data(PhoneThumb(it.file.key)).memoryCacheKey(it.small(item)).build() }
         ?: thumbnail(context, device, item.id, item.version)
 
-fun thumbnail(context: coil3.PlatformContext, device: Device, id: Long, version: Long) =
+fun thumbnail(context: coil3.PlatformContext, device: Device?, id: Long, version: Long) =
     // The version is only in the cache key: the device gets nothing it does not know.
-    ImageRequest.Builder(context).data(device.thumbnail(id).toString()).memoryCacheKey("tn$id.$version").diskCacheKey("tn$id.$version").build()
+    ImageRequest.Builder(context).data(device?.thumbnail(id)?.toString()).memoryCacheKey("tn$id.$version").diskCacheKey("tn$id.$version").build()
 
 /** A picture from the device. One that failed is asked for again later: the device may just be resting. */
 @Composable
@@ -163,11 +166,14 @@ private class Arranged(val items: List<Item>, val view: View, val width: Float, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)? = null, empty: Int = R.string.empty,
+fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)? = null, empty: Int = R.string.empty, /** Only this one of the phone, without a device. */ folder: String? = null,
                  above: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     val here by model.onlyHere.items.collectAsStateWithLifecycle()
     val more = if (shelf == Shelf.Library) here else emptyList()
-    val items by read(model, shelf, more) { together(it.library.items(shelf), more) }
+    val link by model.home.link.collectAsStateWithLifecycle()
+    val there by read(model, shelf, more) { together(it.library.items(shelf), more) }
+    val own by phone(model, link == null, folder) { if (link != null) null else if (folder == null) here else model.onlyHere.of(folder) }
+    val items = if (link == null) own else there
     var picked by remember { mutableStateOf(emptySet<Long>()) }
     val sync by model.home.sync.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
@@ -190,7 +196,12 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
     Column {
         if (picked.isEmpty()) Header(if (shelf == Shelf.Library) place ?: title else title, onBack) {
             actions()
-            if (shelf == Shelf.Library) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
+            if (shelf == Shelf.Library && link != null) Action(R.drawable.ic_search, R.string.search) { model.pages += Page.Search }
+            if (shelf == Shelf.Trash && !items.isNullOrEmpty()) {
+                var empty by remember { mutableStateOf<List<Long>?>(null) }
+                TextButton({ empty = items!!.map { it.id } }) { Text(stringResource(R.string.gone_all)) }
+                empty?.let { ids -> GoneDialog(model, ids, { empty = null }) { empty = null } }
+            }
             LookMenu(model, shelf)
             FilmAction(model, shelf, title, items.orEmpty())
             if (shelf is Shelf.InAlbum) AlbumMenu(model, shelf.id, title)
@@ -203,7 +214,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
         SyncStrip(model)
         PullToRefreshBox(sync.running && items != null, { model.refresh() }, Modifier.weight(1f)) {
             val list = items ?: return@PullToRefreshBox
-            if (list.isEmpty()) return@PullToRefreshBox Empty(stringResource(if (shelf == Shelf.Library) R.string.empty_library else empty))
+            if (list.isEmpty()) return@PullToRefreshBox Empty(stringResource(if (link == null) R.string.empty_phone else if (shelf == Shelf.Library) R.string.empty_library else empty))
             Timeline(model, list, shelf.dated, state, arranged, { arranged = it }, picked, { picked = it }) { index ->
                 model.pages += Page.Viewer(list, index, shelf)
             }
@@ -214,6 +225,7 @@ fun PhotosScreen(model: Model, shelf: Shelf, title: String, onBack: (() -> Unit)
 @Composable
 private fun LookMenu(model: Model, shelf: Shelf) {
     val dated = shelf.dated
+    val link by model.home.link.collectAsStateWithLifecycle()
     val phone by model.onlyHere.shown.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     val view by model.view.collectAsStateWithLifecycle()
@@ -224,7 +236,7 @@ private fun LookMenu(model: Model, shelf: Shelf) {
                 DropdownMenuItem({ Text(stringResource(look.title)) }, { model.setView(view.with(look)); open = false },
                     trailingIcon = { if (look == view.look) Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary) })
             }
-            if (shelf == Shelf.Library) {
+            if (shelf == Shelf.Library && link != null) {
                 HorizontalDivider()
                 DropdownMenuItem({ Text(stringResource(R.string.show_phone)) }, { model.onlyHere.show(!phone); open = false },
                     trailingIcon = { if (phone) Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary) })
@@ -441,11 +453,12 @@ private val SMALL_TILE = RoundedCornerShape(2.dp)
 
 @Composable
 private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Boolean, picking: Boolean, onOpen: () -> Unit, onFlip: () -> Unit) {
-    val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
     val context = LocalContext.current
     val item = tile.item
+    val local = item.local.takeIf { device != null }     // without a device there is no backup to tell about
     val large = tile.width >= 56
-    val state = item.local?.let { stringResource(it.title) } ?: if (item.moving) stringResource(R.string.motion) else null
+    val state = local?.let { stringResource(it.title) } ?: if (item.moving) stringResource(R.string.motion) else null
     Box(Modifier.offset(tile.x.dp).size(tile.width.dp, height.dp).clip(if (large) LARGE_TILE else SMALL_TILE).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .semantics {
             contentDescription = if (state != null) "${item.name}, $state" else item.name
@@ -453,11 +466,11 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
             onLongClick { onFlip(); true }
         }.clickable { if (picking) onFlip() else onOpen() }) {
         val small = remember(item.id, item.version, device) { thumbnail(context, device, item) }
-        val local = remember(small) { small.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() }
+        val cached = remember(small) { small.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() }
         // Only a photo over the whole screen is worth the larger picture.
         val whole = remember(small, size) { if (size == 0 && !item.video) preview(context, device, item) else null }
         val inside = Modifier.fillMaxSize().padding(if (on) minOf(10f, height / 8).dp else 0.dp)
-        Picture(small, null, inside, ContentScale.Crop, local)
+        Picture(small, null, inside, ContentScale.Crop, cached)
         if (whole != null) Picture(whole, null, inside, ContentScale.Crop, remember(whole) { whole.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() })
         if (item.video) {
             if (large) Text(duration(item.seconds), Modifier.align(Alignment.BottomEnd).padding(4.dp)
@@ -465,7 +478,7 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
             else Icon(painterResource(R.drawable.ic_play), null, Modifier.align(Alignment.BottomEnd).padding(2.dp).size(13.dp)
                 .background(Color(0x99000000), CircleShape).padding(2.dp), Color.White)
         }
-        item.local?.let { Box(Modifier.align(Alignment.TopEnd).padding(if (large) 4.dp else 2.dp)) { Badge(Mark(it.state, it.state != null), if (large) 22.dp else 15.dp) } }
+        local?.let { Box(Modifier.align(Alignment.TopEnd).padding(if (large) 4.dp else 2.dp)) { Badge(Mark(it.state, it.state != null), if (large) 22.dp else 15.dp) } }
         if (item.moving) MotionMark(Modifier.align(Alignment.TopEnd).padding(if (large) 5.dp else 2.dp).size(if (large) 17.dp else 12.dp))
         if (item.favorite && large) Icon(painterResource(R.drawable.ic_star_full), null,
             Modifier.align(Alignment.BottomStart).padding(4.dp).size(16.dp), MaterialTheme.colorScheme.primary)
@@ -476,7 +489,7 @@ private fun PhotoTile(model: Model, tile: Tile, height: Float, size: Int, on: Bo
 
 @Composable
 private fun MonthRow(model: Model, row: Row.Months, onOpen: (Month) -> Unit) = BoxWithConstraints {
-    val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return@BoxWithConstraints
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
     val context = LocalContext.current
     val name = DateTimeFormatter.ofPattern("LLLL", locale())
     val columns = maxOf(3, (maxWidth.value / 136).roundToInt())
@@ -550,10 +563,18 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
     var ask by remember { mutableStateOf(false) }
     if (shelf == Shelf.Trash) {
         Action(R.drawable.ic_restore, R.string.recover) { model.change(R.string.recovered) { recover(mine) }; done() }
+        Action(R.drawable.ic_trash, R.string.gone, enabled = mine.isNotEmpty()) { ask = true }
+        if (ask) GoneDialog(model, mine, { ask = false }) { ask = false; done() }
+        return
+    }
+    val local = items.mapNotNull { it.local }
+    if (model.home.link.collectAsStateWithLifecycle().value == null) {
+        val context = LocalContext.current
+        Action(R.drawable.ic_share, R.string.share) { model.shareLocal(local) { context.startActivity(it) } }
+        MakeOf(model, items, done)
         return
     }
     // What is only in the phone can be sent, everything else is work for the device.
-    val local = items.mapNotNull { it.local }
     if (local.isNotEmpty()) {
         Action(R.drawable.ic_backup, R.string.back_up, enabled = local.any { it.free }) {
             model.send(local.filter { it.free }.map { it.file })
@@ -572,6 +593,24 @@ private fun Selection(model: Model, shelf: Shelf, items: List<Item>, done: () ->
     MoreEdits(model, shelf, items, done)
     if (albums) AlbumPicker(model, ids, { albums = false }, { albums = false; done() })
     if (ask) TrashDialog(mine.size, ids.size - mine.size, { ask = false }) { model.change(R.string.trashed) { trash(mine) }; ask = false; done() }
+}
+
+/** The last question before items in the trash of the device are deleted for good. */
+@Composable
+fun GoneDialog(model: Model, ids: List<Long>, onDismiss: () -> Unit, onDone: () -> Unit) {
+    val look by read(model, ids) { it.catalog.lastLook(ids) }
+    val what = look ?: return
+    if (what.ids.isEmpty()) return LaunchedEffect(Unit) { onDismiss() }
+    AlertDialog(onDismiss, title = { Text(pluralStringResource(R.plurals.gone_title, what.ids.size, what.ids.size)) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.gone_text, Formatter.formatShortFileSize(LocalContext.current, what.size)))
+            @Composable
+            fun names(all: List<String>) = all.take(5).joinToString() + if (all.size > 5) "…" else ""
+            if (what.replaced.isNotEmpty()) Text(stringResource(R.string.gone_replaced, names(what.replaced)))
+            if (what.last.isNotEmpty()) Text(stringResource(R.string.gone_last, names(what.last)), color = MaterialTheme.colorScheme.error)
+        }
+    }, confirmButton = { TextButton({ model.deleteForGood(what.ids); onDone() }) { Text(stringResource(R.string.gone), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable

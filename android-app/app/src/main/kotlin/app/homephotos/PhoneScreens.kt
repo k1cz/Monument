@@ -180,9 +180,10 @@ private fun FileRow(key: String, name: String, below: @Composable () -> Unit, en
 
 @Composable
 fun FoldersScreen(model: Model) = Column {
-    val folders by read(model) { model.home.phone.folders() }
-    Header(stringResource(R.string.phone_folders), model::back)
-    if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column Empty(stringResource(R.string.trouble_access))
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
+    val folders by phone(model) { model.home.phone.folders() }
+    Header(stringResource(if (alone) R.string.tab_folders else R.string.phone_folders), if (alone) null else model::back)
+    if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column if (alone) Column(Modifier.padding(12.dp)) { AccessBlock(model) } else Empty(stringResource(R.string.trouble_access))
     LazyColumn(Modifier.fillMaxSize()) {
         items(folders.orEmpty(), key = { it.path }) { f ->
             ListItem({ Text(f.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }) }, Modifier.clickable { model.pages += Page.PhoneFolder(f.path) },
@@ -201,8 +202,8 @@ class OnDevice(val of: Map<String, Mark> = emptyMap(), val done: Boolean = false
 @Composable
 fun compared(model: Model, files: List<LocalFile>?, changes: Int): OnDevice {
     val found by produceState(OnDevice(), files, changes) {
-        val backup = model.home.link.value?.backup ?: return@produceState
         val list = files ?: return@produceState
+        val backup = model.home.link.value?.backup ?: return@produceState run { value = OnDevice(done = true) }
         withContext(Dispatchers.IO) {
             val of = HashMap<String, Mark>()
             for (f in list) of[f.key] = backup.lookUp(f, read = false)

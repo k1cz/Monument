@@ -527,6 +527,26 @@
     <string name="retouch_originals">The originals did not change.</string>
     <string name="retouch_all_saved">All edited photos are saved</string>
     <string name="retouch_not_all">Some edited photos were not saved</string>
+    <string name="gone">Delete for good</string>
+    <string name="gone_all">Empty trash</string>
+    <string name="gone_text">It frees %1$s on the Monument. This cannot be undone.</string>
+    <string name="gone_replaced">Among them are original videos, the Monument then keeps only their smaller version: %1$s</string>
+    <string name="gone_last">The smaller version of these videos is not in the library, so they would be lost completely: %1$s</string>
+    <string name="gone_done">Deleted for good</string>
+    <string name="gone_part">Only some of them were deleted, the rest stayed in the trash</string>
+    <string name="gone_failed">The Monument did not confirm the deletion. Look in the trash for what is left.</string>
+    <string name="tab_folders">Folders</string>
+    <string name="tab_more">More</string>
+    <string name="empty_phone">There are no photos here</string>
+    <string name="access_alone">The app shows the photos in your phone and never changes the originals. An edited photo is always saved as a new one. It also asks for their location, otherwise Android removes the place from an edited copy.</string>
+    <string name="device_title">Monument</string>
+    <string name="device_text">You do not need one. When you have it, connect it for backup, albums, people and the photos stored on it.</string>
+    <string name="device_connect">Connect a Monument</string>
+    <string name="studio_short_alone">Background, eraser, editing by text and coloring, computed on your computer</string>
+    <string name="studio_text_alone">With Studio connected, the photo editor can find the foreground, erase things, change a photo by your words and color old photos. The photo is sent only to your computer and deleted there when you close the editor.</string>
+    <string name="studio_no_ai">Studio answers, but its AI is not installed. Run install-ai.bat in its folder.</string>
+    <string name="clutter_no_backup">The app does not know whether you have them anywhere else.</string>
+    <string name="clutter_ask_alone">Android will ask once more and then keep them in its trash for 30 days.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -746,6 +766,10 @@
     <plurals name="retouch_many">
         <item quantity="one">Edit %d photo</item>
         <item quantity="other">Edit %d photos</item>
+    </plurals>
+    <plurals name="gone_title">
+        <item quantity="one">Delete %d item for good?</item>
+        <item quantity="other">Delete %d items for good?</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>

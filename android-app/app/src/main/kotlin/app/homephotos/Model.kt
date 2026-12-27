@@ -175,7 +175,7 @@ class Model(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() = viewModelScope.launch(Dispatchers.IO) { home.refresh(byUser = true) }
+    fun refresh() = viewModelScope.launch(Dispatchers.IO) { if (home.link.value == null) home.changed() else home.refresh(byUser = true) }
 
     fun back() {
         (pages.removeLastOrNull() as? Page.Retouching)?.work?.close()
@@ -191,6 +191,25 @@ class Model(app: Application) : AndroidViewModel(app) {
         } catch (_: DeviceException) {
             _messages.emit(R.string.change_failed)
         }
+        home.changed()
+    }
+
+    /** Deletes these from the trash of the device, after the user has confirmed exactly them. */
+    fun deleteForGood(ids: List<Long>) = viewModelScope.launch(Dispatchers.IO) {
+        val link = home.link.value ?: return@launch
+        val left = try {
+            link.device.wake()
+            link.actions.deleteForGood(ids)
+        } catch (e: DeviceException) {
+            home.journal.add("Trash: deleting ${ids.size} items failed, " + if (e.status > 0) "HTTP ${e.status}" else Journal.brief(e.cause ?: e))
+            null
+        }
+        if (left != null) home.journal.add("Trash: ${ids.size} items to delete for good, $left left")
+        _messages.emit(when (left) {
+            null -> R.string.gone_failed
+            0 -> R.string.gone_done
+            else -> R.string.gone_part
+        })
         home.changed()
     }
 
@@ -298,8 +317,13 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** A file of the phone can be given to another app as it is. */
-    fun shareLocal(local: Local, open: (Intent) -> Unit) = open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(local.file.mime)
-        .putExtra(Intent.EXTRA_STREAM, Uri.parse(local.file.key)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    fun shareLocal(what: List<Local>, open: (Intent) -> Unit) {
+        val files = what.map { Uri.parse(it.file.key) }
+        val send = if (files.size == 1) Intent(Intent.ACTION_SEND).setType(what[0].file.mime).putExtra(Intent.EXTRA_STREAM, files[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).setType(what.map { it.file.mime.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" } ?: "*/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files))
+        open(Intent.createChooser(send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    }
 
     // ---- collages and animations ----
     val drawing = MutableStateFlow(false)
@@ -317,7 +341,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     private fun collage(plan: CollagePlan, use: suspend (Bitmap) -> Unit) = making(R.string.collage_failed) {
-        home.link.value?.let { link -> use(withContext(Dispatchers.Default) { draw(getApplication(), link, plan) }) }
+        use(withContext(Dispatchers.Default) { draw(getApplication(), home.link.value?.device, plan) })
     }
 
     fun saveCollage(plan: CollagePlan) = collage(plan) { picture ->

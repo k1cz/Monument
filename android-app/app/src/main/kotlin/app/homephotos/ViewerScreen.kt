@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,7 +77,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ViewerScreen(model: Model, page: Page.Viewer) {
     var items by remember { mutableStateOf(page.items) }
-    val device = LocalContext.current.home.link.value?.device ?: return
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
     if (items.isEmpty()) return
     val pager = rememberPagerState(page.at?.let { id -> items.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: page.start) { items.size }
     var bars by remember { mutableStateOf(true) }
@@ -169,6 +170,7 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
     Row(Modifier.fillMaxWidth().background(if (item.video) Color.Black else Color(0x99000000)).navigationBarsPadding(), Arrangement.SpaceEvenly) {
         if (shelf == Shelf.Trash) {
             Action(R.drawable.ic_restore, R.string.recover) { model.change(R.string.recovered) { recover(listOf(item.id)) }; gone() }
+            Action(R.drawable.ic_trash, R.string.gone, enabled = item.mine) { ask = true }
         } else {
             Action(if (item.favorite) R.drawable.ic_star_full else R.drawable.ic_star, if (item.favorite) R.string.unfavorite else R.string.favorite,
                 tint = if (item.favorite) MaterialTheme.colorScheme.primary else Color.Unspecified) {
@@ -182,7 +184,8 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
         }
     }
     if (albums) AlbumPicker(model, listOf(item.id), { albums = false }, { albums = false })
-    if (ask) TrashDialog(1, 0, { ask = false }) { ask = false; model.change(R.string.trashed) { trash(listOf(item.id)) }; gone() }
+    if (ask && shelf == Shelf.Trash) GoneDialog(model, listOf(item.id), { ask = false }) { ask = false; gone() }
+    else if (ask) TrashDialog(1, 0, { ask = false }) { ask = false; model.change(R.string.trashed) { trash(listOf(item.id)) }; gone() }
 }
 
 /** The bottom of the screen for a photo that is not on the device: what is known about it, and sending it there. */
@@ -192,11 +195,12 @@ private fun OnlyInPhone(model: Model, item: Item, local: Local) =
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         val context = LocalContext.current
         var sent by remember(item.id) { mutableStateOf(false) }
-        Badge(Mark(local.state, local.state != null))
-        Text(stringResource(if (sent) R.string.added_to_backup else local.title), Modifier.weight(1f), Color.White)
-        if (local.free && !sent) Button({ sent = true; model.send(listOf(local.file)) }) { Text(stringResource(R.string.back_up)) }
+        val alone = model.home.link.collectAsStateWithLifecycle().value == null
+        if (!alone) Badge(Mark(local.state, local.state != null))
+        Text(if (alone) item.name else stringResource(if (sent) R.string.added_to_backup else local.title), Modifier.weight(1f), Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        if (local.free && !sent && !alone) Button({ sent = true; model.send(listOf(local.file)) }) { Text(stringResource(R.string.back_up)) }
         if (!item.video) Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(item) }
-        Action(R.drawable.ic_share, R.string.share) { model.shareLocal(local) { context.startActivity(it) } }
+        Action(R.drawable.ic_share, R.string.share) { model.shareLocal(listOf(local)) { context.startActivity(it) } }
     }
 
 @Composable
@@ -204,7 +208,7 @@ private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, 
     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale()))
 
 @Composable
-private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, onFace: (Who) -> Unit, onTap: () -> Unit,
+private fun Zoomable(device: Device?, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, onFace: (Who) -> Unit, onTap: () -> Unit,
                      onZoom: (Boolean) -> Unit) = Box(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
@@ -254,7 +258,7 @@ private fun Zoomable(device: Device, item: Item, thumbnailOnly: Boolean, turned:
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Video(device: Device, item: Item) = Player(item.local?.file?.key ?: device.preview(item.id, true).toString(), device.takeIf { item.local == null }?.let { OkHttpDataSource.Factory(it.pictures) },
+private fun Video(device: Device?, item: Item) = Player(item.local?.file?.key ?: device?.preview(item.id, true).toString(), device.takeIf { item.local == null }?.let { OkHttpDataSource.Factory(it.pictures) },
     Modifier.fillMaxSize().navigationBarsPadding().padding(top = 56.dp, bottom = 48.dp))
 
 /** Plays a file of the phone, or what [from] reads. */

@@ -363,6 +363,19 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(list(pe.JOBS), ["8"])
         self.assertEqual(ask("save", job="8")[1], {"failed": "gone"})
 
+    def test_photo_of_the_phone_is_edited_without_a_monument(self):
+        self.app.CONFIG["serial"], self.app.CAT = "", None
+        self.link.switch(True)
+        key, pe = self.pair(), pl.photo_edit
+        self.patch(pe, "JOBS", {})
+        self.patch(pe, "ai_ready", lambda: True)
+        self.patch(pe, "adopt", lambda job, raw: job.update(load={"phase": "done"}))
+        self.app.CACHE_DIR = os.path.dirname(pl.FILE)
+        self.assertEqual(self.ask("/link/status", {}, key)[1]["device"], "")
+        job = self.ask("/link/edit", {"do": "open", "name": "a.jpg", "size": 3}, key)[1]["job"]
+        self.assertIn(job, pe.JOBS)
+        self.assertEqual(self.ask("/link/edit", {"do": "close", "job": job}, key)[0], 200)
+
     def test_phone_has_its_own_photo_edited(self):
         """Pocita se jen naoko, zbytek je skutecny kod uprav."""
         pe, runs = pl.photo_edit, []

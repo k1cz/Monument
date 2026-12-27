@@ -24,6 +24,38 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         if (n > 0) Thread.sleep(1000)
         change("DELETE", "content", list(part))
     }
+    /**
+     * Deletes for good, what is still in the user's trash: somebody may have taken a photo back meanwhile, and the device may not ask. Only the ids
+     * that were confirmed are ever sent, never "everything". Ends at the first error, nothing is repeated. Returns how many are left.
+     */
+    fun deleteForGood(ids: Collection<Long>, pause: (Long) -> Unit = Thread::sleep): Int {
+        catalog.sync(device)
+        val now = catalog.inTrash(ids)
+        var error: DeviceException? = null
+        for ((n, part) in now.chunked(200).withIndex()) {
+            if (n > 0) pause(1000)
+            try {
+                device.json("DELETE", "content/now", list(part))
+            } catch (e: DeviceException) {
+                error = e
+                break
+            }
+        }
+        var left = now.size
+        for (wait in longArrayOf(0, 400, 800, 1500, 3000)) {
+            if (left == 0) break
+            pause(wait)
+            try {
+                catalog.sync(device)
+            } catch (e: DeviceException) {
+                throw error ?: e
+            }
+            left = catalog.inTrash(now).size
+        }
+        if (error != null && left == now.size) throw error
+        return left
+    }
+
     fun recover(ids: Collection<Long>) = change("POST", "content/recover", list(ids))
 
     fun createAlbum(name: String, ids: Collection<Long>) =

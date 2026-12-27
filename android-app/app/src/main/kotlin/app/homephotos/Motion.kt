@@ -74,21 +74,21 @@ private const val KEPT = 20
 fun motionFolder(context: Context): File = context.cacheDir.resolve("motion")
 
 /** Blocks. Null when the photo has no video after all. */
-private fun Link.motionClip(context: Context, item: Item, stop: () -> Boolean): MotionClip? {
+private fun motionClip(context: Context, link: Link?, item: Item, stop: () -> Boolean): MotionClip? {
     val folder = motionFolder(context).apply { mkdirs() }
     val file = folder.resolve("${item.id}.${item.version}.mp4")
     if (!file.exists()) {
         val part = folder.resolve("${file.name}.part")
         try {
             val local = item.local?.file
-            if (local != null) local.copy(local.clip() ?: return null, part) else motions.load(item.id, motions.clip(item.id) ?: return null, part, stop)
+            if (local != null) local.copy(local.clip() ?: return null, part) else (link ?: return null).motions.run { load(item.id, clip(item.id) ?: return null, part, stop) }
             if (!part.renameTo(file)) throw IOException("No room for the video")
         } finally {
             part.delete()
         }
         folder.listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(KEPT).forEach { it.delete() }
     }
-    return MotionClip(file, if (item.local != null) 0 else turned(item, file))
+    return MotionClip(file, if (item.local != null) 0 else link?.turned(item, file) ?: 0)
 }
 
 private fun LocalFile.copy(clip: Clip, to: File) = to.outputStream().use { copy(clip, it) }
@@ -130,15 +130,16 @@ fun moves(model: Model, item: Item): Boolean {
         if (item.moving) here = true
         if (here || item.video) return@LaunchedEffect
         val local = item.local
-        val link = model.home.link.value ?: return@LaunchedEffect
+        val link = model.home.link.value
         if (local == null) {
+            if (link == null) return@LaunchedEffect
             if (!withContext(Dispatchers.IO) { link.motions.unknown(item.id) }) return@LaunchedEffect
             delay(700)
             if (model.home.isBusy) return@LaunchedEffect
         }
         here = withContext(Dispatchers.IO) {
             try {
-                if (local != null) local.file.clip() != null else link.motions.check(item.id).also { if (it) model.home.changed() }
+                if (local != null) local.file.clip() != null else link!!.motions.check(item.id).also { if (it) model.home.changed() }
             } catch (_: IOException) {
                 false       // asked again the next time
             }
@@ -152,7 +153,7 @@ fun MotionButton(model: Model, item: Item, state: MotionState) {
     val context = LocalContext.current
     if (state.loading) LaunchedEffect(item.id) {
         try {
-            state.clip = withContext(Dispatchers.IO) { model.home.link.value?.motionClip(context, item) { !isActive } }
+            state.clip = withContext(Dispatchers.IO) { motionClip(context, model.home.link.value, item) { !isActive } }
             if (state.clip == null) model.say(R.string.motion_failed)
         } catch (_: IOException) {
             model.say(R.string.motion_failed)

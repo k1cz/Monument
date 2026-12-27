@@ -184,6 +184,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
 @Composable
 fun StudioScreen(model: Model) = Column {
     val studio by model.home.studio.collectAsStateWithLifecycle()
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
     val health by model.asking.health.collectAsStateWithLifecycle()
     var leave by remember { mutableStateOf(false) }
     val prompt = stringResource(R.string.pair_scan_prompt)
@@ -191,14 +192,14 @@ fun StudioScreen(model: Model) = Column {
     LaunchedEffect(Unit) { if (studio != null) model.asking.check() }
     Header(stringResource(R.string.studio), model::back)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp, 12.dp), Arrangement.spacedBy(14.dp)) {
-        Text(stringResource(R.string.studio_text))
+        Text(stringResource(if (alone) R.string.studio_text_alone else R.string.studio_text))
         Text(stringResource(R.string.studio_how), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (studio == null) Button({
             scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
         }, enabled = !health.working) { Text(stringResource(R.string.pair_scan)) }
         if (health.working) CircularProgressIndicator(Modifier.size(28.dp))
         health.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
-        health.describes?.let { Text(stringResource(if (it) R.string.studio_ready else R.string.studio_no_look), color = MaterialTheme.colorScheme.primary) }
+        health.describes?.let { Text(stringResource(if (it) R.string.studio_ready else if (alone) R.string.studio_no_ai else R.string.studio_no_look), color = MaterialTheme.colorScheme.primary) }
         if (health.describes != null && !health.shares) Text(stringResource(R.string.studio_old))
         if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (health.trouble == StudioTrouble.SILENT) OutlinedButton({ model.asking.findAgain() }, enabled = !health.working) { Text(stringResource(R.string.pair_find)) }

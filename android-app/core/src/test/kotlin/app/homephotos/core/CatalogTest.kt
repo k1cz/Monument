@@ -70,6 +70,31 @@ class CatalogTest {
     }
 
     @Test
+    fun `only what is still in the trash is deleted for good`() {
+        fun video(id: Int, name: String, seconds: Int) = fake.call("photo", id, "2020-05-01 10:00:00", kw = mapOf("type" to 2, "filename" to name, "duration" to seconds, "filesize" to 1000))
+        (1..4).forEach { fake.call("photo", it, "2020-05-0$it 10:00:00", kw = mapOf("filesize" to 10)) }
+        video(10, "A.mp4", 60)
+        video(11, "A_komprese.mp4", 61)
+        video(12, "B.mp4", 60)
+        video(13, "B_komprese.mp4", 60)
+        video(14, "C.mp4", 60)
+        video(15, "C_komprese.mp4", 90)      // another video of the same name
+        catalog.sync(device)
+        actions.trash(listOf(1, 2, 3, 10, 12, 13, 14))
+        val look = catalog.lastLook(listOf(1, 2, 4, 10, 12, 14))
+        assertEquals(listOf(1L, 2L, 10L, 12L, 14L), look.ids)      // 4 is not in the trash
+        assertEquals(3020L, look.size)
+        assertEquals(listOf("A.mp4") to listOf("B.mp4"), look.replaced to look.last)
+        fake.call("write", "POST", "content/recover", listOf(2))        // from another phone
+        assertEquals(0, actions.deleteForGood(look.ids) {})
+        assertEquals(setOf(3L, 13L), ids(Shelf.Trash).toSet())
+        assertEquals(setOf(2L, 4L, 11L, 15L), ids().toSet())
+        assertEquals(0, actions.deleteForGood(listOf(4, 2)) {})
+        assertEquals(4, ids().size)
+        assertNull(catalog.details(1))
+    }
+
+    @Test
     fun `people are the confirmed faces with a name`() {
         (1..3).forEach { fake.call("photo", it, "2020-05-0$it 10:00:00") }
         fake.call("person", 50, "Alena")

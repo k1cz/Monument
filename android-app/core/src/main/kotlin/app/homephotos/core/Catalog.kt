@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlin.math.abs
 
 /**
  * [ratio] is width to height, kept within limits so that a panorama stays visible in a row. [local] is there only for a photo of the
@@ -20,6 +21,9 @@ data class Item(val id: Long, val shot: Long?, val video: Boolean, val seconds: 
                 val moving: Boolean = false) {
     val date: LocalDate? get() = shot?.let { LocalDate.ofEpochDay(Math.floorDiv(it, 86400L)) }
 }
+
+/** Items in the trash and how much room they take. [replaced] are originals of videos whose smaller version is in the library, [last] those whose version is not. */
+class LastLook(val ids: List<Long>, val size: Long, val replaced: List<String>, val last: List<String>)
 
 data class Album(val id: Long, val name: String, val count: Long, val cover: Long?, val mine: Boolean)
 data class User(val name: String, val count: Long, val mine: Boolean)
@@ -339,6 +343,26 @@ class Catalog(internal val db: Db, private val clid: String) {
         db.query("SELECT DISTINCT w.photo FROM $WHO w JOIN c_person p ON p.id=w.person WHERE p.name<>'' AND w.photo IN (${some.joinToString()})") { it.long(0)!! }
     }
 
+    /** Which of these are in the user's own trash right now. */
+    fun inTrash(ids: Collection<Long>): List<Long> = db.query("SELECT id FROM c_content WHERE type>0 AND deleted_at IS NOT NULL AND user_id=?", me ?: -1) { it.long(0)!! }
+        .toSet().let { there -> ids.distinct().filter { it in there } }
+
+    /** What would be lost by deleting these from the trash for good. */
+    fun lastLook(ids: Collection<Long>): LastLook {
+        val chosen = inTrash(ids).toSet()
+        class File(val id: Long, val name: String, val size: Long, val seconds: Long, val video: Boolean, val live: Boolean)
+        val all = db.query("SELECT id, filename, filesize, duration, type, deleted_at FROM c_content WHERE type>0 AND user_id=? AND (deleted_at IS NOT NULL OR type=2)", me ?: -1) {
+            File(it.long(0)!!, it.text(1).orEmpty(), it.long(2) ?: 0, it.long(3) ?: 0, it.long(4) == 2L, it.long(5) == null)
+        }
+        // Studio names a smaller video after its original
+        val smaller = all.filter { it.video && it.name.substringBeforeLast('.').endsWith(SMALLER) }.groupBy { it.name.substringBeforeLast('.').removeSuffix(SMALLER) }
+        val gone = all.filter { it.id in chosen }
+        val replaced = gone.filter { it.video }.mapNotNull { f ->
+            smaller[f.name.substringBeforeLast('.')]?.filter { abs(it.seconds - f.seconds) <= 1 }?.takeIf { it.isNotEmpty() }?.let { new -> f.name to new.any { it.live } }
+        }
+        return LastLook(gone.map { it.id }, gone.sumOf { it.size }, replaced.filter { it.second }.map { it.first }, replaced.filter { !it.second }.map { it.first })
+    }
+
     fun details(id: Long): Details? {
         val albums = db.query("SELECT DISTINCT a.name FROM c_album a JOIN c_albumcontent ac ON ac.album_id=a.id " +
             "WHERE ac.content_id=? AND COALESCE(a.hidden,0)=0 ORDER BY a.name", id) { it.text(0).orEmpty() }
@@ -377,6 +401,7 @@ class Catalog(internal val db: Db, private val clid: String) {
     }
 
     private companion object {
+        const val SMALLER = "_komprese"
         const val UPSERT = 10L
         const val PICTURE = 11L
         const val DELETE = 20L

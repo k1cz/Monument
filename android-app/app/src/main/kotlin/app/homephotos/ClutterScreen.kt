@@ -108,7 +108,8 @@ fun ClutterScreen(model: Model) = Column {
     val context = LocalContext.current
     val changes by model.home.changes.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { model.home.phone.changes.collect { model.home.changed() } }
-    val all by read(model) { model.home.phone.images().sortedByDescending { it.file.takenAt ?: it.file.modified } }
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
+    val all by phone(model) { model.home.phone.images().sortedByDescending { it.file.takenAt ?: it.file.modified } }
     val images = all.orEmpty()
     val files = remember(all) { all?.map { it.file } }
     val compared = compared(model, files, changes)
@@ -135,8 +136,8 @@ fun ClutterScreen(model: Model) = Column {
         }
     }
     val shown = source.filter { i ->
-        (!c.drawn || (c.colors[i.mark] ?: 0f) >= DRAWN) && (!c.noCamera || i.shot == false) && (!c.noPeople || i.file.key !in people) &&
-            (!c.onlyHere || compared.of[i.file.key]?.state != State.SAFE)
+        (!c.drawn || (c.colors[i.mark] ?: 0f) >= DRAWN) && (!c.noCamera || i.shot == false) && (alone || !c.noPeople || i.file.key !in people) &&
+            (alone || !c.onlyHere || compared.of[i.file.key]?.state != State.SAFE)
     }
     val picked = shown.filter { it.file.key in c.picked }       // what a filter hides is never deleted
 
@@ -156,8 +157,8 @@ fun ClutterScreen(model: Model) = Column {
     Chips {
         FilterChip(c.drawn, { c.drawn = !c.drawn }, { Text(stringResource(R.string.clutter_drawn)) })
         if (Build.VERSION.SDK_INT >= 30) FilterChip(c.noCamera, { c.noCamera = !c.noCamera }, { Text(stringResource(R.string.clutter_no_camera)) })
-        FilterChip(c.noPeople, { c.noPeople = !c.noPeople }, { Text(stringResource(R.string.clutter_no_people)) })
-        FilterChip(c.onlyHere, { c.onlyHere = !c.onlyHere }, { Text(stringResource(R.string.not_backed_up)) })
+        if (!alone) FilterChip(c.noPeople, { c.noPeople = !c.noPeople }, { Text(stringResource(R.string.clutter_no_people)) })
+        if (!alone) FilterChip(c.onlyHere, { c.onlyHere = !c.onlyHere }, { Text(stringResource(R.string.not_backed_up)) })
     }
     val checked = if (c.drawn) source.count { it.mark in c.colors } else source.size
     if (checked < source.size) LinearProgressIndicator({ checked.toFloat() / source.size }, Modifier.fillMaxWidth().padding(12.dp, 4.dp))
@@ -166,26 +167,26 @@ fun ClutterScreen(model: Model) = Column {
     fun Note(text: Int) = Text(stringResource(text), Modifier.padding(12.dp, 0.dp, 12.dp, 6.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     if (c.drawn) Note(R.string.clutter_drawn_text)
     if (c.noCamera) Note(R.string.clutter_no_camera_text)
-    if (c.noPeople) Note(R.string.clutter_no_people_text)
+    if (c.noPeople && !alone) Note(R.string.clutter_no_people_text)
     if (!c.drawn && !c.noCamera && !c.noPeople) Note(R.string.clutter_text)
 
     LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(shown, key = { _, i -> i.file.key }) { n, i ->
-            Tile(i, compared, i.file.key in c.picked, { c.picked = if (i.file.key in c.picked) c.picked - i.file.key else c.picked + i.file.key }) {
+            Tile(i, compared, alone, i.file.key in c.picked, { c.picked = if (i.file.key in c.picked) c.picked - i.file.key else c.picked + i.file.key }) {
                 model.pages += Page.Viewer(shown.map { Local(it.file, compared.of[it.file.key]?.state).item() }, n, Shelf.Library)
             }
         }
     }
     if (Build.VERSION.SDK_INT < 30) return@Column Note(R.string.clutter_old_android)
-    Trash(model, picked, compared)
+    Trash(model, picked, compared, alone)
 }
 
 @Composable
-private fun Tile(i: PhoneImage, compared: OnDevice, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
+private fun Tile(i: PhoneImage, compared: OnDevice, alone: Boolean, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
     val mark = compared.of[i.file.key]
     val label = stringResource(mark?.state?.title ?: R.string.state_unsure)
     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .combinedClickable(onLongClick = onOpen, onClick = onFlip).semantics { contentDescription = "${i.file.name}, $label"; selected = on }) {
+        .combinedClickable(onLongClick = onOpen, onClick = onFlip).semantics { contentDescription = if (alone) i.file.name else "${i.file.name}, $label"; selected = on }) {
         PhonePicture(i.file.key, Modifier.fillMaxSize().padding(if (on) 12.dp else 0.dp))
         if (mark != null) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) { Badge(mark) }
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(4.dp).size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp),
@@ -196,7 +197,7 @@ private fun Tile(i: PhoneImage, compared: OnDevice, on: Boolean, onFlip: () -> U
 /** Puts files in the phone's trash or takes them back, once the user has said yes to the app and to the system. */
 @RequiresApi(30)
 @Composable
-private fun Trash(model: Model, picked: List<PhoneImage>, compared: OnDevice) {
+private fun Trash(model: Model, picked: List<PhoneImage>, compared: OnDevice, single: Boolean) {
     val c = model.clutter
     val context = LocalContext.current
     var ask by remember { mutableStateOf(false) }
@@ -228,11 +229,12 @@ private fun Trash(model: Model, picked: List<PhoneImage>, compared: OnDevice) {
     val alone = now.filter { compared.of[it.file.key]?.state != State.SAFE }
     AlertDialog({ ask = false }, title = { Text(pluralStringResource(R.plurals.clutter_ask, now.size, now.size)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (alone.isNotEmpty()) Text(pluralStringResource(R.plurals.clutter_alone, alone.size, alone.size), color = MaterialTheme.colorScheme.error)
+            if (single) Text(stringResource(R.string.clutter_no_backup), color = MaterialTheme.colorScheme.error)
+            else if (alone.isNotEmpty()) Text(pluralStringResource(R.plurals.clutter_alone, alone.size, alone.size), color = MaterialTheme.colorScheme.error)
             else Text(stringResource(R.string.clutter_safe))
-            Text(stringResource(R.string.clutter_ask_text))
+            Text(stringResource(if (single) R.string.clutter_ask_alone else R.string.clutter_ask_text))
             if (picked.size > MOST) Text(stringResource(R.string.clutter_most, MOST))
-            if (alone.isNotEmpty()) TextButton({
+            if (alone.isNotEmpty() && !single) TextButton({
                 ask = false
                 model.send(alone.map { it.file })
                 model.say(R.string.added_to_backup)

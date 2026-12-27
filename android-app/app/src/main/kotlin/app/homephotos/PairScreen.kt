@@ -85,7 +85,7 @@ fun PairScreen(model: Model) {
                 enabled = !working && host.isNotEmpty() && clid.isNotEmpty() && (auth.isNotEmpty() || old != null)) {
                 Text(stringResource(R.string.pair_connect))
             }
-            if (old != null) TextButton(model::back) { Text(stringResource(R.string.cancel)) }
+            TextButton(model::back) { Text(stringResource(R.string.cancel)) }
             if (working) CircularProgressIndicator(Modifier.size(28.dp))
         }
         NotesButton(model)

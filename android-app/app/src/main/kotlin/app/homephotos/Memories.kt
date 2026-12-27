@@ -62,7 +62,7 @@ class Memories(private val context: Context) {
             if (m.file.exists()) continue
             if (stopped() || home.isBusy || home.halted) return
             try {
-                val whole = picture(home.context, link, m.item, SIDE, SIDE)
+                val whole = picture(home.context, link.device, m.item, SIDE, SIDE)
                 val part = dir.resolve("part")
                 part.outputStream().use { whole.compress(Bitmap.CompressFormat.JPEG, 88, it) }
                 part.renameTo(m.file)

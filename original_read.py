@@ -24,7 +24,8 @@ class OriginalReader:
     failed() se zavola, kdyz kousek neprisel, i kdyz se zarizeni zprvu ozvalo.
     """
 
-    def __init__(self, open_range, start=0, end=None, stop=lambda: False, failed=lambda: None):
+    def __init__(self, open_range, start=0, end=None, stop=lambda: False, failed=lambda: None, pause=None):
+        self.pause = PAUSE if pause is None else pause
         self.open_range, self.stop, self.failed = open_range, stop, failed
         self.pos, self.end, self.total, self.headers = start, end, None, {}
         self.buffer = self._part()      # chyby jako 404 se ukazou hned pri otevreni
@@ -124,5 +125,5 @@ class OriginalReader:
                     self.end = total - 1 if self.end is None else min(self.end, total - 1)
             self.pos += want
             if self.pos <= self.end:
-                self._sleep(max(PAUSE, time.monotonic() - begin))
+                self._sleep(max(self.pause, time.monotonic() - begin))
             return bytes(out)

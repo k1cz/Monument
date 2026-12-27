@@ -14,6 +14,9 @@ import original_read
 
 FIND_LIMIT = 60         # tak dlouho (s) smi trvat prihlaseni nebo hledani souboru
 WRITE, WRITE_LIMIT = 4 << 20, 60        # po tolika bajtech se kopiruje do slozky a tak dlouho (s) smi jeden kus trvat
+# Odpocinek po 4 MB pri cteni ze slozky (s); kdyz kousek trval dele, ceka se stejne dlouho. Vterina plati pro prime stahovani, ktere
+# Monument umi zahltit; soubor 1,3 GB zkopirovany ze slozky naraz (30 MB/s) mu nevadil.
+PAUSE = 0.15
 PROBE = 65536           # tolik bajtu z prostredka se porovna se zarizenim, nez se souboru uveri
 
 
@@ -306,7 +309,7 @@ class Share:
             if not raw:
                 raise ShareError("Soubor v síťové složce je kratší, než má být")
             return _Piece(raw, a, total)
-        return original_read.OriginalReader(part, start, stop=stop, failed=failed)
+        return original_read.OriginalReader(part, start, stop=stop, failed=failed, pause=PAUSE)
 
 
 def save(config, p):

@@ -561,6 +561,9 @@
     <string name="room_late">The comparison is too old or something has changed. Compare them again.</string>
     <string name="room_ask_text">All of them were just compared with the Monument. Android will ask you once more and then keep them in its trash for 30 days.</string>
     <string name="room_when">The space becomes free only when Android empties that trash, or when you empty it yourself in the phone\'s gallery.</string>
+    <string name="room_last_short">Last copy</string>
+    <string name="room_last_text">“Last copy”: the Monument has only a smaller version of the video, the full quality is only here.</string>
+    <string name="room_last">Last in full quality</string>
     <string name="room_here">compared, the Monument has it</string>
     <string name="room_not">it must stay in the phone</string>
     <string name="studio_limited">In Studio this phone is allowed to edit its own photos only</string>
@@ -827,6 +830,14 @@
     <plurals name="room_unreadable">
         <item quantity="one">%d cannot be read in the phone or has changed</item>
         <item quantity="other">%d cannot be read in the phone or have changed</item>
+    </plurals>
+    <plurals name="room_unconfirmed">
+        <item quantity="one">%d: Studio did not confirm the smaller version. Is it running?</item>
+        <item quantity="other">%d: Studio did not confirm the smaller versions. Is it running?</item>
+    </plurals>
+    <plurals name="room_last_ask">
+        <item quantity="one">Of %d video the Monument has only a smaller version. Deleting it from the phone removes the last copy in full quality.</item>
+        <item quantity="other">Of %d videos the Monument has only smaller versions. Deleting them from the phone removes the last copies in full quality.</item>
     </plurals>
     <plurals name="room_silent">
         <item quantity="one">The Monument did not give out %d</item>

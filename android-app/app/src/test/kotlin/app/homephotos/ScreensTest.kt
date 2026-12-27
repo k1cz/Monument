@@ -321,6 +321,20 @@ class FreeingTest : Screens() {
             answer(true)
             rule.waitUntilAtLeastOneExists(tile("PXL_0.jpg"), 10_000)
             assertEquals(emptySet<FakeMedia.Entry>(), media.trash)
+            // a video of which Studio stored a smaller version is marked, left out of "select all" and stays without Studio's word
+            val video = FakeMedia.Entry(20, "VID_20.mp4", ByteArray(90_000) { n -> (n * 7).toByte() }, video = true, taken = old)
+            val sum = java.security.MessageDigest.getInstance("SHA-1").digest(video.bytes).joinToString("") { b -> "%02x".format(b) }
+            server.call("""["photo", [20, "2026-01-01 10:00:00"], {"filename": "VID_20_komprese.mp4", "filesize": 9000, "type": 2, "checksum": "s"}]""")
+            link.catalog.sync(link.device)
+            AndroidDb(app).exec("INSERT INTO b_hash VALUES('content://media/external/video/media/20', 90000, 1700000000, ?)", sum)
+            AndroidDb(app).exec("INSERT INTO b_small VALUES(?, 20, 9000)", sum)
+            media.entries += video
+            app.home.changed()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_20.mp4, 90", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Poslední v plné kvalitě", substring = true)).performClick()
+            shot("ye-posledni")
+            rule.onNode(hasText("Porovnat 1 soubor", substring = true)).performClick()
+            wait("Studio nepotvrdilo")
         }
     }
 }

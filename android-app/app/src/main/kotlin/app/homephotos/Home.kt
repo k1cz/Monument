@@ -24,6 +24,7 @@ import app.homephotos.core.Progress
 import app.homephotos.core.Cleanup
 import app.homephotos.core.Redate
 import app.homephotos.core.Sent
+import app.homephotos.core.Smaller
 import app.homephotos.core.Studio
 import app.homephotos.core.StudioPairing
 import app.homephotos.core.Turner
@@ -72,7 +73,8 @@ open class HomeApp : Application(), SingletonImageLoader.Factory {
 val Context.home get() = (applicationContext as HomeApp).home
 
 /** Everything that exists only while the app is paired with a device. */
-class Link(context: Context, val device: Device, db: AndroidDb, clid: String, carrier: () -> Carrier?) {
+class Link(context: Context, val device: Device, db: AndroidDb, clid: String,
+           smaller: (List<Pair<String, Long>>, Long) -> Map<String, Pair<Smaller, String>>?, carrier: () -> Carrier?) {
     val catalog = Catalog(db, clid)
     val library = Library(catalog, db)
     val backup = Backup(db, catalog, device, carrier = carrier)
@@ -81,7 +83,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String, ca
     val faces = Faces(device, catalog)
     val motions = Motions(device, catalog, db)
     val cleanup = Cleanup(device, catalog, db)
-    val freeing = Freeing(db, catalog, backup, device)
+    val freeing = Freeing(db, catalog, backup, device, smaller = smaller)
     val redate = Redate(device, catalog, db)
 }
 
@@ -99,7 +101,13 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     val phone = Phone(context)
 
     val link = MutableStateFlow(vault.load()?.let(::connect))
-    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint, journal::add), db, p.who.clid) {
+    private fun connect(p: Pairing) = Link(context, Device(p.who, p.fingerprint, journal::add), db, p.who.clid, { originals, user ->
+        try {
+            studio.value?.smaller(originals, user, p.who.serial)
+        } catch (_: DeviceException) {
+            null
+        }
+    }) {
         studio.value?.let { s -> Carrier { f, sum, user, stop, progress -> s.carry(f, sum, user, p.who.serial, stop, progress) } }
     }
 

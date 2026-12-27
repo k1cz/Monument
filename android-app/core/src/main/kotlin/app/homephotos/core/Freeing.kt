@@ -16,17 +16,23 @@ enum class Proof {
     UNREADABLE,
     /** The device did not give the file out. */
     SILENT,
+    /** The device has a smaller version only, and Studio, which made it, did not confirm that. */
+    UNCONFIRMED,
 }
 
 /** A file of the phone that the device had at the last look. */
-data class Leaving(val file: LocalFile, val id: Long)
+/** [last]: the device has a smaller version only, so this is the last copy in full quality. */
+data class Leaving(val file: LocalFile, val id: Long, val last: Boolean = false)
 
 /**
  * Finds what can leave the phone because the device has it. What the app remembers about a backup is good enough for an offer only: before
  * a file is deleted, its content is compared with the device again. This never deletes anything itself.
  */
 class Freeing(private val db: Db, private val catalog: Catalog, private val backup: Backup, private val device: Device,
-              private val uploader: Uploader = Uploader(device), private val now: () -> Long = { System.currentTimeMillis() / 1000 }) {
+              private val uploader: Uploader = Uploader(device),
+              /** Asks Studio about the originals of which it stored a smaller version, see [Studio.smaller]. Null when it does not answer. */
+              private val smaller: (List<Pair<String, Long>>, Long) -> Map<String, Pair<Smaller, String>>? = { _, _ -> null },
+              private val now: () -> Long = { System.currentTimeMillis() / 1000 }) {
     init {
         // The highest number on the device at a time. Numbers only grow, so what is under an old mark has been there at least since then.
         db.exec("CREATE TABLE IF NOT EXISTS b_top(at INTEGER PRIMARY KEY, id INTEGER NOT NULL, resets INTEGER NOT NULL)")
@@ -55,7 +61,7 @@ class Freeing(private val db: Db, private val catalog: Catalog, private val back
         if (!catalog.complete || catalog.me == null) return emptyList()
         return files.filter { (it.takenAt ?: it.modified) < before }.mapNotNull { f ->
             val row = backup.there(f)?.let(catalog::byId)
-            if (row == null || row.trashed || row.video != f.isVideo) null else Leaving(f, row.id)
+            if (row == null || row.trashed || row.video != f.isVideo) null else Leaving(f, row.id, backup.isSmaller(f))
         }
     }
 
@@ -67,12 +73,16 @@ class Freeing(private val db: Db, private val catalog: Catalog, private val back
         for (f in files) {
             if (stop()) throw Stopped()
             var id = 0L
-            val proof = prove(f, settled, stop) { id = it }
-            each(Leaving(f, id), proof)
+            var last = false
+            val proof = prove(f, settled, stop) { n, small ->
+                id = n
+                last = small
+            }
+            each(Leaving(f, id, last), proof)
         }
     }
 
-    private fun prove(f: LocalFile, settled: Long, stop: () -> Boolean, found: (Long) -> Unit): Proof {
+    private fun prove(f: LocalFile, settled: Long, stop: () -> Boolean, found: (Long, Boolean) -> Unit): Proof {
         val sum = try {
             // read anew: what is remembered may belong to another content by now
             if (f.unchanged()) f.sha1(stop) else return Proof.UNREADABLE
@@ -82,8 +92,12 @@ class Freeing(private val db: Db, private val catalog: Catalog, private val back
         val exact = catalog.bySum(sum)
         // the device knows most videos by their name and size only
         val row = exact ?: (if (f.isVideo) catalog.bySum(nameKey(f.name, f.size)) else null)
+        if (row == null && f.isVideo) backup.smaller(sum)?.let {
+            found(it.id, true)
+            return small(f, sum, it, settled)
+        }
         if (row == null || row.trashed || row.video != f.isVideo) return Proof.ABSENT
-        found(row.id)
+        found(row.id, false)
         if (row.id > settled) return Proof.FRESH
         val end = maxOf(0, f.size - Uploader.PROBE)
         val places = if (exact != null) listOf(0L, end) else (0..PLACES).map { end * it / PLACES }
@@ -102,10 +116,23 @@ class Freeing(private val db: Db, private val catalog: Catalog, private val back
         }
     }
 
+    /** The content is another one by nature, so Studio has to say again that it belongs together, and the device has to have exactly that item. */
+    private fun small(f: LocalFile, sum: String, row: Catalog.Stored, settled: Long): Proof {
+        if (row.trashed) return Proof.ABSENT
+        if (row.id > settled) return Proof.FRESH
+        val (it, checksum) = smaller(listOf(sum to f.size), catalog.me ?: return Proof.ABSENT)?.get(sum) ?: return Proof.UNCONFIRMED
+        if (it.id != row.id || it.size != row.size || checksum != row.checksum) return Proof.UNCONFIRMED
+        return when (uploader.gives(row.id, row.size)) {
+            Uploader.Same.NO -> Proof.DIFFERENT
+            Uploader.Same.UNKNOWN -> Proof.SILENT
+            Uploader.Same.YES -> if (f.unchanged()) Proof.HERE else Proof.UNREADABLE
+        }
+    }
+
     /** The last look before the system is asked to delete: those of the proved files that are still on the device and unchanged in the phone. */
     fun still(proved: List<Leaving>): List<LocalFile> {
         catalog.sync(device)
-        return proved.filter { (f, id) -> catalog.byId(id)?.let { !it.trashed && it.video == f.isVideo } == true && f.unchanged() }.map { it.file }
+        return proved.filter { (f, id, _) -> catalog.byId(id)?.let { !it.trashed && it.video == f.isVideo } == true && f.unchanged() }.map { it.file }
     }
 
     private companion object {

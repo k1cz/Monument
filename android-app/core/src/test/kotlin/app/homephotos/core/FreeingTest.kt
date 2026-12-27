@@ -86,6 +86,48 @@ class FreeingTest {
     }
 
     @Test
+    fun `video stored in a smaller version is backed up and leaves only when Studio confirms it`() {
+        val little = byteArrayOf(0, 0, 0, 20) + "ftyp".toByteArray() + bytes(8, 900)
+        val name = "VID_1_komprese.mp4"
+        val v = video(1, 60_000)
+        var told: Map<String, Pair<Smaller, String>>? = null
+        val studio = Carrier { f, _, _, stop, sent ->
+            val s = Uploader(device) {}.upload(MemoryFile("s", name, little, "video/mp4"), f.modified, stop, sent)
+            Sent(s.id, s.fresh, Smaller(s.id!!, little.size.toLong(), little.hex()))
+        }
+        fun phone(db: Db, catalog: Catalog) = Backup(db, catalog, device, Uploader(device, whole = 50_000) {}, { studio }, { clock }, {})
+        val backup = phone(db, catalog)
+        val freeing = Freeing(db, catalog, backup, device, Uploader(device) {}, { _, _ -> told }) { clock }
+        backUp(v, with = backup)
+        repeat(2) { backup.run(listOf(v)) }
+        assertEquals(1, fake.uploads)
+        assertEquals(State.SAFE, backup.lookUp(v, read = true).state)
+        assertEquals(emptyList(), backup.notThere(listOf(v), read = true))
+        dayLater()
+        assertEquals(listOf(Leaving(v, id(name), last = true)), freeing.offer(listOf(v), 1_720_000_000))
+        fun prove() = buildList { freeing.prove(listOf(v), { false }) { l, p -> add(l.last to p) } }.single()
+        assertEquals(true to Proof.UNCONFIRMED, prove())        // Studio is silent
+        told = emptyMap()
+        assertEquals(true to Proof.UNCONFIRMED, prove())
+        val sum = catalog.byId(id(name))!!.checksum
+        val small = Smaller(id(name), little.size.toLong(), "")
+        for (wrong in listOf(small.copy(id = 5) to sum, small.copy(size = 5) to sum, small to "x")) {
+            told = mapOf(v.sha1() to wrong)
+            assertEquals(Proof.UNCONFIRMED, prove().second)
+        }
+        told = mapOf(v.sha1() to (small to sum))
+        assertEquals(true to Proof.HERE, prove())
+        fake.set("gone" to listOf(small.id))
+        assertEquals(Proof.SILENT, prove().second)
+        fake.set("gone" to emptyList<Int>())
+        Actions(device, catalog).trash(listOf(small.id))
+        assertEquals(Proof.ABSENT, prove().second)
+        assertEquals(emptyList(), freeing.offer(listOf(v), 1_720_000_000))
+        backup.run(listOf(v))
+        assertEquals(mapOf(State.TRASHED to 1), backup.counts())
+    }
+
+    @Test
     fun `a device in trouble ends it and what was proved stays`() {
         val files = List(3) { photo(it) }
         backUp(*files.toTypedArray())

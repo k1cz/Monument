@@ -95,6 +95,8 @@ class Backup(
         db.exec("CREATE TABLE IF NOT EXISTS b_seen(sum TEXT PRIMARY KEY)")
         db.exec("CREATE TABLE IF NOT EXISTS b_undated(id INTEGER PRIMARY KEY, taken_at INTEGER, tries INTEGER NOT NULL DEFAULT 0)")
         db.exec("CREATE TABLE IF NOT EXISTS b_drop(sum TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+        // Originals in the phone of which the device has a smaller version only, as Studio told when it stored it.
+        db.exec("CREATE TABLE IF NOT EXISTS b_small(sum TEXT PRIMARY KEY, id INTEGER NOT NULL, size INTEGER NOT NULL)")
         db.exec("CREATE TABLE IF NOT EXISTS b_meta(name TEXT PRIMARY KEY, value INTEGER)")
     }
 
@@ -125,6 +127,18 @@ class Backup(
         sendAgain(files.map { it.key })
     }
 
+    /** The smaller version that stands on the device for the original with this content. */
+    internal fun smaller(sum: String): Catalog.Stored? =
+        db.query("SELECT id, size FROM b_small WHERE sum=?", sum) { it.long(0)!! to it.long(1)!! }.firstOrNull()
+            ?.let { (id, size) -> catalog.byId(id)?.takeIf { it.video && it.size == size } }
+
+    /** Whether the device has only a smaller version of this file, as far as the phone knows. */
+    fun isSmaller(f: LocalFile): Boolean = f.isVideo && known(f)?.let { catalog.bySum(it) == null && smaller(it) != null } == true
+
+    private fun known(f: LocalFile): String? =
+        db.query("SELECT sum FROM b_file WHERE file=? AND modified=? AND size=? AND sum IS NOT NULL", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
+            ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
+
     /**
      * Says from the copy of the catalog in the phone whether a file is on the device; the device is not asked. Some files need
      * their content [read] in the phone, and of some only the device could tell: these are not [Mark.certain].
@@ -135,10 +149,12 @@ class Backup(
             State.valueOf(it.text(0)!!) to it.text(1)
         }.firstOrNull()
         // It was there at the last backup, but the device may have lost it since.
-        val lost = old?.first == State.SAFE && catalog.bySize(f.size).none { it.video == f.isVideo && !it.trashed }
+        val lost = old?.first == State.SAFE && catalog.bySize(f.size).none { it.video == f.isVideo && !it.trashed } &&
+            old.second?.let(::smaller)?.trashed != false
         if (old != null && !lost && old.first !in listOf(State.MISSING, State.SKIPPED)) return Mark(old.first, true)
         val named = nameKey(f.name, f.size)
         if (f.isVideo) catalog.bySum(named)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
+        if (f.isVideo) (old?.second ?: known(f))?.let(::smaller)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
         val sameSize = catalog.bySize(f.size).filter { it.video == f.isVideo }
         if (sameSize.isNotEmpty()) {
             val sum = old?.second ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
@@ -154,9 +170,8 @@ class Backup(
 
     /** The number of the file on the device, from what is known by now; the content is not read. */
     fun there(f: LocalFile): Long? {
-        val sum = db.query("SELECT sum FROM b_file WHERE file=? AND modified=? AND size=? AND sum IS NOT NULL", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
-            ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
-        return (sum?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size)))?.id
+        val sum = known(f)
+        return (sum?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size)) ?: sum?.takeIf { f.isVideo }?.let(::smaller))?.id
     }
 
     /**
@@ -245,7 +260,7 @@ class Backup(
         val known = db.long("SELECT value FROM b_meta WHERE name='resets'")
         if (known == catalog.resets) return
         db.tx {
-            if (known != null) listOf("b_seen", "b_sent", "b_undated", "b_drop").forEach { db.exec("DELETE FROM $it") }
+            if (known != null) listOf("b_seen", "b_sent", "b_undated", "b_drop", "b_small").forEach { db.exec("DELETE FROM $it") }
             db.exec("INSERT OR REPLACE INTO b_meta VALUES('resets', ?)", catalog.resets)
         }
     }
@@ -295,7 +310,7 @@ class Backup(
             f.sha1(stop).also { db.exec("UPDATE b_file SET sum=? WHERE file=?", it, f.key) }
         } else null
         if (sum != null) {
-            catalog.bySum(sum)?.let { return found(it, sum, force) }
+            (catalog.bySum(sum) ?: smaller(sum).takeIf { f.isVideo })?.let { return found(it, sum, force) }
             if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return State.WAITING
         }
         // A video renamed in the phone, or a photo the device knows by name only.
@@ -395,6 +410,8 @@ class Backup(
         db.tx {
             db.exec("INSERT OR REPLACE INTO b_sent VALUES(?,?,?,?,?,?,?,?)",
                 sum, r.id, f.key, f.name, f.size, taken, if (r.fresh) 1 else 0, now())
+            r.smaller?.let { db.exec("INSERT OR REPLACE INTO b_small VALUES(?,?,?)", sum, it.id, it.size) }
+                ?: db.exec("DELETE FROM b_small WHERE sum=?", sum)
             set(f.key, State.WAITING)
         }
     }
@@ -410,7 +427,7 @@ class Backup(
         }
         for (p in pending) {
             if (stop()) throw Stopped()
-            val exact = catalog.bySum(p.sum)
+            val exact = catalog.bySum(p.sum) ?: smaller(p.sum)
             val row = exact ?: p.id?.let(catalog::byId)
             if (row == null) unlisted++
             when {
@@ -453,6 +470,7 @@ class Backup(
     }
 
     private fun dropped(p: Pending) {
+        db.exec("DELETE FROM b_small WHERE sum=?", p.sum)
         db.exec("INSERT OR REPLACE INTO b_drop VALUES(?, COALESCE((SELECT n FROM b_drop WHERE sum=?),0)+1)", p.sum, p.sum)
         if (db.long("SELECT n FROM b_drop WHERE sum=?", p.sum)!! >= if (p.size > uploader.whole) 1 else DROPS) return lost(p, Why.THROWN_AWAY)
         db.tx {

@@ -73,7 +73,7 @@ import kotlinx.coroutines.withContext
 
 /** Freeing room in the phone: what is selected, and what the comparison with the device said. It goes on while another page is open. */
 class Room(private val home: Home, private val scope: CoroutineScope, private val say: (Int) -> Unit) {
-    class Proved(val proof: Proof, val id: Long, val at: Long)
+    class Proved(val proof: Proof, val id: Long, val last: Boolean, val at: Long)
 
     var months by mutableStateOf(3)
     var videos by mutableStateOf<Boolean?>(null)
@@ -95,7 +95,7 @@ class Room(private val home: Home, private val scope: CoroutineScope, private va
         home.alone { link ->
             var n = 0
             link.freeing.prove(files, { !isActive || home.isLeaving }) { l, proof ->
-                proofs[l.file.mark] = Proved(proof, l.id, System.currentTimeMillis())
+                proofs[l.file.mark] = Proved(proof, l.id, l.last, System.currentTimeMillis())
                 if (proof != Proof.HERE) picked -= l.file.key
                 progress = ++n to files.size
             }
@@ -106,7 +106,7 @@ class Room(private val home: Home, private val scope: CoroutineScope, private va
     /** After the user has confirmed them. An old comparison is not believed. */
     fun lastLook(files: List<LocalFile>) = work {
         val limit = System.currentTimeMillis() - VALID
-        val proved = files.mapNotNull { f -> proofs[f.mark]?.takeIf { it.proof == Proof.HERE && it.at > limit }?.let { Leaving(f, it.id) } }
+        val proved = files.mapNotNull { f -> proofs[f.mark]?.takeIf { it.proof == Proof.HERE && it.at > limit }?.let { Leaving(f, it.id, it.last) } }
         val still = home.alone { it.freeing.still(proved) } ?: return@work say(R.string.room_busy)
         if (still.size == files.size) leaving = still.map { it.key }
         else {
@@ -161,8 +161,8 @@ fun FreeingScreen(model: Model) = Column {
 
     Header(stringResource(R.string.room), model::back) {
         if (picked.isNotEmpty()) Action(R.drawable.ic_close, R.string.cancel) { r.picked = emptySet() }
-        val some = shown.take(Room.MOST)
-        if (picked.size < some.size) TextButton({ r.picked = some.mapTo(HashSet()) { it.file.key } }) { Text(stringResource(R.string.room_all, some.size)) }
+        val some = shown.filter { !it.last }.take(Room.MOST)      // the last copies in full quality are chosen one by one
+        if (some.any { it.file.key !in r.picked }) TextButton({ r.picked += some.mapTo(HashSet()) { it.file.key } }) { Text(stringResource(R.string.room_all, some.size)) }
     }
     @Composable
     fun Note(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
@@ -180,6 +180,7 @@ fun FreeingScreen(model: Model) = Column {
     Note(stringResource(R.string.room_free, size(remember(offered) { StatFs(Environment.getDataDirectory().path).availableBytes })))
     if (offered?.second == false) Note(stringResource(R.string.room_first_day), MaterialTheme.colorScheme.primary)
     else Note(stringResource(R.string.room_text))
+    if (shown.any { it.last }) Note(stringResource(R.string.room_last_text))
     val said = shown.mapNotNull { r.proofs[it.file.mark]?.proof }.groupingBy { it }.eachCount()
     said.forEach { (proof, n) -> proof.text?.let { Note(pluralStringResource(it, n, n), MaterialTheme.colorScheme.error) } }
 
@@ -187,12 +188,12 @@ fun FreeingScreen(model: Model) = Column {
     if (shown.isEmpty()) Box(Modifier.weight(1f)) { Empty(stringResource(R.string.room_none)) }
     else LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(shown, key = { _, l -> l.file.key }) { n, l ->
-            Tile(l.file, size(l.file.size), r.proofs[l.file.mark]?.proof, l.file.key in r.picked, {
+            Tile(l.file, size(l.file.size), l.last, r.proofs[l.file.mark]?.proof, l.file.key in r.picked, {
                 r.picked = if (l.file.key in r.picked) r.picked - l.file.key else r.picked + l.file.key
             }) { model.pages += Page.Viewer(shown.map { Local(it.file, State.SAFE).item() }, n, Shelf.Library) }
         }
     }
-    Leave(model, picked, offered?.second == true, ::size)
+    Leave(model, picked, shown.filter { it.last }.mapTo(HashSet()) { it.file.key }, offered?.second == true, ::size)
 }
 
 private val Proof.text get() = when (this) {
@@ -202,14 +203,17 @@ private val Proof.text get() = when (this) {
     Proof.FRESH -> R.plurals.room_fresh
     Proof.UNREADABLE -> R.plurals.room_unreadable
     Proof.SILENT -> R.plurals.room_silent
+    Proof.UNCONFIRMED -> R.plurals.room_unconfirmed
 }
 
 @Composable
-private fun Tile(f: LocalFile, size: String, proof: Proof?, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
-    val label = listOfNotNull(f.name, size, proof?.let { stringResource(if (it == Proof.HERE) R.string.room_here else R.string.room_not) }).joinToString()
+private fun Tile(f: LocalFile, size: String, last: Boolean, proof: Proof?, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
+    val label = listOfNotNull(f.name, size, if (last) stringResource(R.string.room_last) else null, proof?.let { stringResource(if (it == Proof.HERE) R.string.room_here else R.string.room_not) }).joinToString()
     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onLongClick = onOpen, onClick = onFlip).semantics { contentDescription = label; selected = on }) {
         PhonePicture(f.key, Modifier.fillMaxSize().padding(if (on) 12.dp else 0.dp))
+        if (last) Text(stringResource(R.string.room_last_short), Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.error, RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
+            MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
         Text(size, Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0xCC0E0F13), RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
             Color.White, style = MaterialTheme.typography.labelSmall)
         if (proof != null) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) { Badge(Mark(if (proof == Proof.HERE) State.SAFE else State.FAILED, true)) }
@@ -221,7 +225,7 @@ private fun Tile(f: LocalFile, size: String, proof: Proof?, on: Boolean, onFlip:
 /** The bar at the bottom: comparing what is selected, and deleting it once all of it passed. */
 @RequiresApi(30)
 @Composable
-private fun Leave(model: Model, picked: List<LocalFile>, ready: Boolean, size: (Long) -> String) {
+private fun Leave(model: Model, picked: List<LocalFile>, last: Set<String>, ready: Boolean, size: (Long) -> String) {
     val r = model.room
     var ask by remember { mutableStateOf<List<LocalFile>?>(null) }
     val request = phoneTrash { keys, away ->
@@ -254,8 +258,10 @@ private fun Leave(model: Model, picked: List<LocalFile>, ready: Boolean, size: (
         Text(pluralStringResource(R.plurals.room_check, open.size, open.size, size(open.sumOf { it.size })))
     } else Button({ ask = go }, wide) { Text(pluralStringResource(R.plurals.room_delete, go.size, go.size, size(go.sumOf { it.size }))) }
     val these = ask ?: return
+    val worse = these.count { it.key in last || r.proofs[it.mark]?.last == true }
     AlertDialog({ ask = null }, title = { Text(pluralStringResource(R.plurals.room_ask, these.size, these.size)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (worse > 0) Text(pluralStringResource(R.plurals.room_last_ask, worse, worse), color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.room_ask_text))
             Text(stringResource(R.string.room_when))
         }

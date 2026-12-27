@@ -492,6 +492,7 @@ class Studio(val pairing: StudioPairing) {
             put("name", f.name)
             put("size", f.size)
             put("sha1", sum)
+            put("small", true)       // the app knows what to do with a smaller version; whether one is made is chosen in Studio
         }
         var told = post("video", offer)
         var copied = -1L
@@ -500,7 +501,10 @@ class Studio(val pairing: StudioPairing) {
         while (true) {
             if (stop()) throw Stopped()
             val from = told.long("from")
-            told.long("id")?.let { return Sent(it, told.flag("new")) }
+            told.long("id")?.let { id ->
+                val small = (told["small"] as? JsonObject)?.let { Smaller(id, it.long("size") ?: throw StudioTrouble("copy"), it.text("sha1").orEmpty()) }
+                return Sent(id, told.flag("new"), small)
+            }
             told = if (told.text("failed") == "gone" && lost++ < 3) post("video", offer)
             else if (told.text("failed") != null) throw StudioTrouble(told.text("failed")!!)
             else if (from != null) {
@@ -516,7 +520,7 @@ class Studio(val pairing: StudioPairing) {
             } else {
                 progress(f.size)
                 val sent = told.long("sent") ?: throw StudioTrouble("copy")
-                still = if (sent == copied) still + 1 else 0
+                still = if (sent == copied && "making" !in told) still + 1 else 0      // making it smaller takes minutes
                 copied = sent
                 if (still > STILL) throw StudioTrouble("slow")      // it goes on without the phone, the next run finds the result
                 pause(3000)
@@ -527,6 +531,27 @@ class Studio(val pairing: StudioPairing) {
     } catch (e: DeviceException) {
         throw StudioTrouble(when (e.status) { 0, 503 -> StudioTrouble.OFF; 401 -> "refused_key"; 404 -> "old"; 409 -> "library"; else -> "copy" })
     }
+
+    /**
+     * Which of the [originals], given by content and size, Studio has stored in a smaller version that is still in the library, with what the
+     * catalog of the device says about its content. Nothing with a Studio that does not know them.
+     */
+    fun smaller(originals: List<Pair<String, Long>>, user: Long, serial: String): Map<String, Pair<Smaller, String>> = originals.chunked(MOST_SMALL).flatMap { some ->
+        val r = try {
+            ask("small") {
+                put("device", mark(serial))
+                put("user", user)
+                put("files", JsonArray(some.map { (sum, size) -> buildJsonObject { put("sha1", sum); put("size", size) } }))
+            }
+        } catch (e: DeviceException) {
+            if (e.status == 404) return emptyMap() else throw e
+        }
+        r.list("found").mapNotNull { f ->
+            val o = f as? JsonObject ?: return@mapNotNull null
+            val small = Smaller(o.long("id") ?: return@mapNotNull null, o.long("size") ?: return@mapNotNull null, o.text("sha1").orEmpty())
+            (o.text("original") ?: return@mapNotNull null) to (small to o.text("checksum").orEmpty())
+        }
+    }.toMap()
 
     private fun post(what: String, question: JsonObject) = turn { client.post(pairing.computer, "link/$what", question, pairing.key, works) { works = it } }
 
@@ -616,6 +641,7 @@ class Studio(val pairing: StudioPairing) {
         turn { with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it } }
 
     companion object {
+        private const val MOST_SMALL = 200
         const val HELLO = "link/hello"
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 

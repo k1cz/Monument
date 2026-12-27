@@ -100,13 +100,16 @@ class Gated(nn.Module):
         return gated(x)
 
 
-def parts(n):
-    return (slice(a, a + PART) for a in range(0, n, PART))
+def parts(x):
+    """Useky bodu site; procesor pocita vcelku, pameti ma dost a po castech by byl pomalejsi."""
+    n = x.shape[1]
+    size = n if x.device.type == "cpu" else PART
+    return (slice(a, a + size) for a in range(0, n, size))
 
 
 def by_parts(f, x):
     """f(x) pro vrstvu, ktera pocita kazdy bod zvlast; staci tak zlomek pameti."""
-    return torch.cat([f(x[:, s]) for s in parts(x.shape[1])], 1)
+    return torch.cat([f(x[:, s]) for s in parts(x)], 1)
 
 
 def mlp():
@@ -138,7 +141,7 @@ class Single(nn.Module):
     def forward(self, x, pe, mod):
         y, (narrow, wide) = (1 + mod[1]) * plain_norm(x) + mod[0], self.linear1.weight.split((3 * WIDTH, 6 * WIDTH))
         out = attend(*heads(F.linear(y, narrow), self.norm), pe)
-        for s in parts(x.shape[1]):
+        for s in parts(x):
             out[:, s] = self.linear2(torch.cat((out[:, s], gated(F.linear(y[:, s], wide))), -1))
         return x + mod[2] * out
 

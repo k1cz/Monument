@@ -522,6 +522,7 @@ COMPRESS_TROUBLE = {
     "Grafická karta převod videa neumí, nebo potřebuje novější ovladač": "no_gpu",
     "Na disku není dost místa": "space",
     "Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality": "interlaced",
+    "Video je natočené v Logu, zůstává v původní podobě": "log",
     "Originál se mezitím změnil, spusť převod znovu": "changed",
     "Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž": "trash",
     "Zařízení nové video nepřijalo jako samostatný soubor": "refused",

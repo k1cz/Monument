@@ -143,6 +143,31 @@ def digest(f, track):
     return h.digest()
 
 
+def tail(src, out):
+    """Prida na konec out krabici sefd, do ktere si telefon Samsung pise, jak video vzniklo (treba ze je v Logu).
+
+    Mista v ni se pocitaji od konce, staci ji tedy zkopirovat; musi zustat uplne posledni.
+    """
+    with open(src, "rb") as f:
+        end, at, raw = f.seek(0, 2), 0, b""
+        while at + 8 <= end:
+            f.seek(at)
+            size, kind = struct.unpack(">I4s", f.read(8))
+            if size == 1:
+                size = struct.unpack(">Q", f.read(8).ljust(8, b"\0"))[0]
+            size = size or end - at
+            if size < 8 or at + size > end:
+                break                   # za videem muze byt i neco, co krabice neni
+            if kind == b"sefd" and at + size == end and size <= LIMIT:
+                f.seek(at)
+                raw = f.read(size)
+            at += size
+    if raw:
+        with open(out, "ab") as f:
+            f.write(raw)
+    return len(raw)
+
+
 def movie_scale(moov):
     mvhd = child(moov, b"mvhd")
     return struct.unpack_from(">I", mvhd, 20 if mvhd[0] else 12)[0]

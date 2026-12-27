@@ -13,7 +13,7 @@ import hashlib, http.client, json, os, re, shutil, struct, threading, time
 import safe_file, studio_log
 import updates
 import video_tracks
-from ffmpeg_tool import FfmpegError
+from ffmpeg_tool import FfmpegError, plain_colors
 from pc_backup import WHOLE, BackupError, checksum, upload
 from quick_import import NotFiled
 
@@ -71,8 +71,17 @@ def output_name(name):
     return base + SUFFIX + (ext if ext[1:].lower() in KEEP_CONTAINER else ".mp4")
 
 
+def is_log(info):
+    """Je video natocene v Logu? Telefon ho ukazuje pres LUT; bez LUTu je sede a podle ceho ho telefon pozna, neni overene."""
+    v = video_stream(info)
+    return "com.samsung.android.logvideo" in tags(info) or \
+        v.get("color_primaries") == "bt2020" and v.get("color_transfer") in (None, "unknown", "unspecified")
+
+
 def encode_args(info, src, out, cq):
     v = video_stream(info)
+    if is_log(info):
+        raise CompressError("Video je natočené v Logu, zůstává v původní podobě")
     if v.get("field_order") in ("tt", "bb", "tb", "bt"):
         raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
     deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
@@ -231,6 +240,7 @@ def convert(tool, src, out, quality, phase, stop, what):
         studio_log.note("compress", "{}: camera data not carried over: {}".format(what, e))
     if location(before):
         add_location(out, location(before))
+    video_tracks.tail(src, out)         # az uplne nakonec, add_location potrebuje moov na konci
     new = os.path.getsize(out)
     studio_log.note("compress", "{}: converted at quality {}, {} -> {} B".format(what, quality, size, new))
     if new > size * (1 - MIN_GAIN):
@@ -574,8 +584,9 @@ class Compressor:
             paths = [self.picture_path(os.path.dirname(out), n, new) for new in (False, True)]
             try:
                 for path, info, picture in ((src, before, paths[0]), (out, after, paths[1])):
-                    self.tool.run(["-ss", "{:.3f}".format(length * part), "-i", path, "-map", "0:{}".format(video_stream(info)["index"]),
-                                   "-frames:v", "1", "-q:v", "2", "-y", picture])
+                    plain = plain_colors(video_stream(info).get("color_transfer"))
+                    self.tool.run(["-ss", "{:.3f}".format(length * part), "-i", path, "-map", "0:{}".format(video_stream(info)["index"])] +
+                                  (["-vf", plain.rstrip(",")] if plain else []) + ["-frames:v", "1", "-q:v", "2", "-y", picture])
                 if not all(os.path.isfile(p) for p in paths):
                     break
             except FfmpegError as e:        # bez obrazku se da vysledek aspon prehrat

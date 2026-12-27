@@ -103,6 +103,18 @@ class TracksTest(unittest.TestCase):
         with self.assertRaisesRegex(vc.CompressError, "chybí snímky"):
             vc.check(before, after)
 
+    def test_samsung_record_stays_last(self):
+        src, out = self.source(), self.path("out.mp4")
+        record = vt.box(b"sefd", b"SEFH" + b"x" * 40 + b"SEFT")
+        with open(src, "ab") as f:
+            f.write(record)
+        before, _, _, _ = vc.convert(test_compress.SoftTool(), src, out, "small", lambda *_: None, lambda: False, "x")
+        with open(out, "rb") as f:
+            raw = f.read()
+        self.assertTrue(raw.endswith(record))
+        self.assertEqual(raw.count(b"sefd"), 1)
+        self.assertEqual(vt.tail(self.source("bez.mp4"), out), 0)
+
     def test_drone_subtitles_and_unknown_tracks(self):
         for kind in ((b"tx3g", b"sbtl"), (b"djmd", b"meta"), (b"camm", b"meta")):
             src, out = self.source(kind=kind, camera=False), self.path("x.mp4")

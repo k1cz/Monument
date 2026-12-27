@@ -237,7 +237,6 @@ def compose(fill, x=0.5, y=0.5):
 
 
 # ======================= video =======================
-HDR = {"arib-std-b67", "smpte2084"}
 TO_709 = "scale=out_color_matrix=bt709:out_range=tv"
 TAG_709 = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
 
@@ -406,10 +405,7 @@ class Film:
         turn = next((abs(int(float(d["rotation"]))) for d in v.get("side_data_list", ()) if "rotation" in d), 0)
         if turn % 180 == 90:
             w, h = h, w
-        tone = ""
-        if v.get("color_transfer") in HDR:      # i mala verze ze zarizeni zustava v barvach HDR
-            tone = ("zscale=tin={}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,"
-                    "tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,").format(v["color_transfer"])
+        tone = ff.plain_colors(v.get("color_transfer"))     # i mala verze ze zarizeni zustava v barvach HDR
         out, wav = "v{}.mkv".format(k.id), "v{}.wav".format(k.id)
         args = net + ["-ss", "{:.3f}".format(start), "-i", url, "-filter_complex",
                       "[0:{}]fps={},{}{},{},{},setsar=1,format=yuv420p[v]".format(

@@ -3603,6 +3603,7 @@ a{color:var(--link)}
 .cleanup .gh button{opacity:1}
 #cScanBox{margin-left:auto;display:flex;gap:9px;align-items:center;font-variant-numeric:tabular-nums}
 #cScanBox .bar{width:110px;margin:0}
+#cTabs{display:none}
 .tools button.on{border-color:var(--acc);color:var(--acc)}
 #chips{flex:none;display:flex;gap:6px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line)}
 #chips button,.opts button{border-radius:99px;padding:3px 11px;font-size:13px}
@@ -3705,7 +3706,11 @@ input::placeholder{color:#7f8798}
   #actions{order:9;width:100%}#actions:empty{display:none}
   #actions,.tools,#chips,.selbar{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}
   :is(#actions,.tools,#chips,.selbar)>*{flex:none}:is(#actions,.tools,#chips,.selbar)::-webkit-scrollbar{display:none}
-  .tools{padding:8px 12px}.tools input[type=search]{width:210px}#cScanBox{margin-left:0}
+  .tools{padding:8px 12px}.tools input[type=search]{width:210px}
+  #tools,#actions{padding-right:30px;mask-image:linear-gradient(to left,transparent,#000 30px)}     /* naznak, ze radek pokracuje */
+  /* v Uklidu musi byt videt vsechno, bez filtru se tam nic nenajde */
+  #cleanBar>button{display:none}#cTabs{display:block;width:100%}#cleanBar,#cleanFilt{flex-wrap:wrap;gap:7px}
+  #cleanFilt>select{flex:1 1 40%;min-width:0;text-overflow:ellipsis}#cleanFilt>.muted{flex:0 0 100%;font-size:12px}#cScanBox{margin-left:0;width:100%;flex-wrap:wrap}#cScanBox .bar{flex:1;width:auto;min-width:30px}#cScanBox:empty{display:none}
   .scroll{padding:12px}#photos{padding:0 46px 0 12px}#years{right:4px}
   .gh{white-space:nowrap;overflow:hidden;font-size:13px}.gh span{font-size:12px}.gh button{position:sticky;right:0;flex:none;margin-left:auto}
   .tiles,.tiles.wide,.tiles.round{grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:16px 12px}
@@ -3968,7 +3973,7 @@ const EN={
 'Nejrozmazanější první':'Blurriest first','Největší první':'Largest first','shodný soubor':'identical file','z různé doby':'different dates','nechat':'keep',
 'Vybrat horší':'Select the worse ones','Předvybrat návrhy':'Preselect suggestions',
 'Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.':'Preselected: {0}. Nothing is deleted yet, you can adjust the selection.','Z výběru zmizelo, co teď není vidět: {0}.':'Dropped from the selection, because it is now hidden: {0}.',
-'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Všechny roky':'All years','Všechny měsíce':'All months','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
+'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Všechny roky':'All years','Všechny měsíce':'All months','Co uklidit':'What to clean up','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
 'podle obličejů':'by faces','obličeje neposouzené':'faces not judged','Skupin: {0}':'Groups: {0}','návrh podle obličejů: {0}':'suggested by faces: {0}',
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
 'Všechna zařízení':'All devices','Neznámé zařízení':'Unknown device','U většiny videí Monument zařízení nezná. Studio ho pozná podle názvu souboru a podle fotek ze stejné doby.':'The Monument does not know the device for most videos. Studio tells it from the file name and from photos taken around the same time.',
@@ -4881,6 +4886,9 @@ function cleanEmpty(){
 function cleanActions(){
   const box=$('#cleanBar');box.innerHTML='';
   CTABS.forEach(([k,name],n)=>{if(k==='bad'&&!CLEAN?.bad.length&&cleanTab()!==k)return;const b=button(name,()=>{location.hash=n?'cleanup/'+n:'cleanup';}),on=cleanTab()===k;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);box.append(b);});
+  const tabs=document.createElement('select');tabs.id='cTabs';tabs.setAttribute('aria-label',t('Co uklidit'));     // na mobilu misto tlacitek
+  CTABS.forEach(([k,name],n)=>{if(k!=='bad'||CLEAN?.bad.length||cleanTab()===k)tabs.add(new Option(t(name),n,false,cleanTab()===k));});
+  tabs.onchange=()=>{location.hash=+tabs.value?'cleanup/'+tabs.value:'cleanup';};box.append(tabs);
   const s=document.createElement('span');s.id='cScanBox';box.append(s);cleanStatus();
 }
 function cleanStatus(){

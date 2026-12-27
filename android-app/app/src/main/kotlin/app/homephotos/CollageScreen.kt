@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Collage
+import app.homephotos.core.Device
 import app.homephotos.core.Item
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
@@ -100,7 +101,7 @@ val MIDDLE = 0.5f to 0.45f
 private const val LONGER_SIDE = 2560
 
 /** Draws the collage from the device's previews, one after another. Fails when any of them cannot be had. */
-suspend fun draw(context: Application, link: Link, plan: CollagePlan): Bitmap {
+suspend fun draw(context: Application, device: Device?, plan: CollagePlan): Bitmap {
     val r = plan.sheet.ratio
     val width = if (r >= 1) LONGER_SIDE else (LONGER_SIDE * r).roundToInt()
     val height = if (r >= 1) (LONGER_SIDE / r).roundToInt() else LONGER_SIDE
@@ -109,16 +110,16 @@ suspend fun draw(context: Application, link: Link, plan: CollagePlan): Bitmap {
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     plan.photos.forEachIndexed { i, photo ->
         val place = plan.place(i, width.toFloat(), height.toFloat())
-        val picture = picture(context, link, photo, place.width().roundToInt(), place.height().roundToInt())
+        val picture = picture(context, device, photo, place.width().roundToInt(), place.height().roundToInt())
         canvas.drawBitmap(picture, picture.part(plan.crop(i, picture.width.toFloat() / picture.height, place)), place, paint)
     }
     return out
 }
 
 /** The device's preview large enough to fill a place of this size. */
-suspend fun picture(context: Application, link: Link, photo: Item, width: Int, height: Int): Bitmap {
+suspend fun picture(context: Application, device: Device?, photo: Item, width: Int, height: Int): Bitmap {
     // the picture in the memory was made for the screen, this one may have to be larger and in a different kind of memory
-    val request = preview(context, link.device, photo).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).allowHardware(false)
+    val request = preview(context, device, photo).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).allowHardware(false)
         .size(width, height).scale(Scale.FILL).build()
     return when (val result = SingletonImageLoader.get(context).execute(request)) {
         is SuccessResult -> result.image.toBitmap()
@@ -158,7 +159,7 @@ fun saveToGallery(context: Application, name: String, type: String, write: (Outp
 @Composable
 fun CollageScreen(model: Model, page: Page.Making) = Column(Modifier.fillMaxSize()) {
     val context = LocalContext.current
-    val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return@Column
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
     var order by rememberSaveable { mutableStateOf(page.items.indices.toList()) }
     var sheet by rememberSaveable { mutableStateOf(Sheet.SQUARE) }
     var frame by rememberSaveable { mutableStateOf(Frame.WHITE) }

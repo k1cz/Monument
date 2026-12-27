@@ -527,6 +527,26 @@
     <string name="retouch_originals">Původní fotky se nezměnily.</string>
     <string name="retouch_all_saved">Všechny upravené fotky jsou uložené</string>
     <string name="retouch_not_all">Některé upravené fotky se neuložily</string>
+    <string name="gone">Smazat nadobro</string>
+    <string name="gone_all">Vysypat koš</string>
+    <string name="gone_text">Na Monumentu se uvolní %1$s. Vrátit to nepůjde.</string>
+    <string name="gone_replaced">Jsou mezi nimi originály videí, v Monumentu z nich zůstane jen zmenšená verze: %1$s</string>
+    <string name="gone_last">Zmenšená verze těchto videí v knihovně není, přišel bys o ně úplně: %1$s</string>
+    <string name="gone_done">Smazáno nadobro</string>
+    <string name="gone_part">Smazala se jen část, zbytek zůstal v koši</string>
+    <string name="gone_failed">Monument smazání nepotvrdil. Podívej se do koše, co v něm zůstalo.</string>
+    <string name="tab_folders">Složky</string>
+    <string name="tab_more">Více</string>
+    <string name="empty_phone">Žádné fotky tu nejsou</string>
+    <string name="access_alone">Appka ukáže fotky z telefonu a originály nikdy nemění, upravená fotka se vždy uloží jako nová. Žádá i o přístup k jejich poloze, jinak by Android z upravené kopie místo pořízení odstranil.</string>
+    <string name="device_title">Monument</string>
+    <string name="device_text">Appka funguje i bez něj. Když ho máš, připoj ho: přibude zálohování, alba, lidé a fotky, které jsou v něm.</string>
+    <string name="device_connect">Připojit Monument</string>
+    <string name="studio_short_alone">Pozadí, guma, úpravy textem a kolorování, které počítá tvůj počítač</string>
+    <string name="studio_text_alone">S připojeným Studiem umí editor najít popředí, vymazat z fotky, co nechceš, změnit ji podle tvého popisu a obarvit staré fotky. Fotka jde jen do tvého počítače a po zavření editoru se tam smaže.</string>
+    <string name="studio_no_ai">Studio odpovídá, ale nemá nainstalovanou AI. Spusť v jeho složce install-ai.bat.</string>
+    <string name="clutter_no_backup">Appka neví, jestli je máš ještě někde jinde.</string>
+    <string name="clutter_ask_alone">Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -764,6 +784,12 @@
         <item quantity="few">Upravit %d fotky</item>
         <item quantity="other">Upravit %d fotek</item>
         <item quantity="many">Upravit %d fotek</item>
+    </plurals>
+    <plurals name="gone_title">
+        <item quantity="one">Smazat nadobro %d položku?</item>
+        <item quantity="few">Smazat nadobro %d položky?</item>
+        <item quantity="other">Smazat nadobro %d položek?</item>
+        <item quantity="many">Smazat nadobro %d položek?</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>

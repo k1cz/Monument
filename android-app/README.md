@@ -1,7 +1,7 @@
 # Home Photos (working name)
 
 An independent Android app for a photo device in the home network. It browses the library and backs up new photos and videos
-from the phone by itself. No cloud, no account, no analytics; it talks only to the device it was paired with.
+from the phone by itself. No cloud, no account, no analytics; it talks only to the device and the computer it was paired with.
 
 It is written from scratch against the device's local HTTP API and contains no code, pictures or built-in values of the
 manufacturer's app. It is not made, endorsed or supported by Monument Labs.
@@ -65,11 +65,16 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   not mark them. A photo from a phone is recognized by the last 64 kB of its original when you stay at it for a moment, and those that Studio has found are taken
   over; the app never searches the library by itself. Clean-up prefers to keep the motion photo, and before a similar one goes to the trash it checks whether a
   video would be lost with it (`Motion.kt` in both modules)
+- **Without a Monument** the app is a gallery of the phone: all its photos by date, folders, details from the file, collages, animations, the photo
+  editor and the phone clean-up. Edits are saved as new files in the phone. Studio can be connected for the AI tools of the editor, it does not need
+  a Monument for them either. A Monument can be connected at any time on the page **More**, everything that depends on it is hidden until then
 - **Photo editing**: filters, sliders with an Auto button, crop, leveling, a new background, an eraser, changes described in words and colors for
   black and white photos, always saved as a new photo next to the original. Two fingers zoom in, one paints. It works for photos on the device and
   for those only in the phone; a filter and the sliders can be given to more photos at once. The picture is computed on the phone's processor in bands
   (`Render.kt`), the same way for the screen and the file, with the same formulas as Studio (`photo_edit.js`; `ToneTest` compares the colors). What
   needs AI is done by Studio (`/link/edit`): it returns a mask of the foreground or a patch, and the app lays that over its own copy of the photo.
+- **Emptying the trash** of the device: everything, a selection or one photo, always after a question that says how much room it frees and names
+  original videos whose smaller version is not in the library. Only the items that were confirmed and still are in the trash are sent
 - **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
   guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)

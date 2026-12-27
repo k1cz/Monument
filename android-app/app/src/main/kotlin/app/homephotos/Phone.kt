@@ -48,6 +48,9 @@ class Phone(private val context: Context) {
     /** Files that are still being written or are in the phone's trash are left out by the system. */
     fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = files(COLLECTIONS) { path, uri -> path in folders || uri in also }
 
+    /** Everything in the phone. */
+    fun files(): List<LocalFile> = files(COLLECTIONS) { _, _ -> true }
+
     /** All videos in the phone, whatever folder they are in. */
     fun videos(): List<LocalFile> = files(listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) { _, _ -> true }
 

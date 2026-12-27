@@ -115,18 +115,19 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 _state.update { it.copy(trouble = if (e is EditFailed) R.string.retouch_edited else R.string.retouch_no_photo) }
                 return@launch
             }
-            combine(_edit, framing, masking, _state) { e, whole, red, s -> listOf(e, whole, red, s.photo, s.mask, s.other) }.distinctUntilChanged().conflate().collect { key ->
-                val whole = key[1] as Boolean
-                val picture = withContext(Dispatchers.Default) { draw(key[0] as Retouch, whole, key[2] as Boolean) }
+            combine(_edit, framing, masking, _state) { e, whole, red, s -> Wanted(e, whole, red, s.photo, s.mask, s.other) }.distinctUntilChanged().conflate().collect { now ->
+                val whole = now.whole
+                val photo = now.photo ?: return@collect      // another one is being opened
+                val picture = withContext(Dispatchers.Default) { draw(now, photo) }
                 _state.update { it.copy(picture = picture, whole = whole) }
             }
         }
     }
 
     private suspend fun preview(of: Item): Bitmap {
-        val link = home.link.value ?: throw IOException("No device")
-        if (of.local == null && withContext(Dispatchers.IO) { link.turner.turned(of.id) } == null) throw EditFailed(Problem.EDITED_ELSEWHERE)
-        return picture(home.context as Application, link, of, SHOWN, SHOWN).fit(SHOWN)
+        val link = home.link.value
+        if (of.local == null && withContext(Dispatchers.IO) { (link ?: throw IOException("No device")).turner.turned(of.id) } == null) throw EditFailed(Problem.EDITED_ELSEWHERE)
+        return picture(home.context, link?.device, of, SHOWN, SHOWN).fit(SHOWN)
     }
 
     private suspend fun load() {
@@ -143,32 +144,35 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         _state.update { it.copy(first = first, photo = photo, looks = looks) }
     }
 
-    private fun draw(e: Retouch, whole: Boolean, red: Boolean): Bitmap {
-        val photo = _state.value.photo!!
-        val frame = if (whole) Leveled(ratio, e.angle).whole else cut(e)
+    /** All that the picture is made of, so that it does not change under the hands. */
+    private data class Wanted(val edit: Retouch, val whole: Boolean, val red: Boolean, val photo: Bitmap?, val mask: Bitmap?, val other: Bitmap?)
+
+    private fun draw(now: Wanted, photo: Bitmap): Bitmap {
+        val (e, whole, red) = now
+        val ratio = photo.width.toFloat() / photo.height
+        val frame = if (whole) Leveled(ratio, e.angle).whole else cut(e, ratio)
         val k = SHOWN / maxOf(frame.width, frame.height)
         val (w, h) = maxOf(1, (frame.width * k).roundToInt()) to maxOf(1, (frame.height * k).roundToInt())
-        val mask = mask(e)
-        return render(photo, 0, e, frame, if (red) null else backdrop(e, photo, mask, LAYERS), w, h, open = whole, red = mask.takeIf { red })
+        val mask = mask(e, now.mask)
+        return render(photo, 0, e, frame, if (red) null else backdrop(e, photo, mask, now.other), w, h, open = whole, red = mask.takeIf { red })
     }
 
     @Synchronized
-    private fun mask(e: Retouch): Bitmap? {
-        val found = _state.value.mask ?: return null
+    private fun mask(e: Retouch, found: Bitmap?): Bitmap? {
+        if (found == null) return null
         corrected?.takeIf { it.first.first === found && it.first.second == e.strokes }?.let { return it.second }
         return correct(found, e.strokes).also { corrected = found to e.strokes to it }
     }
 
-    private fun backdrop(e: Retouch, photo: Bitmap, mask: Bitmap?, size: Int): Backdrop? {
+    private fun backdrop(e: Retouch, photo: Bitmap, mask: Bitmap?, other: Bitmap?): Backdrop? {
         if (mask == null || e.behind == Behind.NOTHING) return null
-        val other = _state.value.other
         val blur = e.blur.takeIf { e.behind == Behind.BLUR }
         val key = listOf(photo, mask, blur, other)
-        if (size == LAYERS) layers?.takeIf { it.first == key }?.let { return it.second }
-        return backdrop(photo, mask, blur, other, size).also { if (size == LAYERS) layers = key to it }
+        layers?.takeIf { it.first == key }?.let { return it.second }
+        return backdrop(photo, mask, blur, other, LAYERS).also { layers = key to it }
     }
 
-    fun cut(e: Retouch = _edit.value): Cut = e.cut ?: Leveled(ratio, e.angle).largest(e.shape.of(ratio) ?: ratio)
+    fun cut(e: Retouch = _edit.value, ratio: Float = this.ratio): Cut = e.cut ?: Leveled(ratio, e.angle).largest(e.shape.of(ratio) ?: ratio)
 
     // ---- what the user does ----
     fun tune(what: (Tune) -> Tune) = _edit.update { it.copy(tune = what(it.tune)) }
@@ -443,7 +447,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         if (many) return saveAll(e, toDevice)
         _state.update { it.copy(phase = R.string.retouch_load, part = 0f, saving = true, trouble = null, note = null) }
         scope.launch {
-            val (note, why) = put(item, e, mask(e), s.other, toDevice)
+            val (note, why) = put(item, e, mask(e, s.mask), s.other, toDevice)
             if (note != null) saved = e.copy(auto = null)
             _state.update { it.copy(phase = null, saving = false, note = note, trouble = why) }
             if (closed) {
@@ -492,7 +496,8 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
 
     /** Makes and saves one photo. Returns what to say, either about the success or about the failure. */
     private suspend fun put(one: Item, e: Retouch, mask: Bitmap?, other: Bitmap?, toDevice: Boolean): Pair<Int?, Int?> {
-        val link = home.link.value ?: return null to R.string.retouch_failed
+        val link = home.link.value
+        if (link == null && one.local == null) return null to R.string.retouch_failed
         val dir = File(home.context.cacheDir, "retouch")
         fun phase(what: Int) = _state.update { it.copy(phase = what) }
         return try {
@@ -501,11 +506,11 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 dir.mkdirs()
                 val source = dir.resolve("original")
                 val turn = one.local?.let { l -> l.file.open().use { from -> source.outputStream().use { from.copyTo(it) } }; 0 }
-                    ?: link.turner.original(one.id, source) { false }
+                    ?: link!!.turner.original(one.id, source) { false }
                 phase(R.string.retouch_draw)
                 val (made, smaller) = make(one, e, mask, other, source, turn, dir)
                 phase(R.string.retouch_send)
-                val spot = if (one.local == null) link.library.spot(one.id) else null
+                val spot = if (one.local == null) link!!.library.spot(one.id) else null
                 if (e.behind != Behind.CUT) dress(made, source, one.shot, spot)
                 if (toDevice) {
                     home.put(Made(made, made.mime), one.shot?.let { Dates.fromWall(it) } ?: 0) ?: return@withContext null to R.string.retouch_busy

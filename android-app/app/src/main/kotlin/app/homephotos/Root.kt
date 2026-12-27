@@ -74,13 +74,24 @@ fun <T> read(model: Model, vararg keys: Any?, query: (Link) -> T): State<T?> {
     }
 }
 
+/** Reads the photos of the phone off the main thread, and again after they change. Null until the first answer. */
+@Composable
+fun <T> phone(model: Model, vararg keys: Any?, query: () -> T): State<T?> {
+    val items by model.onlyHere.items.collectAsStateWithLifecycle()
+    val changes by model.home.changes.collectAsStateWithLifecycle()
+    val link by model.home.link.collectAsStateWithLifecycle()
+    val looked by model.onlyHere.ready.collectAsStateWithLifecycle()
+    val ready = link != null || looked
+    return produceState<T?>(null, items, changes, ready, *keys) { if (ready) value = withContext(Dispatchers.IO) { query() } }
+}
+
+/** Without a device the app is a gallery of the phone: these tabs, and the names they have then. */
+private val ALONE = mapOf(Tab.PHOTOS to R.string.tab_photos, Tab.ALBUMS to R.string.tab_folders, Tab.BACKUP to R.string.tab_more)
+
 @Composable
 fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     val link by model.home.link.collectAsStateWithLifecycle()
-    if (link == null) return@Surface if (model.pages.lastOrNull() == Page.Notes) {
-        BackHandler { model.back() }
-        NotesScreen(model)
-    } else PairScreen(model)
+    val alone = link == null
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepSharing() } }
@@ -127,20 +138,26 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.AboutDevice -> DeviceScreen(model)
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             Page.Clutter -> ClutterScreen(model)
-            is Page.PhoneFolder -> FolderScreen(model, page.path)
+            is Page.PhoneFolder -> if (alone && page.path != null) saved.SaveableStateProvider("folder ${page.path}") {
+                PhotosScreen(model, Shelf.Library, page.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, model::back, folder = page.path)
+            } else FolderScreen(model, page.path)
             null -> Scaffold(bottomBar = {
                 ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Tab.entries.forEach { t ->
+                    Tab.entries.filter { !alone || it in ALONE }.forEach { t ->
                         ShortNavigationBarItem(t == tab, { model.tab.value = t }, {
-                            BadgedBox({ if (t == Tab.BACKUP && update != null) Badge() }) { Icon(painterResource(t.icon), null) }
+                            BadgedBox({ if (t == Tab.BACKUP && update != null) Badge() }) { Icon(painterResource(if (alone && t == Tab.BACKUP) R.drawable.ic_more else t.icon), null) }
                         },
-                            label = { Text(stringResource(t.title), maxLines = 1) })
+                            label = { Text(stringResource(ALONE[t].takeIf { alone } ?: t.title), maxLines = 1) })
                     }
                 }
             }) { pad ->
                 Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
-                    saved.SaveableStateProvider(tab.name) {
-                        when (tab) {
+                    saved.SaveableStateProvider(if (alone) "alone ${tab.name}" else tab.name) {
+                        if (alone) when (tab) {
+                            Tab.ALBUMS -> FoldersScreen(model)
+                            Tab.BACKUP -> MoreScreen(model)
+                            else -> GalleryScreen(model)
+                        } else when (tab) {
                             Tab.PHOTOS -> PhotosScreen(model, Shelf.Library, stringResource(R.string.tab_photos))
                             Tab.ALBUMS -> AlbumsScreen(model)
                             Tab.PEOPLE -> PeopleScreen(model)

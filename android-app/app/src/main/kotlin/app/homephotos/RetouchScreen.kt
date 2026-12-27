@@ -444,7 +444,7 @@ private fun Cutting(work: PhotoWork, edit: Retouch) {
 @Composable
 private fun Others(model: Model, work: PhotoWork, item: Item, free: Boolean) {
     val context = LocalContext.current
-    val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
     LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(work.items, { it.id }) { o ->
             val on = o.id == item.id

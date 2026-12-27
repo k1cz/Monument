@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.BackupRow
+import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import app.homephotos.core.Why
 
@@ -83,7 +86,6 @@ fun BackupScreen(model: Model) = Column {
     val access = remember(resumed) { home.phone.access() }
     val status by home.backup.collectAsStateWithLifecycle()
     val counts by read(model) { it.backup.counts() }
-    val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { resumed++ }
     var listed by remember { mutableStateOf<State?>(null) }
 
     val update by model.updating.state.collectAsStateWithLifecycle()
@@ -94,13 +96,7 @@ fun BackupScreen(model: Model) = Column {
     LazyColumn(contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         update?.let { item { UpdateBlock(model, it) } }
         if (access == Access.NONE || access == Access.NO_LOCATION) {
-            item {
-                Block(R.string.access_title) {
-                    Text(stringResource(R.string.access_text))
-                    Button({ ask.launch(PERMISSIONS) }) { Text(stringResource(R.string.access_allow)) }
-                    TextButton({ context.startActivity(appSettings(context)) }) { Text(stringResource(R.string.open_settings)) }
-                }
-            }
+            item { AccessBlock(model) { resumed++ } }
             return@LazyColumn
         }
         if (access == Access.ONLY_SELECTED) item {
@@ -116,6 +112,55 @@ fun BackupScreen(model: Model) = Column {
         if (studio != null && update == null) item { VersionBlock(model) }
     }
     listed?.let { s -> Files(model, s) { listed = null } }
+}
+
+/** Asks for the photos in the phone. */
+@Composable
+fun AccessBlock(model: Model, onAnswer: () -> Unit = {}) = Block(R.string.access_title) {
+    val context = LocalContext.current
+    val alone = model.home.link.collectAsStateWithLifecycle().value == null
+    val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { model.home.changed(); onAnswer() }
+    Text(stringResource(if (alone) R.string.access_alone else R.string.access_text))
+    Button({ ask.launch(PERMISSIONS) }) { Text(stringResource(R.string.access_allow)) }
+    TextButton({ context.startActivity(appSettings(context)) }) { Text(stringResource(R.string.open_settings)) }
+}
+
+/** The first page without a device: all photos of the phone. */
+@Composable
+fun GalleryScreen(model: Model) {
+    val changes by model.home.changes.collectAsStateWithLifecycle()
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) { resumed++; model.home.changed(); onPauseOrDispose { } }
+    val access = remember(changes, resumed) { model.home.phone.access() }
+    if (access == Access.ALL || access == Access.ONLY_SELECTED) return PhotosScreen(model, Shelf.Library, stringResource(R.string.tab_photos))
+    Column {
+        Header(stringResource(R.string.app_name))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(10.dp)) {
+            AccessBlock(model)
+            DeviceBlock(model)
+        }
+    }
+}
+
+@Composable
+private fun DeviceBlock(model: Model) = Block(R.string.device_title) {
+    Text(stringResource(R.string.device_text))
+    OutlinedButton({ model.pages += Page.Pairing }) { Text(stringResource(R.string.device_connect)) }
+}
+
+/** What there is besides the photos when the app has no device. */
+@Composable
+fun MoreScreen(model: Model) = Column {
+    val update by model.updating.state.collectAsStateWithLifecycle()
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { model.updating.look() }
+    Header(stringResource(R.string.tab_more))
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp, 4.dp, 12.dp, 16.dp), Arrangement.spacedBy(10.dp)) {
+        update?.let { UpdateBlock(model, it) }
+        Links(model, alone = true)
+        DeviceBlock(model)
+        if (studio != null && update == null) VersionBlock(model)
+    }
 }
 
 @Composable
@@ -214,7 +259,7 @@ private fun Safety(counts: Map<State, Int>, status: BackupStatus) = Row(Modifier
 
 /** Pages that belong here, each with a word on what it is for. */
 @Composable
-private fun Links(model: Model) = Card(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
+private fun Links(model: Model, alone: Boolean = false) = Card(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
     val studio by model.home.studio.collectAsStateWithLifecycle()
     @Composable
     fun Link(icon: Int, title: Int, text: Int, page: Page) = Row(Modifier.fillMaxWidth().clickable { model.pages += page }.padding(16.dp, 12.dp),
@@ -226,12 +271,12 @@ private fun Links(model: Model) = Card(Modifier.fillMaxWidth(), RoundedCornerSha
         }
         Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Link(R.drawable.ic_phone, R.string.phone_folders, R.string.phone_folders_browse, Page.Folders)
-    Link(R.drawable.ic_backup, R.string.phone_videos, R.string.phone_videos_short, Page.PhoneFolder(null))
+    if (!alone) Link(R.drawable.ic_phone, R.string.phone_folders, R.string.phone_folders_browse, Page.Folders)
+    if (!alone) Link(R.drawable.ic_backup, R.string.phone_videos, R.string.phone_videos_short, Page.PhoneFolder(null))
     Link(R.drawable.ic_trash, R.string.clutter, R.string.clutter_short, Page.Clutter)
-    if (studio == null) Link(R.drawable.ic_computer, R.string.studio_connect, R.string.studio_short, Page.Computer)
+    if (studio == null) Link(R.drawable.ic_computer, R.string.studio_connect, if (alone) R.string.studio_short_alone else R.string.studio_short, Page.Computer)
     else Link(R.drawable.ic_computer, R.string.studio, R.string.studio_connected, Page.Computer)
-    Link(R.drawable.ic_info, R.string.about_device, R.string.about_device_short, Page.AboutDevice)
+    if (!alone) Link(R.drawable.ic_info, R.string.about_device, R.string.about_device_short, Page.AboutDevice)
     Link(R.drawable.ic_notes, R.string.notes, R.string.notes_short, Page.Notes)
 }
 

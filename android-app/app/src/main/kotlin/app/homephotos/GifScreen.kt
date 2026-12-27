@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Collage
+import app.homephotos.core.Device
 import app.homephotos.core.Gif
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
@@ -58,10 +59,10 @@ private enum class Speed(val title: Int, val ms: Int) {
 }
 
 /** One picture of the animation, cut so that the faces stay in it. */
-private suspend fun frame(context: Application, link: Link, photo: Item, ratio: Float, middle: Pair<Float, Float>): Bitmap {
+private suspend fun frame(context: Application, device: Device?, photo: Item, ratio: Float, middle: Pair<Float, Float>): Bitmap {
     val width = if (ratio >= 1) LONGER_SIDE else (LONGER_SIDE * ratio).roundToInt()
     val height = if (ratio >= 1) (LONGER_SIDE / ratio).roundToInt() else LONGER_SIDE
-    val picture = picture(context, link, photo, width, height)
+    val picture = picture(context, device, photo, width, height)
     val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val part = picture.part(Collage.crop(picture.width.toFloat() / picture.height, ratio, middle.first, middle.second))
     Canvas(out).drawBitmap(picture, part, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -83,7 +84,7 @@ fun OutputStream.gif(frames: List<Bitmap>, ms: Int) = buffered().let { out ->
 @Composable
 fun GifScreen(model: Model, page: Page.Moving) = Column(Modifier.fillMaxSize()) {
     val context = LocalContext.current
-    val link = model.home.link.collectAsStateWithLifecycle().value ?: return@Column
+    val link = model.home.link.collectAsStateWithLifecycle().value
     val photos = remember(page) { page.items.sortedBy { it.shot ?: Long.MAX_VALUE } }
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
     var speed by rememberSaveable { mutableStateOf(Speed.NORMAL) }
@@ -100,7 +101,7 @@ fun GifScreen(model: Model, page: Page.Moving) = Column(Modifier.fillMaxSize()) 
         failed = false
         try {
             for (photo in photos) frames += withContext(Dispatchers.Default) {
-                frame(context.applicationContext as Application, link, photo, ratio, link.faces.middle(photo.id) ?: MIDDLE)
+                frame(context.applicationContext as Application, link?.device, photo, ratio, link?.faces?.middle(photo.id) ?: MIDDLE)
             }
         } catch (e: IOException) {
             model.home.journal.add("Getting photos for an animation failed, ${Journal.brief(e)}")
@@ -124,7 +125,7 @@ fun GifScreen(model: Model, page: Page.Moving) = Column(Modifier.fillMaxSize()) 
         }
         if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.gif_failed), color = MaterialTheme.colorScheme.error)
-            OutlinedButton({ link.device.wake(); attempt++ }) { Text(stringResource(R.string.try_again)) }
+            OutlinedButton({ link?.device?.wake(); attempt++ }) { Text(stringResource(R.string.try_again)) }
         }
     }
     if (!whole && !failed) Column(Modifier.padding(16.dp, 0.dp)) {

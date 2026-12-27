@@ -52,14 +52,32 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+/** What can be made of the photos in the phone itself. */
+@Composable
+private fun Makings(model: Model, items: List<Item>, done: () -> Unit) {
+    if (items.any { it.video }) return
+    if (items.size in 2..Collage.MOST) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { model.pages += Page.Making(items); done() })
+    if (items.size in 2..MOST_FRAMES) DropdownMenuItem({ Text(stringResource(R.string.gif_make)) }, { model.pages += Page.Moving(items); done() })
+    if (items.size > 1) DropdownMenuItem({ Text(stringResource(R.string.retouch_look_make)) }, { model.retouch(*items.toTypedArray()); done() })
+}
+
+/** The menu for photos of the phone when there is no device. */
+@Composable
+fun MakeOf(model: Model, items: List<Item>, done: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    items.singleOrNull()?.takeIf { !it.video }?.let { Action(R.drawable.ic_tune, R.string.retouch) { model.retouch(it); done() } }
+    if (items.size > 1 && items.none { it.video }) Box {
+        Action(R.drawable.ic_more, R.string.more) { open = true }
+        DropdownMenu(open, { open = false }) { Makings(model, items) { open = false; done() } }
+    }
+}
+
 /** Changes that are not needed that often: turning, the date, the cover of an album, a wrongly recognized person. */
 @Composable
 fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     val mine = items.filter { it.mine }
     val photos = mine.filter { !it.video }
     val still = items.none { it.video }
-    val sheet = items.size in 2..Collage.MOST && still
-    val moving = items.size in 2..MOST_FRAMES && still
     val album by read(model, shelf) { l -> (shelf as? Shelf.InAlbum)?.let { s -> l.catalog.albums().find { it.id == s.id && it.mine } } }
     val person by read(model, shelf) { l -> (shelf as? Shelf.OfPerson)?.let { s -> l.catalog.people().find { it.id == s.id } } }
     val trip by read(model, shelf) { l -> (shelf as? Shelf.OfTrip)?.let { s -> l.library.trips().find { it.id == s.id } } }
@@ -81,9 +99,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
     Box {
         Action(R.drawable.ic_more, R.string.more) { open = true }
         DropdownMenu(open, { open = false }) {
-            if (sheet) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { open = false; model.pages += Page.Making(items); done() })
-            if (moving) DropdownMenuItem({ Text(stringResource(R.string.gif_make)) }, { open = false; model.pages += Page.Moving(items); done() })
-            if (still && items.size > 1) DropdownMenuItem({ Text(stringResource(R.string.retouch_look_make)) }, { open = false; model.retouch(*items.toTypedArray()); done() })
+            Makings(model, items) { open = false; done() }
             if (filmed) DropdownMenuItem({ Text(stringResource(R.string.film_make)) }, { open = false; model.pages += Page.Filming(FilmSource(items.map { it.id }), dates, ""); done() })
             if (photos.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })

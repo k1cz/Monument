@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -932,6 +934,9 @@ class ScreensTest : Screens() {
     @Test
     fun `from pairing to the first backup`() {
         ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Přístup k fotkám")
+            shot("0-poprve", 20)
+            tap("Připojit Monument")
             wait("Připojit zařízení")
             shot("1-pripojeni")
         }
@@ -1412,6 +1417,154 @@ class RetouchManyTest : Screens() {
             shot("vb-ulozeno", 20)
             assertEquals(3, media.made.size)
             assertTrue(!work.changed)
+        }
+    }
+}
+
+class TrashTest : Screens() {
+    @Test
+    fun `trash of the device is emptied after a question`() {
+        start()
+        val link = app.home.link.value!!
+        val three = link.catalog.items(Shelf.Library).filter { it.mine }.take(3)
+        val before = link.catalog.items(Shelf.Trash).size
+        val all = link.catalog.items(Shelf.Library).size
+        link.actions.trash(three.map { it.id })
+        fun left() = link.catalog.items(Shelf.Trash).size - before
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.pages += Page.Photos(Shelf.Trash, "Koš") }
+            wait("Vysypat koš")
+            tap("Vysypat koš")
+            wait("Vrátit to nepůjde")
+            window("xa-vysypat-kos")
+            tap("Zrušit")
+            assertEquals(3, left())
+            // one by one in the viewer
+            rule.onNode(hasContentDescription(three[0].name)).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Smazat nadobro"), 10_000)
+            rule.onNode(hasContentDescription("Smazat nadobro")).performClick()
+            wait("Smazat nadobro 1 položku?")
+            tap("Smazat nadobro")
+            rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); left() == 2 }
+            it.onActivity { while (model.pages.last() is Page.Viewer) model.back() }
+            wait("Vysypat koš")
+            tap("Vysypat koš")
+            wait("Vrátit to nepůjde")
+            tap("Smazat nadobro")
+            rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(20); link.catalog.items(Shelf.Trash).isEmpty() }
+            assertEquals(all - 3, link.catalog.items(Shelf.Library).size)
+        }
+    }
+}
+
+class AloneTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `without a device the app is a gallery of the phone`() = FakeStudio().use { studio ->
+        fun jpeg(n: Int) = File.createTempFile("photo", ".jpg").apply {
+            val b = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888)
+            Canvas(b).apply { drawColor(Color.HSVToColor(floatArrayOf(n * 47f % 360, .4f, .9f))); drawCircle(200f * n % 1200, 900f, 420f, Paint().apply { color = Color.HSVToColor(floatArrayOf(n * 83f % 360, .5f, .4f)) }) }
+            outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            ExifInterface(path).apply {
+                setAttribute(ExifInterface.TAG_MAKE, "Google")
+                setAttribute(ExifInterface.TAG_MODEL, "Pixel")
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE, "50/1,30/1,0/1")
+                setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+                setAttribute(ExifInterface.TAG_GPS_LONGITUDE, "14/1,15/1,0/1")
+                setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, "E")
+                saveAttributes()
+            }
+        }.readBytes()
+        val media = FakeMedia.install(*Array(12) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", jpeg(n), real = true, taken = 1_700_000_000L + n * 40_000) })
+        media.entries += FakeMedia.Entry(50, "IMG-WA1.jpg", jpeg(20), "Pictures/WhatsApp Images/", real = true, taken = 1_690_000_000)
+        media.entries += FakeMedia.Entry(60, "VID_1.mp4", ByteArray(900), video = true, taken = 1_699_000_000)
+        allowPhotos()
+        fun until(what: () -> Boolean) = rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun there(name: String) = rule.waitUntilAtLeastOneExists(hasContentDescription(name), 10_000)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java] }
+            there("PXL_11.jpg")
+            there("VID_1.mp4")
+            shot("wa-galerie", 40)
+            // nothing that belongs to a device
+            listOf("Alba", "Lidé", "Záloha").forEach { t -> rule.onNode(hasText(t)).assertDoesNotExist() }
+            rule.onNode(hasContentDescription("Hledat")).assertDoesNotExist()
+            rule.onAllNodes(hasContentDescription("Nezálohováno", substring = true)).assertCountEquals(0)
+
+            rule.onNode(hasContentDescription("PXL_11.jpg")).performClick()
+            wait("PXL_11.jpg")
+            rule.onNode(hasText("Zálohovat")).assertDoesNotExist()
+            rule.onNode(hasContentDescription("Podrobnosti")).performClick()
+            wait("Google Pixel")
+            wait("mapě")
+            rule.onNode(hasText("Vlastník")).assertDoesNotExist()
+            shot("wb-fotka", 40)
+            rule.onNode(hasContentDescription("Upravit fotku")).performClick()
+            val work = (model.pages.last() as Page.Retouching).work
+            until { work.state.value.run { picture != null || trouble != null } }
+            tap("Živý")
+            rule.waitForIdle()
+            rule.onNode(hasText("Do Monumentu")).assertDoesNotExist()
+            rule.mainClock.autoAdvance = false
+            tap("Do telefonu")
+            until { rule.onAllNodesWithText("v galerii telefonu", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            rule.mainClock.autoAdvance = true
+            val place = FloatArray(2)
+            assertTrue(ExifInterface(media.made.single().second.path).getLatLong(place))
+            assertEquals(50.5f, place[0], .001f)
+            it.onActivity { model.back(); model.back() }
+            there("PXL_11.jpg")
+
+            // more photos at once
+            rule.onNode(hasContentDescription("PXL_11.jpg")).performSemanticsAction(SemanticsActions.OnLongClick)
+            rule.onNode(hasContentDescription("PXL_10.jpg")).performClick()
+            rule.onNode(hasContentDescription("Další")).performClick()
+            wait("Vytvořit koláž")
+            it.onActivity { model.pages += Page.Making(listOf(model.onlyHere.items.value[0], model.onlyHere.items.value[1])) }
+            wait("Uložit do telefonu")
+            shot("wc-kolaz", 40)
+            tap("Uložit do telefonu")
+            until { media.made.size == 2 }
+            it.onActivity { model.pages.clear() }
+
+            wait("Složky")
+            tap("Složky")
+            wait("WhatsApp Images")
+            shot("wd-slozky", 40)
+            tap("WhatsApp Images")
+            there("IMG-WA1.jpg")
+            rule.onAllNodes(hasContentDescription("PXL_11.jpg")).assertCountEquals(0)
+            it.onActivity { model.back() }
+
+            tap("Více")
+            wait("Připojit Monument")
+            shot("we-vice", 40)
+            tap("Úklid telefonu")
+            there("IMG-WA1.jpg")
+            rule.onNode(hasText("Skrýt známé lidi")).assertDoesNotExist()
+            rule.onNode(hasContentDescription("IMG-WA1.jpg")).performClick()
+            rule.onNode(hasText("Smazat", substring = true)).performClick()
+            wait("Appka neví")
+            rule.onNode(hasText("Nejdřív je zálohovat")).assertDoesNotExist()
+            tap("Zrušit")
+            it.onActivity { model.back() }
+
+            // Studio is joined and stays even when a device comes later
+            model.asking.join(studio.call("code"))
+            until { app.home.studio.value != null && model.asking.health.value.describes == true }
+            server.pair()
+            app.home.refresh()
+            wait("Alba")
+            wait("Lidé")
+            assertTrue(app.home.studio.value != null)
+            it.onActivity { model.forget() }
+            until { rule.onAllNodesWithText("Složky").fetchSemanticsNodes().isNotEmpty() }
+            there("PXL_11.jpg")
+            assertEquals(14, media.entries.size)
         }
     }
 }

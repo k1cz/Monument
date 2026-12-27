@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
     private fun open(intent: Intent) {
         when (intent.getStringExtra("tab")) {
             "backup" -> model.tab.value = Tab.BACKUP
-            "memories" -> {
+            "memories" -> if (model.home.link.value != null) {
                 model.pages.clear()
                 model.pages += Page.Memories
             }

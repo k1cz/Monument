@@ -3,6 +3,7 @@ package app.homephotos
 import android.database.SQLException
 import app.homephotos.core.Item
 import app.homephotos.core.Local
+import app.homephotos.core.LocalFile
 import app.homephotos.core.item
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -17,13 +18,21 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
- * Photos and videos from the folders that are backed up which are not on the device yet, for the timeline. Everything is found
+ * Photos and videos from the folders that are backed up which are not on the device yet, for the timeline. Without a device it is all of them. Everything is found
  * out in the phone. Files that somebody deleted on the device are left out: they would come back to the timeline from the trash.
  */
 class OnlyHere(private val home: Home) {
     private val _items = MutableStateFlow(emptyList<Item>())
     /** From the newest. */
     val items = _items.asStateFlow()
+
+    private val _ready = MutableStateFlow(false)
+    /** The phone has been looked through. */
+    val ready = _ready.asStateFlow()
+
+    /** All of one folder of the phone, from the newest. */
+    fun of(folder: String) = home.phone.files(setOf(folder)).alone()
+    private fun List<LocalFile>.alone() = map { Local(it, null).item() }.sortedByDescending { it.shot }
 
     private val _shown = MutableStateFlow(home.showPhone)
     val shown = _shown.asStateFlow()
@@ -34,14 +43,20 @@ class OnlyHere(private val home: Home) {
 
     /** Runs while the app is on the screen. */
     @OptIn(FlowPreview::class)
-    suspend fun keep() = combine(home.link, home.changes, home.phone.changes.onStart { emit(Unit) }, shown) { link, _, _, on -> link.takeIf { on } }
+    suspend fun keep() = combine(home.link, home.changes, home.phone.changes.onStart { emit(Unit) }, shown) { link, _, _, on -> link to on }
         .debounce(300)
-        .collectLatest { link ->
-            if (link == null || home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) {
+        .collectLatest { (link, on) ->
+            if (link != null && !on || home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) {
                 _items.value = emptyList()
+                _ready.value = true
                 return@collectLatest
             }
             withContext(Dispatchers.IO) {
+                if (link == null) {
+                    _items.value = home.phone.files().alone()
+                    _ready.value = true
+                    return@withContext
+                }
                 try {
                     find(link)
                 } catch (e: SQLException) {

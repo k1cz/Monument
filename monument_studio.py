@@ -3818,7 +3818,7 @@ const EN={
 'Monument Studio neodpovídá. Běží ještě jeho okno?':'Monument Studio is not responding. Is its window still open?',
 'Vrátit':'Undo','Zrušit':'Cancel','Název alba':'Album name','Nepojmenovaný člověk':'Unnamed person',
 'Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.':'Downloading the photo list from the device. On a large library this takes a few minutes the first time.',
-'Nejdřív vyplň připojení k zařízení.':'First fill in the connection to the device.','Otevřít nastavení':'Open settings',
+'Nejdřív vyplň připojení k zařízení.':'First fill in the connection to the device.','Appce v telefonu může Studio upravovat fotky i bez Monumentu, stačí ji v nastavení připojit.':'Studio can edit photos for the app on your phone without a Monument too, just connect it in the settings.','Otevřít nastavení':'Open settings',
 'Bez data':'No date','Vybrat vše':'Select all','Vybrat nezkopírované':'Select not copied yet','Už mám':'Have it','Tuhle fotku už máš ve své knihovně':'You already have this photo in your library',
 'Skrýt zkopírované ({0})':'Hide copied ({0})','Zobrazit i zkopírované ({0})':'Show copied too ({0})','Všechno, co tu je, už máš zkopírované.':'You have already copied everything here.',
 'Zrušit výběr':'Clear selection','Zrušit filtry':'Clear filters',
@@ -3916,7 +3916,7 @@ const EN={
 'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, have large videos made smaller and hand over videos over 50 MB, which Studio copies to the Monument through the network folder. The original of a smaller video goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
 'Vypnout':'Turn off','Povolit telefonu přístup':'Allow access from a phone','Připojit telefon ke Studiu':'Connect a phone to Studio','naposledy {0}':'last used {0}','připojený {0}':'connected {0}','Odpojit':'Disconnect',
 'Povolit telefonu přístup?':'Allow access from a phone?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.':'Studio will start answering paired phones in the home network. Windows will probably ask for permission, private networks are enough.','Povolit':'Allow',
-'V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup, Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
+'V appce otevři Záloha (bez Monumentu Více), Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.':'In the app, open Backup (More without a Monument), Connect Studio, tap Scan code and point it at the screen.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.':'The code works for one phone only and disappears in 2 minutes.',
 'Odpojit telefon?':'Disconnect the phone?','Pro další použití ho bude potřeba znovu připojit kódem.':'It will have to be connected with a code again.','Nejdřív připojení telefonu zapni':'Turn on phone access first','Tento počítač není v žádné místní síti':'This computer is not in any local network',
 'Telefonů už je připojených moc, nějaký nejdřív odpoj':'Too many phones are connected, disconnect one first','Soubor phones.json je poškozený, připojení telefonu je vypnuté':'The file phones.json is damaged, phone access is off',
 'Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.':'The Android app scans a code from this screen, so you do not have to type anything.',
@@ -4217,7 +4217,7 @@ function iconBtn(b,icon,label,bare){b.innerHTML=`<svg class="i" viewBox="0 0 24 
 function firstRun(){
   $('#page').innerHTML=CFG.configured
     ?'<div class="empty">Stahuji seznam fotek ze zařízení. U velké knihovny to poprvé trvá několik minut.</div>'
-    :'<div class="empty">Nejdřív vyplň připojení k zařízení.<br><button class="acc" onclick="location.hash=\'settings\'">Otevřít nastavení</button></div>';
+    :'<div class="empty">Nejdřív vyplň připojení k zařízení.<br>Appce v telefonu může Studio upravovat fotky i bez Monumentu, stačí ji v nastavení připojit.<br><button class="acc" onclick="location.hash=\'settings\'">Otevřít nastavení</button></div>';
 }
 
 /* ---- vyber a razeni polozek ---- */
@@ -5668,7 +5668,7 @@ async function phonesCard(){
     ask('Povolit telefonu přístup?','Studio začne odpovídat spárovaným telefonům v domácí síti. Windows se nejspíš zeptá na povolení, stačí soukromé sítě.','Povolit',()=>act({do:'switch',on:true}));
   };
   const code=c.querySelector('[data-pl=code]');
-  if(code)code.onclick=()=>phoneCode('/api/phones_code','V appce otevři Záloha, Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.');
+  if(code)code.onclick=()=>phoneCode('/api/phones_code','V appce otevři Záloha (bez Monumentu Více), Připojit Studio, klepni na Naskenovat kód a namiř na obrazovku.','Kód platí jen pro jeden telefon a za 2 minuty zmizí.');
   c.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>ask('Odpojit telefon?','Pro další použití ho bude potřeba znovu připojit kódem.','Odpojit',()=>act({do:'drop',id:b.dataset.drop})));
   plTimer=setTimeout(phonesCard,5000);
 }
@@ -5711,8 +5711,8 @@ function settingsPage(){
   if(CFG.configured){
     $('#page').insertAdjacentHTML('beforeend','<div class="card"><h2>Připojit telefon</h2><p class="muted">Android appka naskenuje kód z téhle obrazovky a nemusíš nic opisovat.</p><button id="cPhone">Zobrazit kód</button></div>');
     $('#cPhone').onclick=()=>phoneCode('/api/phone_code','V appce klepni na Naskenovat kód a namiř na obrazovku.','V kódu je klíč ke všem tvým fotkám. Nefoť ho a neposílej. Za 2 minuty zmizí.');
-    $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();
   }
+  $('#page').insertAdjacentHTML('beforeend','<div class="card" id="plCard"></div>');phonesCard();     // upravy fotek z telefonu Monument nepotrebuji
   $('#page').insertAdjacentHTML('beforeend','<div class="card" id="waCard"></div>');webCard();
   $('#page').insertAdjacentHTML('beforeend','<div class="card" id="upCard"></div>');window.updateCard?.();
   logCard();

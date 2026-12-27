@@ -163,7 +163,14 @@ def redraw(job):
     im, icc = patched(job)
     keep, seed = bool(job["keep"]), int(job["seed"])
     path = base.weights("cutout", job["models"], MODEL) if keep else None
-    text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
+    other = None
+    if job.get("model") == "qwen":
+        import qwen_edit
+        qwen_edit.fetch(ai_env.MODEL_DIR)
+        text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"), text_edit.checks())
+        other = lambda ask: qwen_edit.paint(im, ask, ai_env.MODEL_DIR, seed, base.say, job["dir"])
+    else:
+        text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
     base.say(phase="wait", part=0)
 
     def wear():         # kdyz lide zustavaji z originalu, obleceni se zmenit nemuze
@@ -174,7 +181,7 @@ def redraw(job):
         bare = text_edit.naked(im, ai_env.MODEL_DIR) >= text_edit.NAKED
         if bare and not keep:
             raise SystemExit("Lidé na fotce jsou málo oblečení, překreslit je neumím. Zapni Nechat lidi a popředí, jak jsou.")
-        out = text_edit.draw(im, job["text"], ai_env.MODEL_DIR, seed, base.say, wear).resize(im.size, Image.Resampling.LANCZOS)
+        out = text_edit.draw(im, job["text"], ai_env.MODEL_DIR, seed, base.say, wear, other).resize(im.size, Image.Resampling.LANCZOS)
         gc.collect()
         torch.cuda.empty_cache()        # jinak by na popredi nezbyla pamet a pocital by ho procesor
         if keep:

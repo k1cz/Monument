@@ -324,7 +324,7 @@ compression queue, the "copy to me" queue and the PC backup wait until the devic
 begins at once unless there has been an outage since the app started.
 
 **Network folder:** in Settings, compression can be switched to read videos from the Monument's network folder (Samba) instead of
-downloading them, with the same small parts and pauses as above. New videos over 50 MB (compression, PC backup, copies) are written to its
+downloading them, in the same small parts but with a pause of only 0.15 s, or as long as the part took if that is more. New videos over 50 MB (compression, PC backup, copies) are written to its
 `QuickImport` folder, from which the device files them by itself; in a trial it kept all of them up to 311 MB. The device takes a file
 as soon as it is closed, even an incomplete one, so Studio looks for the new item with the full size in the catalog and moves an
 incomplete copy to the trash. Nothing else is written there. A file is used only if
@@ -334,12 +334,14 @@ is kept in `config.json` encrypted for your Windows account (DPAPI) and is never
 existing one wins.
 
 **Video compression:** the converted file must match the original in number of frames, length, resolution, sound, HDR and location, and decode
-from start to end. After you confirm, it is uploaded, downloaded back and compared by SHA-1, and gets the original's date,
+from start to end. After you confirm, it is uploaded, compared, and gets the original's date,
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
 one that had the original's name. If anything could not be carried over (for example tagged people), both versions stay and you
 decide. The picture is also scored against the original (VMAF, if ffmpeg has it); videos scoring under 90 or
 missing camera data are kept out of the first "Replace all" button and have their own. Bulk replacing goes one at a time; if one fails, the rest goes back to waiting for you. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
+Slow checks are optional in Settings (`compress_checks.py`): reading the whole uploaded video back (off by default), playing the converted file from
+start to end and scoring the picture (both on). The size and 12 places of 256 kB from start to end are always compared before the original goes to the trash.
 Videos shot in Log are never converted: the phone shows them through a LUT and it is not proven which mark in the file it goes by. Studio reads the last 4 kB of each chosen video and says so before
 the conversion starts; the way out is to edit the video on the phone and compress the edited copy. The still pictures
 for comparing HDR videos are converted to ordinary colors, otherwise both sides would look faded.
@@ -380,6 +382,10 @@ picture, so only the colors (the a and b parts of the Lab color space) are taken
 Painting needs no AI: the strokes lie over the photo and its filters and are saved as you see them. **Make it real** hands a crop around the painting to the
 same FLUX.2 klein model (`paint_edit.py`), which replaces the rough shape with a photorealistic thing. Only the painting and its close surroundings, where the picture really changed
 (a shadow, a reflection), come from the model, everything else keeps the original pixels. The two limits above apply here too.
+The Text tab can also use [Qwen-Image 2.1 Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (`qwen_edit.py`), run by [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT).
+Its Qwen Research License allows only research and evaluation, so FLUX stays the default and the weights are only downloaded from huggingface.co (11 GB, SHA-256 checked), never
+bundled. Files already downloaded by [Kokon](https://github.com/GabrieleLozupone/kokon) in its default folder are used in place. The same checks run before and after both models.
+On an RTX 5060 an edit took 90 to 140 s, against 55 to 75 s with FLUX. Qwen can shift the picture by a few pixels.
 The foreground is found by [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT, 444 MB, downloaded from huggingface.co on first use, SHA-256
 checked). It takes about 3.5 GB of memory on the graphics card; with less than 4 GB free it runs on the processor instead, which is slower.
 
@@ -394,7 +400,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

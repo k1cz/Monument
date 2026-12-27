@@ -192,6 +192,38 @@ class CompressTest(unittest.TestCase):
         self.assertIn("liší", self.c.jobs[1]["error"])
         self.assertEqual(self.trashed(), [])
 
+    def test_slow_checks_can_be_turned_off(self):
+        self.addCleanup(ms.CONFIG.pop, "checks", None)
+        for cid, readback, damage, state in ((2, False, False, vc.DONE), (3, False, True, vc.ERROR), (4, True, False, vc.DONE), (5, True, True, vc.ERROR)):
+            ms.CONFIG["checks"] = {"readback": readback, "play": False, "score": False}
+            self.video(cid, 9000 + cid)
+            ms.sync()
+            self.tool.new_size, self.tool.runs = 3000 + cid, []
+            self.make(cid)
+            self.assertFalse([a for a in self.tool.runs if a[-1] == "-"])
+            self.assertEqual((self.c.jobs[cid]["score"], self.c.jobs[cid]["unscored"]), (None, True))
+            store = self.dev.store
+
+            def keep(name, raw, *a, **k):       # zarizeni zna jen otisk nazvu jako u velkych videi
+                got = store(name, raw[:-1] + b"?" if damage else raw, *a, **k)
+                self.dev.add("Content", [{"id": max(self.dev.files), "checksum": "nazev"}])
+                return got
+            with mock.patch.object(self.dev, "store", keep), \
+                    mock.patch.object(self.c.dev, "open", wraps=self.c.dev.open) as whole:
+                self.c.replace([cid])
+                self.send()
+            self.assertEqual((self.state(cid), cid in self.trashed(), whole.called), (state, not damage, readback))
+        self.assertIn("liší", self.c.jobs[3]["error"])
+
+    def test_which_checks_run_can_be_set(self):
+        self.addCleanup(ms.CONFIG.pop, "checks", None)
+        self.addCleanup(setattr, ms, "CONFIG_FILE", ms.CONFIG_FILE)
+        ms.CONFIG_FILE = os.path.join(self.tmp.name, "config.json")
+        self.assertEqual(ms.compress_checks.view(ms.CONFIG), {"readback": False, "play": True, "score": True})
+        want = {"readback": True, "play": True, "score": True}
+        self.assertEqual(ms.compress_checks_save(want), want)
+        self.assertRaises(ValueError, ms.compress_checks_save, {"readback": False})
+
     def test_missing_place_or_people_waits_for_user(self):
         self.dev.add("Content", [{"id": 1, "geo_lat": 49.5, "geo_lon": 17.2}])
         self.dev.person(5, "Alena")

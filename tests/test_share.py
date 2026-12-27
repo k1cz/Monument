@@ -71,8 +71,8 @@ class ShareVideoTest(unittest.TestCase):
         self.assertIn("9000 -> 3030 B", notes[2])
         self.assertIn("removed from the queue in state ready, source share, 9000 -> 3030 B, score 95.4", notes[-1])
         self.assertEqual((self.state(), self.c.jobs[1]["via"], seen[0]), (vc.READY, "share", self.raw))
-        self.assertEqual(len(self.dev.reads), 1)        # ze zarizeni jen maly kousek na porovnani
-        a, b = map(int, self.dev.reads[0][6:].split("-"))
+        self.assertEqual(len(self.dev.reads), 1 + 3)    # ze zarizeni jen maly kousek na porovnani a konec souboru (Log), ten tu po 2000 B
+        a, b = map(int, self.dev.reads[-1][6:].split("-"))
         self.assertEqual(b - a + 1, 500)
         self.assertEqual(self.before(), files)
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -365,7 +366,7 @@ class ClutterTest : Screens() {
             wait("Nastavení")
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Úklid telefonu"))
             rule.onNode(hasText("Úklid telefonu")).performScrollTo().performClick()
-            wait("WhatsApp  6")
+            wait("Vše mimo foťák")
             rule.onAllNodes(tile("PXL_1.jpg")).assertCountEquals(0)
             rule.waitUntilAtLeastOneExists(hasContentDescription("IMG-WA4.jpg, Bezpečně", substring = true), 10_000)
             shot("zf-uklid")
@@ -374,7 +375,9 @@ class ClutterTest : Screens() {
             wait("Na ostatních můžou být lidé taky")
             tap("Vypadá jako kresba")
             gone("IMG-WA3.jpg")
-            tap("WhatsApp  6")
+            rule.onNode(hasContentDescription("Složka")).performClick()
+            wait("WhatsApp")
+            tap("WhatsApp")
             wait("Vybrat všech 3")
             tap("Vybrat všech 3")
             wait("Smazat z telefonu 3")
@@ -747,7 +750,12 @@ class CleanupTest : Screens() {
         repeat(4) { add(711 + it, 20 + it * 2, 30, it * 6, 5_200_000 + it * 90_000) }
         repeat(2) { add(721 + it, 50, 40 + it, 0, 900_000, "Screenshot_$it.jpg") }
         repeat(2) { add(731 + it, 55, 45 + it, 0, 310_000_000 * (it + 1), "VID_$it.mp4", true) }
-        fun tab(text: String) = rule.onNode(hasText(text) and isSelectable()).performScrollTo().performClick()
+        fun choose(filter: String, text: String) {
+            rule.onNode(hasContentDescription(filter)).performClick()
+            rule.waitUntilAtLeastOneExists(hasText(text) and !isSelectable() and hasClickAction(), 10_000)
+            rule.onNode(hasText(text) and !isSelectable() and hasClickAction()).performClick()
+        }
+        fun tab(text: String) = choose("Co hledat", text)
         start()
         ActivityScenario.launch(MainActivity::class.java).use {
             wait("Alba")
@@ -762,7 +770,7 @@ class CleanupTest : Screens() {
             tap("Vybrat horší všude")
             wait("Přesunout do koše")
             shot("ub-stejne")
-            tap("Série")
+            tab("Série")
             wait("nechat")
             shot("uc-serie")
             tab("Snímky obrazovky")
@@ -770,6 +778,23 @@ class CleanupTest : Screens() {
             tab("Velká videa")
             rule.waitUntilAtLeastOneExists(hasContentDescription("VID_1.mp4"), 10_000)
             shot("ud-videa")
+            choose("Rok", "2025")
+            choose("Měsíc", "Červenec")
+            choose("Zařízení", "Neznámé zařízení")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_1.mp4"), 10_000)
+            rule.onNode(hasContentDescription("Zařízení")).performClick()
+            window("ue-zarizeni")
+            rule.onNode(hasText("Všechna zařízení") and !isSelectable()).performClick()
+            tab("Malůvky, WhatsApp, bez lidí")
+            wait("Z WhatsAppu")     // Studio is not connected, so nothing that only it knows is offered
+            wait("Nic takového tu není")
+            choose("Co to je", "Cokoli")
+            wait("Vyber nahoře")
+            choose("Kdo na tom je", "Žádný nalezený obličej")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG_701.jpg"), 10_000)
+            assertEquals(0, rule.onAllNodesWithContentDescription("VID_1.mp4").fetchSemanticsNodes().size)
+            shot("uf-bez-lidi")
+            choose("Rok", "Všechny roky")
             tab("Stejné")
             wait("Vybrat horší všude")
             tap("Vybrat horší všude")
@@ -1758,7 +1783,7 @@ class ShrinkTest : Screens() {
             File.createTempFile("frame", ".jpg").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
         }
         studio.call("""{"pictures": ["$before", "$after"], "film": "$after", "past": {"731": {"tried": {"small": [310000000, 90000000, 88.2]}},
-            "733": {"tried": {"normal": [930000000, 310000000, 95.4]}, "replaced": "normal"}}}""".replace("\n", " "))
+            "733": {"tried": {"normal": [930000000, 310000000, 95.4]}, "replaced": "normal"}}, "kinds": {"draw": [732]}}""".replace("\n", " "))
         fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             rule.mainClock.advanceTimeBy(20)
@@ -1769,8 +1794,16 @@ class ShrinkTest : Screens() {
             tap("Alba")
             wait("Úklid")
             tap("Úklid")
-            wait("Rozmazané")
-            rule.onNode(hasText("Velká videa") and isSelectable()).performScrollTo().performClick()
+            wait("Všechny roky")
+            rule.onNode(hasContentDescription("Co hledat")).performClick()
+            wait("Malůvky, WhatsApp, bez lidí")
+            tap("Malůvky, WhatsApp, bez lidí")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_732.mp4"), 10_000)        // the drawings that Studio told of
+            assertEquals(0, rule.onAllNodes(hasContentDescription("VID_731.mp4")).fetchSemanticsNodes().size)
+            shot("t1-malby", 20)
+            rule.onNode(hasContentDescription("Co hledat")).performClick()
+            wait("Velká videa")
+            tap("Velká videa")
             rule.waitUntilAtLeastOneExists(hasContentDescription("Vybrat VID_731.mp4"), 10_000)
             wait("Zkoušeno: Nejmenší soubor −71\u00a0%")
             tap("Zobrazit i zmenšená (2)")
@@ -1792,8 +1825,12 @@ class ShrinkTest : Screens() {
             studio.call("""{"becomes": "ready"}""")
             until { sees("Čeká na tvoje potvrzení") }
             shot("td-ceka", 10)
-            assertTrue(!sees("Nahradit originál"))      // not without a look at the video
-            tap("Porovnat")
+            tap("Nahradit všechna (2)")
+            until { sees("Nahradit originály: 2") }
+            window("tk-vsechna")
+            tap("Zrušit")
+            assertTrue("replace" !in studio.call("shrunk"))
+            rule.onAllNodesWithText("Porovnat").onFirst().performClick()
             until { sees("Zmenšené") }
             shot("te-porovnani", 10)
             tap("Nahradit originál")
@@ -1804,6 +1841,14 @@ class ShrinkTest : Screens() {
             rule.onAllNodesWithText("Nahradit originál").onLast().performClick()
             until { sees("Hotovo") }
             shot("tg-hotovo", 10)
+            // started on the computer, seen in the phone among the albums
+            studio.call("""{"becomes": null, "begin": [733]}""")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            until { rule.onAllNodesWithContentDescription("Co hledat").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            until { sees("Převádí se 40") }
+            assertTrue(sees("Čeká na tebe: 1"))
+            shot("th-alba", 10)
             rule.mainClock.autoAdvance = true
         }
         val told = studio.call("shrunk")

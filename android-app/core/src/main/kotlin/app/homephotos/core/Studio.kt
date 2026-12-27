@@ -94,10 +94,19 @@ enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
 
 /**
  * A video that Studio makes smaller. [score] says how close the picture is to the original (100 is the same), [losses] is what the new file
- * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare.
+ * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare. [halted] means that
+ * it was confirmed, but the replacement of another one failed first.
  */
 data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
-                  val pictures: Int, val error: String?)
+                  val pictures: Int, val error: String?, val halted: Boolean = false) {
+    /** Close to the original and without losing anything that could be missed; only these are offered to be replaced together. */
+    val safe get() = (score == null || score >= ALIKE) && "telemetry" !in losses
+
+    companion object {
+        /** Below this the difference may be seen. */
+        const val ALIKE = 90
+    }
+}
 
 /** What is being done with one of them right now. */
 data class ShrinkStep(val id: Long, val phase: String, val part: Float)
@@ -120,6 +129,19 @@ data class ShrinkPast(val tried: List<ShrinkTry>, val replaced: String?) {
  * [past] is empty with a Studio that does not remember.
  */
 data class Shrinks(val ready: Boolean, val able: Boolean, val videos: List<Shrunk>, val now: List<ShrinkStep>, val waits: Boolean, val past: Map<Long, ShrinkPast> = emptyMap())
+
+/**
+ * What Studio sees in photos and videos, by the names in [SEEN]. [ready] is false when it cannot look at them, [busy] while it is sorting them,
+ * [failed] when that broke, and [unread] is how many it does not know yet.
+ */
+data class Kinds(val ready: Boolean, val busy: Boolean, val failed: Boolean, val unread: Int, val of: Map<String, Set<Long>>) {
+    companion object {
+        val SEEN = listOf("draw", "graphic", "screen", "doc", "blank")
+    }
+}
+
+/** The same for sorting by content. */
+class KindsFailed(val why: String) : DeviceException("Kinds: $why", 200)
 
 /** A version of this app; [code] is what Android compares. */
 data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
@@ -416,7 +438,7 @@ class Studio(val pairing: StudioPairing) {
             val o = j as? JsonObject ?: return@mapNotNull null
             val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
             Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
-                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"))
+                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"))
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null
             ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
@@ -478,6 +500,13 @@ class Studio(val pairing: StudioPairing) {
             if (r.body.contentType()?.subtype == "json") throw ShrinkFailed((parse(r.body.string()) as? JsonObject)?.text("failed") ?: "failed")
             r.body.bytes()
         }
+    }
+
+    /** Drawings, documents and the like among photos of the library. With [start] Studio sorts what it has not sorted yet; it reads nothing from the device. */
+    fun kinds(start: Boolean, serial: String): Kinds = task("kinds", if (start) "start" else "state", ::KindsFailed, client) { put("device", mark(serial)) }.run {
+        val kinds = (this["kinds"] as? JsonObject).orEmpty()
+        Kinds(flag("ready"), flag("busy"), flag("broken"), long("unread")?.toInt() ?: 0,
+            Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
     }
 
     // ---- videos that the device does not take from the phone; Studio copies them to its network drive ----

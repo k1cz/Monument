@@ -4,10 +4,10 @@ import android.graphics.BitmapFactory
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -48,27 +47,36 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Cleanup
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
+import app.homephotos.core.Kinds
+import app.homephotos.core.KindsFailed
 import app.homephotos.core.Shelf
 import app.homephotos.core.ShrinkPast
+import app.homephotos.core.Sign
 import app.homephotos.core.Suggestions
 import coil3.SingletonImageLoader
 import java.time.LocalDateTime
+import java.time.Month
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Compares photos while the app runs. It gives way to a backup and stops when the device does not answer. */
 class Comparing(private val home: Home, private val scope: CoroutineScope, private val say: (Int) -> Unit) {
@@ -111,10 +119,48 @@ class Comparing(private val home: Home, private val scope: CoroutineScope, priva
 }
 
 private enum class Sort(val title: Int) {
-    COPIES(R.string.clean_copies), SERIES(R.string.clean_series), BLURRY(R.string.clean_blurry), SHOTS(R.string.clean_shots), VIDEOS(R.string.clean_videos);
+    COPIES(R.string.clean_copies), KINDS(R.string.clean_kinds), SERIES(R.string.clean_series), BLURRY(R.string.clean_blurry), SHOTS(R.string.clean_shots), VIDEOS(R.string.clean_videos);
 
     val compares get() = this == COPIES || this == SERIES || this == BLURRY
+    val groups get() = this == COPIES || this == SERIES
 }
+
+/** What Studio sees in photos; it is asked while the list is on the screen. */
+class Sorting(private val home: Home, private val trouble: (DeviceException) -> StudioTrouble) {
+    data class State(val kinds: Kinds? = null, val trouble: Int? = null)
+    private val _state = MutableStateFlow(State())
+    val state = _state.asStateFlow()
+
+    /** Ends when Studio has sorted what it can. */
+    suspend fun load() {
+        var start = true
+        while (true) {
+            val studio = home.studio.value ?: return
+            try {
+                val kinds = withContext(Dispatchers.IO) { studio.kinds(start, home.pairing?.who?.serial.orEmpty()) }
+                _state.value = State(kinds)
+                if (!kinds.busy) return
+            } catch (e: DeviceException) {
+                _state.update { it.copy(trouble = if (e is KindsFailed) (if (e.why == "old") R.string.shrink_old else R.string.studio_failed) else trouble(e).text) }
+                return
+            }
+            start = false
+            delay(1500)
+        }
+    }
+}
+
+/** What is in the photo: known to the phone by [sign], or to Studio by the name of the [kind]. */
+private enum class What(val title: Int, val sign: Sign? = null, val kind: String? = null) {
+    ANY(R.string.what_any), DRAWN(R.string.what_draw, kind = "draw"), GRAPHIC(R.string.what_graphic, kind = "graphic"), SCREEN(R.string.what_screen, kind = "screen"),
+    PAPER(R.string.what_doc, kind = "doc"), BLANK(R.string.what_blank, kind = "blank"), WHATSAPP(R.string.what_whatsapp, Sign.WHATSAPP), PLAIN(R.string.what_plain, Sign.PLAIN)
+}
+
+private enum class Whom(val title: Int, vararg val signs: Sign) {
+    ANYONE(R.string.whom_any), NOBODY(R.string.whom_nobody, Sign.NO_FACE, Sign.STRANGER), NO_FACE(R.string.whom_no_face, Sign.NO_FACE), STRANGER(R.string.whom_stranger, Sign.STRANGER)
+}
+
+private enum class Likeness(val title: Int) { ALL(R.string.groups_all), SAME(R.string.groups_same), ALIKE(R.string.groups_alike) }
 
 private class Group(val items: List<Item>, val worse: Set<Long>, val same: Boolean)
 
@@ -124,7 +170,12 @@ private fun Suggestions.of(kind: Sort): List<Group> = when (kind) {
     Sort.BLURRY -> listOf(Group(blurry, emptySet(), false))
     Sort.SHOTS -> listOf(Group(screenshots, emptySet(), false))
     Sort.VIDEOS -> listOf(Group(videos, emptySet(), false))
-}.filter { it.items.isNotEmpty() }
+    Sort.KINDS -> listOf(Group(all, emptySet(), false))
+}
+
+/** Leaves only items that [which] wants. A group stays whole and goes by the photo that is to be kept. */
+private fun List<Group>.only(kind: Sort, which: (Item) -> Boolean) = if (kind.groups) filter { which(it.items[0]) }
+    else map { g -> Group(g.items.filter(which), g.worse, g.same) }.filter { it.items.isNotEmpty() }
 
 private const val COLUMNS = 3
 
@@ -133,6 +184,11 @@ private const val COLUMNS = 3
 fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     var kind by rememberSaveable { mutableStateOf(Sort.COPIES) }
     var year by rememberSaveable { mutableStateOf<Int?>(null) }
+    var month by rememberSaveable { mutableStateOf<Int?>(null) }
+    var maker by rememberSaveable { mutableStateOf<String?>(null) }
+    var likeness by rememberSaveable { mutableStateOf(Likeness.ALL) }
+    var what by rememberSaveable { mutableStateOf<What?>(null) }
+    var whom by rememberSaveable { mutableStateOf(Whom.ANYONE) }
     var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var ask by remember { mutableStateOf(false) }
     var shrink by remember { mutableStateOf(false) }
@@ -146,17 +202,72 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     fun done(i: Item) = ShrinkPast.done(i.name, past[i.id])
     if (kind == Sort.VIDEOS && studio != null) LaunchedEffect(studio) { model.shrinking.remember() }
     val smaller = remember(found, kind, past) { if (kind == Sort.VIDEOS) found?.videos.orEmpty().count(::done) else 0 }
-    val groups = remember(found, kind, past, small) {
+    val seen by model.sorting.state.collectAsStateWithLifecycle()
+    if (kind == Sort.KINDS && studio != null) LaunchedEffect(studio) { model.sorting.load() }
+    val sought = what ?: if (studio != null) What.DRAWN else What.WHATSAPP
+    /** Everything but the month. */
+    val offered = remember(found, kind, past, small, sought, whom, seen, likeness) {
         val all = found?.of(kind).orEmpty()
-        if (kind != Sort.VIDEOS || small) all else all.map { g -> Group(g.items.filterNot(::done), g.worse, g.same) }.filter { it.items.isNotEmpty() }
+        when (kind) {
+            Sort.VIDEOS -> all.only(kind) { small || !done(it) }
+            Sort.COPIES -> all.filter { likeness == Likeness.ALL || it.same == (likeness == Likeness.SAME) }
+            Sort.KINDS -> if (sought == What.ANY && whom == Whom.ANYONE) emptyList() else all.only(kind) { found!!.shows(it, sought, seen.kinds) && found!!.shows(it, whom) }
+            else -> all.only(kind) { true }
+        }
+    }
+    val groups = remember(offered, month, maker) {
+        offered.only(kind) { (month == null || it.month == month) && (kind != Sort.VIDEOS || maker == null || found?.makers?.get(it.id) == maker) }
     }
     val shown = remember(groups, picked) { groups.flatMap { it.items }.map { it.id }.toSet().let { all -> picked.filter { it in all } }.toSet() }
     fun size(ids: Collection<Long>) = Formatter.formatShortFileSize(context, ids.sumOf { found?.sizes?.get(it) ?: 0 })
 
-    Header(stringResource(R.string.cleanup), model::back) { Years(years.orEmpty(), year) { year = it; picked = emptyList() } }
+    Header(stringResource(R.string.cleanup), model::back)
     SyncStrip(model)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-        Sort.entries.forEach { k -> FilterChip(k == kind, { kind = k; picked = emptyList() }, { Text(stringResource(k.title)) }) }
+    // everything is in sight: a row that scrolls to the side hides what does not fit
+    FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        fun count(items: List<Item>) = "${items.size} · ${size(items.map { it.id })}"
+        Choice(R.string.clean_what, stringResource(kind.title), true, { Sort.entries.map { Option(it, stringResource(it.title)) } }) { kind = it; picked = emptyList() }
+        @Composable
+        fun named(y: Int?) = if (y == null) stringResource(R.string.all_years) else if (y == Cleanup.UNDATED) stringResource(R.string.no_date) else "$y"
+        Choice(R.string.year, named(year), year != null, { (listOf(null) + years.orEmpty()).map { Option(it, named(it)) } }) {
+            year = it
+            month = null
+            picked = emptyList()
+        }
+        if (year != null && year != Cleanup.UNDATED) {
+            val locale = locale()
+            fun called(m: Int) = Month.of(m).getDisplayName(TextStyle.FULL_STANDALONE, locale).replaceFirstChar { it.titlecase(locale) }
+            Choice(R.string.month, month?.let(::called) ?: stringResource(R.string.all_months), month != null, {
+                val counts = (if (kind.groups) offered.map { it.items[0] } else offered.flatMap { it.items }).groupingBy { it.month }.eachCount()
+                listOf(Option<Int?>(null, stringResource(R.string.all_months), "${counts.values.sum()}")) +
+                    (1..12).filter { it in counts || it == month }.map { Option(it, called(it), "${counts[it] ?: 0}") }
+            }) { month = it; picked = emptyList() }
+        }
+        if (kind == Sort.VIDEOS) {
+            @Composable
+            fun called(m: String?) = if (m == null) stringResource(R.string.all_makers) else m.ifEmpty { stringResource(R.string.maker_unknown) }
+            Choice(R.string.maker, called(maker), maker != null, {
+                val videos = offered.flatMap { it.items }.filter { month == null || it.month == month }
+                val by = videos.groupBy { found?.makers?.get(it.id).orEmpty() }
+                listOf(Option<String?>(null, called(null), count(videos))) + (by.keys + setOfNotNull(maker))
+                    .sortedByDescending { m -> by[m].orEmpty().sumOf { found?.sizes?.get(it.id) ?: 0 } }.map { Option(it, called(it), count(by[it].orEmpty())) }
+            }) { maker = it; picked = emptyList() }
+        }
+        if (kind == Sort.COPIES) Choice(R.string.groups, stringResource(likeness.title), likeness != Likeness.ALL, {
+            Likeness.entries.map { l -> Option(l, stringResource(l.title), "${found?.copies.orEmpty().count { l == Likeness.ALL || it.same == (l == Likeness.SAME) }}") }
+        }) { likeness = it; picked = emptyList() }
+        if (kind == Sort.KINDS) {
+            fun count(what: What, whom: Whom) = "${found?.run { all.count { shows(it, what, seen.kinds) && shows(it, whom) } } ?: 0}"
+            Choice(R.string.what, stringResource(sought.title), sought != What.ANY, {
+                // what only Studio knows is not offered without it
+                What.entries.filter { it.kind == null || studio != null }.map { w ->
+                    Option(w, stringResource(w.title), if (w == What.ANY || w.kind != null && seen.kinds == null) null else count(w, whom))
+                }
+            }) { what = it; picked = emptyList() }
+            Choice(R.string.whom, stringResource(whom.title), whom != Whom.ANYONE, {
+                Whom.entries.map { w -> Option(w, stringResource(w.title), if (w == Whom.ANYONE) null else count(sought, w)) }
+            }) { whom = it; picked = emptyList() }
+        }
     }
     LazyColumn(Modifier.weight(1f)) {
         val f = found ?: return@LazyColumn
@@ -167,8 +278,12 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         if (smaller > 0) item {
             TextButton({ small = !small }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (small) R.string.shrink_hide else R.string.shrink_show, smaller)) }
         }
+        if (kind == Sort.KINDS) item { KindNotes(sought, whom, seen) }
+        val filtered = month != null || kind == Sort.VIDEOS && maker != null || kind == Sort.COPIES && likeness != Likeness.ALL
         if (groups.isEmpty()) item {
-            Text(stringResource(if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
+            Text(stringResource(if (kind == Sort.KINDS && sought == What.ANY && whom == Whom.ANYONE) R.string.kinds_choose
+                else if (kind == Sort.KINDS || filtered && f.of(kind).any { it.items.isNotEmpty() }) R.string.kinds_none
+                else if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
                 Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (groups.any { it.worse.isNotEmpty() }) item {
@@ -225,15 +340,54 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
 private fun day(shot: Long) = LocalDateTime.ofEpochSecond(shot, 0, ZoneOffset.UTC)
     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale()))
 
+private val Item.month get() = shot?.let { LocalDateTime.ofEpochSecond(it, 0, ZoneOffset.UTC).monthValue }
+
+private fun Suggestions.shows(item: Item, what: What, seen: Kinds?) = when {
+    what.sign != null -> item.id in traits.getValue(what.sign)
+    what.kind != null -> item.id in seen?.of?.get(what.kind).orEmpty()
+    else -> true
+}
+
+private fun Suggestions.shows(item: Item, whom: Whom) = whom.signs.isEmpty() || whom.signs.any { item.id in traits.getValue(it) }
+
+class Option<T>(val value: T, val name: String, val count: String? = null)
+
+/** One filter: says what is [chosen] and opens the rest. [options] are counted only when they are to be seen. */
 @Composable
-private fun Years(years: List<Int>, year: Int?, onPick: (Int?) -> Unit) = Box {
+fun <T> Choice(label: Int, chosen: String, on: Boolean, options: @Composable () -> List<Option<T>>, onPick: (T) -> Unit) = Box {
     var open by remember { mutableStateOf(false) }
-    TextButton({ open = true }) { Text(year?.toString() ?: stringResource(R.string.all_years)) }
+    val name = stringResource(label)
+    FilterChip(on, { open = true }, { Text(chosen, maxLines = 1, overflow = TextOverflow.Ellipsis) }, Modifier.semantics { contentDescription = name },
+        trailingIcon = { Icon(painterResource(R.drawable.ic_open), null, Modifier.size(18.dp)) })
     DropdownMenu(open, { open = false }) {
-        (listOf(null) + years).forEach { y ->
-            DropdownMenuItem({ Text(y?.toString() ?: stringResource(R.string.all_years)) }, { open = false; onPick(y) })
+        options().forEach { o ->
+            DropdownMenuItem({ Text(o.name) }, { open = false; onPick(o.value) },
+                trailingIcon = o.count?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } })
         }
     }
+}
+
+/** How far the list can be trusted. */
+@Composable
+private fun KindNotes(what: What, whom: Whom, seen: Sorting.State) = Column(Modifier.padding(16.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
+    @Composable
+    fun note(text: String, bad: Boolean = false) = Text(text, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    val kinds = seen.kinds
+    if (what.kind != null) {
+        seen.trouble?.let { note(stringResource(it), true) }
+        when {
+            kinds == null -> if (seen.trouble == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            kinds.busy -> {
+                note(stringResource(R.string.kinds_busy))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            !kinds.ready -> note(stringResource(R.string.kinds_no_ai), true)
+            kinds.failed -> note(stringResource(R.string.studio_failed), true)
+            kinds.unread > 0 -> note(stringResource(R.string.kinds_unread, kinds.unread))
+        }
+        note(stringResource(R.string.kinds_guess))
+    } else if (what == What.WHATSAPP) note(stringResource(R.string.kinds_whatsapp))
+    if (whom != Whom.ANYONE) note(stringResource(R.string.kinds_nobody))
 }
 
 @Composable

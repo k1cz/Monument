@@ -163,6 +163,8 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     val filming = Filming(home, viewModelScope, asking::trouble)
 
+    val sorting = Sorting(home, asking::trouble)
+
     val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)

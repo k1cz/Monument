@@ -23,7 +23,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   gets a rotated copy and keeps the original. The original is kept in the phone as well until the device proves that it still has it.
   A date is changed in the device's catalog, not in the file, and the previous one is offered back.
   Rotated and edited photos keep their date: after both changes the device handed out the edited copy instead of the original
-- **Clean-up** of own photos: the same ones, series, blurred ones, screenshots and large videos. Photos taken within 10 seconds of each
+- **Clean-up** of own photos: the same ones, series, blurred ones, screenshots, large videos, and drawings, documents, pictures from WhatsApp or photos
+  without anyone you have named (what is in a photo is told by Monument Studio, the rest the app knows by itself). Filters by year, month, kind of groups
+  and the device that took a video. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
 - **Suggested faces** of a person to confirm or refuse, and another photo for a person
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
@@ -40,7 +42,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   lets you replace any of them and set the title and length, and shows the progress. The film stays on the computer; the phone downloads it to play,
   save or send it
 - **Making large videos smaller** on the computer by Monument Studio, picked in Clean-up or in the library. The app compares pictures of both versions, plays the
-  new one, and only after you confirm that one video does Studio upload it, verify it and put the original in the Monument's trash. Videos made smaller before
+  new one, and only after you confirm does Studio upload it, verify it and put the original in the Monument's trash, one video at a time also when you confirm more of them at once. A card among the albums shows what is being done, also when it was started on the computer. Videos made smaller before
   are left out and labeled with the quality and the saving, as long as Studio on the computer remembers them; other qualities that were tried are shown too
 - **People the device did not see**: "Also in the photo…" says who else is there. It works in the person's photos and in search. The device has no way to
   store it, so the list is kept in the phone and shared with Studio both ways; the official app does not show it
@@ -98,7 +100,7 @@ two minutes. Do not photograph or share it.
 ### Connecting to Monument Studio
 Studio is closed to the network until **Settings → Studio on the phone → Allow access from a phone** is turned on. Then show the code
 there and scan it in the app under **Backup → Connect Studio**. The code works once and for two minutes. The phone gets a key of its own,
-which can only ask for a search, have a photo restored and saved as a copy, have highlights and smaller videos made, replace one video at a time once you confirm it, hand over videos over 50 MB, and share the names and main photos of trips and the people added to photos (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
+which can only ask for a search, have a photo restored and saved as a copy, have highlights and smaller videos made, replace the videos you confirm, tell which photos are drawings or documents, hand over videos over 50 MB, and share the names and main photos of trips and the people added to photos (both ways, the newer choice wins), and can be taken back in Studio at any time. The app recognizes the computer by the key of its certificate
 from the code, sends the words to nobody else, and refuses a Studio that works with another device. Studio answers with numbers of photos,
 the pictures still come from the device.
 

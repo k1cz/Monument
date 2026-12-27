@@ -17,6 +17,7 @@ import json, os, random, re, shutil, subprocess, threading, time, secrets
 import ai_env
 import exif_write
 import pc_backup
+import qwen_edit
 from photo_repair import free_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,7 +158,8 @@ def start(app, p, phone=False, people=False):
         if people:
             cut(job)
     background(job, work, "load")
-    return {"job": job["id"], "ai": ai_ready(), "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat"))}
+    return {"job": job["id"], "ai": ai_ready(), "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat")),
+            "qwen": qwen_edit.size()}
 
 
 def receive(app, name, size):
@@ -306,14 +308,15 @@ def erase(job, raw, after=None):
     return patch("erase", job, after, strokes=strokes(raw))
 
 
-def redraw(job, text, keep=True, after=None):
+def redraw(job, text, keep=True, after=None, model=None):
     """Necha fotku prekreslit podle zadani. keep = popredi zustane z puvodni fotky; kazdy pokus vyjde trochu jinak."""
     text = re.sub(r"\s+", " ", text).strip() if isinstance(text, str) else ""
     if not text:
         raise EditError("Nejdřív napiš, co se má na fotce změnit")
     if len(text) > TEXT:
         raise EditError("Zadání je moc dlouhé, zkus ho zkrátit")
-    return patch("redraw", job, after, text=text, keep=keep is not False, seed=random.randrange(1 << 31))
+    return patch("redraw", job, after, text=text, keep=keep is not False, seed=random.randrange(1 << 31),
+                 **({"model": "qwen"} if model == "qwen" else {}))
 
 
 def color(job, after=None):
@@ -441,7 +444,7 @@ def post(app, path, p):
     if act == "erase":
         return erase(find(p.get("job")), p.get("strokes"), p.get("after"))
     if act == "redraw":
-        return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"))
+        return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"), p.get("model"))
     if act == "color":
         return color(find(p.get("job")), p.get("after"))
     if act == "paint":

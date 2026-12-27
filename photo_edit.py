@@ -282,7 +282,7 @@ def patch(kind, job, after, **spec):
         n, got = len(job["patches"]) + 1, {}
         for msg in spawn(kind, job, rotate=job["rotate"], after=after, id=n, **spec):
             if msg.get("phase") == "done":
-                got = {k: msg[k] for k in "xywhWH"}
+                got = {k: msg[k] for k in (*"xywhWH", "small") if k in msg}       # small = kvuli pameti v mensim rozliseni
             elif msg.get("phase"):
                 job[kind] = {"phase": msg["phase"], "part": msg.get("part", 0)}
         job["patches"][n] = dict(got, id=n)

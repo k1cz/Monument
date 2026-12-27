@@ -5,7 +5,8 @@ edit_worker.py v ai-env. Zapsane podle referencniho kodu autoru (github.com/blac
 knihoven a jen to, co je potreba k uprave jedne fotky.
 
 Vahy maji pres 7 GB a karta 8 GB, proto se na kartu stehuji po blocich: stream() da kazdy blok na kartu tesne pred jeho
-vypoctem a hned po nem ho zase pusti. Vysledek je stejny, jako kdyby se tam vesel cely model.
+vypoctem a hned po nem ho zase pusti. Vysledek je stejny, jako kdyby se tam vesel cely model. Ze stejneho duvodu se i velke
+mezivysledky pocitaji po castech: v siti po PART bodech, v koderu a dekoderu po pruzich fotky (strips), ktere cekaji v RAM.
 """
 import math
 
@@ -16,7 +17,8 @@ from torch import nn
 WIDTH, HEADS, AXIS = 3072, 24, 32
 STEPS = 4               # tolik kroku ma destilovany model
 CELL = 16               # jeden bod site = 16 x 16 bodu fotky
-TILE, LAP = 64, 16      # dekoder: velikost a prekryv dlazdice v bodech site
+PART = 2048             # po tolika bodech site se pocitaji siroke vrstvy
+STRIP = 32_000_000      # tolik hodnot smi mit pruh fotky, ktery je prave na karte
 
 
 def stream(blocks, device):
@@ -98,6 +100,15 @@ class Gated(nn.Module):
         return gated(x)
 
 
+def parts(n):
+    return (slice(a, a + PART) for a in range(0, n, PART))
+
+
+def by_parts(f, x):
+    """f(x) pro vrstvu, ktera pocita kazdy bod zvlast; staci tak zlomek pameti."""
+    return torch.cat([f(x[:, s]) for s in parts(x.shape[1])], 1)
+
+
 def mlp():
     return nn.Sequential(linear(WIDTH, 6 * WIDTH), Gated(), linear(3 * WIDTH, WIDTH))
 
@@ -113,7 +124,7 @@ class Double(nn.Module):
         out = attend(*(torch.cat(p, 2) for p in zip(*parts)), pe)
         n = txt.shape[1]
         img = img + mod_img[2] * self.img_attn.proj(out[:, n:])
-        img = img + mod_img[5] * self.img_mlp((1 + mod_img[4]) * plain_norm(img) + mod_img[3])
+        img = img + mod_img[5] * by_parts(self.img_mlp, (1 + mod_img[4]) * plain_norm(img) + mod_img[3])
         txt = txt + mod_txt[2] * self.txt_attn.proj(out[:, :n])
         txt = txt + mod_txt[5] * self.txt_mlp((1 + mod_txt[4]) * plain_norm(txt) + mod_txt[3])
         return img, txt
@@ -125,8 +136,11 @@ class Single(nn.Module):
         self.linear1, self.linear2, self.norm = linear(WIDTH, 9 * WIDTH), linear(4 * WIDTH, WIDTH), Norm()
 
     def forward(self, x, pe, mod):
-        qkv, wide = self.linear1((1 + mod[1]) * plain_norm(x) + mod[0]).split((3 * WIDTH, 6 * WIDTH), -1)
-        return x + mod[2] * self.linear2(torch.cat((attend(*heads(qkv, self.norm), pe), gated(wide)), -1))
+        y, (narrow, wide) = (1 + mod[1]) * plain_norm(x) + mod[0], self.linear1.weight.split((3 * WIDTH, 6 * WIDTH))
+        out = attend(*heads(F.linear(y, narrow), self.norm), pe)
+        for s in parts(x.shape[1]):
+            out[:, s] = self.linear2(torch.cat((out[:, s], gated(F.linear(y[:, s], wide))), -1))
+        return x + mod[2] * out
 
 
 class Time(nn.Module):
@@ -215,14 +229,54 @@ def group(n):
     return nn.GroupNorm(32, n, 1e-6)
 
 
+def strips(layer, x, norm=None, up=False):
+    """layer(silu(norm(x))) po vodorovnych pruzich: x i vysledek jsou v RAM, na karte je vzdy jen jeden pruh.
+
+    Statistika pro norm se spocita z celeho x a pruhy maji i sousedni radky, takze vysledek je stejny jako vcelku.
+    up = x se predtim dvakrat zvetsi. Vrstva s krokem 2 ma prazdny radek jen dole a sloupec jen vpravo.
+    """
+    home, k, step = layer.weight.device, layer.kernel_size[0], layer.stride[0]
+    before, after = (k // 2, k // 2) if step == 1 else (0, 1)
+    zoom = 2 if up else 1
+    rows = x.shape[2] * zoom
+    size = max(8, STRIP // (max(x.shape[1], layer.out_channels) * x.shape[3] * zoom) // 2 * 2)
+    if norm:
+        total, stats = x.shape[2] * x.shape[3] * x.shape[1] // norm.num_groups, []
+        for a in range(0, x.shape[2], size):
+            part = x[:, :, a:a + size].to(home).float().view(norm.num_groups, -1)
+            var, mean = torch.var_mean(part, 1, correction=0)
+            stats.append((part.shape[1] / total, var.double(), mean.double()))
+        mean = sum(n * m for n, _, m in stats)
+        var = sum(n * (v + m * m) for n, v, m in stats) - mean * mean
+        wide = lambda v: v.float().repeat_interleave(x.shape[1] // norm.num_groups)[:, None, None]
+        mean, scale = wide(mean), wide((var + norm.eps).rsqrt()) * norm.weight.float()[:, None, None]
+        shift = norm.bias.float()[:, None, None]
+    out = None
+    for a in range(0, rows // step, size):
+        b = min(a + size, rows // step)
+        lo, hi = a * step - before, (b - 1) * step - before + k
+        top, end = max(lo, 0), min(hi, rows)
+        part = x[:, :, top // zoom:-(-end // zoom)].to(home)
+        if norm:
+            part = F.silu(((part.float() - mean) * scale + shift).to(x.dtype))
+        if up:
+            part = F.interpolate(part, scale_factor=2., mode="nearest")[:, :, top % 2:][:, :, :end - top]
+        part = F.conv2d(F.pad(part, (before, after, top - lo, hi - end)) if k > 1 else part, layer.weight, layer.bias, step)
+        if out is None:
+            out = torch.empty(1, part.shape[1], rows // step, part.shape[3], dtype=part.dtype)
+        out[:, :, a:b] = part.cpu()
+    return out
+
+
 class Res(nn.Module):
     def __init__(self, a, b):
         super().__init__()
         self.norm1, self.conv1, self.norm2, self.conv2 = group(a), conv(a, b), group(b), conv(b, b)
-        self.conv_shortcut = conv(a, b, 1) if a != b else nn.Identity()
+        self.conv_shortcut = conv(a, b, 1) if a != b else None
 
     def forward(self, x):
-        return self.conv_shortcut(x) + self.conv2(F.silu(self.norm2(self.conv1(F.silu(self.norm1(x))))))
+        y = strips(self.conv2, strips(self.conv1, x, self.norm1), self.norm2)
+        return y.add_(strips(self.conv_shortcut, x) if self.conv_shortcut else x)
 
 
 class Look(nn.Module):
@@ -232,9 +286,10 @@ class Look(nn.Module):
         self.to_q, self.to_k, self.to_v = nn.Linear(512, 512), nn.Linear(512, 512), nn.Linear(512, 512)
 
     def forward(self, x):
+        x = x.to(self.group_norm.weight.device)         # uprostred site je obrazek maly, vejde se cely
         y = self.group_norm(x).flatten(2).transpose(1, 2)
         y = self.to_out[0](F.scaled_dot_product_attention(*(f(y)[:, None] for f in (self.to_q, self.to_k, self.to_v)))[:, 0])
-        return x + y.transpose(1, 2).view_as(x)
+        return (x + y.transpose(1, 2).view_as(x)).cpu()
 
 
 class Middle(nn.Module):
@@ -252,7 +307,7 @@ class Resize(nn.Module):
         self.up, self.conv = up, conv(n, n, 3, 1 if up else 2)
 
     def forward(self, x):
-        return self.conv(F.interpolate(x, scale_factor=2., mode="nearest") if self.up else F.pad(x, (0, 1, 0, 1)))
+        return strips(self.conv, x, up=self.up)
 
 
 class Level(nn.Module):
@@ -280,10 +335,10 @@ class Half(nn.Module):
         self.conv_norm_out, self.conv_out = group(sizes[-1]), conv(sizes[-1], 3 if up else 64)
 
     def forward(self, x):
-        x = self.conv_in(x)
+        x = strips(self.conv_in, x)
         for m in (self.mid_block, *self.up_blocks) if self.up else (*self.down_blocks, self.mid_block):
             x = m(x)
-        return self.conv_out(F.silu(self.conv_norm_out(x)))
+        return strips(self.conv_out, x, self.conv_norm_out)
 
 
 class Codec(nn.Module):
@@ -298,36 +353,11 @@ class Codec(nn.Module):
     def encode(self, x):
         """x = fotka (1, 3, H, W) v rozsahu -1 az 1, strany delitelne CELL"""
         s, m = self.scale()
-        return (F.pixel_unshuffle(self.quant_conv(self.encoder(x)).chunk(2, 1)[0], 2) - m) / s
+        return (F.pixel_unshuffle(self.quant_conv(self.encoder(x).to(s)).chunk(2, 1)[0], 2) - m) / s
 
-    def decode(self, z, tiled=True):
-        """Vetsi obrazek po dlazdicich, ktere se v prekryvu plynule prolnou, jinak by se na kartu nevesel."""
+    def decode(self, z):
         s, m = self.scale()
-        z = z * s + m
-        one = lambda part: self.decoder(self.post_quant_conv(F.pixel_shuffle(part, 2)))
-        h, w = z.shape[-2:]
-        if not tiled or max(h, w) <= TILE + LAP:
-            return one(z).float().cpu()
-
-        def starts(n):
-            k = max(1, math.ceil((n - LAP) / (TILE - LAP)))
-            return [round(i * (n - TILE) / (k - 1)) if k > 1 else 0 for i in range(k)]
-
-        def ramp(n, a, size):       # vaha dlazdice: na kraji obrazku plna, jinde nabiha
-            c = torch.arange(size * CELL) + .5
-            up = torch.ones(size * CELL) if a == 0 else (c / (LAP * CELL)).clamp(max=1)
-            down = torch.ones(size * CELL) if a + size >= n else ((size * CELL - c) / (LAP * CELL)).clamp(max=1)
-            return torch.minimum(up, down)
-        out, total = torch.zeros(1, 3, h * CELL, w * CELL), torch.zeros(1, 1, h * CELL, w * CELL)
-        for y in starts(h):
-            for x in starts(w):
-                part = z[..., y:y + TILE, x:x + TILE]
-                a, b = part.shape[-2:]
-                k = ramp(h, y, a)[:, None] * ramp(w, x, b)
-                here = (..., slice(y * CELL, (y + a) * CELL), slice(x * CELL, (x + b) * CELL))
-                out[here] += one(part).float().cpu() * k
-                total[here] += k
-        return out / total
+        return self.decoder(self.post_quant_conv(F.pixel_shuffle(z * s + m, 2)).cpu()).float()
 
 
 def fill(net, weights, device=None, kind=None):

@@ -65,4 +65,7 @@ def draw(im, folder, seed, say):
     old = gray(im)
     # vybledly skan dostane model s plnym kontrastem, jinak barvy sotva naznaci; do vysledku jde puvodni jas
     clear = ImageOps.autocontrast(old, cutoff=.5).convert("RGB")
-    return join(old, text_edit.paint(clear, lambda reader: ASK, folder, seed, say))
+    new = text_edit.paint(clear, lambda reader: ASK, folder, seed, say)
+    out = join(old, new)
+    out.info.update(new.info)
+    return out

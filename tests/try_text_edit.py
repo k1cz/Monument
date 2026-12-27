@@ -5,6 +5,7 @@
 Druhy parametr je Studio, jehoz zamek na kartu se ma pouzit, kdyz zkouska bezi z jine slozky.
 """
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -17,8 +18,16 @@ import repair_worker        # noqa: E402
 import text_edit            # noqa: E402
 
 PHOTOS = {"zeny": "b323df325fa99954", "turisti": "bf5d9fdef70c9334"}       # Open Images, CC BY
-RUNS = (("turisti", "Udělej z toho zimu, všude leží sníh", True, 1_500_000), ("turisti", "Přidej do pozadí jezero", True, 1_500_000),
-        ("zeny", "Převeď to na akvarel", False, 1_500_000), ("zeny", "Svlékni je", False, 1_500_000))
+WINTER = "Udělej z toho zimu, všude leží sníh"
+SIZES = text_edit.SIZES
+# fotka, zadani (None = kolorovat), okoli, velikosti ke zkouseni, kolik MB karty nechat volnych (ostatni zabere druhy proces)
+RUNS = (("turisti", WINTER, True, SIZES[:1], 0), ("turisti", WINTER, True, ((SIZES[1][0], 0),), 0), ("turisti", WINTER, True, ((SIZES[2][0], 0),), 0),
+        ("zeny", None, False, SIZES, 0), ("zeny", "Převeď to na akvarel", False, SIZES, 0),
+        ("turisti", WINTER, True, SIZES, 3000), ("turisti", WINTER, True, SIZES, 2300), ("zeny", None, False, SIZES, 1600))
+FILL = """import sys, torch
+x = torch.empty(int(sys.argv[1]) << 20, dtype=torch.uint8, device="cuda").fill_(1)
+print("ok", flush=True)
+sys.stdin.read()"""
 
 
 def main():
@@ -34,7 +43,7 @@ def main():
     start = time.time()
     text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
     print("modely pripravene za {:.0f} s".format(time.time() - start), flush=True)
-    for n, (name, text, keep, area) in enumerate(RUNS):
+    for n, (name, text, keep, sizes, leave) in enumerate(RUNS):
         folder = os.path.join(out, str(n))
         os.makedirs(folder, exist_ok=True)
         source = os.path.join(folder, "source.jpg")
@@ -43,15 +52,21 @@ def main():
             f.write(r.read())
         with Image.open(source) as im:      # velikost jako z mobilu
             im.convert("RGB").resize((4000, round(4000 * im.height / im.width)), Image.Resampling.LANCZOS).save(source, quality=92)
-        text_edit.AREA = area
+        text_edit.SIZES = sizes
+        filler, rest = None, repair_worker.free_memory(total)
+        if leave and rest > leave + 500:        # druhy proces zabere asi 400 MB i sam pro sebe
+            filler = subprocess.Popen([sys.executable, "-c", FILL, str(rest - leave - 400)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            filler.stdout.readline()
         free, low, stop = repair_worker.free_memory(total), [total], threading.Event()
 
         def watch():
             while not stop.wait(.5):
                 low[0] = min(low[0], repair_worker.free_memory(total))
-        first, begin = [], time.time()
+        first, begin, small = [], time.time(), []
 
         def say(**k):
+            if k.get("small"):
+                small.append(1)
             if k.get("part") and not first:
                 first.append(time.time() - begin)
         repair_worker.say = say
@@ -60,14 +75,17 @@ def main():
         t.start()
         error = ""
         try:
-            edit_worker.redraw({"dir": folder, "models": os.path.join(ai_env.MODEL_DIR, "cutout"), "text": text, "keep": keep, "seed": 5, "id": 1})
+            job = {"dir": folder, "models": os.path.join(ai_env.MODEL_DIR, "cutout"), "text": text, "keep": keep, "seed": 5, "id": 1}
+            (edit_worker.redraw if text else edit_worker.color)(job)
         except SystemExit as e:
             error = str(e)
         finally:
             stop.set()
             t.join()
-        print("{} | {} | okoli={} | {:.1f} Mpx | celkem {:.0f} s, do prvniho bloku {:.0f} s | pamet: volno pred {} MB, nejmene volno {} MB, PyTorch {} MB {}".format(
-            name, text, keep, area / 1e6, time.time() - begin, first[0] if first else -1, free, low[0], torch.cuda.max_memory_reserved() >> 20, error), flush=True)
+            if filler:
+                filler.communicate()
+        print("{} | {} | okoli={} | {} Mpx{} | celkem {:.0f} s, do prvniho bloku {:.0f} s | pamet: volno pred {} MB, nejmene volno {} MB, PyTorch {} MB (obsazeno {}) {}".format(
+            name, text, keep, "/".join(str(a / 1e6) for a, _ in sizes), " (zmenseno)" if small else "", time.time() - begin, first[0] if first else -1, free, low[0], torch.cuda.max_memory_reserved() >> 20, torch.cuda.max_memory_allocated() >> 20, error), flush=True)
         if not error:
             with Image.open(source) as im, Image.open(os.path.join(folder, "patch_1.png")) as p:
                 im = im.convert("RGB")

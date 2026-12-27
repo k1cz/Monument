@@ -192,7 +192,7 @@ def redraw(job):
 def whole(job, out, icc):
     """Ulozi zaplatu pres celou fotku."""
     out.convert("RGBA").save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
-    base.say(phase="done", x=0, y=0, w=out.width, h=out.height, W=out.width, H=out.height)
+    base.say(phase="done", x=0, y=0, w=out.width, h=out.height, W=out.width, H=out.height, **({"small": True} if out.info.get("small") else {}))
 
 
 def color(job):

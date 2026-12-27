@@ -81,7 +81,11 @@ internal fun InputStream.skipFully(count: Long) {
     }
 }
 
-data class Sent(val id: Long?, val fresh: Boolean)
+/** The smaller version of a video that Studio stored in place of the original: the item on the device, its size and its content. */
+data class Smaller(val id: Long, val size: Long, val sha1: String)
+
+/** [smaller] when the device got a smaller version, so the original is only in the phone. */
+data class Sent(val id: Long?, val fresh: Boolean, val smaller: Smaller? = null)
 
 class Uploader(
     private val device: Device,
@@ -222,6 +226,30 @@ class Uploader(
             r.status == 200 && (kind != null || id != null) -> Answer(Sent(id, true), null)
             else -> throw DeviceException(r.message ?: "HTTP ${r.status}", r.status)
         }
+    }
+
+    /** Whether the device gives out a video of this size: its start, middle and end. */
+    fun gives(id: Long, size: Long): Same = try {
+        val length = minOf(PROBE.toLong(), size).toInt()
+        val checks = listOf(0L, (size - length) / 2, size - length).distinct().map { from ->
+            pause(1000)
+            device.piece(id, from, length) { input, start, total ->
+                val there = if (total == size && start == from) input.fill(length) else ByteArray(0)
+                when {
+                    total != null && total != size -> Same.NO
+                    there.size < length -> Same.UNKNOWN
+                    // every video begins with a box of this name
+                    from == 0L && (length < 8 || String(there, 4, 4, Charsets.ISO_8859_1) != "ftyp") -> Same.NO
+                    else -> Same.YES
+                }
+            }
+        }
+        if (Same.NO in checks) Same.NO else if (checks.all { it == Same.YES }) Same.YES else Same.UNKNOWN
+    } catch (e: DifferentDevice) {
+        throw e
+    } catch (e: DeviceException) {
+        if (e.status == 0 || e.status >= 500) throw e
+        Same.UNKNOWN
     }
 
     enum class Same { YES, NO, UNKNOWN }

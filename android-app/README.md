@@ -78,8 +78,9 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
 - **Free up space**: backed up photos and videos older than a chosen age can leave the phone. Nothing is selected in advance. What the app
   remembers is only good for the offer: before deleting, every selected file is read again in the phone and compared with the device (SHA-1
   in a fresh catalog and the start and end of the original; a video known by its name only is compared at nine places), the device must have
-  had it for at least a day, and a last look at the catalog follows the confirmation. Files go to Android's trash for 30 days. Videos that
-  Studio stored in a smaller version are not offered
+  had it for at least a day, and a last look at the catalog follows the confirmation. Files go to Android's trash for 30 days. Videos over 50 MB
+  that Studio stored in a smaller version (switched on in Studio) count as backed up; here they are marked as the last copy in full quality,
+  left out of "select all", and can go only when Studio confirms the pair and the device gives out exactly that item
 - **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
   guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)

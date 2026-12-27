@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -39,6 +40,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -95,6 +98,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.toColorInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
@@ -106,7 +110,7 @@ import app.homephotos.core.Tune
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private enum class Part(val title: Int) { LOOK(R.string.retouch_look), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
+private enum class Part(val title: Int) { LOOK(R.string.retouch_look), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
 
 /** Prepared words: a button, what it writes and whether the foreground stays. */
 private val IDEAS = listOf(Triple(R.string.idea_winter, R.string.idea_winter_text, true), Triple(R.string.idea_autumn, R.string.idea_autumn_text, true), Triple(R.string.idea_night, R.string.idea_night_text, true),
@@ -125,6 +129,11 @@ private val Tint.title get() = when (this) {
     Tint.DRAMA -> R.string.tint_drama
 }
 
+private val INKS = listOf("#ffffff" to R.string.ink_white, "#111111" to R.string.ink_black, "#8a8d95" to R.string.ink_gray, "#e53935" to R.string.ink_red, "#fb8c00" to R.string.ink_orange,
+    "#fdd835" to R.string.ink_yellow, "#43a047" to R.string.ink_green, "#1e88e5" to R.string.ink_blue, "#8e24aa" to R.string.ink_purple, "#f48fb1" to R.string.ink_pink, "#6d4c41" to R.string.ink_brown,
+    "#e0ac84" to R.string.ink_skin)
+private const val THING = 200
+
 private val COLORS = listOf(Color.White, Color(0xFFE9E4DA), Color(0xFFBFC5CE), Color.Black, Color(0xFF26364D), Color(0xFF7FA8D1), Color(0xFF6F9A7B), Color(0xFFE8C46A), Color(0xFFD98C7A), Color(0xFFB48EAD))
 
 @Composable
@@ -133,6 +142,8 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
     val lines by work.lines.collectAsStateWithLifecycle()
     var brush by rememberSaveable { mutableIntStateOf(14) }
     var add by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var ink by rememberSaveable { mutableStateOf("#e53935") }
+    var rub by rememberSaveable { mutableStateOf(false) }
     val s by work.state.collectAsStateWithLifecycle()
     val edit by work.edit.collectAsStateWithLifecycle()
     var part by rememberSaveable { mutableStateOf(Part.LOOK) }
@@ -153,6 +164,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
             picture != null -> Shown(work, picture, s, edit, part == Part.CUT, when {
                 s.phase != null -> null
                 part == Part.ERASE -> Brush(brush, RED)
+                part == Part.PAINT -> if (rub) Brush(brush, Color(0x99FFFFFF), ink = "") else Brush(brush, Color(ink.toColorInt()), ink = ink)
                 masking -> Brush(brush, if (add == true) GREEN else RED, add == true)
                 else -> null
             }, if (part == Part.ERASE) lines else emptyList())
@@ -198,6 +210,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
             Part.TUNE -> Tuning(work, edit.tune)
             Part.CUT -> Cutting(work, edit)
             Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
+            Part.PAINT -> Painting(model, work, s, edit, ink, { ink = it; rub = false }, rub, { rub = it }, brush) { brush = it }
             Part.ERASE -> if (connected(model)) Eraser(work, s, edit, lines.isNotEmpty(), brush) { brush = it }
             Part.WORDS -> if (connected(model)) Words(work, s, edit, lines.isEmpty())
             Part.COLORS -> if (connected(model)) Colors(work, s, edit, lines.isEmpty())
@@ -227,7 +240,7 @@ private val RED = Color(0xFFFF2B3A)
 private val GREEN = Color(0xFF37D67A)
 
 /** What a finger paints: [size] is in dp to each side. */
-private data class Brush(val size: Int, val color: Color, val add: Boolean = false)
+private data class Brush(val size: Int, val color: Color, val add: Boolean = false, val ink: String? = null)
 
 /** The part of the photo inside of [c] is shown [at] this place of the screen. */
 private class Spread(val at: Rect, val c: Cut, val level: Leveled) {
@@ -274,7 +287,7 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
                 val area = size.toSize()
                 val points = mutableListOf(from)
                 var two = false
-                fun line(): Line? = brush?.let { b -> spread(area).let { on -> Line((b.size.dp.toPx() / on.scale).coerceIn(.001f, .9f), points.map(on::place), b.add) } }
+                fun line(): Line? = brush?.let { b -> spread(area).let { on -> Line((b.size.dp.toPx() / on.scale).coerceIn(.001f, .9f), points.map(on::place), b.add, b.ink) } }
                 live = line()
                 do {
                     val e = awaitPointerEvent()
@@ -311,14 +324,23 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
             draw(shown, at)
             if (framed) frame(work.cut(edit), at, Leveled(work.ratio, edit.angle).whole)
         }
-        if (!held && !cutting && (lines.isNotEmpty() || live != null)) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = .55f; compositingStrategy = CompositingStrategy.Offscreen }) {
+        // painted lines that the picture does not have yet
+        val fresh = edit.paint.takeIf { it.size > s.inked.size && it.subList(0, s.inked.size) == s.inked }?.drop(s.inked.size).orEmpty() + listOfNotNull(live?.takeIf { it.ink != null })
+        if (!held && !cutting && fresh.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
             val on = spread(size)
-            (lines + listOfNotNull(live)).forEach { l ->
-                val path = Path().apply { l.points.map(on::point).forEachIndexed { n, p -> if (n == 0) { moveTo(p.x, p.y); lineTo(p.x + .1f, p.y) } else lineTo(p.x, p.y) } }
-                drawPath(path, if (live != null && brush != null) brush.color else RED, style = Stroke(2 * l.r * on.scale, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            clipRect(on.at.left, on.at.top, on.at.right, on.at.bottom) {
+                fresh.forEach { l -> line(l, on, if (l.ink.isNullOrEmpty()) Color(0x99FFFFFF) else Color(l.ink!!.toColorInt())) }
             }
+        } else if (!held && !cutting && (lines.isNotEmpty() || live != null)) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = .55f; compositingStrategy = CompositingStrategy.Offscreen }) {
+            val on = spread(size)
+            (lines + listOfNotNull(live)).forEach { l -> line(l, on, if (live != null && brush != null) brush.color else RED) }
         }
     }
+}
+
+private fun DrawScope.line(l: Line, on: Spread, color: Color) {
+    val path = Path().apply { l.points.map(on::point).forEachIndexed { n, p -> if (n == 0) { moveTo(p.x, p.y); lineTo(p.x + .1f, p.y) } else lineTo(p.x, p.y) } }
+    drawPath(path, color, style = Stroke(2 * l.r * on.scale, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 /** Moving the frame and pulling its corners. */
@@ -466,11 +488,67 @@ private fun connected(model: Model): Boolean {
 }
 
 @Composable
-private fun Buttons(content: @Composable RowScope.() -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), content = content)
+private fun Buttons(content: @Composable RowScope.() -> Unit) = FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) { content() }
 
 @Composable
 private fun Unpatch(work: PhotoWork, s: Retouched, edit: Retouch) {
     if (edit.patches.isNotEmpty()) OutlinedButton(work::unpatch, enabled = s.phase == null) { Text(stringResource(R.string.editing_back)) }
+}
+
+/** Painting is done by the phone alone, only a real thing is made of it by Studio. */
+@Composable
+private fun Painting(model: Model, work: PhotoWork, s: Retouched, edit: Retouch, ink: String, onInk: (String) -> Unit, rub: Boolean, onRub: (Boolean) -> Unit, brush: Int, onBrush: (Int) -> Unit) {
+    var mix by remember { mutableStateOf(false) }
+    val painted = edit.paint.isNotEmpty() && s.phase == null
+    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(6.dp)) {
+        val own = INKS.none { it.first == ink }
+        (if (own) listOf(ink to R.string.ink_other) else emptyList()).plus(INKS).forEach { (c, title) ->
+            val on = !rub && c == ink
+            val name = stringResource(title)
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(c.toColorInt())).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                .selectable(on, role = Role.RadioButton) { onInk(c) }.semantics { contentDescription = name })
+        }
+        TextButton({ mix = true }) { Text(stringResource(R.string.ink_other)) }
+    }
+    Buttons {
+        FilterChip(rub, { onRub(!rub) }, { Text(stringResource(R.string.paint_rub)) })
+        OutlinedButton({ work.unink(all = false) }, enabled = painted) { Text(stringResource(R.string.line_back)) }
+        OutlinedButton({ work.unink(all = true) }, enabled = painted) { Text(stringResource(R.string.paint_clear)) }
+    }
+    Slide(R.string.brush_size, brush, 3, 48, 14, onBrush)
+    Hint(R.string.paint_text)
+    Text(stringResource(R.string.real), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleSmall)
+    if (connected(model)) {
+        var thing by rememberSaveable { mutableStateOf("") }
+        val keys = LocalSoftwareKeyboardController.current
+        val again = work.again(edit)
+        OutlinedTextField(thing, { thing = it.take(THING) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text(stringResource(R.string.real_what)) }, placeholder = { Text(stringResource(R.string.real_hint)) }, singleLine = true)
+        Buttons {
+            Button({ keys?.hide(); work.real(thing.trim()) }, enabled = s.phase == null && (again || edit.paint.any { !it.ink.isNullOrEmpty() })) { Text(stringResource(if (again) R.string.real_again else R.string.real_go)) }
+            Unpatch(work, s, edit)
+        }
+        Hint(R.string.real_text)
+        Hint(R.string.real_note)
+    }
+    if (mix) Mixing(ink, { mix = false }, onInk)
+}
+
+@Composable
+private fun Mixing(ink: String, onDismiss: () -> Unit, onInk: (String) -> Unit) {
+    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(ink.toColorInt(), it) } }
+    var hue by remember { mutableIntStateOf(start[0].roundToInt()) }
+    var full by remember { mutableIntStateOf((start[1] * 100).roundToInt()) }
+    var light by remember { mutableIntStateOf((start[2] * 100).roundToInt()) }
+    val color = Color.hsv(hue.toFloat().coerceIn(0f, 360f), full / 100f, light / 100f)
+    AlertDialog(onDismiss, title = { Text(stringResource(R.string.ink_other)) }, text = {
+        Column {
+            Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(color))
+            Slide(R.string.ink_hue, hue, 0, 360, start[0].roundToInt()) { hue = it }
+            Slide(R.string.tune_saturation, full, 0, 100, (start[1] * 100).roundToInt()) { full = it }
+            Slide(R.string.tune_light, light, 0, 100, (start[2] * 100).roundToInt()) { light = it }
+        }
+    }, confirmButton = { TextButton({ onDismiss(); onInk("#%06x".format(color.toArgb() and 0xffffff)) }) { Text(stringResource(R.string.done)) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable

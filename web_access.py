@@ -10,9 +10,10 @@ ho preda stejnemu kodu, ktery obsluhuje stranku na pocitaci.
   prihlaseni  QR kod z obrazovky pocitace s jednorazovym heslem; prohlizec za nej dostane cookie, na disku je jen jeji otisk
   adresy      jen domaci site a VPN, i kdyby nekdo port otevrel na routeru
   cizi weby   cookie je SameSite=Strict, Host musi byt adresa, na kterou spojeni prislo, a zapis jen ze stranky Studia
-  jen doma    co je v ONLY_HERE, jde jen na pocitaci: klice, prihlasovani dalsich zarizeni, aktualizace a otevirani oken
+  jen doma    co je v ONLY_HERE, jde jen na pocitaci: klice, prihlasovani dalsich zarizeni a otevirani oken
+  aktualizace jde i odsud (updates.py). Kdyz po ni tenhle vstup neodpovida, verze se vrati, protoze zdalky by to nikdo nespravil
 """
-import ipaddress, json, os, threading, time, urllib.parse
+import http.client, ipaddress, json, os, ssl, threading, time, urllib.parse
 
 import phone_link
 
@@ -26,7 +27,7 @@ COOKIE_LIFE = 400 * 86400       # dele prohlizece cookie nedrzi
 QUIET = 60              # jak dlouho smi prihlasene spojeni mlcet (s)
 MOST_UNKNOWN = 1 << 16  # kolik se od neprihlaseneho docte, nez se spojeni zavre
 VPN = [ipaddress.ip_network("100.64.0.0/10")]           # adresy, ktere rozdava treba Tailscale
-ONLY_HERE = {"/update", "/api/update", "/api/scan", "/api/raw", "/api/share", "/api/phones", "/api/phones_code", "/api/phone_code",
+ONLY_HERE = {"/api/scan", "/api/raw", "/api/share", "/api/phones", "/api/phones_code", "/api/phone_code",
              "/api/web", "/api/web_code", "/api/export_open", "/api/film_open", "/api/collage_open"}
 ONLY_HERE_POST = ONLY_HERE | {"/api/config"}        # cteni nastaveni klic nevraci
 
@@ -73,6 +74,17 @@ class Access(phone_link.Link):
         super().stop()
         if server:
             server.cut()
+
+    def answers(self):
+        """Dostane se sem prohlizec? Zkusi to sam u sebe stejnou cestou, tedy i pres sifrovani."""
+        c = http.client.HTTPSConnection("127.0.0.1", self.port, context=ssl._create_unverified_context(), timeout=10)
+        try:
+            c.request("GET", "/pair")
+            return c.getresponse().status == 200
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            c.close()
 
     def status(self):
         with self.lock:

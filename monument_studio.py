@@ -3468,7 +3468,7 @@ input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px;margin:0}
 label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);cursor:pointer;white-space:nowrap}
 .muted{color:var(--dim)}
 .app{display:flex;height:100%}
-.remote #updBtn,.remote .nav a[href="#explorer"]{display:none}
+.remote .nav a[href="#explorer"]{display:none}
 .side{width:210px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .brand{padding:17px 16px 11px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:9px}
 .brand i{width:11px;height:11px;border-radius:3px;background:var(--acc)}
@@ -3834,7 +3834,7 @@ const EN={
 'Oblíbené':'Favorites','Koš':'Trash','Zařízení':'Device','Nastavení':'Settings','Připojuji':'Connecting',
 '← Zpět':'← Back','Synchronizovat':'Sync','Synchronizuji':'Syncing…',
 'Pozastavuji':'Pausing','Monument neodpovídá, zkouším to znovu':'The Monument is not responding, trying again',
-'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Uživatel {0}':'User {0}','(ty)':'(you)',
+'Čí fotky zobrazit':'Whose photos to show','Všichni uživatelé':'All users','Všichni':'All','Uživatel {0}':'User {0}','(ty)':'(you)',
 'Od tohohle uživatele tu nic není.':'Nothing here from this user.',
 'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Studio only shows your own trash. Another user\'s trash is visible only from their account.',
 'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':'Only your own photos can be cleaned up. Switch to yourself at the top of the menu.',
@@ -3942,12 +3942,12 @@ const EN={
 'Záznam chyb':'Error log','Stáhnout záznam':'Download the log',
 'Studio si zapisuje chyby, pomalé odpovědi a zaseknutí. Zůstává to jen v tomhle počítači ve složce logs. Když se něco pokazí, stáhni záznam a pošli ho. Klíč k zařízení ani jména lidí v něm nejsou, názvy souborů tam ale být můžou.':'Studio writes down errors, slow answers and freezes. The log stays only on this computer in the logs folder. When something goes wrong, download it and send it. It does not contain the device key or names of people, but it may contain file names.',
 'Připojit telefon':'Connect a phone','Zobrazit kód':'Show code','QR kód':'QR code','V appce klepni na Naskenovat kód a namiř na obrazovku.':'In the app, tap Scan code and point it at the screen.',
-'Studio v prohlížeči mobilu':'Studio in a phone browser','Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče, aktualizace Studia a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.':'This page then opens on a phone or another computer too, at home or over a VPN. Each device signs in once with a code from this screen and can do almost everything you can here, including deleting photos. Keys, Studio updates and signing in more devices stay on this computer only. Do not open the port to the internet on your router.',
+'Studio v prohlížeči mobilu':'Studio in a phone browser','Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.':'This page then opens on a phone or another computer too, at home or over a VPN. Each device signs in once with a code from this screen and can do almost everything you can here, including deleting photos. Keys and signing in more devices stay on this computer only. Do not open the port to the internet on your router.',
 'Adresa':'Address','Povolit přístup z jiných zařízení':'Allow access from other devices','Povolit přístup z jiných zařízení?':'Allow access from other devices?','Přihlásit zařízení':'Sign in a device','přihlášené {0}':'signed in {0}','Odhlásit':'Sign out','Odhlásit zařízení?':'Sign out the device?',
 'Studio začne odpovídat i mimo tenhle počítač, ale jen přihlášeným zařízením z domácí sítě a VPN. Windows se může zeptat na povolení, stačí soukromé sítě.':'Studio will also answer outside this computer, but only signed-in devices from the home network and VPN. Windows may ask for permission; private networks are enough.',
 'Naskenuj kód fotoaparátem mobilu a otevři odkaz. Prohlížeč napřed varuje, že certifikát nezná: Studio si ho vyrobilo samo. Zvol Rozšířená nastavení a Pokračovat.':'Scan the code with the phone camera and open the link. The browser first warns that it does not know the certificate: Studio made it itself. Choose Advanced and Proceed.',
 'Kód platí jen jednou a za 5 minut zmizí. Kdo ho naskenuje, dostane se do Studia.':'The code works once and disappears in 5 minutes. Whoever scans it gets into Studio.','Pro další použití ho bude potřeba znovu přihlásit kódem.':'To use it again you will need to sign it in with a code.',
-'Studio z jiného zařízení':'Studio from another device','Připojení k Monumentu, síťová složka, aktualizace Studia a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.':'The connection to the Monument, the network folder, Studio updates and signed-in devices are set only on the computer that runs Studio.',
+'Studio z jiného zařízení':'Studio from another device','Připojení k Monumentu, síťová složka a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.':'The connection to the Monument, the network folder and signed-in devices are set only on the computer that runs Studio.',
 'Tohle jde jen přímo na počítači se Studiem':'This works only on the computer that runs Studio','Tohle zařízení není přihlášené':'This device is not signed in',
 'Soubor web_access.json je poškozený, přístup z jiných zařízení je vypnutý':'The file web_access.json is damaged, access from other devices is off','Nejdřív přístup z jiných zařízení zapni':'Turn on access from other devices first','Přihlášených zařízení už je moc, nějaké nejdřív odhlas':'Too many devices are signed in, sign one out first',
 'Studio v telefonu':'Studio on the phone','Appka se může ptát Studia na hledání podle obsahu, nechat si tu opravit fotku, jejíž kopii pak Studio uloží do Monumentu, složit sestřih, který zůstane v tomto počítači a jde stáhnout do telefonu, zmenšit velká videa a předat videa nad 50 MB, která Studio zkopíruje přes síťovou složku do Monumentu. Originál zmenšeného videa jde do koše, až když výměnu u toho videa v telefonu potvrdíš. Společné mají i názvy a hlavní fotky výletů a značky „na fotce je i…“, které může appka měnit. Bere si odsud i svou novou verzi. Studio odpovídá spárovaným telefonům v domácí síti, spojení je šifrované a na nic jiného se telefon nedostane. Funguje, jen když je Studio spuštěné.':'The app can ask Studio for content search and have a photo restored here, whose copy Studio then saves to the Monument, have a highlight video made, which stays on this computer and can be downloaded to the phone, have large videos made smaller and hand over videos over 50 MB, which Studio copies to the Monument through the network folder. The original of a smaller video goes to the trash only after you confirm the replacement of that video on the phone. They also share the names and main photos of trips and the marks of who else is in a photo, which the app can change. The app also takes its new version from here. Studio answers paired phones in the home network, over an encrypted connection, and the phone cannot reach anything else. It works only while Studio is running.',
@@ -5729,7 +5729,7 @@ async function webCard(){
   if(c.contains(document.activeElement)&&document.activeElement.tagName==='SELECT'){waTimer=setTimeout(webCard,5000);return;}
   const day=x=>fmt(x,new Intl.DateTimeFormat(LANG,{dateStyle:'medium'}));
   if(!s.hosts.includes(waHost))waHost=s.hosts[0]||'';
-  c.innerHTML=`<h2>${t('Studio v prohlížeči mobilu')}</h2><p class="muted" style="margin:0 0 12px">${t('Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče, aktualizace Studia a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.')}</p>`+
+  c.innerHTML=`<h2>${t('Studio v prohlížeči mobilu')}</h2><p class="muted" style="margin:0 0 12px">${t('Tuhle stránku pak otevřeš i v mobilu nebo na jiném počítači, doma nebo přes VPN. Každé zařízení se jednou přihlásí kódem z téhle obrazovky a může skoro všechno co ty tady, i mazat fotky. Klíče a přihlašování dalších zařízení zůstávají jen na tomto počítači. Port na routeru do internetu neotevírej.')}</p>`+
     (s.error?`<p style="color:var(--bad)">${esc(t(s.error))}</p>`:'')+
     (s.on&&waHost?`<p>${t('Adresa')}: <b style="user-select:all">https://${esc(waHost)}:${s.port}</b></p>`:'')+
     `<div class="row"><button data-wa="switch" class="${s.on?'':'acc'}">${t(s.on?'Vypnout':'Povolit přístup z jiných zařízení')}</button>${s.on?`<button data-wa="code" class="acc">${t('Přihlásit zařízení')}</button>`:''}${s.on&&s.hosts.length>1?`<select aria-label="${t('Adresa')}">${s.hosts.map(h=>`<option${h===waHost?' selected':''}>${esc(h)}</option>`).join('')}</select>`:''}</div>`+
@@ -5751,7 +5751,7 @@ function logCard(){
 }
 function settingsPage(){
   if(REMOTE){
-    $('#page').innerHTML=`<div class="card"><h2>${t('Studio z jiného zařízení')}</h2><p class="muted" style="margin:0">${t('Připojení k Monumentu, síťová složka, aktualizace Studia a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.')}</p></div>`;
+    $('#page').innerHTML=`<div class="card"><h2>${t('Studio z jiného zařízení')}</h2><p class="muted" style="margin:0">${t('Připojení k Monumentu, síťová složka a přihlášená zařízení se nastavují jen přímo na počítači se Studiem.')}</p></div><div class="card" id="upCard"></div>`;window.updateCard?.();
     return logCard();
   }
   const f=(id,l,v,ph,t)=>`<label for="${id}">${l}</label><input id="${id}" type="${t||'text'}" value="${esc(v)}" placeholder="${ph||''}" autocomplete="off">`;
@@ -5802,7 +5802,8 @@ function userSwitch(){
   const us=CAT.users.filter(u=>u.has).sort((a,b)=>b.me-a.me),s=$('#user');
   if(us.length<2||!us.some(u=>u.id===+PREF.user))PREF.user='';
   s.hidden=us.length<2;s.classList.toggle('on',!!PREF.user);
-  s.innerHTML=`<option value="">${t('Všichni uživatelé')}</option>`+us.map(u=>`<option value="${u.id}">${esc(u.name||tf('Uživatel {0}',u.id))}${u.me?' '+t('(ty)'):''}</option>`).join('');
+  const narrow=matchMedia('(max-width:760px)').matches;      // do uzkeho menu se vejde jen jmeno
+  s.innerHTML=`<option value="">${t(narrow?'Všichni':'Všichni uživatelé')}</option>`+us.map(u=>`<option value="${u.id}">${esc(u.name||tf('Uživatel {0}',u.id))}${u.me&&!narrow?' '+t('(ty)'):''}</option>`).join('');
   s.value=PREF.user;
   const its=CAT.items.filter(shown),n=(id,x)=>{$(id).textContent=num(x);};
   n('#nLib',its.length);n('#nMap',its.filter(i=>i.la!=null).length);n('#nFav',its.filter(i=>i.fav).length);
@@ -6003,6 +6004,11 @@ def main():
     print("=" * 60)
     load_catalog()
     load_looks()
+    web = web_access.access(sys.modules[__name__])
+    web.start(20 if restarted else 1)
+    if restarted and (studio_launcher.load().get("want") or {}).get("web") and not web.answers():
+        print("Access from other devices does not answer in this version.")
+        return 1            # spoustec vrati predchozi verzi; pri dalsim startu uz want neni a Studio nabehne i tak
     ai_search.start(url, CACHE_DIR, ai_items, HEALTH)
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
@@ -6011,8 +6017,7 @@ def main():
     copy_to_me.copier(sys.modules[__name__]).start()
     photo_turns.start(sys.modules[__name__])
     file_fix.fixer(sys.modules[__name__]).start()
-    phone_link.link(sys.modules[__name__]).start()
-    web_access.access(sys.modules[__name__]).start()
+    phone_link.link(sys.modules[__name__]).start(20 if restarted else 1)
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
     motion_store.store(sys.modules[__name__]).start()

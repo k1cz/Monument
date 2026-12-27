@@ -239,7 +239,9 @@ is sent). **New version** then appears at the top; it lists the merged changes a
   Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
-- Only the page on this computer can start an update; a paired phone or a signed-in browser cannot.
+- **Restart Studio** in the same place does the same without changing the version.
+- A browser signed in on another device can update and restart Studio as well; the page waits and comes back by itself. If the new version does not answer
+  other devices although the old one did, it is taken back like one that does not start. The Android app cannot start an update.
 
 `python monument_studio.py` therefore runs as two processes: `studio_launcher.py` holds the window and restarts the other one.
 
@@ -271,7 +273,7 @@ Studio's own address, `127.0.0.1:8787`, answers this computer only and has no si
 4. Next time just open `https://<address of the computer>:8789`. Over a VPN it is the same address, as long as the VPN leads to the home network.
 
 A signed-in device can do almost everything the page on the computer can, including deleting photos. Only on the computer: the device key and connection,
-the network folder, Studio updates, the API Explorer, connecting phones and signing in devices. Each device can be signed out on its own and an unused one
+the network folder, the API Explorer, connecting phones and signing in devices. Each device can be signed out on its own and an unused one
 lapses after 90 days. Requests are taken only from private and VPN addresses (`10.x`, `172.16–31.x`, `192.168.x`, `100.64–127.x`), under the numeric
 address of the computer, and writes only from Studio's own page. Do not forward the port to the internet on your router. The list of devices (hashes of
 their keys only) is in the git‑ignored `web_access.json`.

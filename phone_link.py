@@ -104,8 +104,16 @@ class Link:
         return Server(address, Handler, self, context)
 
     # ------- zapnuti -------
-    def start(self):
-        """Rozbehne server, kdyz je zapnuty. Chyba neshodi Studio, ukaze se v Nastaveni."""
+    def start(self, tries=1):
+        """Rozbehne server, kdyz je zapnuty. Chyba neshodi Studio, ukaze se v Nastaveni. Po restartu muze port chvili drzet jeste predchozi
+        proces, proto tries."""
+        for left in reversed(range(tries)):
+            self._start()
+            if not self.error or self.broken or not left:
+                return
+            time.sleep(0.5)
+
+    def _start(self):
         with self.lock:
             if not self.on or self.server or self.broken:
                 return

@@ -377,6 +377,10 @@ picture, so only the colors (the a and b parts of the Lab color space) are taken
 Painting needs no AI: the strokes lie over the photo and its filters and are saved as you see them. **Make it real** hands a crop around the painting to the
 same FLUX.2 klein model (`paint_edit.py`), which replaces the rough shape with a photorealistic thing. Only the painting and its close surroundings, where the picture really changed
 (a shadow, a reflection), come from the model, everything else keeps the original pixels. The two limits above apply here too.
+The Text tab can also use [Qwen-Image 2.1 Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (`qwen_edit.py`), run by [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT).
+Its Qwen Research License allows only research and evaluation, so FLUX stays the default and the weights are only downloaded from huggingface.co (11 GB, SHA-256 checked), never
+bundled. Files already downloaded by [Kokon](https://github.com/GabrieleLozupone/kokon) in its default folder are used in place. The same checks run before and after both models.
+On an RTX 5060 an edit took 90 to 140 s, against 55 to 75 s with FLUX. Qwen can shift the picture by a few pixels.
 The foreground is found by [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) (MIT, 444 MB, downloaded from huggingface.co on first use, SHA-256
 checked). It takes about 3.5 GB of memory on the graphics card; with less than 4 GB free it runs on the processor instead, which is slower.
 

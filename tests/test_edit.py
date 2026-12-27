@@ -349,6 +349,11 @@ class InstructionTest(unittest.TestCase):
         self.assertEqual(args[args.index("--vae") + 1], os.path.join(mine, "b.gguf"))
         self.assertEqual(args[args.index("--max-vram") + 1], "2.4")
 
+    def test_second_model_reports_only_drawing_steps(self):
+        self.assertEqual(qwen_edit.STEP.search("|====> | 3/8 - 14.91s/it")[1], "3")
+        self.assertEqual(qwen_edit.STEP.search("|====> | 3/8 - 1.20it/s")[1], "3")
+        self.assertIsNone(qwen_edit.STEP.search("|====> | 8/8 - 598.09MB/s"))
+
     def test_second_model_has_the_same_checks(self):
         asked = []
         with mock.patch.object(text_edit, "english", lambda text, folder: text), \

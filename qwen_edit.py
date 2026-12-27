@@ -39,9 +39,10 @@ ENGINE = ("sd-master-1d0a58a-bin-win-cuda12-x64.zip",
           "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-964-1d0a58a/sd-master-1d0a58a-bin-win-cuda12-x64.zip",
           338016915, "2f08572e143f0b15a764197ea937d219dd70f0cc7eefb30eb84c9dae6a7cba6d")
 STEPS = 8
+STEP = re.compile(r"\b(\d+)/{} - [\d.]+(?:s/it|it/s)".format(STEPS))       # stejne radky s MB/s hlasi nahravani vah
 CELL = 32                       # model bere jen strany delitelne 32
 SIZES = 1_050_000, 600_000      # tolik bodu ma obrazek, ktery model kresli; druha velikost, kdyz se prvni nevejde do pameti
-SPARE = .6                      # tolik GB karty nechat ostatnim programum
+SPARE = .6                      # tolik GB karty nechat ostatnim programum; na RTX 5060 pak zbylo nejmene 0,5 GB
 
 
 def kokon():
@@ -140,7 +141,7 @@ def run(args, cwd, say):
                     continue
                 last.append(s)
                 drawing = drawing or "get_learned_condition completed" in s
-                step = re.search(r"\b(\d+)/{} - ".format(STEPS), s)
+                step = STEP.search(s)
                 if drawing and step:
                     say(phase="run", part=int(step[1]) / (STEPS + 1))
     finally:

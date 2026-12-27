@@ -4124,6 +4124,7 @@ const EN={
 'Prohlížeč jednu z verzí neumí přehrát. Stáhni si obě a porovnej je v přehrávači:':'The browser cannot play one of the versions. Download both and compare them in a player:',
 'Na tomhle počítači nainstaluj ffmpeg ručně':'Install ffmpeg manually on this computer',
 'Soubor neobsahuje video':'The file contains no video',
+'Video je natočené v Logu, zůstává v původní podobě':'The video was shot in Log and stays as it is',
 'Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality':'Interlaced video from an older camera cannot be compressed without losing quality',
 'Převedené video je poškozené':'The converted video is damaged',
 'Převedené video má jinou délku než originál':'The converted video has a different length than the original',

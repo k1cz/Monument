@@ -253,6 +253,22 @@ class CompressTest(unittest.TestCase):
             self.c.save()
             self.assertEqual(vc.Compressor(self.c.folder, self.c.dev, self.c.tool).jobs[1]["state"], state)
 
+    def test_log_video_is_left_alone(self):
+        self.tool.source["streams"][0].update(color_primaries="bt2020", color_transfer="unknown")
+        self.make()
+        self.assertEqual((self.c.jobs[1]["state"], self.c.jobs[1]["error"]), (vc.ERROR, "Video je natočené v Logu, zůstává v původní podobě"))
+        for transfer, marks, log in (("smpte2084", {}, False), ("arib-std-b67", {}, False), ("bt709", {"com.samsung.android.logvideo": "V1.0"}, True)):
+            info = self.tool.info(color_primaries="bt2020", color_transfer=transfer)
+            info["format"]["tags"].update(marks)
+            self.assertEqual(vc.is_log(info), log)
+        self.assertFalse(vc.is_log(self.tool.info()))
+
+    def test_hdr_pictures_get_plain_colors(self):
+        self.tool.source["streams"][0]["color_transfer"] = self.tool.result["streams"][0]["color_transfer"] = "smpte2084"
+        self.make()
+        shots = [a for a in self.tool.runs if a[-1].endswith(".jpg")]
+        self.assertEqual((len(shots), all("tonemap" in a[a.index("-vf") + 1] for a in shots)), (6, True))
+
     def test_failed_replacement_stops_the_others(self):
         for i in (2, 3):
             self.video(i, 9000 + i)

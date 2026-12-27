@@ -340,6 +340,8 @@ one that had the original's name. If anything could not be carried over (for exa
 decide. The picture is also scored against the original (VMAF, if ffmpeg has it); videos scoring under 90 or
 missing camera data are kept out of the first "Replace all" button and have their own. Bulk replacing goes one at a time; if one fails, the rest goes back to waiting for you. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
+Videos shot in Log are never converted: the phone shows them through a LUT and it is not proven which mark in the file it goes by. The still pictures
+for comparing HDR videos are converted to ordinary colors, otherwise both sides would look faded.
 Tracks that ffmpeg would drop (GoPro telemetry with GPS, DJI and other sensor or subtitle tracks) and the camera's settings are copied into the
 new file byte for byte and compared afterwards; if that is not possible, Studio says so and leaves the video out of bulk replacing. `history.json`
 there remembers which quality was tried and what it saved, so a compressed video is not offered again. If the device drops an uploaded video, Studio

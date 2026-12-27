@@ -14,7 +14,7 @@ import json, os, threading, time
 import safe_file, studio_log
 from pc_backup import BackupError
 
-WAITS = (2, 3, 5, 5, 10, 10, 15, 20, 20, 30)    # sekundy mezi pohledy do katalogu
+WAITS = (2, 3, 5, 5, 10, 10, 15, 20, 20, 30, 60, 60, 60)    # sekundy mezi pohledy do katalogu
 SAMPLE = 65536
 PAUSE = 60              # sekundy mezi pokusy o uklid po padu
 

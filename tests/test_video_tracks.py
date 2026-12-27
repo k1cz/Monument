@@ -86,6 +86,23 @@ class TracksTest(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)))
             self.assertEqual(vt.carry(src, out), 0)             # podruhe uz neni co pridat
 
+    def test_uneven_phone_video_keeps_every_frame(self):
+        src, out = self.path("src.mp4"), self.path("out.mp4")
+        subprocess.run([ffmpeg_tool.find()[0], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=5", "-vf",
+                        "settb=1/90000,setpts='900+N*1500+mod(N*7,13)*100'", "-fps_mode", "passthrough", "-enc_time_base", "1/90000",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-y", src], check=True)
+        before = self.convert(src, out)
+        after = ffmpeg_tool.probe(out)
+        frames = [vc.video_stream(i)["nb_frames"] for i in (before, after)]
+        self.assertEqual(frames, ["300", "300"])
+        times = [sorted(subprocess.run([ffmpeg_tool.find()[1], "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+                                        "-of", "csv=p=0", p], check=True, capture_output=True, text=True).stdout.split()) for p in (src, out)]
+        for a, b in zip(*([float(t) - float(v[0]) for t in v] for v in times)):
+            self.assertAlmostEqual(a, b, 4)
+        vc.video_stream(after)["nb_frames"] = "290"
+        with self.assertRaisesRegex(vc.CompressError, "chybí snímky"):
+            vc.check(before, after)
+
     def test_drone_subtitles_and_unknown_tracks(self):
         for kind in ((b"tx3g", b"sbtl"), (b"djmd", b"meta"), (b"camm", b"meta")):
             src, out = self.source(kind=kind, camera=False), self.path("x.mp4")

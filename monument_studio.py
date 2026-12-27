@@ -4039,7 +4039,8 @@ const EN={
 'Nahradit':'Replace',
 'Zahodit':'Discard',
 'Nahradit všechna ({0})':'Replace all ({0})','Zastavit všechna ({0})':'Stop all ({0})',
-'Jen po jednom: {0}. Rozdíl v obraze může být vidět, nebo se něco nepřevedlo.':'One by one only: {0}. The picture may look different, or something was not converted.',
+'Nahradit i ostatní ({0})':'Replace the others too ({0})','{0} z {1}:':'{0} of {1}:','podobnost obrazu se nepodařilo změřit':'the picture could not be scored',
+'Podobnost obrazu se nepodařilo změřit.':'The picture could not be scored.','Rozdíl v obraze může být vidět.':'The picture may look different.',
 'Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.':'One replacement failed, so the other videos were not replaced. Check the error below, then you can continue.',
 'Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.':'They go one at a time, and the next one starts when the previous one is verified. If one fails, the rest waits for you. Where albums or people are not carried over, both versions stay.',
 'Nepřeneslo se všechno':'Not everything was carried over',
@@ -4093,7 +4094,7 @@ const EN={
 'Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž':'The same video is already in the Monument trash, restore or delete it there first',
 'Monument nové video po nahrání zahodil, originál zůstal':'The Monument dropped the new video after the upload, the original stayed',
 'Monument velké video po nahrání zahodil, originál zůstal. V Nastavení zapni síťovou složku, přes ni projde.':'The Monument dropped the large video after the upload, the original stayed. Turn on the network folder in Settings, large videos get through that way.',
-'Kopírování na síťový disk Monumentu se nepovedlo':'Copying to the network drive of the Monument failed','Monument video ze složky QuickImport nezařadil do knihovny':'The Monument did not add the video from the QuickImport folder to the library',
+'V převedeném videu chybí snímky':'The converted video lacks some frames','Kopírování na síťový disk Monumentu se nepovedlo':'Copying to the network drive of the Monument failed','Monument video ze složky QuickImport nezařadil do knihovny':'The Monument did not add the video from the QuickImport folder to the library',
 'Video už je zkomprimované':'The video is already compressed','Zkomprimováno':'Compressed','kvalita neznámá':'quality unknown','zkoušeno':'tried','Komprese':'Compression','obraz {0}':'picture {0}',
 'Už zkomprimovaná videa vynechám: {0}.':'Videos that are already compressed are left out: {0}.','Zobrazit i zkomprimovaná ({0})':'Show compressed ones too ({0})','Skrýt zkomprimovaná ({0})':'Hide compressed ones ({0})',
 'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
@@ -5502,7 +5503,7 @@ const CLOST={date:'datum',place:'poloha',albums:'zařazení do alba',cover:'obal
 const CNOTE={hdr10:'HDR zůstane, případné úpravy HDR10+ po scénách se nepřenesou.',dolby:'Dolby Vision se převede na běžné HDR.',telemetry:'Údaje z kamery (GPS trasa, senzory) se nepřenesou.'};
 const CQ=[['high','Vysoká'],['normal','Vyvážená'],['small','Nejmenší soubor']];
 /* hromadne jen to, co je obrazem blizko originalu a o nic neprijde */
-const SAFE=90,cmpSafe=j=>j.score>=SAFE&&!(j.losses||[]).length;
+const SAFE=90,cmpSafe=j=>(j.score==null||j.score>=SAFE)&&!(j.losses||[]).includes('telemetry');
 /* co uz se s videem zkusilo, aby se nenabizelo znovu */
 const saving=([a,b])=>`−${Math.max(0,Math.round(100*(1-b/a)))} %`,cmpName=q=>t(CQ.find(x=>x[0]===q)?.[1]||q);
 const cmpDone=it=>!!it.v&&(!!CMP?.past?.[it.id]?.replaced||/_komprese\.\w+$/i.test(it.n||''));
@@ -5523,7 +5524,7 @@ function cmpSet(r){
   document.querySelectorAll('.cell').forEach(d=>{const it=BYID.get(+d.dataset.id);if(!it?.v)return;d.querySelector('.cz')?.remove();d.querySelector('.chk')?.insertAdjacentHTML('beforebegin',cmpBadge(it));});
   if(ROUTE.v==='cleanup'&&CLEAN&&cleanTab()==='videos')buildList();
 }
-const likeness=j=>j.score==null?'':' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
+const likeness=j=>j.score==null?' · '+t('podobnost obrazu se nepodařilo změřit'):' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
 const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
 async function cmp(body){try{cmpSet(await api('/api/compress',body));compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
 function compressDlg(ids){
@@ -5567,7 +5568,7 @@ function compressDraw(){
     h+=`<div class="card"><h2>${t(CPHASE[n.phase])}</h2><b style="overflow-wrap:anywhere">${esc(j.name)}</b><div class="bar"><i style="width:${100*n.part}%"></i></div><div class="row"><span class="muted" style="flex:1">${bytes(j.size)}${n.via?'<br>'+t(n.via==='share'?'Čtu ze síťové složky.':'Stahuji přímo z Monumentu.')+(n.why?' '+esc(t(n.why))+'.':''):''}</span>${act(j.id,'discard','Zastavit')}</div></div>`;}
   if(CMP.resting)h+='<div class="card">Monument neodpovídal, komprese chvíli počká a pak zkusí pokračovat.</div>';
   else if(CMP.settling)h+=`<div class="card">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</div>`;
-  const all=ready.length<2?'':`<div class="row" style="margin-bottom:12px">${safe.length?`<button class="acc" id="cAll">${tf(safe.length<ready.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button>`:''}${safe.length<ready.length?`<span class="muted" style="flex:1">${tf('Jen po jednom: {0}. Rozdíl v obraze může být vidět, nebo se něco nepřevedlo.',num(ready.length-safe.length))}</span>`:''}</div>`;
+  const rest=ready.filter(j=>!cmpSafe(j)),all=ready.length<2?'':`<div class="row" style="margin-bottom:12px">${safe.length?`<button class="acc" id="cAll">${tf(rest.length?'Nahradit ta bez viditelného rozdílu ({0})':'Nahradit všechna ({0})',num(safe.length))}</button>`:''}${rest.length?`<button id="cRest">${tf(safe.length?'Nahradit i ostatní ({0})':'Nahradit všechna ({0})',num(ready.length))}</button>`:''}</div>`;
   if(ready.some(j=>j.halted)&&by('error').length)h+=`<div class="card">${t('Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.')}</div>`;
   h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join('')+(j.via==='share'||j.via&&CMP.share?'<br>'+t(j.via==='share'?'Originál přečtený ze síťové složky':'Originál stažený přímo z Monumentu'):''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),'',all);
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
@@ -5584,6 +5585,7 @@ function compressDraw(){
   $('#cPick').onclick=()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='videos');};
   if($('#cInst'))$('#cInst').onclick=()=>cmp({action:'install'});
   if($('#cAll'))$('#cAll').onclick=()=>compressReplace(safe);
+  if($('#cRest'))$('#cRest').onclick=()=>compressReplace(ready);
   if($('#cStop'))$('#cStop').onclick=e=>{e.target.disabled=true;cmp({action:'discard',ids:next.map(j=>j.id)});};
   $('#cTop').querySelectorAll('[data-cmp]').forEach(b=>b.onclick=()=>compressCompare(+b.dataset.cmp));
   $('#cTop').querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
@@ -5594,7 +5596,9 @@ function compressDraw(){
   });
 }
 function compressReplace(js){
-  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):''),'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
+  const count=(f,text)=>{const n=js.filter(f).length;return n?' '+(js.length>1?tf('{0} z {1}:',num(n),num(js.length))+' ':'')+t(text):'';},lacks=k=>j=>(j.losses||[]).includes(k);
+  const notes=count(j=>j.score==null,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
+  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):'')+notes,'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
 }
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
 function compressCompare(id){

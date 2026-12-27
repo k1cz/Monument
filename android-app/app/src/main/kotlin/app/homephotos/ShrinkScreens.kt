@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +65,7 @@ import androidx.media3.datasource.DataSpec
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
+import app.homephotos.core.LogVideos
 import app.homephotos.core.ShrinkFailed
 import app.homephotos.core.ShrinkPast
 import app.homephotos.core.ShrinkState
@@ -126,6 +128,14 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
             _state.update { it.copy(trouble = it.trouble ?: why(e)) }
         }
     }
+
+    /** When it cannot be found out, nothing is said: Studio looks again before it starts and leaves such a video alone. */
+    suspend fun logs(videos: List<Long>): LogVideos = try {
+        ask { it.shrinkLogs(videos, serial()) }
+    } catch (e: DeviceException) {
+        home.journal.add("Smaller video, Log: ${Journal.brief(e)}")
+        null
+    } ?: LogVideos(unknown = videos.size)
 
     fun add(videos: List<Long>, quality: String) = tell { it.shrinkAdd(videos, quality, serial()) }
 
@@ -231,6 +241,7 @@ private fun shrinkTrouble(why: String?) = when (why) {
     "no_ffmpeg" -> R.string.shrink_no_ffmpeg
     "no_gpu" -> R.string.shrink_no_gpu
     "space" -> R.string.film_space
+    "log" -> R.string.shrink_log
     "interlaced" -> R.string.shrink_interlaced
     "changed" -> R.string.shrink_changed
     "trash" -> R.string.shrink_trash
@@ -268,6 +279,8 @@ fun shrinkPast(name: String, past: ShrinkPast?, long: Boolean): String? {
     return stringResource(R.string.shrink_tried, tried.sortedBy { t -> QUALITIES.indexOfFirst { it.first == t.quality } }.map { one(it) }.joinToString("; "))
 }
 
+private const val NAMED = 3
+
 @Composable
 fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: () -> Unit) {
     val past = model.shrinking.state.collectAsStateWithLifecycle().value.all?.past.orEmpty()
@@ -275,24 +288,40 @@ fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: 
     val videos = picked.filterNot { ShrinkPast.done(it.name, past[it.id]) }.map { it.id }
     if (videos.isEmpty()) return AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink)) }, text = { Text(stringResource(R.string.shrink_all_done)) },
         confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
-    val before = videos.singleOrNull()?.let { past[it] }?.tried.orEmpty()
+    var logs by remember { mutableStateOf<LogVideos?>(null) }
+    LaunchedEffect(Unit) { logs = model.shrinking.logs(videos) }
+    val found = logs?.found.orEmpty()
+    val rest = videos.filter { it !in found }
+    val warning = if (found.isEmpty()) null else {
+        val names = picked.filter { it.id in found }.map { it.name.substringAfterLast('/') }
+        stringResource(R.string.shrink_log_found, names.take(NAMED).joinToString() + if (names.size > NAMED) " " + stringResource(R.string.shrink_log_more, names.size - NAMED) else "") + "\n\n" + stringResource(R.string.shrink_log)
+    }
+    if (rest.isEmpty()) return AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink)) }, text = { Text(warning.orEmpty(), Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
+    val before = rest.singleOrNull()?.let { past[it] }?.tried.orEmpty()
     var quality by rememberSaveable { mutableStateOf("normal") }
-    AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink_title, videos.size)) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink_title, rest.size)) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.shrink_text))
+            warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (videos.size < picked.size) Text(stringResource(R.string.shrink_skipped, picked.size - videos.size))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QUALITIES.forEach { (key, name) -> FilterChip(key == quality, { quality = key }, { Text(stringResource(name)) }) }
             }
             before.find { it.quality == quality }?.let { Text(stringResource(R.string.shrink_again, percent(it.size, it.newSize)), color = MaterialTheme.colorScheme.primary) }
+            val asked = logs
+            if (asked == null) {
+                Text(stringResource(R.string.shrink_log_ask), style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (asked.unknown > 0) Text(stringResource(R.string.shrink_log_unknown, asked.unknown), style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = {
         TextButton({
             onDismiss()
-            model.shrinking.add(videos, quality)
+            model.shrinking.add(rest, quality)
             model.pages += Page.Shrinking
             done()
-        }) { Text(stringResource(R.string.shrink_go)) }
+        }, enabled = logs != null) { Text(stringResource(R.string.shrink_go)) }
     }, dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
@@ -360,7 +389,8 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             VideoRow(model, v) {
                 Text(stringResource(shrinkTrouble(v.error)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ shrinking.retry(v.id) }, enabled = idle) { Text(stringResource(R.string.try_again)) }
+                    // a video in Log would be refused again
+                    if (v.error != "log") TextButton({ shrinking.retry(v.id) }, enabled = idle) { Text(stringResource(R.string.try_again)) }
                     Remove(idle) { shrinking.discard(v.id) }
                 }
             }

@@ -680,6 +680,11 @@
     <string name="lips_coral">Korálová</string>
     <string name="lips_red">Červená</string>
     <string name="lips_berry">Vínová</string>
+    <string name="shrink_log">Telefon ho ukazuje s barvami z LUTu, zmenšené by mohlo zůstat vybledlé. Uprav ho v telefonu, ulož jako kopii a zmenši tu kopii.</string>
+    <string name="shrink_log_found">Natočené v Logu, vynechá se: %1$s.</string>
+    <string name="shrink_log_more">a další: %1$d</string>
+    <string name="shrink_log_ask">Zjišťuji, která videa jsou natočená v Logu</string>
+    <string name="shrink_log_unknown">Nešlo zjistit, jestli jsou v Logu: %1$d. Studio to před převodem ověří znovu a takové video nechá být.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>

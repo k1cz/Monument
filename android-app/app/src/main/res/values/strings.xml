@@ -680,6 +680,11 @@
     <string name="lips_coral">Coral</string>
     <string name="lips_red">Red</string>
     <string name="lips_berry">Berry</string>
+    <string name="shrink_log">The phone shows it with colors from a LUT, a smaller version could stay faded. Edit it in the phone, save it as a copy and make that copy smaller.</string>
+    <string name="shrink_log_found">Shot in Log, will be left out: %1$s.</string>
+    <string name="shrink_log_more">and %1$d more</string>
+    <string name="shrink_log_ask">Checking which videos were shot in Log</string>
+    <string name="shrink_log_unknown">Could not check for Log: %1$d. Studio checks again before it starts and leaves such a video as it is.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>

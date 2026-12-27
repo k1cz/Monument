@@ -547,6 +547,27 @@
     <string name="studio_no_ai">Studio answers, but its AI is not installed. Run install-ai.bat in its folder.</string>
     <string name="clutter_no_backup">The app does not know whether you have them anywhere else.</string>
     <string name="clutter_ask_alone">Android will ask once more and then keep them in its trash for 30 days.</string>
+    <string name="room">Free up space</string>
+    <string name="room_short">Older photos and videos that the Monument has can leave the phone</string>
+    <string name="room_text">The largest first. Tap to select, hold to see it in full. Before anything is deleted, the app compares it with the Monument.</string>
+    <string name="room_none">Nothing this old is both in the phone and on the Monument. Files whose backup the app is not sure about are left out.</string>
+    <string name="room_first_day">The app only deletes what the Monument has had for at least a day, and it has been watching since today. Come back tomorrow.</string>
+    <string name="room_free">Free in the phone: %1$s</string>
+    <string name="room_all">Select all %1$d</string>
+    <string name="room_checking">Comparing with the Monument: %1$d of %2$d</string>
+    <string name="room_checking_text">Slowly on purpose, so that the Monument is not overloaded. Leave the app open.</string>
+    <string name="room_busy">A backup is running or waiting for you. Try again when it is over.</string>
+    <string name="room_broke">The Monument stopped answering, so nothing more was compared.</string>
+    <string name="room_late">The comparison is too old or something has changed. Compare them again.</string>
+    <string name="room_ask_text">All of them were just compared with the Monument. Android will ask you once more and then keep them in its trash for 30 days.</string>
+    <string name="room_when">The space becomes free only when Android empties that trash, or when you empty it yourself in the phone\'s gallery.</string>
+    <string name="room_here">compared, the Monument has it</string>
+    <string name="room_not">it must stay in the phone</string>
+    <string name="studio_limited">In Studio this phone is allowed to edit its own photos only</string>
+    <string name="studio_tried">The phone tried %1$s and could not get there.</string>
+    <string name="studio_no_wifi">The phone is not on Wi-Fi. Connect it to the same one as the computer.</string>
+    <string name="studio_far">The phone is in another network than the computer. It may be the guest Wi-Fi; connect it to the main one.</string>
+    <string name="studio_blocked">The phone is in the same network, so something in between stops it. Check that Studio is running, and in the router the guest network, the isolation of devices and the parental controls of this phone.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -770,6 +791,46 @@
     <plurals name="gone_title">
         <item quantity="one">Delete %d item for good?</item>
         <item quantity="other">Delete %d items for good?</item>
+    </plurals>
+    <plurals name="room_older">
+        <item quantity="one">Over %d month</item>
+        <item quantity="other">Over %d months</item>
+    </plurals>
+    <plurals name="room_check">
+        <item quantity="one">Compare %1$d file (%2$s)</item>
+        <item quantity="other">Compare %1$d files (%2$s)</item>
+    </plurals>
+    <plurals name="room_delete">
+        <item quantity="one">Delete %1$d file from the phone (%2$s)</item>
+        <item quantity="other">Delete %1$d files from the phone (%2$s)</item>
+    </plurals>
+    <plurals name="room_ask">
+        <item quantity="one">Delete %d file from the phone?</item>
+        <item quantity="other">Delete %d files from the phone?</item>
+    </plurals>
+    <plurals name="room_done">
+        <item quantity="one">%d file is in the phone\'s trash</item>
+        <item quantity="other">%d files are in the phone\'s trash</item>
+    </plurals>
+    <plurals name="room_absent">
+        <item quantity="one">%d is not on the Monument</item>
+        <item quantity="other">%d are not on the Monument</item>
+    </plurals>
+    <plurals name="room_different">
+        <item quantity="one">%d differs from the one on the Monument</item>
+        <item quantity="other">%d differ from those on the Monument</item>
+    </plurals>
+    <plurals name="room_fresh">
+        <item quantity="one">%d has been on the Monument for less than a day</item>
+        <item quantity="other">%d have been on the Monument for less than a day</item>
+    </plurals>
+    <plurals name="room_unreadable">
+        <item quantity="one">%d cannot be read in the phone or has changed</item>
+        <item quantity="other">%d cannot be read in the phone or have changed</item>
+    </plurals>
+    <plurals name="room_silent">
+        <item quantity="one">The Monument did not give out %d</item>
+        <item quantity="other">The Monument did not give out %d</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>

@@ -547,6 +547,27 @@
     <string name="studio_no_ai">Studio odpovídá, ale nemá nainstalovanou AI. Spusť v jeho složce install-ai.bat.</string>
     <string name="clutter_no_backup">Appka neví, jestli je máš ještě někde jinde.</string>
     <string name="clutter_ask_alone">Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
+    <string name="room">Uvolnit místo</string>
+    <string name="room_short">Starší fotky a videa, které už Monument má, můžou z telefonu pryč</string>
+    <string name="room_text">Nahoře jsou největší. Klepnutím vybereš, podržením otevřeš. Než se něco smaže, appka to porovná s Monumentem.</string>
+    <string name="room_none">Nic tak starého není v telefonu a zároveň v Monumentu. Soubory, u kterých si appka není zálohou jistá, tu nejsou.</string>
+    <string name="room_first_day">Appka maže jen to, co je v Monumentu aspoň den, a sleduje to teprve ode dneška. Vrať se zítra.</string>
+    <string name="room_free">V telefonu je volných %1$s</string>
+    <string name="room_all">Vybrat všech %1$d</string>
+    <string name="room_checking">Porovnává se s Monumentem: %1$d z %2$d</string>
+    <string name="room_checking_text">Schválně pomalu, aby to Monument nezahltilo. Nech appku otevřenou.</string>
+    <string name="room_busy">Běží záloha, nebo na tebe čeká. Zkus to, až bude hotová.</string>
+    <string name="room_broke">Monument přestal odpovídat, další soubory se neporovnaly.</string>
+    <string name="room_late">Porovnání už je staré, nebo se něco změnilo. Porovnej je znovu.</string>
+    <string name="room_ask_text">Všechny appka právě porovnala s Monumentem. Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
+    <string name="room_when">Místo se uvolní, až Android koš sám vyprázdní, nebo až ho vysypeš v galerii telefonu.</string>
+    <string name="room_here">porovnáno, v Monumentu je</string>
+    <string name="room_not">v telefonu musí zůstat</string>
+    <string name="studio_limited">Tenhle telefon má ve Studiu povolené jen úpravy vlastních fotek</string>
+    <string name="studio_tried">Telefon zkoušel %1$s a nedostal se tam.</string>
+    <string name="studio_no_wifi">Telefon není na Wi-Fi. Připoj ho ke stejné, na které je počítač.</string>
+    <string name="studio_far">Telefon je v jiné síti než počítač. Možná je to Wi-Fi pro hosty, připoj ho k té hlavní.</string>
+    <string name="studio_blocked">Telefon je ve stejné síti, takže spojení něco zastavuje. Zkontroluj, že Studio běží, a v routeru síť pro hosty, oddělení zařízení a rodičovskou ochranu tohohle telefonu.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -790,6 +811,66 @@
         <item quantity="few">Smazat nadobro %d položky?</item>
         <item quantity="other">Smazat nadobro %d položek?</item>
         <item quantity="many">Smazat nadobro %d položek?</item>
+    </plurals>
+    <plurals name="room_older">
+        <item quantity="one">Starší než %d měsíc</item>
+        <item quantity="few">Starší než %d měsíce</item>
+        <item quantity="other">Starší než %d měsíců</item>
+        <item quantity="many">Starší než %d měsíců</item>
+    </plurals>
+    <plurals name="room_check">
+        <item quantity="one">Porovnat %1$d soubor (%2$s)</item>
+        <item quantity="few">Porovnat %1$d soubory (%2$s)</item>
+        <item quantity="other">Porovnat %1$d souborů (%2$s)</item>
+        <item quantity="many">Porovnat %1$d souborů (%2$s)</item>
+    </plurals>
+    <plurals name="room_delete">
+        <item quantity="one">Smazat z telefonu %1$d soubor (%2$s)</item>
+        <item quantity="few">Smazat z telefonu %1$d soubory (%2$s)</item>
+        <item quantity="other">Smazat z telefonu %1$d souborů (%2$s)</item>
+        <item quantity="many">Smazat z telefonu %1$d souborů (%2$s)</item>
+    </plurals>
+    <plurals name="room_ask">
+        <item quantity="one">Smazat z telefonu %d soubor?</item>
+        <item quantity="few">Smazat z telefonu %d soubory?</item>
+        <item quantity="other">Smazat z telefonu %d souborů?</item>
+        <item quantity="many">Smazat z telefonu %d souborů?</item>
+    </plurals>
+    <plurals name="room_done">
+        <item quantity="one">V koši telefonu je %d soubor</item>
+        <item quantity="few">V koši telefonu jsou %d soubory</item>
+        <item quantity="other">V koši telefonu je %d souborů</item>
+        <item quantity="many">V koši telefonu je %d souborů</item>
+    </plurals>
+    <plurals name="room_absent">
+        <item quantity="one">%d v Monumentu není</item>
+        <item quantity="few">%d v Monumentu nejsou</item>
+        <item quantity="other">%d v Monumentu není</item>
+        <item quantity="many">%d v Monumentu není</item>
+    </plurals>
+    <plurals name="room_different">
+        <item quantity="one">%d se od toho v Monumentu liší</item>
+        <item quantity="few">%d se od těch v Monumentu liší</item>
+        <item quantity="other">%d se od těch v Monumentu liší</item>
+        <item quantity="many">%d se od těch v Monumentu liší</item>
+    </plurals>
+    <plurals name="room_fresh">
+        <item quantity="one">%d je v Monumentu míň než den</item>
+        <item quantity="few">%d jsou v Monumentu míň než den</item>
+        <item quantity="other">%d je v Monumentu míň než den</item>
+        <item quantity="many">%d je v Monumentu míň než den</item>
+    </plurals>
+    <plurals name="room_unreadable">
+        <item quantity="one">%d nejde v telefonu přečíst, nebo se změnil</item>
+        <item quantity="few">%d nejdou v telefonu přečíst, nebo se změnily</item>
+        <item quantity="other">%d nejde v telefonu přečíst, nebo se změnilo</item>
+        <item quantity="many">%d nejde v telefonu přečíst, nebo se změnilo</item>
+    </plurals>
+    <plurals name="room_silent">
+        <item quantity="one">%d Monument nevydal</item>
+        <item quantity="few">%d Monument nevydal</item>
+        <item quantity="other">%d Monument nevydal</item>
+        <item quantity="many">%d Monument nevydal</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>

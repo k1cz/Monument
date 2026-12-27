@@ -138,6 +138,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.AboutDevice -> DeviceScreen(model)
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             Page.Clutter -> ClutterScreen(model)
+            Page.Freeing -> FreeingScreen(model)
             is Page.PhoneFolder -> if (alone && page.path != null) saved.SaveableStateProvider("folder ${page.path}") {
                 PhotosScreen(model, Shelf.Library, page.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, model::back, folder = page.path)
             } else FolderScreen(model, page.path)

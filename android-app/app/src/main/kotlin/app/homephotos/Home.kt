@@ -15,6 +15,7 @@ import app.homephotos.core.DeviceResting
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
 import app.homephotos.core.Faces
+import app.homephotos.core.Freeing
 import app.homephotos.core.Journal
 import app.homephotos.core.Library
 import app.homephotos.core.Motions
@@ -80,6 +81,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String, ca
     val faces = Faces(device, catalog)
     val motions = Motions(device, catalog, db)
     val cleanup = Cleanup(device, catalog, db)
+    val freeing = Freeing(db, catalog, backup, device)
     val redate = Redate(device, catalog, db)
 }
 
@@ -223,6 +225,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
                 }
             }
             if (new) changed()
+            l.freeing.remember()
             _sync.value = SyncStatus()
             l.catalog.refill(l.device, { stop() || busy.get() || link.value !== l }) { at, target ->
                 _sync.update { it.copy(details = (100 * at / maxOf(1, target)).toInt()) }
@@ -314,6 +317,21 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             busy.set(false)
         }
     }
+
+    /** Work with the device that must not meet a backup. Null when one is running or waits for the user. */
+    fun <T> alone(what: (Link) -> T): T? {
+        val l = link.value ?: return null
+        if (halted || !busy.compareAndSet(false, true)) return null
+        try {
+            l.device.wake()
+            return what(l)
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    /** Disconnecting waits for the work to stop. */
+    val isLeaving get() = leaving
 
     /** The phone is in the same network as the device. */
     fun atHome() = pairing?.let { it.who.host.substringBeforeLast('.') in networks() } == true

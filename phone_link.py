@@ -12,6 +12,7 @@ zapina ho clovek v Nastaveni. Umi jen adresy z POSTS, nic jineho ze Studia se pr
   spojeni   jen TLS; certifikat si Studio vytvori samo a telefon si jeho klic zapamatuje z QR kodu
   sparovani QR kod nese jednorazove heslo na dve minuty; telefon za nej dostane vlastni klic
   klice     na disku je jen jejich otisk, kazdy telefon jde odpojit zvlast
+  rozsah    telefon muze mit jen upravy vlastnich fotek (treba detsky): z knihovny Monumentu pak nedostane nic, ani otisk zarizeni
 """
 import hashlib, hmac, ipaddress, json, os, secrets, socket, ssl, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,10 @@ class LinkError(ValueError):
     status = 400
 
 
+class NotAllowed(LinkError):
+    status = 403
+
+
 class OtherDevice(LinkError):
     status = 409
 
@@ -78,6 +83,7 @@ class Link:
     def __init__(self, app, port=PORT, bind="", file=None):
         self.app, self.port, self.bind, self.file = app, port, bind, file or FILE
         self.lock, self.server, self.error, self.code = threading.RLock(), None, None, None
+        self.edits = False      # kod na obrazovce je pro telefon, ktery smi jen upravovat fotky
         self.broken, data = False, {}
         try:
             with open(self.file, encoding="utf-8") as f:
@@ -143,7 +149,7 @@ class Link:
     def status(self):
         with self.lock:
             return {"on": self.on and self.server is not None, "error": self.error,
-                    "phones": [{k: p.get(k) for k in ("id", "name", "added", "seen")} for p in self.phones]}
+                    "phones": [{k: p.get(k) for k in ("id", "name", "added", "seen", "edits")} for p in self.phones]}
 
     # ------- parovani -------
     def _hosts(self):
@@ -162,10 +168,11 @@ class Link:
         self.code = (secret, time.monotonic() + self.LIFE)
         return secret, hosts
 
-    def new_code(self):
-        """QR kod pro appku. Heslo v nem plati jednou a dve minuty."""
+    def new_code(self, edits=False):
+        """QR kod pro appku. Heslo v nem plati jednou a dve minuty. S edits bude telefon smet jen upravovat vlastni fotky."""
         with self.lock:
             secret, hosts = self._new_secret()
+            self.edits = bool(edits)
             text = "homephotos-studio:" + json.dumps({"hosts": hosts[:4], "port": self.port, "key": tls_cert.fingerprint(CERT),
                                                       "code": secret}, separators=(",", ":"))
         return ["".join(map(str, row)) for row in qr_code.matrix(text.encode("utf-8"))]
@@ -178,7 +185,8 @@ class Link:
             self.code = None
             key = secrets.token_urlsafe(32)
             clean = " ".join("".join(c for c in str(name) if c.isprintable()).split())[:40]
-            self.phones.append({"id": secrets.token_hex(4), "name": clean or self.NAME, "hash": _hash(key), "added": int(time.time()), "seen": None})
+            self.phones.append({"id": secrets.token_hex(4), "name": clean or self.NAME, "hash": _hash(key), "added": int(time.time()), "seen": None,
+                                **({"edits": True} if self.edits else {})})
             self._save()
         return key
 
@@ -186,6 +194,20 @@ class Link:
         with self.lock:
             self.phones = [p for p in self.phones if p["id"] != pid]
             self._save()
+
+    def limit(self, pid, edits):
+        """Prepne telefon mezi plnym pristupem a jen upravami."""
+        with self.lock:
+            for p in self.phones:
+                if p["id"] == pid:
+                    p["edits"] = bool(edits)
+            self._save()
+
+    def only_edits(self, key):
+        """Smi telefon s timhle klicem jen upravovat vlastni fotky? Neznamy taky vic nesmi."""
+        want = _hash(key)
+        with self.lock:
+            return next((bool(p.get("edits")) for p in self.phones if hmac.compare_digest(p["hash"], want)), True)
 
     def knows(self, key):
         """Id telefonu s timhle klicem, nebo None."""
@@ -631,6 +653,17 @@ PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
+# telefon jen na upravy: vlastni fotka z telefonu a nova verze appky
+EDITS = {"/link/status", "/link/app", "/link/app_file", "/link/edit"}
+EDITS_PARTS = {"/link/edit_part"}
+
+
+def _allowed(path, p):
+    """Fotka z Monumentu ma cislo (id), fotka z telefonu ne."""
+    if path not in EDITS or path == "/link/edit" and "id" in p:
+        raise NotAllowed("Tenhle telefon smí jen upravovat vlastní fotky")
+
+
 def _cut(sock):
     try:
         socket.socket.shutdown(sock, socket.SHUT_RDWR)
@@ -737,7 +770,8 @@ class Handler(BaseHTTPRequestHandler):
             n, start = int(self.headers.get("Content-Length") or 0), int(self.headers.get("X-From") or 0)
         except ValueError:
             n = start = -1
-        bad = 401 if self.headers.get("Origin") or not self._known(link) else 400 if not 0 < n <= phone_videos.MOST_PART or start < 0 else 0
+        key = None if self.headers.get("Origin") else self._known(link)
+        bad = 401 if not key else 403 if self.path not in EDITS_PARTS and link.only_edits(key) else 400 if not 0 < n <= phone_videos.MOST_PART or start < 0 else 0
         if bad:
             left = min(max(n, 0), phone_videos.MOST_PART)
             while left:             # precist a zahodit, jinak by se odpoved ztratila
@@ -776,15 +810,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {})
         if self.path == "/link/pair":
             key = link.pair(p.get("code") or "", p.get("name") or "")
-            return self._send(200, {"key": key, "device": link.serial()}) if key else self._send(403, {})
+            if not key:
+                return self._send(403, {})
+            return self._send(200, {"key": key, "device": "" if link.only_edits(key) else link.serial()})
         key = self._known(link)
         if not key:
             return self._send(401, {})
         if self.path not in POSTS:
             return self._send(404, {})
         try:
+            few = link.only_edits(key)
+            if few:
+                _allowed(self.path, p)
             with updates.working():
                 answer = POSTS[self.path](link, p)
+            if few and self.path == "/link/status":     # otisk zarizeni ani pocet fotek mu nic nejsou
+                answer = dict(answer, device="", search=dict(answer["search"], done=0), edits=True)
             if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
                 self._send_file(answer) if isinstance(answer, File) else self._send(200, answer)
             else:
@@ -823,9 +864,11 @@ def post(app, path, p):
             link(app).switch(p.get("on"))
         elif p.get("do") == "drop":
             link(app).drop(p.get("id"))
+        elif p.get("do") == "limit":
+            link(app).limit(p.get("id"), p.get("on"))
         else:
             raise LinkError("Neznámá akce")
         return link(app).status()
     if path == "/api/phones_code":
-        return {"rows": link(app).new_code()}
+        return {"rows": link(app).new_code(p.get("edits") is True)}
     return None

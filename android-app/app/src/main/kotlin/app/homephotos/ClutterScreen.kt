@@ -194,6 +194,31 @@ private fun Tile(i: PhoneImage, compared: OnDevice, alone: Boolean, on: Boolean,
     }
 }
 
+/** Asks the system to put files in its trash, or to take them back, which it does after the user agrees. [done] is told only then. */
+@RequiresApi(30)
+@Composable
+fun phoneTrash(done: (List<String>, Boolean) -> Unit): (List<String>, Boolean) -> Unit {
+    val context = LocalContext.current
+    var asked by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    val system = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val (keys, away) = asked ?: return@rememberLauncherForActivityResult
+        asked = null
+        if (r.resultCode == Activity.RESULT_OK) done(keys, away)
+    }
+    return { keys, away ->
+        asked = keys to away
+        system.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, keys.map { it.toUri() }, away).intentSender).build())
+    }
+}
+
+/** Says how many were put in the phone's trash last and offers them back. */
+@Composable
+fun InTrash(count: Int, text: Int, onUndo: () -> Unit) = Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding().padding(16.dp, 6.dp),
+    verticalAlignment = Alignment.CenterVertically) {
+    Text(pluralStringResource(text, count, count), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+    TextButton(onUndo) { Text(stringResource(R.string.clutter_undo)) }
+}
+
 /** Puts files in the phone's trash or takes them back, once the user has said yes to the app and to the system. */
 @RequiresApi(30)
 @Composable
@@ -201,25 +226,13 @@ private fun Trash(model: Model, picked: List<PhoneImage>, compared: OnDevice, si
     val c = model.clutter
     val context = LocalContext.current
     var ask by remember { mutableStateOf(false) }
-    var asked by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
-    val system = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        val (keys, away) = asked ?: return@rememberLauncherForActivityResult
-        asked = null
-        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+    val request = phoneTrash { keys, away ->
         model.home.journal.add("Phone clean-up: ${keys.size} files ${if (away) "put in the phone's trash" else "taken back"}")
         c.trashed = if (away) keys else emptyList()
-        c.picked = c.picked - keys.toSet()
+        c.picked -= keys.toSet()
         model.home.changed()
     }
-    fun request(keys: List<String>, away: Boolean) {
-        asked = keys to away
-        system.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, keys.map { it.toUri() }, away).intentSender).build())
-    }
-    if (picked.isEmpty() && c.trashed.isNotEmpty()) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding().padding(16.dp, 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(pluralStringResource(R.plurals.clutter_done, c.trashed.size, c.trashed.size), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton({ request(c.trashed, false) }) { Text(stringResource(R.string.clutter_undo)) }
-    }
+    if (picked.isEmpty() && c.trashed.isNotEmpty()) InTrash(c.trashed.size, R.plurals.clutter_done) { request(c.trashed, false) }
     if (picked.isEmpty()) return
     Button({ ask = true }, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp)) {
         Text(pluralStringResource(R.plurals.clutter_delete, picked.size, picked.size, Formatter.formatShortFileSize(context, picked.sumOf { it.file.size })))

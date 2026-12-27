@@ -44,7 +44,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   a person's photo, remove wrong photos, see who appears together. Faces you reject wait under **Rejected faces**, where you can
   name several at once. A group you mark as **Unknown** is no longer offered and waits under **Unknown people**, from where it can be
   brought back. Studio remembers both in the git‑ignored `hidden.json`, so an answered offer stays gone
-- **Favorites** and **Trash** – star photos, move them to the trash and restore them
+- **Favorites** and **Trash** – star photos, move them to the trash and restore them. The trash can be emptied, or selected
+  items deleted for good; Studio first says how many go, how much space it frees and which are originals of replaced videos
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
   which photo of a group to keep (favorites and album photos always stay), you pick what goes to the trash. Filter by
   year, month or kind of group and let **Preselect suggestions** mark the worse photos of what you see; you adjust the
@@ -363,7 +364,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

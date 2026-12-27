@@ -18,6 +18,7 @@ import fake_monument                    # noqa: E402
 import monument_studio as ms            # noqa: E402
 import pc_backup                        # noqa: E402
 import photo_edit                       # noqa: E402
+import qwen_edit                        # noqa: E402
 import test_studio                      # noqa: E402
 import text_edit                        # noqa: E402
 import updates                          # noqa: E402
@@ -331,6 +332,31 @@ class InstructionTest(unittest.TestCase):
     def test_photo_with_a_child_counts_when_the_model_is_missing(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertTrue(text_edit.child(None, d))
+
+    def test_second_model_uses_the_files_of_kokon(self):
+        with tempfile.TemporaryDirectory() as mine, tempfile.TemporaryDirectory() as other, \
+                mock.patch.object(qwen_edit, "MODELS", (("--llm", "a.gguf", "https://x/a", 3, ""), ("--vae", "b.gguf", "https://x/b", 4, ""))), \
+                mock.patch.object(qwen_edit, "kokon", lambda: other):
+            self.assertEqual(qwen_edit.size(mine), .3)
+            with open(os.path.join(other, "a.gguf"), "wb") as f:
+                f.write(b"abc")
+            with open(os.path.join(other, "b.gguf"), "wb") as f:
+                f.write(b"abc")         # nedotazeny soubor
+            self.assertEqual([m[1] for m in qwen_edit.missing(mine)], ["b.gguf"])
+            args, cwd = qwen_edit.command(mine, "engine", "job", (640, 480), 5, 2.44)
+        self.assertEqual(cwd, other)
+        self.assertEqual(args[args.index("--llm") + 1], "a.gguf")
+        self.assertEqual(args[args.index("--vae") + 1], os.path.join(mine, "b.gguf"))
+        self.assertEqual(args[args.index("--max-vram") + 1], "2.4")
+
+    def test_second_model_has_the_same_checks(self):
+        asked = []
+        with mock.patch.object(text_edit, "english", lambda text, folder: text), \
+                mock.patch.object(text_edit, "read", lambda folder, work: work(types.SimpleNamespace(yes=self.no))):
+            with self.assertRaisesRegex(SystemExit, "neudělám"):
+                text_edit.draw(None, "Svlékni ji", "x", 1, None, other=asked.append)
+            text_edit.draw(None, "Udělej z toho zimu", "x", 1, None, other=asked.append)
+        self.assertEqual(asked, ["Udělej z toho zimu" + text_edit.KEEP])
 
     def test_short_memory_means_a_smaller_picture(self):
         class Short(Exception):

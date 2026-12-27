@@ -521,7 +521,7 @@ async function edColor(E){
 async function edReal(E,again){
   const old=again?1:0,paint=again?E.erased.at(-1).paint:E.paint;
   const n=await edCompute(E,'paint',{strokes:paint.map(q=>({c:q.c,r:q.r,p:q.p})),text:E.thing,after:edAfter(E).slice(0,E.erased.length-old)},'Proměňuju malbu',async s=>{E.erased.splice(E.erased.length-old,old,{...s.paint,paint});if(!again){E.paint=[];edInkPaint(E);}await edPatch(E);});
-  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, zkus jinou verzi, nebo úpravu vrať a malbu oprav.'),'ok');
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, zkus jinou verzi, nebo úpravu vrať a malbu oprav.')+edSmall(E),'ok');
 }
 async function edUnerase(E){
   const last=E.erased.pop(),mine=E.paint;if(last.paint){E.paint=[...last.paint,...mine];if(!E.inks)E.inks={};edInkPaint(E);} /* malba se vrati, at jde opravit */

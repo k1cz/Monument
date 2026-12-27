@@ -335,7 +335,7 @@
     <string name="shrink">Zmenšit na počítači</string>
     <string name="shrinking">Zmenšování videí</string>
     <string name="shrink_title">Zmenšit videa: %1$d</string>
-    <string name="shrink_text">Menší verze udělá grafická karta počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš u každého videa.</string>
+    <string name="shrink_text">Menší verze udělá grafická karta počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</string>
     <string name="shrink_try">%1$s −%2$d\u00a0%%</string>
     <string name="shrink_done">Zmenšené: %1$s</string>
     <string name="shrink_was">Zmenšené</string>
@@ -547,6 +547,77 @@
     <string name="studio_no_ai">Studio odpovídá, ale nemá nainstalovanou AI. Spusť v jeho složce install-ai.bat.</string>
     <string name="clutter_no_backup">Appka neví, jestli je máš ještě někde jinde.</string>
     <string name="clutter_ask_alone">Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
+    <string name="room">Uvolnit místo</string>
+    <string name="room_short">Starší fotky a videa, které už Monument má, můžou z telefonu pryč</string>
+    <string name="room_text">Nahoře jsou největší. Klepnutím vybereš, podržením otevřeš. Než se něco smaže, appka to porovná s Monumentem.</string>
+    <string name="room_none">Nic tak starého není v telefonu a zároveň v Monumentu. Soubory, u kterých si appka není zálohou jistá, tu nejsou.</string>
+    <string name="room_first_day">Appka maže jen to, co je v Monumentu aspoň den, a sleduje to teprve ode dneška. Vrať se zítra.</string>
+    <string name="room_free">V telefonu je volných %1$s</string>
+    <string name="room_all">Vybrat všech %1$d</string>
+    <string name="room_checking">Porovnává se s Monumentem: %1$d z %2$d</string>
+    <string name="room_checking_text">Schválně pomalu, aby to Monument nezahltilo. Nech appku otevřenou.</string>
+    <string name="room_busy">Běží záloha, nebo na tebe čeká. Zkus to, až bude hotová.</string>
+    <string name="room_broke">Monument přestal odpovídat, další soubory se neporovnaly.</string>
+    <string name="room_late">Porovnání už je staré, nebo se něco změnilo. Porovnej je znovu.</string>
+    <string name="room_ask_text">Všechny appka právě porovnala s Monumentem. Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
+    <string name="room_when">Místo se uvolní, až Android koš sám vyprázdní, nebo až ho vysypeš v galerii telefonu.</string>
+    <string name="room_last_short">Poslední</string>
+    <string name="room_last_text">„Poslední“: Monument má jen zmenšenou verzi videa, plná kvalita je jen tady.</string>
+    <string name="room_last">Poslední v plné kvalitě</string>
+    <string name="room_here">porovnáno, v Monumentu je</string>
+    <string name="room_not">v telefonu musí zůstat</string>
+    <string name="studio_limited">Tenhle telefon má ve Studiu povolené jen úpravy vlastních fotek</string>
+    <string name="studio_tried">Telefon zkoušel %1$s a nedostal se tam.</string>
+    <string name="studio_no_wifi">Telefon není na Wi-Fi. Připoj ho ke stejné, na které je počítač.</string>
+    <string name="studio_far">Telefon je v jiné síti než počítač. Možná je to Wi-Fi pro hosty, připoj ho k té hlavní.</string>
+    <string name="studio_blocked">Telefon je ve stejné síti, takže spojení něco zastavuje. Zkontroluj, že Studio běží, a v routeru síť pro hosty, oddělení zařízení a rodičovskou ochranu tohohle telefonu.</string>
+    <string name="shrink_swap">Nahradit</string>
+    <string name="shrink_replace_all">Nahradit všechna (%1$d)</string>
+    <string name="shrink_replace_safe">Nahradit ta bez viditelného rozdílu (%1$d)</string>
+    <string name="shrink_stop_all">Zastavit všechna (%1$d)</string>
+    <string name="shrink_replace_count">Nahradit originály: %1$d</string>
+    <string name="shrink_replace_many">Půjde to po jednom a další začne, až bude předchozí ověřené. Jeho originál pak půjde do koše Monumentu, odkud ho jde obnovit. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.</string>
+    <string name="shrink_some">%1$d z %2$d: %3$s</string>
+    <string name="shrink_no_score">Podobnost obrazu se nepodařilo změřit.</string>
+    <string name="shrink_visible">Rozdíl v obraze může být vidět.</string>
+    <string name="shrink_halted">Jedna výměna se nepovedla, další videa se proto nenahradila. Podívej se na chybu níž a pak můžeš pokračovat.</string>
+    <string name="shrink_yours">Čeká na tebe: %1$d</string>
+    <string name="shrink_idle">Teď se nic nezmenšuje</string>
+    <string name="clean_kinds">Malůvky, WhatsApp, bez lidí</string>
+    <string name="clean_what">Co hledat</string>
+    <string name="year">Rok</string>
+    <string name="month">Měsíc</string>
+    <string name="all_months">Všechny měsíce</string>
+    <string name="maker">Zařízení</string>
+    <string name="all_makers">Všechna zařízení</string>
+    <string name="maker_unknown">Neznámé zařízení</string>
+    <string name="groups">Druh skupin</string>
+    <string name="groups_all">Všechny skupiny</string>
+    <string name="groups_same">Jen totožné soubory</string>
+    <string name="groups_alike">Jen podobné fotky</string>
+    <string name="what">Co to je</string>
+    <string name="what_any">Cokoli</string>
+    <string name="what_draw">Malůvky a kresby</string>
+    <string name="what_graphic">Obrázky s textem, přání, plakáty</string>
+    <string name="what_screen">Obrazovky (snímky i fotky)</string>
+    <string name="what_doc">Doklady, účtenky, papíry</string>
+    <string name="what_blank">Prázdné a jednobarevné</string>
+    <string name="what_whatsapp">Z WhatsAppu</string>
+    <string name="what_plain">Fotky bez údajů o foťáku</string>
+    <string name="whom">Kdo na tom je</string>
+    <string name="whom_any">Kdokoli i nikdo</string>
+    <string name="whom_nobody">Nikdo, koho mám pojmenovaného</string>
+    <string name="whom_no_face">Žádný nalezený obličej</string>
+    <string name="whom_stranger">Obličej, který nemá jméno</string>
+    <string name="kinds_guess">Je to jen odhad, projdi je, než něco smažeš. Můžou tu být i malůvky na památku.</string>
+    <string name="kinds_whatsapp">Jsou tu i fotky blízkých, které ti někdo poslal.</string>
+    <string name="kinds_nobody">Patří sem i krajiny, výlety, jídlo, lidé zády a fotky, na kterých Monument obličeje ještě nehledal. Videa tu nejsou, v těch obličeje nehledá.</string>
+    <string name="kinds_busy">Studio rozpoznává, co na fotkách je. Trvá to chvilku.</string>
+    <string name="kinds_no_ai">Ve Studiu není nainstalované hledání podle obsahu, proto nepozná, co na fotkách je.</string>
+    <string name="kinds_unread">Obsah ještě není známý u položek: %1$d. V těchhle skupinách zatím chybí.</string>
+    <string name="kinds_choose">Vyber nahoře, co hledáš, nebo kdo na tom nemá být.</string>
+    <string name="kinds_none">Nic takového tu není. Zkus jinou volbu nebo období.</string>
+    <string name="clutter_folder">Složka</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -790,6 +861,78 @@
         <item quantity="few">Smazat nadobro %d položky?</item>
         <item quantity="other">Smazat nadobro %d položek?</item>
         <item quantity="many">Smazat nadobro %d položek?</item>
+    </plurals>
+    <plurals name="room_older">
+        <item quantity="one">Starší než %d měsíc</item>
+        <item quantity="few">Starší než %d měsíce</item>
+        <item quantity="other">Starší než %d měsíců</item>
+        <item quantity="many">Starší než %d měsíců</item>
+    </plurals>
+    <plurals name="room_check">
+        <item quantity="one">Porovnat %1$d soubor (%2$s)</item>
+        <item quantity="few">Porovnat %1$d soubory (%2$s)</item>
+        <item quantity="other">Porovnat %1$d souborů (%2$s)</item>
+        <item quantity="many">Porovnat %1$d souborů (%2$s)</item>
+    </plurals>
+    <plurals name="room_delete">
+        <item quantity="one">Smazat z telefonu %1$d soubor (%2$s)</item>
+        <item quantity="few">Smazat z telefonu %1$d soubory (%2$s)</item>
+        <item quantity="other">Smazat z telefonu %1$d souborů (%2$s)</item>
+        <item quantity="many">Smazat z telefonu %1$d souborů (%2$s)</item>
+    </plurals>
+    <plurals name="room_ask">
+        <item quantity="one">Smazat z telefonu %d soubor?</item>
+        <item quantity="few">Smazat z telefonu %d soubory?</item>
+        <item quantity="other">Smazat z telefonu %d souborů?</item>
+        <item quantity="many">Smazat z telefonu %d souborů?</item>
+    </plurals>
+    <plurals name="room_done">
+        <item quantity="one">V koši telefonu je %d soubor</item>
+        <item quantity="few">V koši telefonu jsou %d soubory</item>
+        <item quantity="other">V koši telefonu je %d souborů</item>
+        <item quantity="many">V koši telefonu je %d souborů</item>
+    </plurals>
+    <plurals name="room_absent">
+        <item quantity="one">%d v Monumentu není</item>
+        <item quantity="few">%d v Monumentu nejsou</item>
+        <item quantity="other">%d v Monumentu není</item>
+        <item quantity="many">%d v Monumentu není</item>
+    </plurals>
+    <plurals name="room_different">
+        <item quantity="one">%d se od toho v Monumentu liší</item>
+        <item quantity="few">%d se od těch v Monumentu liší</item>
+        <item quantity="other">%d se od těch v Monumentu liší</item>
+        <item quantity="many">%d se od těch v Monumentu liší</item>
+    </plurals>
+    <plurals name="room_fresh">
+        <item quantity="one">%d je v Monumentu míň než den</item>
+        <item quantity="few">%d jsou v Monumentu míň než den</item>
+        <item quantity="other">%d je v Monumentu míň než den</item>
+        <item quantity="many">%d je v Monumentu míň než den</item>
+    </plurals>
+    <plurals name="room_unreadable">
+        <item quantity="one">%d nejde v telefonu přečíst, nebo se změnil</item>
+        <item quantity="few">%d nejdou v telefonu přečíst, nebo se změnily</item>
+        <item quantity="other">%d nejde v telefonu přečíst, nebo se změnilo</item>
+        <item quantity="many">%d nejde v telefonu přečíst, nebo se změnilo</item>
+    </plurals>
+    <plurals name="room_unconfirmed">
+        <item quantity="one">%d: zmenšenou verzi Studio nepotvrdilo. Je spuštěné?</item>
+        <item quantity="few">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
+        <item quantity="other">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
+        <item quantity="many">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
+    </plurals>
+    <plurals name="room_last_ask">
+        <item quantity="one">%d video je v Monumentu jen zmenšené. Smazáním z telefonu přijdeš o poslední kopii v plné kvalitě.</item>
+        <item quantity="few">%d videa jsou v Monumentu jen zmenšená. Smazáním z telefonu přijdeš o poslední kopie v plné kvalitě.</item>
+        <item quantity="other">%d videí je v Monumentu jen zmenšených. Smazáním z telefonu přijdeš o poslední kopie v plné kvalitě.</item>
+        <item quantity="many">%d videí je v Monumentu jen zmenšených. Smazáním z telefonu přijdeš o poslední kopie v plné kvalitě.</item>
+    </plurals>
+    <plurals name="room_silent">
+        <item quantity="one">%d Monument nevydal</item>
+        <item quantity="few">%d Monument nevydal</item>
+        <item quantity="other">%d Monument nevydal</item>
+        <item quantity="many">%d Monument nevydal</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Nahrát %1$d soubor</item>

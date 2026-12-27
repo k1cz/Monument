@@ -377,7 +377,7 @@ class Catalog(internal val db: Db, private val clid: String) {
     }
 
     // ---- questions of the backup; only own photos count, a copy at somebody else is not a backup ----
-    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean, val edited: Boolean)
+    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean, val edited: Boolean, val size: Long)
 
     /** Turned from here, though the device may not have said so in its log yet. */
     internal val turned: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -388,6 +388,9 @@ class Catalog(internal val db: Db, private val clid: String) {
      */
     fun dateHeld(id: Long) = byId(id)?.edited == true
 
+    /** The highest number of an item, whoever it belongs to. */
+    internal fun top() = db.long("SELECT MAX(id) FROM c_content") ?: 0
+
     internal fun bySum(sum: String): Stored? = stored("checksum=?", sum).minByOrNull { it.trashed }
     internal fun bySize(size: Long): List<Stored> = stored("filesize=?", size)
     internal fun byId(id: Long): Stored? = stored("id=?", id).firstOrNull()
@@ -395,9 +398,9 @@ class Catalog(internal val db: Db, private val clid: String) {
     internal fun named(name: String) = db.long("SELECT 1 FROM c_content WHERE filename=? AND type>0 AND deleted_at IS NULL AND user_id=?", name, me) != null
 
     private fun stored(where: String, arg: Any) = db.query(
-        "SELECT id, deleted_at, taken_at, checksum, type, edited FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
+        "SELECT id, deleted_at, taken_at, checksum, type, edited, filesize FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
         Stored(it.long(0)!!, it.long(1) != null, (it.long(2) ?: 0) > 0, it.text(3).orEmpty(), it.long(4) == 2L,
-            (it.long(5) ?: 0) != 0L || it.long(0) in turned)
+            (it.long(5) ?: 0) != 0L || it.long(0) in turned, it.long(6) ?: 0)
     }
 
     private companion object {

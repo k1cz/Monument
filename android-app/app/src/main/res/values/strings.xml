@@ -335,7 +335,7 @@
     <string name="shrink">Make smaller on the computer</string>
     <string name="shrinking">Smaller videos</string>
     <string name="shrink_title">Make smaller: %1$d</string>
-    <string name="shrink_text">The graphics card of the computer makes smaller versions. Nothing changes in the Monument yet. You compare the result and confirm the replacement of each video.</string>
+    <string name="shrink_text">The graphics card of the computer makes smaller versions. Nothing changes in the Monument yet. You compare the result and confirm the replacement.</string>
     <string name="shrink_try">%1$s −%2$d\u00a0%%</string>
     <string name="shrink_done">Made smaller: %1$s</string>
     <string name="shrink_was">Made smaller</string>
@@ -547,6 +547,77 @@
     <string name="studio_no_ai">Studio answers, but its AI is not installed. Run install-ai.bat in its folder.</string>
     <string name="clutter_no_backup">The app does not know whether you have them anywhere else.</string>
     <string name="clutter_ask_alone">Android will ask once more and then keep them in its trash for 30 days.</string>
+    <string name="room">Free up space</string>
+    <string name="room_short">Older photos and videos that the Monument has can leave the phone</string>
+    <string name="room_text">The largest first. Tap to select, hold to see it in full. Before anything is deleted, the app compares it with the Monument.</string>
+    <string name="room_none">Nothing this old is both in the phone and on the Monument. Files whose backup the app is not sure about are left out.</string>
+    <string name="room_first_day">The app only deletes what the Monument has had for at least a day, and it has been watching since today. Come back tomorrow.</string>
+    <string name="room_free">Free in the phone: %1$s</string>
+    <string name="room_all">Select all %1$d</string>
+    <string name="room_checking">Comparing with the Monument: %1$d of %2$d</string>
+    <string name="room_checking_text">Slowly on purpose, so that the Monument is not overloaded. Leave the app open.</string>
+    <string name="room_busy">A backup is running or waiting for you. Try again when it is over.</string>
+    <string name="room_broke">The Monument stopped answering, so nothing more was compared.</string>
+    <string name="room_late">The comparison is too old or something has changed. Compare them again.</string>
+    <string name="room_ask_text">All of them were just compared with the Monument. Android will ask you once more and then keep them in its trash for 30 days.</string>
+    <string name="room_when">The space becomes free only when Android empties that trash, or when you empty it yourself in the phone\'s gallery.</string>
+    <string name="room_last_short">Last copy</string>
+    <string name="room_last_text">“Last copy”: the Monument has only a smaller version of the video, the full quality is only here.</string>
+    <string name="room_last">Last in full quality</string>
+    <string name="room_here">compared, the Monument has it</string>
+    <string name="room_not">it must stay in the phone</string>
+    <string name="studio_limited">In Studio this phone is allowed to edit its own photos only</string>
+    <string name="studio_tried">The phone tried %1$s and could not get there.</string>
+    <string name="studio_no_wifi">The phone is not on Wi-Fi. Connect it to the same one as the computer.</string>
+    <string name="studio_far">The phone is in another network than the computer. It may be the guest Wi-Fi; connect it to the main one.</string>
+    <string name="studio_blocked">The phone is in the same network, so something in between stops it. Check that Studio is running, and in the router the guest network, the isolation of devices and the parental controls of this phone.</string>
+    <string name="shrink_swap">Replace</string>
+    <string name="shrink_replace_all">Replace all (%1$d)</string>
+    <string name="shrink_replace_safe">Replace those without a visible difference (%1$d)</string>
+    <string name="shrink_stop_all">Stop all (%1$d)</string>
+    <string name="shrink_replace_count">Replace originals: %1$d</string>
+    <string name="shrink_replace_many">They go one at a time, the next one starts when the one before is checked, and its original then goes to the Monument\'s trash, from where it can be restored. When one fails, the rest waits for you. Where albums or people are not carried over, both versions stay.</string>
+    <string name="shrink_some">%1$d of %2$d: %3$s</string>
+    <string name="shrink_no_score">The likeness of the picture could not be measured.</string>
+    <string name="shrink_visible">The difference in the picture may be visible.</string>
+    <string name="shrink_halted">One replacement failed, so the other videos were not replaced. Look at the error below, then you can go on.</string>
+    <string name="shrink_yours">Waiting for you: %1$d</string>
+    <string name="shrink_idle">Nothing is being made smaller now</string>
+    <string name="clean_kinds">Drawings, WhatsApp, no people</string>
+    <string name="clean_what">What to look for</string>
+    <string name="year">Year</string>
+    <string name="month">Month</string>
+    <string name="all_months">All months</string>
+    <string name="maker">Taken by</string>
+    <string name="all_makers">All devices</string>
+    <string name="maker_unknown">Unknown device</string>
+    <string name="groups">Kind of groups</string>
+    <string name="groups_all">All groups</string>
+    <string name="groups_same">Only identical files</string>
+    <string name="groups_alike">Only similar photos</string>
+    <string name="what">What it is</string>
+    <string name="what_any">Anything</string>
+    <string name="what_draw">Drawings and paintings</string>
+    <string name="what_graphic">Pictures with text, greetings, posters</string>
+    <string name="what_screen">Screens (screenshots and photos)</string>
+    <string name="what_doc">Documents, receipts, papers</string>
+    <string name="what_blank">Blank and single-color</string>
+    <string name="what_whatsapp">From WhatsApp</string>
+    <string name="what_plain">Photos without camera data</string>
+    <string name="whom">Who is in it</string>
+    <string name="whom_any">Anyone or no one</string>
+    <string name="whom_nobody">No one I have named</string>
+    <string name="whom_no_face">No face found</string>
+    <string name="whom_stranger">A face without a name</string>
+    <string name="kinds_guess">This is only a guess, look through them before you delete anything. Some drawings may be keepsakes.</string>
+    <string name="kinds_whatsapp">This also holds photos of family and friends that someone sent you.</string>
+    <string name="kinds_nobody">This also holds landscapes, trips, food, people from behind and photos in which the Monument has not looked for faces yet. Videos are not here, it does not look for faces in them.</string>
+    <string name="kinds_busy">Studio is recognizing what is in the photos. This takes a moment.</string>
+    <string name="kinds_no_ai">Content search is not installed in Studio, so it cannot tell what is in the photos.</string>
+    <string name="kinds_unread">The content is not known yet for %1$d items. They are missing from these groups for now.</string>
+    <string name="kinds_choose">Choose above what you are looking for, or who should not be in it.</string>
+    <string name="kinds_none">There is nothing like that here. Try another choice or period.</string>
+    <string name="clutter_folder">Folder</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -770,6 +841,54 @@
     <plurals name="gone_title">
         <item quantity="one">Delete %d item for good?</item>
         <item quantity="other">Delete %d items for good?</item>
+    </plurals>
+    <plurals name="room_older">
+        <item quantity="one">Over %d month</item>
+        <item quantity="other">Over %d months</item>
+    </plurals>
+    <plurals name="room_check">
+        <item quantity="one">Compare %1$d file (%2$s)</item>
+        <item quantity="other">Compare %1$d files (%2$s)</item>
+    </plurals>
+    <plurals name="room_delete">
+        <item quantity="one">Delete %1$d file from the phone (%2$s)</item>
+        <item quantity="other">Delete %1$d files from the phone (%2$s)</item>
+    </plurals>
+    <plurals name="room_ask">
+        <item quantity="one">Delete %d file from the phone?</item>
+        <item quantity="other">Delete %d files from the phone?</item>
+    </plurals>
+    <plurals name="room_done">
+        <item quantity="one">%d file is in the phone\'s trash</item>
+        <item quantity="other">%d files are in the phone\'s trash</item>
+    </plurals>
+    <plurals name="room_absent">
+        <item quantity="one">%d is not on the Monument</item>
+        <item quantity="other">%d are not on the Monument</item>
+    </plurals>
+    <plurals name="room_different">
+        <item quantity="one">%d differs from the one on the Monument</item>
+        <item quantity="other">%d differ from those on the Monument</item>
+    </plurals>
+    <plurals name="room_fresh">
+        <item quantity="one">%d has been on the Monument for less than a day</item>
+        <item quantity="other">%d have been on the Monument for less than a day</item>
+    </plurals>
+    <plurals name="room_unreadable">
+        <item quantity="one">%d cannot be read in the phone or has changed</item>
+        <item quantity="other">%d cannot be read in the phone or have changed</item>
+    </plurals>
+    <plurals name="room_unconfirmed">
+        <item quantity="one">%d: Studio did not confirm the smaller version. Is it running?</item>
+        <item quantity="other">%d: Studio did not confirm the smaller versions. Is it running?</item>
+    </plurals>
+    <plurals name="room_last_ask">
+        <item quantity="one">Of %d video the Monument has only a smaller version. Deleting it from the phone removes the last copy in full quality.</item>
+        <item quantity="other">Of %d videos the Monument has only smaller versions. Deleting them from the phone removes the last copies in full quality.</item>
+    </plurals>
+    <plurals name="room_silent">
+        <item quantity="one">The Monument did not give out %d</item>
+        <item quantity="other">The Monument did not give out %d</item>
     </plurals>
     <plurals name="upload_these">
         <item quantity="one">Upload %1$d file</item>

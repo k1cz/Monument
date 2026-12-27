@@ -94,10 +94,19 @@ enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
 
 /**
  * A video that Studio makes smaller. [score] says how close the picture is to the original (100 is the same), [losses] is what the new file
- * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare.
+ * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare. [halted] means that
+ * it was confirmed, but the replacement of another one failed first.
  */
 data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
-                  val pictures: Int, val error: String?)
+                  val pictures: Int, val error: String?, val halted: Boolean = false) {
+    /** Close to the original and without losing anything that could be missed; only these are offered to be replaced together. */
+    val safe get() = (score == null || score >= ALIKE) && "telemetry" !in losses
+
+    companion object {
+        /** Below this the difference may be seen. */
+        const val ALIKE = 90
+    }
+}
 
 /** What is being done with one of them right now. */
 data class ShrinkStep(val id: Long, val phase: String, val part: Float)
@@ -120,6 +129,19 @@ data class ShrinkPast(val tried: List<ShrinkTry>, val replaced: String?) {
  * [past] is empty with a Studio that does not remember.
  */
 data class Shrinks(val ready: Boolean, val able: Boolean, val videos: List<Shrunk>, val now: List<ShrinkStep>, val waits: Boolean, val past: Map<Long, ShrinkPast> = emptyMap())
+
+/**
+ * What Studio sees in photos and videos, by the names in [SEEN]. [ready] is false when it cannot look at them, [busy] while it is sorting them,
+ * [failed] when that broke, and [unread] is how many it does not know yet.
+ */
+data class Kinds(val ready: Boolean, val busy: Boolean, val failed: Boolean, val unread: Int, val of: Map<String, Set<Long>>) {
+    companion object {
+        val SEEN = listOf("draw", "graphic", "screen", "doc", "blank")
+    }
+}
+
+/** The same for sorting by content. */
+class KindsFailed(val why: String) : DeviceException("Kinds: $why", 200)
 
 /** A version of this app; [code] is what Android compares. */
 data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
@@ -416,7 +438,7 @@ class Studio(val pairing: StudioPairing) {
             val o = j as? JsonObject ?: return@mapNotNull null
             val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
             Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
-                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"))
+                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"))
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null
             ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
@@ -480,6 +502,13 @@ class Studio(val pairing: StudioPairing) {
         }
     }
 
+    /** Drawings, documents and the like among photos of the library. With [start] Studio sorts what it has not sorted yet; it reads nothing from the device. */
+    fun kinds(start: Boolean, serial: String): Kinds = task("kinds", if (start) "start" else "state", ::KindsFailed, client) { put("device", mark(serial)) }.run {
+        val kinds = (this["kinds"] as? JsonObject).orEmpty()
+        Kinds(flag("ready"), flag("busy"), flag("broken"), long("unread")?.toInt() ?: 0,
+            Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
+    }
+
     // ---- videos that the device does not take from the phone; Studio copies them to its network drive ----
     /**
      * Sends the video to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
@@ -492,6 +521,7 @@ class Studio(val pairing: StudioPairing) {
             put("name", f.name)
             put("size", f.size)
             put("sha1", sum)
+            put("small", true)       // the app knows what to do with a smaller version; whether one is made is chosen in Studio
         }
         var told = post("video", offer)
         var copied = -1L
@@ -500,7 +530,10 @@ class Studio(val pairing: StudioPairing) {
         while (true) {
             if (stop()) throw Stopped()
             val from = told.long("from")
-            told.long("id")?.let { return Sent(it, told.flag("new")) }
+            told.long("id")?.let { id ->
+                val small = (told["small"] as? JsonObject)?.let { Smaller(id, it.long("size") ?: throw StudioTrouble("copy"), it.text("sha1").orEmpty()) }
+                return Sent(id, told.flag("new"), small)
+            }
             told = if (told.text("failed") == "gone" && lost++ < 3) post("video", offer)
             else if (told.text("failed") != null) throw StudioTrouble(told.text("failed")!!)
             else if (from != null) {
@@ -516,7 +549,7 @@ class Studio(val pairing: StudioPairing) {
             } else {
                 progress(f.size)
                 val sent = told.long("sent") ?: throw StudioTrouble("copy")
-                still = if (sent == copied) still + 1 else 0
+                still = if (sent == copied && "making" !in told) still + 1 else 0      // making it smaller takes minutes
                 copied = sent
                 if (still > STILL) throw StudioTrouble("slow")      // it goes on without the phone, the next run finds the result
                 pause(3000)
@@ -527,6 +560,27 @@ class Studio(val pairing: StudioPairing) {
     } catch (e: DeviceException) {
         throw StudioTrouble(when (e.status) { 0, 503 -> StudioTrouble.OFF; 401 -> "refused_key"; 404 -> "old"; 409 -> "library"; else -> "copy" })
     }
+
+    /**
+     * Which of the [originals], given by content and size, Studio has stored in a smaller version that is still in the library, with what the
+     * catalog of the device says about its content. Nothing with a Studio that does not know them.
+     */
+    fun smaller(originals: List<Pair<String, Long>>, user: Long, serial: String): Map<String, Pair<Smaller, String>> = originals.chunked(MOST_SMALL).flatMap { some ->
+        val r = try {
+            ask("small") {
+                put("device", mark(serial))
+                put("user", user)
+                put("files", JsonArray(some.map { (sum, size) -> buildJsonObject { put("sha1", sum); put("size", size) } }))
+            }
+        } catch (e: DeviceException) {
+            if (e.status == 404) return emptyMap() else throw e
+        }
+        r.list("found").mapNotNull { f ->
+            val o = f as? JsonObject ?: return@mapNotNull null
+            val small = Smaller(o.long("id") ?: return@mapNotNull null, o.long("size") ?: return@mapNotNull null, o.text("sha1").orEmpty())
+            (o.text("original") ?: return@mapNotNull null) to (small to o.text("checksum").orEmpty())
+        }
+    }.toMap()
 
     private fun post(what: String, question: JsonObject) = turn { client.post(pairing.computer, "link/$what", question, pairing.key, works) { works = it } }
 
@@ -616,6 +670,7 @@ class Studio(val pairing: StudioPairing) {
         turn { with.post(pairing.computer, "link/$what", buildJsonObject(body), pairing.key, works) { works = it } }
 
     companion object {
+        private const val MOST_SMALL = 200
         const val HELLO = "link/hello"
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 

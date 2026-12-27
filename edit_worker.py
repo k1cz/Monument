@@ -8,11 +8,13 @@ stahnou vahy modelu.
     python edit_worker.py erase  zadani.json     source.jpg a tahy stetcem -> patch_<cislo>.png (domalovana mista, jinak pruhledno)
     python edit_worker.py redraw zadani.json     source.jpg a zadani slovy -> patch_<cislo>.png (cela fotka, pripadne bez popredi)
     python edit_worker.py color  zadani.json     cernobila source.jpg -> patch_<cislo>.png (cela fotka v barvach)
+    python edit_worker.py paint  zadani.json     source.jpg a hruba malba -> patch_<cislo>.png (skutecna vec misto malby)
 
 Model BiRefNet (MIT) urcuje jen, kde je popredi. Samotne body fotky nikdy nemeni, takze lide zustanou presne takovi, jaci jsou.
 Guma (sit LaMa, Apache 2.0, vypocet v erase_fill.py) meni jen body, ktere clovek zacmaral.
 Uprava textem (FLUX.2 klein 4B, Apache 2.0, text_edit.py) prekresluje celou fotku; popredi pri ni muze zustat z originalu.
 Kolorovani (colorize.py) bere ze stejneho modelu jen barvy, jas kazdeho bodu zustava z originalu.
+Malovani (paint_edit.py) necha stejny model nahradit hrubou malbu skutecnou veci; dal od malby zustavaji body originalu.
 """
 import os, sys
 
@@ -209,5 +211,41 @@ def color(job):
     whole(job, out, icc)
 
 
+def paint(job):
+    """Kontroly jsou stejne jako u upravy textem, jen se tykaji mista kolem malby."""
+    import torch
+    import ai_env
+    import paint_edit
+    import text_edit
+    im, icc = patched(job)
+    ink = paint_edit.layer(im.size, job["strokes"])
+    where = ink.getchannel("A").getbbox()
+    if not where:
+        raise SystemExit("Nejdřív něco namaluj")
+    text, box = job["text"], paint_edit.view(im.size, where)
+    old, ink = im.crop(box), ink.crop(box)
+    text_edit.fetch(os.path.join(ai_env.MODEL_DIR, "textedit"))
+    base.say(phase="wait", part=0)
+
+    def child():        # dite nemusi byt ve vyrezu poznat, proto i cela fotka
+        return any(text_edit.child(p, ai_env.MODEL_DIR) for p in (im, old))
+    with ai_env.gpu():
+        base.say(phase="run", part=0)
+        if text_edit.naked(old, ai_env.MODEL_DIR) >= text_edit.NAKED:
+            raise SystemExit("Lidé v místě malby jsou málo oblečení, tady to proměnit neumím.")
+        if not text and child():        # beze slov neni jak poznat, jestli malba neni obleceni
+            raise SystemExit("Napiš, co jsi namaloval. Na fotce je nejspíš dítě a bez popisu to neudělám.")
+        new = paint_edit.draw(old, ink, paint_edit.shades(job["strokes"]), text, ai_env.MODEL_DIR, int(job["seed"]), base.say, child)
+        small = new.info.get("small")      # kvuli pameti karty kreslil model mensi obrazek
+        torch.cuda.empty_cache()
+        new, mask = paint_edit.join(old, new, ink.getchannel("A"))
+        if text_edit.naked(new, ai_env.MODEL_DIR) >= text_edit.NAKED:
+            raise SystemExit(text_edit.NO_NAKED)
+    x, y, x1, y1 = mask.getbbox()
+    new.putalpha(mask)
+    new.crop((x, y, x1, y1)).save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
+    base.say(phase="done", x=box[0] + x, y=box[1] + y, w=x1 - x, h=y1 - y, W=im.width, H=im.height, **({"small": True} if small else {}))
+
+
 if __name__ == "__main__":
-    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw, "color": color}, "Výpočet se nepovedl: {}")
+    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw, "color": color, "paint": paint}, "Výpočet se nepovedl: {}")

@@ -280,6 +280,18 @@ class StudioTest {
     }
 
     @Test
+    fun `Studio sorts photos by content only when it is told to`() {
+        val studio = Studio(join())
+        fake.call("""{"kinds": {"draw": [1]}, "later": {"draw": [1, 2], "doc": [3], "other": [4]}}""")
+        assertEquals(setOf(1L), studio.kinds(false, "serial").run { assertTrue(ready && !busy && !failed); assertEquals(3, unread); of["draw"] })
+        assertTrue(studio.kinds(true, "serial").busy)
+        assertEquals(mapOf("draw" to setOf(1L, 2L), "graphic" to emptySet(), "screen" to emptySet(), "doc" to setOf(3L), "blank" to emptySet()), studio.kinds(false, "serial").of)
+        assertFailsWith<OtherLibrary> { studio.kinds(true, "other") }
+        fake.call("old")
+        assertEquals("old", assertFailsWith<KindsFailed> { studio.kinds(true, "serial") }.why)
+    }
+
+    @Test
     fun `videos are made smaller and replaced one by one`() {
         val studio = Studio(join())
         val dir = java.nio.file.Files.createTempDirectory("shrink").toFile()
@@ -381,11 +393,19 @@ class StudioTest {
         assertEquals(0L, sent.first())
         assertEquals(v.size, sent.last())
         assertEquals("""[["VID 1.mp4", "${v.sha1()}"]]""", fake.call("taken"))
+        // stored in a smaller version, which takes longer than the app would wait for a copy that does not move
+        val other = MemoryFile("m", "VID 2.mp4", bytes(2, 5_000_000), "video/mp4")
+        fake.call("""{"smaller": "small one", "making": 60}""")
+        val small = Smaller(77, 9, sha1("small one"))
+        assertEquals(Sent(77, true, small), studio.carry(other, other.sha1(), 100, "serial", { false }, {}) { Thread.sleep(2) })
+        assertEquals(mapOf(other.sha1() to (small to "sum")), studio.smaller(listOf(v.sha1() to v.size, other.sha1() to other.size), 100, "serial"))
+        assertEquals(emptyMap(), studio.smaller(listOf(other.sha1() to 5L), 100, "serial"))
         fake.call("""{"device": "S9"}""")
         assertEquals("library", trouble { carry() })
         fake.call("""{"device": "serial"}""")
         fake.call("old")
         assertEquals("old", trouble { carry() })
+        assertEquals(emptyMap(), studio.smaller(listOf(other.sha1() to other.size), 100, "serial"))
         fake.call("drop")
         assertEquals("refused_key", trouble { carry() })
         fake.call("off")

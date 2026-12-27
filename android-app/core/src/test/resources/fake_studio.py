@@ -206,10 +206,34 @@ def quick(path, size, progress):
     return data["filed"], True
 
 
+class Fresh:
+    """In place of fresh_videos.py: "smaller" is what is stored instead of a video, "making" how long that takes."""
+    links = {}
+
+    def known(self, sha1, row):
+        return self.links.get(sha1)
+
+    def shrink(self, path, sha1, stop, progress):
+        if "smaller" not in data:
+            return None
+        for n in range(data.get("making", 0)):
+            progress(n / 100)
+            time.sleep(0.02)
+        small = os.path.join(folder, "small.mp4")
+        with open(small, "wb") as f:
+            f.write(data["smaller"].encode())
+        return types.SimpleNamespace(path=small, size=len(data["smaller"]), sha1=hashlib.sha1(data["smaller"].encode()).hexdigest(), drop=lambda: None)
+
+    def link(self, sha1, was, cid, small):
+        self.links[sha1] = {"id": cid, "size": small.size, "sha1": small.sha1, "was": was}
+        app.CAT.tables["content"][cid] = {"user_id": 100, "checksum": "sum"}
+
+
+fresh = Fresh()
 # nobody listens on the first address, like on a network card the phone cannot reach
 app = types.SimpleNamespace(write_atomic=write, CONFIG={"serial": "serial"}, local_ips=lambda: ["127.0.0.2", "127.0.0.1"], share_trips=ms.share_trips, LOCK=threading.RLock(), CAT=None, shot_time=lambda c: 0, CACHE_DIR=folder,
                             my_user_id=lambda cat: 100, may_start=lambda asked: True, SHARE=types.SimpleNamespace(import_dir=lambda: share()), QUICK=types.SimpleNamespace(send=quick),
-                            OpError=ms.OpError, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
+                            OpError=ms.OpError, get_fresh=lambda: fresh, get_films=lambda: films, film_status=lambda: {"dir": folder}, film_plan=plan, film_start=start,
                             get_compress=lambda: compressor, compress_status=lambda: {"ffmpeg": True, "gpu": data["describe"], "resting": False,
                                                                                       "settling": False, "now": compressor.now, "jobs": list(compressor.jobs.values()), "past": data.get("past", {})})
 
@@ -221,6 +245,22 @@ def compress(link, p, real=pl.POSTS["/link/compress"]):
 
 
 pl.POSTS["/link/compress"] = compress
+sorting = []
+
+
+def kinds(app):
+    """"kinds" is what is known already, "later" what comes once the sorting was started and asked about."""
+    if sorting and sorting[-1] == "busy":
+        sorting[-1] = "done"
+        data["kinds"] = data.pop("later")
+        busy = True
+    else:
+        busy = False
+    return {"ready": True, "busy": busy, "error": None, "unread": 3, "todo": "later" in data, "kinds": dict({k: [] for k in pl.photo_kinds.KINDS}, **data.get("kinds", {}))}
+
+
+pl.photo_kinds.view = kinds
+pl.photo_kinds.start = lambda: sorting.append("busy")
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []
@@ -242,7 +282,7 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":
@@ -266,8 +306,10 @@ for line in sys.stdin:
         ms.people_marks.share(app, new.pop("marks", []))
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
-        if "share" in new:
+        if "share" in new or "kinds" in new and not app.CAT:
             app.CAT = types.SimpleNamespace(tables={"content": {}})
+        begin = new.pop("begin", [])     # on the page of Studio
         data.update(new)
+        compressor.add(begin, "normal")
         compressor.turn()
     print(answer, flush=True)

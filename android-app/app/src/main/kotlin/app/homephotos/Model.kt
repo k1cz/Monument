@@ -89,6 +89,8 @@ sealed interface Page {
     data object Folders : Page
     /** Drawings, screenshots and what came in messages. */
     data object Clutter : Page
+    /** Backed up photos and videos that can leave the phone. */
+    data object Freeing : Page
     /** Without a [path] all videos of the phone. */
     data class PhoneFolder(val path: String?) : Page
 }
@@ -144,6 +146,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val clutter = Clutter()
+    val room = Room(home, viewModelScope, ::say)
 
     val messages = _messages.asSharedFlow()
     fun say(message: Int) {
@@ -159,6 +162,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     val updating = Updating(home, viewModelScope, asking::trouble)
 
     val filming = Filming(home, viewModelScope, asking::trouble)
+
+    val sorting = Sorting(home, asking::trouble)
 
     val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 

@@ -12,10 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -146,15 +145,11 @@ fun ClutterScreen(model: Model) = Column {
         if (picked.size < shown.size) TextButton({ c.picked = shown.mapTo(HashSet()) { it.file.key } }) { Text(stringResource(R.string.clutter_all, shown.size)) }
     }
     if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column Empty(stringResource(R.string.trouble_access))
-    @Composable
-    fun Chips(what: @Composable () -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) { what() }
-    Chips {
-        FilterChip(c.group == null, { c.group = null }, { Text(stringResource(R.string.clutter_everything)) })
-        images.groupingBy { it.group }.eachCount().entries.sortedWith(compareBy({ it.key != PhoneImage.WHATSAPP }, { -it.value })).forEach { (name, n) ->
-            FilterChip(c.group == name, { c.group = name }, { Text("$name  %,d".format(locale(), n)) })
-        }
-    }
-    Chips {
+    FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        Choice(R.string.clutter_folder, c.group ?: stringResource(R.string.clutter_everything), c.group != null, {
+            listOf(Option<String?>(null, stringResource(R.string.clutter_everything))) +
+                images.groupingBy { it.group }.eachCount().entries.sortedWith(compareBy({ it.key != PhoneImage.WHATSAPP }, { -it.value })).map { (name, n) -> Option(name, name, "%,d".format(locale(), n)) }
+        }) { c.group = it }
         FilterChip(c.drawn, { c.drawn = !c.drawn }, { Text(stringResource(R.string.clutter_drawn)) })
         if (Build.VERSION.SDK_INT >= 30) FilterChip(c.noCamera, { c.noCamera = !c.noCamera }, { Text(stringResource(R.string.clutter_no_camera)) })
         if (!alone) FilterChip(c.noPeople, { c.noPeople = !c.noPeople }, { Text(stringResource(R.string.clutter_no_people)) })
@@ -194,6 +189,31 @@ private fun Tile(i: PhoneImage, compared: OnDevice, alone: Boolean, on: Boolean,
     }
 }
 
+/** Asks the system to put files in its trash, or to take them back, which it does after the user agrees. [done] is told only then. */
+@RequiresApi(30)
+@Composable
+fun phoneTrash(done: (List<String>, Boolean) -> Unit): (List<String>, Boolean) -> Unit {
+    val context = LocalContext.current
+    var asked by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    val system = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val (keys, away) = asked ?: return@rememberLauncherForActivityResult
+        asked = null
+        if (r.resultCode == Activity.RESULT_OK) done(keys, away)
+    }
+    return { keys, away ->
+        asked = keys to away
+        system.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, keys.map { it.toUri() }, away).intentSender).build())
+    }
+}
+
+/** Says how many were put in the phone's trash last and offers them back. */
+@Composable
+fun InTrash(count: Int, text: Int, onUndo: () -> Unit) = Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding().padding(16.dp, 6.dp),
+    verticalAlignment = Alignment.CenterVertically) {
+    Text(pluralStringResource(text, count, count), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+    TextButton(onUndo) { Text(stringResource(R.string.clutter_undo)) }
+}
+
 /** Puts files in the phone's trash or takes them back, once the user has said yes to the app and to the system. */
 @RequiresApi(30)
 @Composable
@@ -201,25 +221,13 @@ private fun Trash(model: Model, picked: List<PhoneImage>, compared: OnDevice, si
     val c = model.clutter
     val context = LocalContext.current
     var ask by remember { mutableStateOf(false) }
-    var asked by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
-    val system = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        val (keys, away) = asked ?: return@rememberLauncherForActivityResult
-        asked = null
-        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+    val request = phoneTrash { keys, away ->
         model.home.journal.add("Phone clean-up: ${keys.size} files ${if (away) "put in the phone's trash" else "taken back"}")
         c.trashed = if (away) keys else emptyList()
-        c.picked = c.picked - keys.toSet()
+        c.picked -= keys.toSet()
         model.home.changed()
     }
-    fun request(keys: List<String>, away: Boolean) {
-        asked = keys to away
-        system.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, keys.map { it.toUri() }, away).intentSender).build())
-    }
-    if (picked.isEmpty() && c.trashed.isNotEmpty()) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding().padding(16.dp, 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(pluralStringResource(R.plurals.clutter_done, c.trashed.size, c.trashed.size), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton({ request(c.trashed, false) }) { Text(stringResource(R.string.clutter_undo)) }
-    }
+    if (picked.isEmpty() && c.trashed.isNotEmpty()) InTrash(c.trashed.size, R.plurals.clutter_done) { request(c.trashed, false) }
     if (picked.isEmpty()) return
     Button({ ask = true }, Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp)) {
         Text(pluralStringResource(R.plurals.clutter_delete, picked.size, picked.size, Formatter.formatShortFileSize(context, picked.sumOf { it.file.size })))

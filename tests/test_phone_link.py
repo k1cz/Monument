@@ -276,6 +276,29 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/motion", {"device": device}, key), (200, {"ids": [5, 9]}))
         self.assertEqual(self.ask("/link/motion", {"device": "jiny"}, key)[0], 409)
 
+    def test_phone_learns_what_is_in_the_photos(self):
+        pk, started = pl.photo_kinds, []
+        seen = {"ready": True, "busy": False, "error": None, "todo": 0, "unread": 2, "rev": 1, "size": {1: 5}, "noface": [1], "stranger": [],
+                "kinds": dict({k: [] for k in pk.KINDS}, draw=[1], wa=[2], plain=[3])}
+        self.patch(pk, "view", lambda app: seen)
+        self.patch(pk, "start", lambda: started.append(1))
+        self.app.CAT = None
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        ask = lambda do, **p: self.ask("/link/kinds", dict({"device": device, "do": do}, **p), key)
+        self.assertEqual(ask("state"), (200, {"failed": "empty"}))
+        self.app.CAT = object()
+        want = {"ready": True, "busy": False, "broken": False, "unread": 2, "kinds": dict({k: [] for k in pk.KINDS}, draw=[1])}
+        self.assertEqual(ask("start"), (200, want))
+        self.assertEqual(started, [])               # neni co zarazovat
+        seen["todo"] = 4
+        self.assertEqual(ask("state"), (200, want))
+        self.assertEqual(started, [])
+        self.assertEqual(ask("start"), (200, want))
+        self.assertEqual(started, [1])
+        self.assertEqual(ask("smazat")[0], 400)
+        self.assertEqual(ask("state", device="jiny")[0], 409)
+
     def test_photo_is_restored_only_the_way_the_page_does_it(self):
         pr, calls = pl.photo_repair, []
         def says(name, answer):
@@ -376,6 +399,41 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertIn(job, pe.JOBS)
         self.assertEqual(self.ask("/link/edit", {"do": "close", "job": job}, key)[0], 200)
 
+    def test_phone_for_editing_only_gets_nothing_of_the_library(self):
+        self.app.CAT = None
+        self.link.switch(True)
+        full, pe = self.pair(), pl.photo_edit
+        self.patch(pe, "JOBS", {})
+        self.patch(pe, "ai_ready", lambda: True)
+        self.app.CACHE_DIR = os.path.dirname(pl.FILE)
+        self.link.new_code(True)
+        got = self.ask("/link/pair", {"code": json.loads(self.texts[-1].partition(":")[2])["code"], "name": "Dite"})[1]
+        key, mine = got["key"], self.link.serial()
+        self.assertEqual(got["device"], "")
+        said = self.ask("/link/status", {}, key)[1]
+        self.assertEqual((said["device"], said["edits"], said["search"]["done"]), ("", True, 0))
+        for path in set(pl.POSTS) - pl.EDITS:       # i kdyby otisk zarizeni znal odjinud
+            self.assertEqual(self.ask(path, {"device": mine, "q": "a", "do": "state"}, key)[0], 403, path)
+        self.assertEqual(self.ask("/link/edit", {"do": "open", "id": 1, "device": mine}, key)[0], 403)
+        self.assertEqual(self.ask("/link/video_part", {}, key)[0], 403)
+        job = self.ask("/link/edit", {"do": "open", "name": "a.jpg", "size": 3}, key)[1]["job"]
+        self.assertIn(job, pe.JOBS)
+        self.assertNotEqual(self.ask("/link/edit_part", {}, key, **{"X-Video": job})[0], 403)
+        self.assertEqual(self.ask("/link/app", {}, key)[0], 200)
+        # driv sparovany telefon ma dal vsechno a jde prepnout, i po restartu
+        self.assertEqual(self.ask("/link/status", {}, full)[1]["device"], mine)
+        one, two = self.link.status()["phones"]
+        self.assertEqual((bool(one["edits"]), two["edits"]), (False, True))
+        self.link.limit(one["id"], True)
+        self.link.limit(two["id"], False)
+        self.link.stop()
+        self.link = self.make()
+        self.link.start()
+        self.assertEqual(self.ask("/link/status", {}, full)[1]["device"], "")
+        self.assertEqual(self.ask("/link/status", {}, key)[1]["device"], mine)
+        self.pair()                                 # dalsi obycejny kod uz omezeny neni
+        self.assertFalse(self.link.status()["phones"][-1].get("edits"))
+
     def test_phone_has_its_own_photo_edited(self):
         """Pocita se jen naoko, zbytek je skutecny kod uprav."""
         pe, runs = pl.photo_edit, []
@@ -420,6 +478,8 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual((done("redraw"), runs[-1][1]["keep"]), ({"phase": "error", "error": "naked"}, True))
         ask("color", job=job, after=[1, 2])
         self.assertEqual(done("color")["id"], 3)
+        ask("paint", job=job, strokes=[dict(line, c="#ff0000")], text="loďka", after=[1])
+        self.assertEqual((done("paint")["id"], runs[-1][1]["text"], ask("paint", job=job, strokes=[line])[1]), (4, "loďka", {"failed": "empty"}))
         ask("cut", job=job, after=[1])
         self.assertEqual(done("cut"), {"phase": "done"})
         self.assertEqual(self.ask("/link/edit", {"do": "mask", "job": job}, key, read=bytes), (200, b"\x89PNGcut"))

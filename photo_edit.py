@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Uprava fotky: filtry, ladeni, orez, pozadi, guma, uprava textem a kolorovani. Vysledek je vzdy nova kopie, original se jen cte.
+Uprava fotky: filtry, ladeni, orez, pozadi, guma, malovani, uprava textem a kolorovani. Vysledek je vzdy nova kopie, original se jen cte.
 
 Obrazek pocita stranka (photo_edit.js), nahled i ulozeny soubor tedy vznikaji stejnym kodem. Tady je to ostatni:
 open()    stahne original do pracovni slozky, HEIC prevede pomocny proces
@@ -8,10 +8,11 @@ cut()     necha v ai-env najit popredi (edit_worker.py), vysledkem je maska mask
 erase()   necha v ai-env domalovat zacmarana mista; vysledkem je zaplata patch_<cislo>.png, kterou na fotku polozi stranka
 redraw()  necha v ai-env fotku prekreslit podle zadani slovy; vysledkem je taky zaplata, jen pres celou fotku
 color()   necha v ai-env obarvit cernobilou fotku; zaplata pres celou fotku, kresba zustava z originalu
+paint()   necha v ai-env z hrube malby udelat skutecnou vec; vysledkem je zaplata kolem malby
 save()    k hotovemu obrazku prida datum, misto a fotoaparat originalu a ulozi ho do slozky nebo do Monumentu
 Fotka pocitac neopusti. Filtry a orez zadnou AI nepotrebuji.
 """
-import json, os, random, re, shutil, subprocess, threading, time
+import json, os, random, re, shutil, subprocess, threading, time, secrets
 
 import ai_env
 import exif_write
@@ -25,6 +26,7 @@ KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, 
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
 TEXT = 400              # nejdelsi zadani upravy slovy
+THING = 200             # nejdelsi popis toho, co je namalovane
 SENT = 150 << 20        # nejvetsi fotka poslana z telefonu
 OVER = (None, "done", "error", "stopped")
 
@@ -200,8 +202,8 @@ def place(app, c, phone):
             shutil.rmtree(root, ignore_errors=True)     # co zbylo po minulem spusteni
         old = [JOBS.pop(k) for k in [k for k, j in JOBS.items() if phone and j["phone"]]]
         old += [JOBS.pop(k) for k in list(JOBS)[:max(0, len(JOBS) - KEEP + 1)]]
-        jid = str(time.time_ns())
-        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None,
+        jid = secrets.token_hex(8)     # cizi telefon ho nema jak uhodnout
+        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None, "paint": None,
                            "patches": {}, "cut_after": [], "stop": False,
                            "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "mime": ""}
         os.makedirs(job["dir"])
@@ -226,7 +228,7 @@ def close(jid):
 
 
 def working(job):
-    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw", "color"))
+    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw", "color", "paint"))
 
 
 def ready(job, after):
@@ -259,14 +261,22 @@ def cut(job, after=None):
     return {"ok": True}
 
 
-def strokes(raw):
-    """Tahy stetcem ze stranky: [{r: polomer, p: [[x, y], ...]}] v podilech rozmeru fotky."""
+def strokes(raw, paint=False):
+    """Tahy stetcem ze stranky: [{r: polomer, p: [[x, y], ...]}] v podilech rozmeru fotky. Malba ma navic c = barva "#rrggbb",
+    prazdna gumuje, co je namalovane pred ni."""
     try:
         out = [{"r": float(s["r"]), "p": [[float(x), float(y)] for x, y in s["p"]]} for s in raw]
         if not out or not all(s["p"] and 0 < s["r"] < 1 and all(-1 < v < 2 for xy in s["p"] for v in xy) for s in out):
             raise ValueError
+        if paint:
+            for s, q in zip(out, raw):
+                if not re.fullmatch(r"(#[0-9a-fA-F]{6})?", q["c"]):
+                    raise ValueError
+                s["c"] = q["c"]
+            if not any(s["c"] for s in out):
+                raise ValueError
     except (KeyError, TypeError, ValueError):
-        raise EditError("Nejdřív začmárej, co má zmizet") from None
+        raise EditError("Nejdřív něco namaluj" if paint else "Nejdřív začmárej, co má zmizet") from None
     return out
 
 
@@ -309,6 +319,14 @@ def redraw(job, text, keep=True, after=None):
 def color(job, after=None):
     """Necha obarvit cernobilou fotku; kazdy pokus vyjde trochu jinak."""
     return patch("color", job, after, seed=random.randrange(1 << 31))
+
+
+def paint(job, raw, text="", after=None):
+    """Necha z hrube malby udelat skutecnou vec. text = co to je, muze chybet; kazdy pokus vyjde trochu jinak."""
+    text = re.sub(r"\s+", " ", text).strip() if isinstance(text, str) else ""
+    if len(text) > THING:
+        raise EditError("Zadání je moc dlouhé, zkus ho zkrátit")
+    return patch("paint", job, after, strokes=strokes(raw, paint=True), text=text, seed=random.randrange(1 << 31))
 
 
 def stop(job):
@@ -401,7 +419,7 @@ def get(app, path, q):
             return "text/javascript; charset=utf-8", f.read()
     if path == "/api/edit_status":
         job = find(q.get("job"))
-        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "edited", "rotate", "wide")}
+        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "paint", "edited", "rotate", "wide")}
     if path == "/api/edit_image":
         return picture(find(q.get("job")), q.get("kind"), q.get("n"))
     return None
@@ -423,6 +441,8 @@ def post(app, path, p):
         return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"))
     if act == "color":
         return color(find(p.get("job")), p.get("after"))
+    if act == "paint":
+        return paint(find(p.get("job")), p.get("strokes"), p.get("text"), p.get("after"))
     if act == "stop":
         return stop(find(p.get("job")))
     raise EditError("Neznámá akce")

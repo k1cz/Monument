@@ -103,6 +103,37 @@ class CleanupTest {
     }
 
     @Test
+    fun `what took a video is told by its name and the photos around it`() {
+        fun shot(id: Long, name: String, at: Long?, camera: String? = null) = Makers.Shot(id, name.endsWith("mp4"), name, camera, at)
+        val photos = (0 until 6).map { shot(100L + it, "IMG_20240501_10000$it.jpg", 1000L + it, "Pixel 8") } +
+            (0 until 6).map { shot(200L + it, "20240501_10000$it.jpg", 1000L + it, if (it % 2 == 0) "Galaxy" else "Moto") }
+        assertEquals(mapOf(1L to "Pixel 8", 2L to "", 3L to "", 4L to "GoPro", 5L to "DJI", 6L to "WhatsApp", 7L to "Hero", 8L to "", 9L to ""), Makers.of(photos + listOf(
+            shot(1, "VID_20240501_100003.mp4", 1003), shot(2, "20240501_100003.mp4", 1003), shot(3, "VID_20240801_100003.mp4", 1000 + 40 * 86_400L), shot(4, "GH010122.mp4", null),
+            shot(5, "DJI_0001.mp4", 1003), shot(6, "VID-20240501-WA0001.mp4", 1003), shot(7, "a.mp4", null, "Hero"), shot(8, "a.mp4", 1003), shot(9, "VID_20240501_100003.mp4", null))))
+    }
+
+    @Test
+    fun `photos are sorted by where they came from and who is in them`() {
+        photo(1, 0, more = arrayOf("filename" to "IMG-20240501-WA0007.jpg", "camera_id" to 7))
+        photo(2, 1)
+        photo(3, 2)
+        photo(4, 3)
+        photo(5, 4, more = arrayOf("type" to 2))
+        fake.call("photo", 6, null, kw = mapOf("filename" to "a.jpg", "camera_id" to 7))
+        fake.call("person", 50, "Alena")
+        fake.call("person", 51, "")
+        fake.call("face", 900, listOf(2), 50, 1)
+        fake.call("face", 901, listOf(3), 51, 1)
+        catalog.sync(device)
+        val s = cleanup.suggestions(2024)
+        assertEquals(listOf(5L, 4L, 3L, 2L, 1L), s.all.map { it.id })
+        assertEquals(mapOf(Sign.WHATSAPP to setOf(1L), Sign.PLAIN to setOf(2L, 3L, 4L), Sign.NO_FACE to setOf(1L, 4L), Sign.STRANGER to setOf(3L)), s.traits)
+        assertEquals(mapOf(5L to ""), s.makers)
+        assertEquals(listOf(2024, Cleanup.UNDATED), cleanup.years())
+        assertEquals(listOf(6L), cleanup.suggestions(Cleanup.UNDATED).all.map { it.id })
+    }
+
+    @Test
     fun `comparing ends with the first failure and goes on later`() {
         fake.call("jpegs")
         repeat(4) { photo(it + 1, it, 1) }

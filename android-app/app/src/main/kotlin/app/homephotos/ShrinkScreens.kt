@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,11 +128,14 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
     }
 
     fun add(videos: List<Long>, quality: String) = tell { it.shrinkAdd(videos, quality, serial()) }
-    fun replace(video: Long) = tell { it.shrinkReplace(video, serial()) }
+
+    /** Studio does them one after another and stops at the first that fails. */
+    fun replace(videos: List<Long>) = tell { studio -> videos.forEach { studio.shrinkReplace(it, serial()) } }
     fun accept(video: Long) = tell { it.shrinkAccept(video, serial()) }
     fun undo(video: Long) = tell { it.shrinkUndo(video, serial()) }
     fun retry(video: Long) = tell { it.shrinkRetry(video, serial()) }
-    fun discard(video: Long) = tell { it.shrinkDiscard(video, serial()) }
+    fun discard(video: Long) = discard(listOf(video))
+    fun discard(videos: List<Long>) = tell { studio -> videos.forEach { studio.shrinkDiscard(it, serial()) } }
 
     private fun tell(what: (Studio) -> Unit) {
         if (_state.value.working) return
@@ -242,7 +248,6 @@ private val LOSSES = mapOf("hdr10" to R.string.shrink_hdr10, "dolby" to R.string
 private val LOST = mapOf("date" to R.string.lost_date, "place" to R.string.lost_place, "albums" to R.string.lost_albums, "cover" to R.string.lost_cover,
     "fav" to R.string.lost_favorite, "people" to R.string.lost_people)
 private val QUALITIES = listOf("high" to R.string.shrink_high, "normal" to R.string.shrink_normal, "small" to R.string.shrink_small)
-private const val ALIKE = 90        // below this the difference may be seen
 
 private fun percent(size: Long, newSize: Long) = if (size > 0) (100 - 100.0 * newSize / size).roundToInt().coerceAtLeast(0) else 0
 
@@ -276,7 +281,7 @@ fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.shrink_text))
             if (videos.size < picked.size) Text(stringResource(R.string.shrink_skipped, picked.size - videos.size))
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QUALITIES.forEach { (key, name) -> FilterChip(key == quality, { quality = key }, { Text(stringResource(name)) }) }
             }
             before.find { it.quality == quality }?.let { Text(stringResource(R.string.shrink_again, percent(it.size, it.newSize)), color = MaterialTheme.colorScheme.primary) }
@@ -298,6 +303,7 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.shrinking.watch() } }
     var losing by remember { mutableStateOf<Shrunk?>(null) }
+    var replacing by remember { mutableStateOf(emptyList<Shrunk>()) }
     val shrinking = model.shrinking
     val idle = !s.working
 
@@ -315,12 +321,23 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         if (all.waits) item("waits") { Text(stringResource(R.string.shrink_rest), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         val busy = all.now.associateBy { it.id }
         val left = all.videos.filter { it.id !in busy }.groupBy { it.state }
-        section(R.string.shrink_ready, left[ShrinkState.READY]) { v ->
+        val ready = left[ShrinkState.READY].orEmpty()
+        if (ready.any { it.halted } && ShrinkState.ERROR in left) item("halted") { Text(stringResource(R.string.shrink_halted), color = MaterialTheme.colorScheme.error) }
+        section(R.string.shrink_ready, ready, {
+            if (ready.size > 1) Column {
+                val safe = ready.filter { it.safe }
+                if (safe.isNotEmpty()) Button({ replacing = safe }, enabled = idle) {
+                    Text(stringResource(if (safe.size < ready.size) R.string.shrink_replace_safe else R.string.shrink_replace_all, safe.size))
+                }
+                if (safe.size < ready.size) OutlinedButton({ replacing = ready }, enabled = idle) { Text(stringResource(R.string.shrink_replace_all, ready.size)) }
+            }
+        }) { v ->
             VideoRow(model, v, Modifier.clickable { model.pages += Page.Shrunk(v.id) }) {
                 Gain(v)
                 Losses(v)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ model.pages += Page.Shrunk(v.id) }) { Text(stringResource(R.string.shrink_look)) }
+                    TextButton({ replacing = listOf(v) }, enabled = idle) { Text(stringResource(R.string.shrink_swap)) }
                     TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.shrink_discard)) }
                 }
             }
@@ -348,7 +365,10 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                 }
             }
         }
-        section(R.string.shrink_send, left[ShrinkState.SEND]) { v ->
+        val send = left[ShrinkState.SEND].orEmpty()
+        section(R.string.shrink_send, send, {
+            if (send.size > 1) OutlinedButton({ shrinking.discard(send.map { it.id }) }, enabled = idle) { Text(stringResource(R.string.shrink_stop_all, send.size)) }
+        }) { v ->
             VideoRow(model, v) {
                 Gain(v)
                 TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.stop)) }
@@ -367,11 +387,58 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             shrinking.accept(v.id)
         }
     }
+    if (replacing.isNotEmpty()) AskReplace(replacing, { replacing = emptyList() }) { shrinking.replace(replacing.map { it.id }) }
 }
 
-private fun LazyListScope.section(title: Int, videos: List<Shrunk>?, row: @Composable (Shrunk) -> Unit) {
+/** The originals go to the trash only after this. Says of how many videos something is lost. */
+@Composable
+private fun AskReplace(videos: List<Shrunk>, onDismiss: () -> Unit, onYes: () -> Unit) {
+    val one = videos.singleOrNull()
+    @Composable
+    fun of(note: Int, which: (Shrunk) -> Boolean): String? {
+        val n = videos.count(which)
+        return if (n == 0) null else if (one != null) stringResource(note) else stringResource(R.string.shrink_some, n, videos.size, stringResource(note))
+    }
+    val text = LOSSES.mapNotNull { (key, note) -> of(note) { key in it.losses } } +
+        listOfNotNull(of(R.string.shrink_no_score) { it.score == null }, of(R.string.shrink_visible) { v -> v.score?.let { it < Shrunk.ALIKE } == true },
+            stringResource(if (one != null) R.string.shrink_replace_text else R.string.shrink_replace_many))
+    Ask(if (one != null) stringResource(R.string.shrink_replace_title, one.name) else stringResource(R.string.shrink_replace_count, videos.size),
+        text.joinToString("\n\n"), stringResource(if (one != null) R.string.shrink_replace else R.string.shrink_swap), onDismiss, onYes)
+}
+
+/** Shows among the albums what Studio does with videos, wherever it was started, and what waits for the user. */
+@Composable
+fun ShrinkCard(model: Model) {
+    val s by model.shrinking.state.collectAsStateWithLifecycle()
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(Unit) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.shrinking.watch() } }
+    if (s.trouble == StudioTrouble.LIMITED.text) return        // this phone may only edit photos
+    val videos = s.all?.videos.orEmpty()
+    val step = s.all?.now?.firstOrNull()
+    fun count(vararg states: ShrinkState) = videos.count { it.state in states && it.id != step?.id }
+    val lines = listOfNotNull(step?.let { doing(it) },
+        count(ShrinkState.READY, ShrinkState.REVIEW).takeIf { it > 0 }?.let { stringResource(R.string.shrink_yours, it) },
+        count(ShrinkState.QUEUED, ShrinkState.SEND).takeIf { it > 0 }?.let { stringResource(R.string.in_queue, it) },
+        count(ShrinkState.ERROR).takeIf { it > 0 }?.let { stringResource(R.string.failed_list, it) })
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { model.pages += Page.Shrinking }
+        .padding(16.dp, 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_computer), null, Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.shrinking), style = MaterialTheme.typography.titleSmall)
+            Small(s.trouble?.let { stringResource(it) } ?: lines.joinToString(" · ").ifEmpty { stringResource(R.string.shrink_idle) })
+            if (step != null && s.trouble == null) Bar(step.part)
+        }
+    }
+}
+
+private fun LazyListScope.section(title: Int, videos: List<Shrunk>?, top: @Composable () -> Unit = {}, row: @Composable (Shrunk) -> Unit) {
     if (videos.isNullOrEmpty()) return
-    item("t$title") { Text(stringResource(title), Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium) }
+    item("t$title") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(title), Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            top()
+        }
+    }
     items(videos, key = { it.id }) { row(it) }
 }
 
@@ -388,8 +455,8 @@ private fun Remove(enabled: Boolean, onClick: () -> Unit) = TextButton(onClick, 
 @Composable
 private fun Gain(v: Shrunk) {
     Small(stringResource(R.string.shrink_gain, size(v.size), size(v.newSize), percent(v.size, v.newSize)))
-    val score = v.score ?: return
-    Small(stringResource(R.string.shrink_score, score.roundToInt()) + if (score < ALIKE) " " + stringResource(R.string.shrink_differs_maybe) else "")
+    val score = v.score ?: return if (v.state == ShrinkState.READY) Small(stringResource(R.string.shrink_no_score)) else Unit
+    Small(stringResource(R.string.shrink_score, score.roundToInt()) + if (score < Shrunk.ALIKE) " " + stringResource(R.string.shrink_differs_maybe) else "")
 }
 
 /** What the new file lacks. */
@@ -400,9 +467,15 @@ private fun Losses(v: Shrunk) = v.losses.mapNotNull { LOSSES[it] }.forEach {
 
 @Composable
 private fun Step(s: ShrinkStep) {
-    Small(stringResource(PHASES[s.phase] ?: R.string.preparing))
-    if (s.part > 0 && s.part < 1) LinearProgressIndicator({ s.part }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+    Small(doing(s))
+    Bar(s.part)
 }
+
+@Composable
+private fun doing(s: ShrinkStep) = stringResource(PHASES[s.phase] ?: R.string.preparing) + if (s.part > 0 && s.part < 1) " ${(s.part * 100).toInt()}\u00a0%" else ""
+
+@Composable
+private fun Bar(part: Float) = if (part > 0 && part < 1) LinearProgressIndicator({ part }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
 
 @Composable
 private fun VideoRow(model: Model, v: Shrunk, modifier: Modifier = Modifier, content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -420,7 +493,7 @@ private fun VideoRow(model: Model, v: Shrunk, modifier: Modifier = Modifier, con
     }
 }
 
-/** Both versions of one video. Only from here the original can be replaced. */
+/** Both versions of one video. */
 @OptIn(UnstableApi::class)
 @Composable
 fun ShrunkScreen(model: Model, id: Long) = Column(Modifier.fillMaxSize()) {
@@ -462,9 +535,8 @@ fun ShrunkScreen(model: Model, id: Long) = Column(Modifier.fillMaxSize()) {
         Button({ ask = true }, Modifier.fillMaxWidth(), enabled = !s.working) { Text(stringResource(R.string.shrink_replace)) }
         OutlinedButton({ model.shrinking.discard(id); model.back() }, Modifier.fillMaxWidth(), enabled = !s.working) { Text(stringResource(R.string.shrink_keep)) }
     }
-    if (ask) Ask(stringResource(R.string.shrink_replace_title, v.name),
-        (v.losses.mapNotNull { LOSSES[it] } + R.string.shrink_replace_text).map { stringResource(it) }.joinToString("\n\n"), stringResource(R.string.shrink_replace), { ask = false }) {
-        model.shrinking.replace(id)
+    if (ask) AskReplace(listOf(v), { ask = false }) {
+        model.shrinking.replace(listOf(id))
         model.back()
     }
 }

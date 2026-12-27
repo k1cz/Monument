@@ -104,6 +104,7 @@ private fun Shortcuts(model: Model) {
             Tool(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup)
             Tool(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash)
         }
+        if (studio != null) ShrinkCard(model)
     }
 }
 

@@ -327,6 +327,38 @@ class InstructionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertTrue(text_edit.child(None, d))
 
+    def test_short_memory_means_a_smaller_picture(self):
+        class Short(Exception):
+            pass
+
+        class Picture:
+            size = 4000, 3000
+
+            def __init__(self):
+                self.info = {}
+        cuda = types.SimpleNamespace(is_available=lambda: True, empty_cache=lambda: None, mem_get_info=lambda: (0, 0), OutOfMemoryError=Short)
+        torch = types.SimpleNamespace(cuda=cuda, set_grad_enabled=lambda on: None)
+        words = types.SimpleNamespace(cpu=lambda: words, to=lambda device: words)
+        reader = types.SimpleNamespace(describe=lambda text: words)
+        big, middle, small = (area for area, _ in text_edit.SIZES)
+        for free, fits, tried, result in ((8000, big, [big], False), (2300, big, [middle], True), (900, big, [small], True),
+                                          (8000, small, [big, middle, small], True), (8000, 0, [big, middle, small], None)):
+            areas = []
+
+            def sketch(im, words, area, *rest):
+                areas.append(area)
+                if area > fits:
+                    raise Short
+                return Picture()
+            with mock.patch.dict(sys.modules, torch=torch), mock.patch.object(text_edit, "sketch", sketch), \
+                    mock.patch.object(text_edit, "Reader", lambda *a: reader), mock.patch.object(text_edit.base, "free_memory", lambda mb: free):
+                run = lambda: text_edit.paint(Picture(), lambda r: "", "x", 1, None)
+                if result is None:
+                    self.assertRaisesRegex(SystemExit, "volné paměti", run)
+                else:
+                    self.assertEqual(run().info.get("small", False), result)
+            self.assertEqual(areas, tried)
+
     def test_download_continues_and_checks_the_file(self):
         body = bytes(range(256)) * 40
         asked = []

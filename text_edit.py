@@ -38,7 +38,8 @@ FILES = (           # jmeno v ai-models/textedit, odkud, velikost, SHA-256
 )
 AREA = 1_500_000    # tolik bodu ma obrazek, ktery AI kresli; na velikost fotky se pak zvetsi
 # mensi obrazky, kdyz je na karte malo mista: (pocet bodu, kolik MB musi byt volnych); posledni se zkusi vzdycky
-SIZES = (AREA, 2600), (1_000_000, 2100), (600_000, 0)
+# RTX 5060: plna velikost zabrala 2,4 az 2,8 GB, milion bodu 2,3 GB
+SIZES = (AREA, 2800), (1_000_000, 2200), (600_000, 0)
 WORDS = 512         # na tolik slov je model uceny
 LAYERS = 9, 18, 27  # vrstvy jazykoveho modelu, ze kterych cte malir
 NAKED = .85         # mez z referencniho kodu FLUX.2

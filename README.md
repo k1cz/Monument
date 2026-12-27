@@ -361,7 +361,7 @@ the fine texture and grain are then copied from similar places of the same photo
 are replaced. With too little free memory on the graphics card it runs on the processor.
 Editing by text uses [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0, 16 GB with its language model,
 downloaded from huggingface.co on first use, SHA-256 checked, an interrupted download continues). The weights stay in RAM and go to the card one block at
-a time, so the card does not need room for the whole model. It needs 5 GB free on the card and about 14 GB of RAM; one edit takes about one to one and a half minutes on an RTX 5060. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer
+a time, so the card does not need room for the whole model. Large intermediate results are computed in strips that wait in RAM, so about 3 GB free on the card is enough. With less, a smaller picture is drawn (1 or 0.6 megapixels) and Studio says so. It takes about 14 GB of RAM and one to two minutes per edit on an RTX 5060. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer
 detail. Two things are always refused and there is no setting for it: undressed or sexual pictures of people, and changing clothes when the
 photo probably shows a child. The instruction is checked by a word list and the language model, the photo by the content search model (without it, changes of clothes are refused),
 and the photo and the result by the [classifier](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache 2.0) that the model's authors use. These checks can make mistakes.

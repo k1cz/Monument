@@ -334,14 +334,14 @@ is kept in `config.json` encrypted for your Windows account (DPAPI) and is never
 existing one wins.
 
 **Video compression:** the converted file must match the original in number of frames, length, resolution, sound, HDR and location, and decode
-from start to end. After you confirm, it is uploaded, read back and compared by SHA-1, and gets the original's date,
+from start to end. After you confirm, it is uploaded, compared, and gets the original's date,
 albums and favourite flag. The new file is named `<name>_komprese`, because the device once dropped
 one that had the original's name. If anything could not be carried over (for example tagged people), both versions stay and you
 decide. The picture is also scored against the original (VMAF, if ffmpeg has it); videos scoring under 90 or
 missing camera data are kept out of the first "Replace all" button and have their own. Bulk replacing goes one at a time; if one fails, the rest goes back to waiting for you. Videos already below 3 Mbit/s per megapixel are skipped without downloading, results that save less than 15 % are thrown away. Dolby Vision and HDR10+ become regular HDR;
 Studio says so before you confirm. Work files and the queue are in `cache/compress/`.
-Three slow checks can be turned off in Settings (`compress_checks.py`): reading the uploaded video back, playing the converted file from start to end, and scoring
-the picture. The size and 12 places of 256 kB from start to end are always compared before the original goes to the trash.
+Slow checks are optional in Settings (`compress_checks.py`): reading the whole uploaded video back (off by default), playing the converted file from
+start to end and scoring the picture (both on). The size and 12 places of 256 kB from start to end are always compared before the original goes to the trash.
 Videos shot in Log are never converted: the phone shows them through a LUT and it is not proven which mark in the file it goes by. Studio reads the last 4 kB of each chosen video and says so before
 the conversion starts; the way out is to edit the video on the phone and compress the edited copy. The still pictures
 for comparing HDR videos are converted to ordinary colors, otherwise both sides would look faded.

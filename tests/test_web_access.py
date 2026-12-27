@@ -130,6 +130,35 @@ class WebAccessTest(unittest.TestCase):
         self.assertEqual(self.ask("/api/config", cookie=cookie)[0], 200)
         self.assertTrue(self.link.status()["on"])
 
+    def test_update_is_for_signed_in_devices_only(self):
+        self.patch(ms.updates, "UPDATER", ms.updates.Updater())
+        begun = []
+        ms.updates.UPDATER.begin = begun.append
+        self.assertEqual(self.ask("/api/update", {"do": "restart"})[0], 401)
+        cookie = self.sign_in()
+        self.assertEqual(self.ask("/api/update", {"do": "restart"}, cookie, Origin="https://evil.example")[0], 403)
+        self.assertEqual(begun, [])
+        self.assertEqual(self.ask("/api/update", {"do": "restart"}, cookie)[0], 200)
+        self.assertEqual(begun, ["restart"])
+        self.assertEqual(self.ask("/update", cookie=cookie)[0], 200)
+
+    def test_it_can_tell_whether_it_answers(self):
+        self.assertTrue(self.link.answers())
+        self.patch(wa, "PAGE", None)
+        self.assertFalse(self.link.answers())
+        self.link.stop()
+        self.assertFalse(self.link.answers())
+
+    def test_busy_port_is_tried_again(self):
+        port = self.link.port
+        self.link.stop()
+        s = socket.socket()
+        s.bind(("127.0.0.1", port))
+        s.listen()
+        threading.Timer(.8, s.close).start()
+        self.link.start(20)
+        self.assertTrue(self.link.answers())
+
     def test_every_blocked_address_exists(self):
         """Kdyby se adresa ve Studiu prejmenovala, zakaz by prestal platit potichu."""
         root, code = os.path.dirname(os.path.abspath(wa.__file__)), ""

@@ -176,6 +176,7 @@ class UpdaterTest(Repo):
         self.patch(ms.copy_to_me, "COPIER", None)
         self.patch(ms.file_fix, "FIXER", None)
         self.patch(updates, "_app", ms)
+        self.patch(ms.web_access, "_access", mock.Mock(server=None))
         self.left = threading.Event()
         self.patch(updates, "leave", self.left.set)
         self.u = updates.Updater()
@@ -299,6 +300,35 @@ class UpdaterTest(Repo):
         self.assertIsNone(third.wanted)
         b.unpause()
         self.assertEqual((b.wanted, b.pausing), ((True, False), False))
+
+    def test_plain_restart_keeps_the_version_and_the_way_back(self):
+        old = self.u.running
+        new = self.commit("two", **{"a.py": "2"})
+        run_git(self.here, "pull")
+        self.u.running = new
+        last = {"do": "update", "from": old, "to": new, "result": "ok", "at": 1}
+        sl.store(last=last)
+        with open(os.path.join(self.here, "notes.txt"), "w") as f:
+            f.write("mine\n")                   # mistni zmena restartu nevadi, aktualizaci ano
+        for _ in range(2):
+            self.left.clear()
+            self.u.begin("restart")
+            self.assertTrue(self.left.wait(10))
+            self.wait(lambda: self.u.phase is None)
+            want = sl.load()["want"]
+            self.assertEqual(want, {"do": "restart", "from": new, "to": new})
+            sl.move(want)
+            sl.store(want=None, last=dict(want, result="ok", at=2))
+            self.assertEqual(self.u.previous(), old)
+        with open(os.path.join(self.here, "notes.txt")) as f:
+            self.assertEqual(f.read(), "mine\n")
+
+    def test_other_devices_are_remembered_for_the_check(self):
+        self.patch(ms.web_access, "_access", mock.Mock(server=object()))
+        self.u.begin("restart")
+        self.assertTrue(self.left.wait(10))
+        self.wait(lambda: self.u.phase is None)
+        self.assertIs(sl.load()["want"]["web"], True)
 
     def test_rescue_page_and_unknown_action(self):
         self.assertIn("/api/update", updates.get("/update")[1])

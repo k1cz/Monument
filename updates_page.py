@@ -12,7 +12,10 @@ Object.assign(EN,{
 'Tahle verze se už jednou nespustila nebo ji někdo vrátil, proto se sama nenabízí.':'This version already failed to start or was taken back, so it is not offered by itself.',
 'Vrátit předchozí verzi':'Go back to the previous version','Vrátit předchozí verzi?':'Go back to the previous version?',
 'Studio se restartuje do verze {0}. Data a nastavení zůstanou.':'Studio restarts into version {0}. Data and settings stay.','Vrátit':'Go back',
-'Studio se aktualizuje':'Studio is updating','Čekám, až skončí: {0}.':'Waiting for: {0}.','Dokončuji rozdělanou práci: {0}.':'Finishing work in progress: {0}.',
+'Studio se aktualizuje':'Studio is updating','Studio se restartuje':'Studio is restarting','Restartovat Studio':'Restart Studio','Restartovat Studio?':'Restart Studio?','Restartovat':'Restart',
+'Studio dokončí, co má rozdělané, a samo se znovu spustí. Fronty budou pokračovat asi 10 minut po startu, nastavení a data zůstanou.':'Studio finishes what it is in the middle of and starts again by itself. The queues go on about 10 minutes after the start; settings and data stay.',
+'Studio je restartované.':'Studio has restarted.','Studio napoprvé nenaběhlo, spouštěč ho spustil znovu.':'Studio did not come up the first time, it was started again.',
+'Studio se zatím neozvalo. Zkontroluj připojení nebo VPN. Stránka to zkouší dál a sama se načte; když se to nepovede, je potřeba podívat se na počítač.':'Studio has not answered yet. Check the connection or the VPN. The page keeps trying and reloads by itself; if it does not, someone has to look at the computer.','Čekám, až skončí: {0}.':'Waiting for: {0}.','Dokončuji rozdělanou práci: {0}.':'Finishing work in progress: {0}.',
 'Dokončuji rozdělanou práci.':'Finishing work in progress.','Restartuji. Stránka se sama načte znovu.':'Restarting. The page reloads by itself.',
 'Restart trvá déle než obvykle. Podívej se do okna Studia.':'The restart is taking longer than usual. Look into the window of Studio.',
 'export':'export','sestřih':'highlight video','oprava fotky':'photo repair','úprava fotky':'photo editing','instalace':'installation','otáčení fotky':'turning a photo','kopie fotky':'copying a photo',
@@ -34,17 +37,18 @@ let watching=false;
 const list=u=>`<ul style="margin:0 0 12px;padding-left:20px;max-height:38vh;overflow:auto">${u.changes.map(c=>`<li>${esc(c.text)}${c.app?` <span class="muted">(${t('appka')})</span>`:''}</li>`).join('')}</ul>`+
   (u.count>u.changes.length?`<p class="muted">${tf('a další: {0}',num(u.count-u.changes.length))}</p>`:'');
 function outcome(l){
+  if(l.do==='restart')return toast(l.result==='failed'?'Studio napoprvé nenaběhlo, spouštěč ho spustil znovu.':'Studio je restartované.');
   if(l.result==='ok')return toast(l.do==='back'?'Běží zase předchozí verze.':'Studio je aktualizované.');
   if(l.result==='failed')return toast('Nová verze se nespustila, běží zase předchozí.',{err:true});
   if(l.result==='error')toast(tf('Aktualizace se nepovedla: {0}',t(l.error||'')),{err:true});
 }
 /* Prubeh az do restartu; okno jde zavrit, restart se tim nezrusi */
-async function watch(before){
+async function watch(before,what){
   if(watching)return;watching=true;let seen=false,lost=0;
-  openDlg(`<h2>${t('Studio se aktualizuje')}</h2><p id="upNow">${t('Dokončuji rozdělanou práci.')}</p><div class="btns"><button id="upStop">Zrušit</button></div>`);
+  openDlg(`<h2>${t(what==='restart'?'Studio se restartuje':'Studio se aktualizuje')}</h2><p id="upNow">${t('Dokončuji rozdělanou práci.')}</p><div class="btns"><button id="upStop">Zrušit</button></div>`);
   $('#upStop').onclick=()=>api('/api/update',{do:'cancel'}).catch(fail);
   for(;;){
-    let u=null;try{u=await (await fetch('/api/update')).json();}catch(e){}
+    let u=null;try{u=await (await fetch('/api/update',{signal:AbortSignal.timeout(8000)})).json();}catch(e){}
     const p=$('#upNow'),b=$('#upStop');
     if(u&&u.last&&u.last.at!==before){try{sessionStorage.setItem('updated','1');}catch(e){}location.reload();return;}
     if(u&&u.phase){
@@ -52,13 +56,13 @@ async function watch(before){
       if(p)p.textContent=u.phase==='restarting'?t('Restartuji. Stránka se sama načte znovu.'):u.phase==='waiting'&&w?tf('Čekám, až skončí: {0}.',w):w?tf('Dokončuji rozdělanou práci: {0}.',w):t('Dokončuji rozdělanou práci.');
       if(b)b.hidden=u.phase==='restarting';
     }else if(u&&seen&&!lost){watching=false;if($('#upNow'))dlg.close();if(u.error)fail(new Error(u.error));updateCard();return;}
-    else if(!u){lost++;if(p)p.textContent=t(lost>240?'Restart trvá déle než obvykle. Podívej se do okna Studia.':'Restartuji. Stránka se sama načte znovu.');if(b)b.hidden=true;}
+    else if(!u){lost++;if(p)p.textContent=t(REMOTE&&lost>60?'Studio se zatím neozvalo. Zkontroluj připojení nebo VPN. Stránka to zkouší dál a sama se načte; když se to nepovede, je potřeba podívat se na počítač.':lost>240?'Restart trvá déle než obvykle. Podívej se do okna Studia.':'Restartuji. Stránka se sama načte znovu.');if(b)b.hidden=true;}
     else if(!seen&&++lost>5){watching=false;if($('#upNow'))dlg.close();return;}
     await new Promise(r=>setTimeout(r,1000));
   }
 }
 async function go(what){
-  try{const u=await api('/api/update');await api('/api/update',{do:what});watch(u.last.at);}catch(e){fail(e);}
+  try{const u=await api('/api/update');await api('/api/update',{do:what});watch(u.last.at,what);}catch(e){fail(e);}
 }
 async function offer(){
   let u;try{u=await api('/api/update');}catch(e){return fail(e);}
@@ -78,9 +82,10 @@ window.updateCard=async()=>{
     (u.why?`<p style="color:var(--bad)">${esc(t(u.why))}</p>`:'')+(u.error?`<p style="color:var(--bad)">${esc(tf('Zjistit nové verze se nepodařilo: {0}',t(u.error)))}</p>`:'')+
     (u.count?`<p>${t(only?'Nové jsou jen změny v appce, Studio kvůli nim restartovat nemusíš.':'Je k dispozici nová verze')}</p>${list(u)}`:u.checked&&!u.why&&!u.error?`<p>${t('Máš nejnovější verzi.')}</p>`:'')+
     (u.bad?`<p>${t('Tahle verze se už jednou nespustila nebo ji někdo vrátil, proto se sama nenabízí.')}</p>`:'')+
-    `<div class="row">${u.count&&!u.why?`<button class="${only||u.bad?'':'acc'}" id="upNew">${t('Aktualizovat a restartovat')}</button>`:''}<button id="upCheck">${t('Zkontrolovat')}</button>${u.back&&!u.why?`<button id="upBack">${t('Vrátit předchozí verzi')}</button>`:''}</div>`;
+    `<div class="row">${u.count&&!u.why?`<button class="${only||u.bad?'':'acc'}" id="upNew">${t('Aktualizovat a restartovat')}</button>`:''}<button id="upCheck">${t('Zkontrolovat')}</button>${u.back&&!u.why?`<button id="upBack">${t('Vrátit předchozí verzi')}</button>`:''}${u.restart?`<button id="upAgain">${t('Restartovat Studio')}</button>`:''}</div>`;
   if($('#upNew'))$('#upNew').onclick=offer;
   if($('#upBack'))$('#upBack').onclick=()=>ask(t('Vrátit předchozí verzi?'),tf('Studio se restartuje do verze {0}. Data a nastavení zůstanou.',u.back),t('Vrátit'),()=>go('back'));
+  if($('#upAgain'))$('#upAgain').onclick=()=>ask(t('Restartovat Studio?'),t('Studio dokončí, co má rozdělané, a samo se znovu spustí. Fronty budou pokračovat asi 10 minut po startu, nastavení a data zůstanou.')+' '+t('Hledání otočených fotek se zastaví, po restartu ho spusť znovu.'),t('Restartovat'),()=>go('restart'));
   $('#upCheck').onclick=async e=>{e.target.disabled=true;e.target.textContent=t('Zjišťuji');try{await api('/api/update',{do:'check'});}catch(x){fail(x);}updateCard();};
 };
 if($('#upCard'))updateCard();

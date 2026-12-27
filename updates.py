@@ -7,7 +7,8 @@ Novou verzi prevezme az spoustec (studio_launcher.py), kdyz Studio skonci. Tady 
   2. fronty prestanou brat dalsi polozky (may_start se pta na held()) a nove pozadavky se odmitaji,
   3. pocka se, az dobehne rozdelana polozka a vsechny pozadavky. Fronty jsou na disku a po restartu pokracuji.
 
-Aktualizovat jde jen ze stranky Studia, ktera je jen na tomto pocitaci; telefon k tomu adresu nema.
+Aktualizovat jde ze stranky Studia, i z prohlizece prihlaseneho pres web_access.py; Android appka k tomu adresu nema. Stejnou cestou jde
+Studio restartovat bez zmeny verze (do = restart).
 """
 import contextlib
 import os
@@ -138,8 +139,8 @@ def changes(old, new):
     return out
 
 
-def trouble():
-    """Proc aktualizovat nejde, nebo None."""
+def trouble(restart=False):
+    """Proc aktualizovat nejde, nebo None. Samotnemu restartu nevadi, ze jsou ve slozce mistni zmeny."""
     if not os.environ.get(launcher.INSIDE):
         return "Spusť Studio přes run.bat, jinak se neumí samo restartovat"
     if not launcher.find_git():
@@ -147,6 +148,8 @@ def trouble():
     try:
         if launcher.git("symbolic-ref", "--short", "-q", "HEAD") != launcher.BRANCH:
             return "Složka Studia není na větvi main"
+        if restart:
+            return None
         if launcher.git("status", "--porcelain", "--untracked-files=no"):
             return "Ve složce Studia jsou ručně změněné soubory, aktualizace by je mohla přepsat"
         if launcher.git("rev-list", "-1", UPSTREAM + "..HEAD"):
@@ -188,14 +191,17 @@ class Updater:
 
     def previous(self):
         """Verze, na kterou se jde vratit: ta, ze ktere se naposledy aktualizovalo."""
-        last = launcher.load().get("last") or {}
+        state = launcher.load()
+        last = state.get("last") or {}
+        if last.get("do") == "restart":     # restart o moznost vratit se nepripravi
+            last = state.get("before") or {}
         good = last.get("do") == "update" and last.get("result") == "ok" and last.get("to") == self.running
         return last["from"] if good else None
 
     def status(self):
         state, k = launcher.load(), self.known
         return {"version": (self.running or "")[:7], "to": (k["to"] or "")[:7], "changes": k["changes"][:SHOWN], "count": len(k["changes"]),
-                "why": k["why"], "error": k["error"], "checked": k["checked"], "ai": k["ai"] and ai_search.ai_env.ai_ready(),
+                "why": k["why"], "restart": bool(os.environ.get(launcher.INSIDE)), "error": k["error"], "checked": k["checked"], "ai": k["ai"] and ai_search.ai_env.ai_ready(),
                 "offer": self.offer(), "bad": bool(k["to"] and k["to"] in (state.get("bad") or [])), "back": (self.previous() or "")[:7],
                 "last": {x: (state.get("last") or {}).get(x) for x in ("do", "at", "result", "error")},
                 # want smaze spoustec, az pozna, jak start nove verze dopadl
@@ -206,14 +212,25 @@ class Updater:
         with self.lock:
             if self.phase:
                 raise UpdateError("Aktualizace už probíhá")
-            why = trouble()
+            why = trouble(do == "restart")
             if why:
                 raise UpdateError(why)
-            to = self.previous() if do == "back" else self.known["to"] if self.known["changes"] else None
+            to = self._head() if do == "restart" else self.previous() if do == "back" else self.known["to"] if self.known["changes"] else None
             if not to:
                 raise UpdateError("Není na co přejít, zkontroluj nové verze znovu")
             self.phase, self.waits, self.stop = "waiting", [], False
-        threading.Thread(target=self._restart, args=({"do": do, "from": self.running, "to": to},), daemon=True).start()
+        want = {"do": do, "from": self.running or to, "to": to}
+        if _app.web_access.access(_app).server:     # nova verze musi odpovidat i jinym zarizenim, viz main()
+            want["web"] = True
+        threading.Thread(target=self._restart, args=(want,), daemon=True).start()
+
+    @staticmethod
+    def _head():
+        """Verze, ktera je ve slozce; git reset na ni pri restartu nic nezmeni."""
+        try:
+            return launcher.head()
+        except launcher.GitError as e:
+            raise UpdateError(str(e)) from e
 
     def cancel(self):
         self.stop = True
@@ -241,7 +258,9 @@ class Updater:
             self.phase = "finishing"
             # dvakrat klid: fronta, ktera se zeptala may_start tesne pred zastavenim, se mezitim ukaze
             if self._until(short_jobs, 3):
-                launcher.store(want=want)
+                state = launcher.load()
+                last = state.get("last") or {}
+                launcher.store(want=want, before=state.get("before") if last.get("do") == "restart" else last)
                 self.phase = "restarting"
                 studio_log.note("update", "Restarting: {} {} -> {}".format(want["do"], want["from"][:7], want["to"][:7]))
                 time.sleep(1.5)             # at to stranka jeste stihne ukazat
@@ -310,7 +329,7 @@ def post(p):
     do = p.get("do")
     if do == "check":
         UPDATER.check()
-    elif do in ("update", "back"):
+    elif do in ("update", "back", "restart"):
         UPDATER.begin(do)
     elif do == "cancel":
         UPDATER.cancel()

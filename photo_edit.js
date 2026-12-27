@@ -1,5 +1,5 @@
 'use strict';
-/* Okno Upravit: filtry, ladeni, orez, pozadi, guma, malovani, uprava textem a kolorovani. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+/* Okno Upravit: filtry, ladeni, orez, pozadi, guma, malovani, uprava textem a kolorovani; portrety jsou v portrait.js. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
@@ -245,6 +245,7 @@ function painter(){
     if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){gl.bindFramebuffer(gl.FRAMEBUFFER,null);throw new Error('Tenhle prohlížeč neumí WebGL 2, bez kterého fotku upravit nejde.');}
     gl.viewport(0,0,w,h);P.tex[name]={t,f,w,h};};
   const bind=(g,unit,uniform,name)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,P.tex[name]?.t||P.tex.none.t);gl.uniform1i(g.u(uniform),unit);};
+  Object.assign(P,{prog,params,target,bind});           // pro zalozku Portret
   const dot=document.createElement('canvas');dot.width=dot.height=1;P.load('none',dot);
   /* rozmazane vrstvy; pocitaji se znovu, jen kdyz se zmeni fotka, maska nebo sila */
   P.layers=(back,ver)=>{
@@ -258,6 +259,7 @@ function painter(){
   };
   /* vykresli cast (tile, v podilech) vysledku velkeho W x H bodu do platna ctx */
   P.draw=(ctx,W,H,S,tile=[0,0,1,1])=>{
+    ptPaint(P,S.faces,!!S.faces);
     const back=S.mask?ED_BACKS[S.back.mode]||0:0,T=S.tune,L=LOOK.get(T.look)||{},g=P.final;
     if(back&&back!==2)P.layers(S.back,S.ver);
     const w=ctx.canvas.width,h=ctx.canvas.height,step=Math.min(2048,P.max);ctx.clearRect(0,0,w,h);
@@ -302,8 +304,8 @@ function edShrink(E,from,to){ // co nejbliz k to, ale porad uvnitr; from uvnitr 
 }
 const edWhole=E=>{const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E));return {cx:0,cy:0,w:E.W*c+E.H*s,h:E.W*s+E.H*c};};
 const edCropped=E=>E.angle!==0||Math.abs(E.crop.w-E.W)>.5||Math.abs(E.crop.h-E.H)>.5;
-const edChanged=E=>E.erased.length>0||E.paint.some(q=>q.c)||tuned(E.tune)||!!(E.many&&E.auto)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
-const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,tint:edTinted(E)?E.tint:100,ink:E.paint.length>0||!!E.inking,...more});
+const edChanged=E=>E.erased.length>0||E.paint.some(q=>q.c)||!!E.faces?.some(f=>ptOn(f.v))||tuned(E.tune)||!!(E.many&&E.auto)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
+const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,tint:edTinted(E)?E.tint:100,ink:E.paint.length>0||!!E.inking,faces:E.faces,...more});
 const edTinted=E=>E.erased.some(p=>p.color); // fotku obarvila AI, sila barev jde menit
 
 /* ======================= nacteni fotky ======================= */
@@ -358,7 +360,7 @@ function edOpen(E){
   if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
   $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
 }
-function edPick(E,it){E.erased=[];E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
+function edPick(E,it){E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
 iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
 window.editMany=ids=>{const l=ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);if(l.length===1)edOpen(edNew({it:l[0]}));else if(l.length)edOpen(edNew({many:l}));};
 function edLeave(){
@@ -367,11 +369,11 @@ function edLeave(){
   $('#ed').close();
 }
 const edOk=E=>!!E.W&&edChanged(E);
-const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id),E.tint,E.paint.length]);
+const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id),E.tint,E.paint.length,(E.faces||[]).map(f=>f.v)]);
 $('#eClose').onclick=edLeave;
 $('#ed').addEventListener('cancel',e=>{if(e.target===$('#ed')){e.preventDefault();edLeave();}});
 $('#ed').addEventListener('close',()=>{const E=ED;ED=null;if(E?.job)edRelease(E.job);PAINT?.free();$('#ePanel').innerHTML='';if(!$('#viewer').hidden)$('#vEdit').focus();});
-$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{tint:80,rubs:[],erased:[],paint:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edInkPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
+$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{tint:80,rubs:[],erased:[],paint:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;for(const f of E.faces||[])f.v=ptPlain();E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edInkPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
 {const b=$('#eOld'),set=on=>{if(ED&&ED.old!==on){ED.old=on;edDraw();}};b.onpointerdown=()=>set(true);b.onpointerup=b.onpointerleave=b.onpointercancel=b.onblur=()=>set(false);
 b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();set(true);}};b.onkeyup=()=>set(false);}
 
@@ -406,10 +408,10 @@ function edPaint(){
   const x=(s.clientWidth-w)/2,y=(s.clientHeight-h)/2;Object.assign(cv.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
   E.view={x,y,w,h,f,tile};
   const S=edScene(E,{frame:f,show:!!E.brush&&E.brush!=='ink'&&!E.old});if(E.tab==='erase'&&E.rub){S.rub=S.show=E.rubs.length>0||!!E.rubbing;}
-  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.tint=100;S.rub=S.show=S.ink=false;}
+  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.tint=100;S.faces=null;S.rub=S.show=S.ink=false;}
   painter().draw(edCtx(cv,E.wide),f.w*k*z*q,f.h*k*z*q,S,tile);
   s.classList.toggle('clear',!E.old&&S.back.mode==='cut'&&!!E.mask&&!E.brush);s.classList.toggle('brush',!!E.brush);
-  edCropBox();
+  edCropBox();ptMark(E);
 }
 function edCtx(cv,wide){ // barevny prostor platna jde zvolit jen jednou, pri zmene se platno vymeni
   if(cv.wide===undefined||cv.wide===wide){cv.wide=wide;return cv.getContext('2d',{colorSpace:wide?'display-p3':'srgb'});}
@@ -458,7 +460,7 @@ $('#eStage').onpointerdown=e=>{
     q.p.push(Object.values(edSource(E,edAt(E,e))));edStroke(m0,q,0,rub||ink);up(E);s.onpointermove=m=>{edDot(m);put(m);};s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;E.rubbing=E.inking=false;if(ED!==E)return;list.push(q);if(rub||ink)edPanel();else if($('#eUndo'))$('#eUndo').disabled=false;edFoot();};return;
   }
   let x=e.clientX,y=e.clientY;s.onpointermove=m=>{const V=E.view;E.vx-=(m.clientX-x)/V.w*V.tile[2];E.vy-=(m.clientY-y)/V.h*V.tile[3];x=m.clientX;y=m.clientY;edDraw();};
-  s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};
+  s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};s.onpointerup=u=>{s.onpointercancel();if(Math.hypot(u.clientX-e.clientX,u.clientY-e.clientY)<5&&ED===E)ptTap(E,u);};
 };
 function edDot(e){
   let d=$('#eDot');const E=ED,s=$('#eStage');if(!E?.brush||!E.view){d?.remove();return;}
@@ -500,6 +502,7 @@ async function edPatch(E){
     edBase(E,cv,E.wide);cv.width=cv.height=1;
   }
   edDraw();edLooks();edPanel();edFoot();
+  if(E.faces){const busy=E.cutting;await ptFind(E,true);E.cutting=busy;}
   if(E.mask)await edCut(E,true); // popredi se musi najit znovu, jinak by v masce zustala vymazana postava
 }
 async function edErase(E){

@@ -305,7 +305,8 @@ class Backup:
     fetch(id) -> otevreny proud s originalem ze zarizeni
     """
 
-    def __init__(self, state_file, rows, send, fetch, from_name=lambda name: None):
+    def __init__(self, state_file, rows, send, fetch, from_name=lambda name: None, fresh=None):
+        self.fresh = fresh      # fresh_video.Fresh: nova videa se mohou ulozit rovnou zmensena
         self.file, self.rows, self.send, self.fetch, self.from_name = state_file, rows, send, fetch, from_name
         self.lock = threading.RLock()
         self.busy = threading.Lock()
@@ -460,7 +461,7 @@ class Backup:
         if not self.unsettled() or not self.busy.acquire(False):
             return
         try:
-            self._confirm(_Device(self.rows(True)))
+            self._confirm(self._device())
             self.save()
         finally:
             self.busy.release()
@@ -491,7 +492,7 @@ class Backup:
 
     def check(self):
         """Porovna slozky s katalogem. Obsah cte jen u souboru, jejichz velikost v Monumentu existuje."""
-        on = _Device(self.rows(True))
+        on = self._device()
         on = self._confirm(on)
         self.job["phase"] = "scan"
         found, gone = {}, [f for f in self.folders if not os.path.isdir(f)]
@@ -504,7 +505,7 @@ class Backup:
         with self.lock:
             # odpojeny disk neznamena smazane soubory
             self.sums = {p: v for p, v in self.sums.items() if p in found or any(_inside(p, f) for f in gone)}
-            sizes = set(on.by_size) | {v[1] for v in self.seen.values()}
+            sizes = set(on.by_size) | {v[1] for v in self.seen.values()} | {v["was"] for v in self._links().values()}
             todo = [p for p, (size, mtime, cloud) in found.items() if not cloud and size in sizes
                     and self._sum(p, size, mtime) is None and name_key(p, size) not in on.by_sum]
         self.job.update(phase="read", done=0, total=len(todo), bytes=0, all_bytes=sum(found[p][0] for p in todo))
@@ -529,6 +530,28 @@ class Backup:
                 files[path] = (CLOUD if cloud and state == MISSING else state, size)
             self.files, self.checked = files, int(time.time())
             self.errors = {p: e for p, e in self.errors.items() if files.get(p, (None,))[0] == MISSING}
+
+    def _links(self):
+        return self.fresh.all() if self.fresh else {}
+
+    def _device(self):
+        """Cerstvy katalog; original, ktery je v Monumentu zmenseny, se v nem najde podle sveho otisku."""
+        on = _Device(self.rows(True))
+        for value, link in self._links().items():
+            row = on.by_id.get(link["id"])
+            if row and row.get("filesize") == link["size"]:
+                on.learn(value, row)
+        return on
+
+    def _smaller(self, path, value):
+        """Zmensena verze noveho videa, nebo None. Kdyz ji Monument uz jednou zahodil, jde original."""
+        if not self.fresh or not is_video(path) or value in self.dropped:
+            return None
+        self.job["shrink"] = 0
+        try:
+            return self.fresh.shrink(path, value, self._stop_reading, lambda part: self.job.update(shrink=part))
+        finally:
+            self.job["shrink"] = None
 
     def _sum(self, path, size, mtime):
         known = self.sums.get(path)
@@ -613,21 +636,29 @@ class Backup:
             self.sums[path] = [size, mtime, value]
         if value not in sent:       # tataz fotka ve dvou slozkach se posle jednou
             when = taken_at(path, self.from_name)
-            for attempt in range(3):
-                try:
-                    cid, fresh = upload(path, size, when, self.send, progress, self._stop)
-                    break
-                except Refused:
-                    with self.lock:
-                        self.refused[value] = 1
-                        self.files[path] = (REFUSED, size)
-                    raise
-                except BackupError:
-                    if attempt == 2:
+            small = self._smaller(path, value)
+            goes = (small.path, small.size) if small else (path, size)
+            try:
+                for attempt in range(3):
+                    try:
+                        cid, fresh = upload(*goes, when, self.send, progress, self._stop)
+                        break
+                    except Refused:
+                        with self.lock:
+                            self.refused[value] = 1
+                            self.files[path] = (REFUSED, size)
                         raise
-                    time.sleep(2 * (attempt + 1))
+                    except BackupError:
+                        if attempt == 2:
+                            raise
+                        time.sleep(2 * (attempt + 1))
+            finally:
+                if small:
+                    small.drop()
             if os.stat(path).st_mtime_ns != mtime:
                 raise BackupError("Soubor se během nahrávání změnil")
+            if small and cid is not None:
+                self.fresh.link(value, size, cid, small)
             sent.add(value)
             with self.lock:
                 self.pending[value] = [cid, size, os.path.basename(path), when, fresh or attempt > 0, int(time.time())]
@@ -639,7 +670,7 @@ class Backup:
         """Za zalohovane se pocita jen to, co zarizeni opravdu ma. Co nestihne hned, dokonci settle()."""
         for delay in (0, 1, 2, 4, 8, 15, 30):
             time.sleep(delay)
-            self._confirm(_Device(self.rows(True)))
+            self._confirm(self._device())
             if self.cancel or self.pausing or not any(v in self.pending for v in sent):
                 break
 
@@ -689,7 +720,7 @@ class Backup:
             self.send("v2/content", {"Content-Type": "application/json; charset=UTF-8"},
                       json.dumps({"cids": [int(cid)], "taken_at": wall}).encode("ascii"), "PUT")
         if todo:
-            on = _Device(self.rows(True))
+            on = self._device()
             left()
         return on
 

@@ -153,6 +153,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash
+- **New videos stored compressed** (off by default, *Settings*, offered only when the graphics card can do it) – videos from the PC backup and
+  large ones the phone sends through Studio are compressed first and only the smaller version is stored. The original stays on the computer or phone
 - **Night mode** (off by default, *Settings > Night mode*) – photo rotation, *Fixes into files* and content search indexing run only
   within the hours you set (23:00 to 6:00), one after another, so the day stays free. It runs only what you have confirmed or
   switched on; confirming a fix or undoing a rotation still works at once, and **Start now** does not wait for the night. New
@@ -333,6 +335,14 @@ new file byte for byte and compared afterwards; if that is not possible, Studio 
 there remembers which quality was tried and what it saved, so a compressed video is not offered again. If the device drops an uploaded video, Studio
 does not send it again by itself.
 
+**New videos stored compressed:** (`fresh_video.py`) the same conversion and checks. Nobody confirms these, so the original goes unchanged when
+the gain is under 15 %, the picture scores under 90 or cannot be scored, camera data or Dolby Vision would be lost, or the file has no recording date
+inside. HDR10+ becomes regular HDR. `small_videos.json` (git-ignored) records which original is stored as which smaller item; the backup check counts
+such an original as stored only while that item is in the library with the same size. Keep that file: without it Studio cannot tell they belong together.
+The phone app asks with `POST /link/small` (`{device, user, files: [{sha1, size}]}`, up to 200) and gets
+`{found: [{original, id, size, sha1, checksum}]}`. In `/link/video` it sends `small: true` to allow a smaller version and then gets `small: {size, sha1}` with the
+`id`, and `making` (0 to 1) while it is being compressed; without `small` its original is stored.
+
 Restoring photos runs on this computer's graphics card. The only download is the model weights (up to 145 MB, on first
 use, SHA-256 checked) from the official GitHub releases of [SwinIR](https://github.com/JingyunLiang/SwinIR) (Apache 2.0),
 [SCUNet](https://github.com/cszn/SCUNet) (Apache 2.0) and [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause).
@@ -364,7 +374,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

@@ -39,6 +39,7 @@ import quick_import
 import share_read
 from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
+import fresh_video
 import video_compress
 import video_source
 from highlights_page import PAGE as FILM_PAGE
@@ -2733,7 +2734,7 @@ def get_backup():
     with LOCK:
         if BACKUP is None:
             BACKUP = Backup(BACKUP_FILE, backup_rows, backup_send,
-                            open_original, date_from_name)
+                            open_original, date_from_name, get_fresh())
         return BACKUP
 
 
@@ -2904,6 +2905,36 @@ def get_compress():
         if COMPRESS is None:
             COMPRESS = video_compress.Compressor(os.path.join(CACHE_DIR, "compress"), CompressDevice(), ffmpeg_tool)
         return COMPRESS
+
+
+FRESH_FILE = os.path.join(APP_DIR, "small_videos.json")     # ktery original je ulozeny jako ktera zmensena verze; git ho ignoruje
+FRESH = None
+
+
+def get_fresh():
+    global FRESH
+    with LOCK:
+        if FRESH is None:
+            FRESH = fresh_video.Fresh(FRESH_FILE, os.path.join(CACHE_DIR, "fresh"), ffmpeg_tool,
+                                      lambda: CONFIG.get("fresh"), lambda cid, link: get_compress().stored(cid, link))
+        return FRESH
+
+
+def fresh_status():
+    f = get_fresh()
+    links = f.all().values()
+    return dict(f.setting(), able=f.able(), count=len(links), saved=sum(v["was"] - v["size"] for v in links))
+
+
+def fresh_save(p):
+    if type(p.get("on")) is not bool or p.get("quality") not in video_compress.QUALITY:
+        raise OpError("Neznámá akce")
+    if p["on"] and not get_fresh().able():
+        raise OpError("Grafická karta převod videa neumí, nebo potřebuje novější ovladač")
+    with LOCK:
+        CONFIG["fresh"] = {"on": p["on"], "quality": p["quality"]}
+        write_atomic(CONFIG_FILE, json.dumps(CONFIG))
+    return fresh_status()
 
 
 def compress_status():
@@ -3206,6 +3237,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
             return self._send(200, SHARE_JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/fresh.js":
+            return self._send(200, fresh_video.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/api/fresh":
+            return self._send(200, fresh_status())
         if p == "/api/compress":
             return self._send(200, compress_status())
         if p == "/api/compress_file":
@@ -3290,6 +3325,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/share":
             return self._send(200, share_save(payload))
+        if p == "/api/fresh":
+            return self._send(200, fresh_save(payload))
         if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
             return self._send(200, {"rows": phone_code()})
         if p == "/api/update":
@@ -5471,7 +5508,7 @@ function backupDraw(){
   h+='</div>';
   if(b.running){
     const p=j.all_bytes?100*j.bytes/j.all_bytes:0,cnt=j.phase==='scan'?unit(j.total,'files'):j.all_bytes?tf('{0} z {1}',num(j.done),num(j.total))+' · '+tf('{0} z {1}',bytes(j.bytes),bytes(j.all_bytes)):'';
-    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
+    h+=`<div class="card"><h2>${t(BPHASE[j.phase]||BPHASE.sync)}</h2><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span class="muted" style="flex:1">${cnt}${j.shrink!=null?' · '+tf('Zmenšuji video: {0} %',Math.round(100*j.shrink)):''}</span><button id="bStop">Zastavit</button></div><p class="muted" id="bSlow" hidden style="margin:10px 0 0">Monument teď odpovídá pomalu, čekám na něj.</p></div>`;
   }else if(b.settling)h+=`<div class="card"><div class="row"><span style="flex:1">${t('Začnu, až bude Monument 10 minut bez potíží odpovídat.')}</span>${b.wanted?'<button id="bStop">Zrušit</button>':''}</div></div>`;
   if(b.running);else if(j.error)h+=`<div class="card note err">${esc(t(j.error))}</div>`;
   else if(b.checked&&b.folders.length)h+=`<p class="muted">${tf('Zkontrolováno {0}',new Date(b.checked*1000).toLocaleString(LOC,{dateStyle:'medium',timeStyle:'short'}))}${j.sent?' · '+tf('nahráno {0}',unit(j.sent,'files')):''}${b.undated?' · '+tf('bez data zůstalo {0}',unit(b.undated,'files')):''}${miss||b.errors||bsum('waiting')||!bsum('ok')?'':' · '+t('Všechno je v Monumentu.')}</p>`;
@@ -5876,6 +5913,7 @@ if(LANG==='en'){
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
+<script src="/fresh.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
 </body>

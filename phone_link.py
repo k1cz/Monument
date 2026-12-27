@@ -353,6 +353,9 @@ EDIT_TROUBLE = dict(CUTOUT_TROUBLE, **{
     "Fotka je moc velká": "large",
     "Počkej, až doběhne předchozí výpočet": "busy",
     "Nejdřív začmárej, co má zmizet": "empty",
+    "Nejdřív něco namaluj": "empty",
+    "Napiš, co jsi namaloval. Na fotce je nejspíš dítě a bez popisu to neudělám.": "describe",
+    "Lidé v místě malby jsou málo oblečení, tady to proměnit neumím.": "bare",
     "Začmárané je skoro všechno, není podle čeho domalovat zbytek": "much",
     "Nejdřív napiš, co se má na fotce změnit": "empty",
     "Zadání je moc dlouhé, zkus ho zkrátit": "long",
@@ -363,11 +366,11 @@ EDIT_TROUBLE = dict(CUTOUT_TROUBLE, **{
     "Model se nepodařilo stáhnout z internetu": "download",
     "Model se nepodařilo stáhnout z internetu. Zkus to znovu, naváže se tam, kde to skončilo.": "download",
 })
-EDIT_STEPS = "load", "cut", "erase", "redraw", "color"
+EDIT_STEPS = "load", "cut", "erase", "redraw", "color", "paint"
 
 
 def _edit(link, p):
-    """Upravy, ktere pocita AI: popredi, guma, zmena textem a barvy. Telefon dostane jen masku nebo zaplaty a fotku si slozi a ulozi sam."""
+    """Upravy, ktere pocita AI: popredi, guma, zmena textem, barvy a malba. Telefon dostane jen masku nebo zaplaty a fotku si slozi a ulozi sam."""
     do, app = p.get("do"), link.app
     try:
         if do == "open":        # fotka z Monumentu, nebo jen z telefonu, ten ji pak posle pres /link/edit_part
@@ -392,6 +395,8 @@ def _edit(link, p):
             return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"))
         if do == "color":
             return photo_edit.color(job, p.get("after"))
+        if do == "paint":
+            return photo_edit.paint(job, p.get("strokes"), p.get("text"), p.get("after"))
         if do == "status" and p.get("step") in EDIT_STEPS:
             now = dict(job[p["step"]] or {"phase": "stopped"})
             if now.get("error"):

@@ -21,7 +21,7 @@ from photo_repair import free_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(HERE, "edit_worker.py")
-PAGE = os.path.join(HERE, "photo_edit.js")
+PAGES = [os.path.join(HERE, n) for n in ("photo_edit.js", "portrait.js")]
 KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, dalsi okno, telefon)
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
@@ -415,8 +415,11 @@ def save(app, q, raw):
 def get(app, path, q):
     """(typ, telo) pro GET, nebo None, kdyz adresa patri jinam."""
     if path == "/edit.js":
-        with open(PAGE, encoding="utf-8") as f:
-            return "text/javascript; charset=utf-8", f.read()
+        parts = []
+        for page in PAGES:
+            with open(page, encoding="utf-8") as f:
+                parts.append(f.read())
+        return "text/javascript; charset=utf-8", "\n".join(parts)
     if path == "/api/edit_status":
         job = find(q.get("job"))
         return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "paint", "edited", "rotate", "wide")}

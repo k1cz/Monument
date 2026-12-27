@@ -293,6 +293,11 @@ class EditTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 photo_edit.start(ms, {"id": cid})
 
+    def test_page_gets_the_editor_and_then_the_portraits(self):
+        kind, text = photo_edit.get(ms, "/edit.js", {})
+        self.assertTrue(kind.startswith("text/javascript"))
+        self.assertLess(text.index("const EDIT_TOOLS=["), text.index("EDIT_TOOLS.splice(1,0,{id:'face'"))
+
     def test_filters_work_without_the_ai(self):
         self.env.ai_ready = lambda *m: False
         jid = self.open()

@@ -5,6 +5,9 @@ sem a Studio je ulozi do slozky QuickImport na sitovem disku (quick_import.py).
 
 Video zustava v cache/phone jen do ulozeni. Dokud neni cele a nesouhlasi jeho SHA-1 s telefonem, na Monument se nic neposle.
 Hotovo znamena, ze je v katalogu; jestli je opravdu cele, si telefon jeste overi sam.
+
+Appka, ktera v nabidce posle small, rozumi tomu, ze se video muze ulozit rovnou zmensene (fresh_video.py). U hotoveho pak dostane
+{"id", "new", "small": {"size", "sha1"}} a porovnava s tim; starsi appka by takove video mela za chybejici, proto jde jeji original.
 """
 import hashlib, os, re, shutil, threading, time
 
@@ -23,13 +26,13 @@ BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]|^\.|[. ]$|^(con|prn|aux|n
 
 
 class Videos:
-    """Odpoved je {"from": kolik uz tu je}, {"sent": kolik je zkopirovano}, {"id", "new"} nebo {"failed": slovo pro appku}."""
+    """Odpoved je {"from": kolik uz tu je}, {"sent": kolik je zkopirovano, pri zmensovani jeste "making": 0-1}, {"id", "new"} nebo {"failed": slovo pro appku}."""
 
     def __init__(self, app, folder):
         self.app, self.folder, self.lock, self.jobs = app, folder, threading.Lock(), {}
 
-    def offer(self, name, size, sha1):
-        """Telefon nabizi video; stejnym dotazem se pak pta, jak je na tom."""
+    def offer(self, name, size, sha1, small=None):
+        """Telefon nabizi video; stejnym dotazem se pak pta, jak je na tom. small = uzivatel, kteremu se smi ulozit zmensene."""
         if BAD_NAME.search(name) or len(name) > 200 or name.rpartition(".")[2].lower() not in VIDEOS:
             return {"failed": "name"}
         key = hashlib.sha256("{}|{}|{}".format(sha1, size, name).encode("utf-8", "replace")).hexdigest()[:32]
@@ -40,6 +43,9 @@ class Videos:
                 return {"failed": job["failed"]}
             if job:
                 return self._tell(key, job)
+        link = self.small(sha1, size, small) if small is not None else None
+        if link:
+            return {"id": link["id"], "new": False, "small": {k: link[k] for k in ("size", "sha1")}}
         try:
             self.app.SHARE.import_dir()         # nez telefon posle stovky megabajtu
         except OSError as e:
@@ -53,7 +59,7 @@ class Videos:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 if shutil.disk_usage(self.folder).free < size - have + RESERVE:
                     return {"failed": "space"}
-                self.jobs[key] = {"path": path, "size": size, "sha1": sha1, "have": have}
+                self.jobs[key] = {"path": path, "size": size, "sha1": sha1, "have": have, "shrink": small is not None}
                 self._go_on(key)
             return self._tell(key, self.jobs[key])
 
@@ -73,9 +79,20 @@ class Videos:
                 self._go_on(key)
             return self._tell(key, job)
 
+    def small(self, sha1, size, user):
+        """{id, size, sha1, checksum z katalogu} zmensene verze, ktera je v knihovne tohoto uzivatele, nebo None."""
+        link = self.app.get_fresh().known(sha1, self._row)
+        if not link or link["was"] != size or self._row(link["id"]).get("user_id") != user:
+            return None
+        return dict({k: link[k] for k in ("id", "size", "sha1")}, checksum=self._row(link["id"]).get("checksum"))
+
+    def _row(self, cid):
+        with self.app.LOCK:
+            return self.app.CAT.tables["content"].get(cid) or {}
+
     def _tell(self, key, job):
-        out = {k: job[k] for k in ("id", "new", "failed") if k in job}
-        return out or ({"sent": job["sent"]} if "sent" in job else {"key": key, "from": job["have"]})
+        out = {k: job[k] for k in ("id", "new", "small", "failed") if k in job}
+        return out or ({k: job[k] for k in ("sent", "making") if k in job} if "sent" in job else {"key": key, "from": job["have"]})
 
     def _go_on(self, key):
         job = self.jobs[key]
@@ -116,15 +133,39 @@ class Videos:
                 digest.update(piece)
         if os.path.getsize(job["path"]) != job["size"] or digest.hexdigest() != job["sha1"]:
             return {"failed": "damaged"}
-        while True:
-            if self.app.may_start(True):
+        small = self._shrink(job) if job["shrink"] else None
+        try:
+            path, size = (small.path, small.size) if small else (job["path"], job["size"])
+            while True:
+                if self.app.may_start(True):
+                    try:
+                        with updates.working():
+                            got = self.app.QUICK.send(path, size, lambda sent: job.update(sent=sent))
+                            if not got:
+                                return {"failed": "share"}
+                            out = {"id": got[0], "new": got[1]}
+                            if small:
+                                self.app.get_fresh().link(job["sha1"], job["size"], got[0], small)
+                                out["small"] = {"size": small.size, "sha1": small.sha1}
+                        return out
+                    except updates.Held:
+                        pass
+                time.sleep(WAIT)
+        finally:
+            if small:
+                small.drop()
+
+    def _shrink(self, job):
+        """Prevod jde pred restartem Studia prerusit; telefon pak video nabidne znovu a zacne se od zacatku."""
+        try:
+            while True:
                 try:
                     with updates.working():
-                        got = self.app.QUICK.send(job["path"], job["size"], lambda sent: job.update(sent=sent))
-                    return {"id": got[0], "new": got[1]} if got else {"failed": "share"}
-                except updates.Held:
-                    pass
-            time.sleep(WAIT)
+                        return self.app.get_fresh().shrink(job["path"], job["sha1"], updates.held, lambda part: job.update(making=part))
+                except (updates.Held, InterruptedError):
+                    time.sleep(WAIT)
+        finally:
+            job.pop("making", None)
 
 
 _videos, _lock = None, threading.Lock()

@@ -44,6 +44,7 @@ MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_FILM = 1 << 18      # vsechny polozky, ze kterych se sestrih vybira
 MOST_MARKS = 1 << 20     # telo dotazu se znackami lidi
 MOST_EDIT = 1 << 20     # tahy stetcem pres celou fotku
+MOST_SMALL = 200        # originalu v jednom dotazu, jestli jsou v Monumentu zmensene
 MOST_VIDEOS = 100       # ke zmenseni jednim pokynem
 MOST_PIECE = 4 << 20    # kousek videa pro prehravac
 MOST_HITS = 1000
@@ -557,7 +558,28 @@ def _video(link, p):
         return {"failed": "catalog"}
     if p.get("user") != me:
         return {"failed": "user"}
-    return phone_videos.videos(app).offer(name, p["size"], p["sha1"])
+    return phone_videos.videos(app).offer(name, p["size"], p["sha1"], me if p.get("small") is True else None)
+
+
+def _small(link, p):
+    """Ktere z originalu v telefonu jsou v Monumentu ulozene zmensene. Jen dvojice, ktere zapsalo Studio, a jen dokud v katalogu jsou."""
+    _same_device(link, p)
+    app, files = link.app, p.get("files")
+    if not isinstance(files, list) or len(files) > MOST_SMALL or \
+            any(not isinstance(f, dict) or not phone_videos.sum_ok(f.get("sha1")) or not phone_videos.size_ok(f.get("size")) for f in files):
+        raise LinkError("Chybí video")
+    with app.LOCK:
+        me = app.my_user_id(app.CAT) if app.CAT else None
+    if me is None:
+        return {"failed": "catalog"}
+    if p.get("user") != me:
+        return {"failed": "user"}
+    found, videos = [], phone_videos.videos(app)
+    for f in files:
+        got = videos.small(f["sha1"], f["size"], me)
+        if got:
+            found.append(dict(got, original=f["sha1"]))
+    return {"found": found}
 
 
 def _numbers(ids):
@@ -602,11 +624,11 @@ def _motion(link, p):
 
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
-         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video,
+         "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 def _cut(sock):

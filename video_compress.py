@@ -200,6 +200,48 @@ def check(before, after):
         raise CompressError("Převedené video ztratilo polohu")
 
 
+def compare(tool, before, after, src, out, progress, stop):
+    """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""
+    frames = [video_stream(i).get("nb_frames") for i in (before, after)]
+    if not frames[0] or frames[0] != frames[1]:
+        return None
+    home = os.path.dirname(out)
+    try:
+        tool.run(compare_args(before, after, src, out), progress, stop, cwd=home)
+    except FfmpegError as e:
+        print("Compression, VMAF:", e)
+    log = os.path.join(home, "vmaf.json")
+    score = read_score(log)
+    if os.path.exists(log):
+        os.remove(log)
+    return score
+
+
+def convert(tool, src, out, quality, phase, stop, what):
+    """Prevede video a cele ho zkontroluje. phase(nazev, delka) vrati funkci pro hlaseni prubehu, what je oznaceni do logu.
+
+    Vrati (udaje originalu, udaje vysledku, velikost vysledku, podobnost); udaje vysledku jsou None, kdyz se prevod nevyplati.
+    """
+    before = tool.probe(src)
+    size, length = os.path.getsize(src), duration(before)
+    tool.run(encode_args(before, src, out, QUALITY[quality]), phase("encode", length), stop)
+    try:
+        video_tracks.carry(src, out)
+    except video_tracks.TrackError as e:        # video je i bez nich v poradku, chybejici stopu ohlasi losses
+        studio_log.note("compress", "{}: camera data not carried over: {}".format(what, e))
+    if location(before):
+        add_location(out, location(before))
+    new = os.path.getsize(out)
+    studio_log.note("compress", "{}: converted at quality {}, {} -> {} B".format(what, quality, size, new))
+    if new > size * (1 - MIN_GAIN):
+        return before, None, new, None
+    after = tool.probe(out)
+    check(before, after)
+    # cele prehrani odhali i poskozeni uprostred souboru
+    tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"], phase("check", length), stop)
+    return before, after, new, compare(tool, before, after, src, out, phase("compare", length), stop)
+
+
 # ======================= fronta =======================
 class Compressor:
     """Fronta videi. dev je rozhrani na zarizeni (viz CompressDevice v monument_studio.py), tool je ffmpeg_tool."""
@@ -245,11 +287,20 @@ class Compressor:
             if replaced:
                 self.past[job["new_id"]] = {"tried": result, "replaced": job["quality"]}
                 self.past[job["id"]]["into"] = job["new_id"]        # kos podle toho pozna original i po odebrani ze seznamu
-            os.makedirs(self.folder, exist_ok=True)
-            tmp = self.past_file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.past, f)
-            os.replace(tmp, self.past_file)
+            self._save_past()
+
+    def stored(self, cid, link):
+        """Nove video se do Monumentu ulozilo rovnou zmensene (fresh_video.py)."""
+        with self.lock:
+            self.past[cid] = {"tried": {link["quality"]: [link["was"], link["size"], link["score"]]}, "replaced": link["quality"]}
+            self._save_past()
+
+    def _save_past(self):
+        os.makedirs(self.folder, exist_ok=True)
+        tmp = self.past_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.past, f)
+        os.replace(tmp, self.past_file)
 
     def finished(self, row):
         """Je tohle video uz vysledek zmenseni? Starsi vymeny se poznaji jen podle nazvu."""
@@ -502,29 +553,12 @@ class Compressor:
                 os.remove(os.path.join(home, f))
         self.download(cid, src, size, self._phase(QUEUED, "download", size), stop)
         try:
-            before = self.tool.probe(src)
-            length = duration(before)
-            self.tool.run(encode_args(before, src, out, QUALITY[job["quality"]]),
-                          self._phase(QUEUED, "encode", length), stop)
-            try:
-                video_tracks.carry(src, out)
-            except video_tracks.TrackError as e:        # video je i bez nich v poradku, chybejici stopu ohlasi losses
-                studio_log.note("compress", "{}: camera data not carried over: {}".format(cid, e))
-            if location(before):
-                add_location(out, location(before))
-            new = os.path.getsize(out)
-            studio_log.note("compress", "{}: converted at quality {}, {} -> {} B".format(cid, job["quality"], size, new))
-            if new > size * (1 - MIN_GAIN):
+            before, after, new, score = convert(self.tool, src, out, job["quality"], lambda phase, total: self._phase(QUEUED, phase, total), stop, cid)
+            if after is None:
                 self.clean(cid)
                 self.update(job, state=NOGAIN, new_size=new)
                 return self.remember(job)
-            after = self.tool.probe(out)
-            check(before, after)
-            # cele prehrani odhali i poskozeni uprostred souboru
-            self.tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"],
-                          self._phase(QUEUED, "check", length), stop)
-            score = self.compare(before, after, src, out, self._phase(QUEUED, "compare", length), stop)
-            pictures = self.pictures(before, after, src, out, length)
+            pictures = self.pictures(before, after, src, out, duration(before))
         except BaseException:
             self.clean(cid)
             raise
@@ -558,22 +592,6 @@ class Compressor:
         """Cesta k obrazku pro porovnani, nebo None."""
         path = self.picture_path(self.home(cid), int(n), new) if self.output(cid) else None
         return path if path and os.path.isfile(path) else None
-
-    def compare(self, before, after, src, out, progress, stop):
-        """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""
-        frames = [video_stream(i).get("nb_frames") for i in (before, after)]
-        if not frames[0] or frames[0] != frames[1]:
-            return None
-        home = os.path.dirname(out)
-        try:
-            self.tool.run(compare_args(before, after, src, out), progress, stop, cwd=home)
-        except FfmpegError as e:
-            print("Compression, VMAF:", e)
-        log = os.path.join(home, "vmaf.json")
-        score = read_score(log)
-        if os.path.exists(log):
-            os.remove(log)
-        return score
 
     def download(self, cid, path, size, progress, stop):
         begin, have, via = time.monotonic(), 0, None

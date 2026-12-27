@@ -263,6 +263,20 @@ class CompressTest(unittest.TestCase):
             self.assertEqual(vc.is_log(info), log)
         self.assertFalse(vc.is_log(self.tool.info()))
 
+    def test_log_is_known_before_anything_is_read_whole(self):
+        self.video(2)
+        self.dev.files[2] = self.dev.files[2][:-60] + b"sefd..Log_Video_Version_InfoV1.0SEFT".rjust(60, b"x")
+        ms.sync()
+        self.assertEqual(self.c.log_videos([1, 2]), {"log": [2], "unknown": 0})
+        self.make(1, 2)
+        self.assertEqual((self.state(1), self.state(2), self.c.jobs[2]["error"]), (vc.READY, vc.ERROR, vc.LOG))
+        self.assertFalse(os.path.exists(self.c.home(2)))
+        self.c.logs.clear()
+        with mock.patch.object(self.c.dev, "tail", side_effect=OSError):
+            self.assertEqual(self.c.log_videos([1, 2]), {"log": [], "unknown": 2})
+        with mock.patch.object(self.c.dev, "may_start", return_value=False):
+            self.assertEqual(self.c.log_videos([1, 2]), {"log": [], "unknown": 2})
+
     def test_hdr_pictures_get_plain_colors(self):
         self.tool.source["streams"][0]["color_transfer"] = self.tool.result["streams"][0]["color_transfer"] = "smpte2084"
         self.make()

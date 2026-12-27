@@ -560,6 +560,11 @@ def _compress(link, p):
                 raise LinkError("Špatný počet videí")
             video_compress.action(c, {"action": "add", "ids": ids, "quality": p.get("quality")})
             return {}
+        if do == "log":
+            ids = _numbers(p.get("ids"))
+            if not 0 < len(ids) <= MOST_VIDEOS:
+                raise LinkError("Špatný počet videí")
+            return c.log_videos(ids)
         cid = _numbers([p.get("id")])[0]
         if do in ("replace", "discard", "retry", "undo", "accept_loss"):
             video_compress.action(c, {"action": do, "ids": [cid]})

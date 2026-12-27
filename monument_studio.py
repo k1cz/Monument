@@ -2813,6 +2813,9 @@ class CompressDevice:
             me = my_user_id(CAT)
         return me is not None and row.get("user_id") == me
 
+    def tail(self, cid, size, count):
+        return original_piece(cid, max(0, size - count), min(size, count))
+
     def safe_name(self, row):
         return safe_name(row.get("filename"), row["id"])
 
@@ -3243,6 +3246,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, fresh_status())
         if p == "/api/compress":
             return self._send(200, compress_status())
+        if p == "/api/compress_log":
+            return self._send(200, get_compress().log_videos([int(i) for i in q["ids"].split(",")][:500]))
         if p == "/api/compress_file":
             path = get_compress().output(int(q["id"]))
             return self._file(path) if path else self._send(404, {"error": "Položka nenalezena"})
@@ -4124,6 +4129,9 @@ const EN={
 'Prohlížeč jednu z verzí neumí přehrát. Stáhni si obě a porovnej je v přehrávači:':'The browser cannot play one of the versions. Download both and compare them in a player:',
 'Na tomhle počítači nainstaluj ffmpeg ručně':'Install ffmpeg manually on this computer',
 'Soubor neobsahuje video':'The file contains no video',
+'Zjišťuji, jestli není něco natočené v Logu.':'Checking whether anything was shot in Log.','Natočené v Logu: {0}. Nezmenším, zůstane originál.':'Shot in Log: {0}. Not compressed, the original stays.',
+'a další ({0})':'and {0} more','Zkomprimovat ostatní ({0})':'Compress the others ({0})','Natočené v Logu, nezmenšeno':'Shot in Log, not compressed',
+'Telefon ho ukazuje s barvami z LUTu, zmenšené by mohlo zůstat vybledlé. Uprav ho v telefonu, ulož jako kopii a zmenši tu kopii.':'The phone shows it with the colors of a LUT, compressed it could stay faded. Edit it on the phone, save it as a copy and compress that copy.',
 'Video je natočené v Logu, zůstává v původní podobě':'The video was shot in Log and stays as it is',
 'Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality':'Interlaced video from an older camera cannot be compressed without losing quality',
 'Převedené video je poškozené':'The converted video is damaged',
@@ -5588,10 +5596,22 @@ function compressDlg(ids){
   const all=ids.map(i=>BYID.get(i)),list=all.filter(i=>!cmpDone(i)),q=PREF.cq||'normal',past=list.length===1&&CMP?.past?.[list[0].id]?.tried||{};
   if(!list.length)return toast('Video už je zkomprimované');
   openDlg(`<h2>${tf('Zkomprimovat {0}',unit(list.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>${all.length>list.length?`<p>${tf('Už zkomprimovaná videa vynechám: {0}.',num(all.length-list.length))}</p>`:''}
+    <div id="cLog" class="muted" role="status" style="margin-bottom:12px">${t('Zjišťuji, jestli není něco natočené v Logu.')}</div>
     <label for="cQ">Kvalita</label><select id="cQ" style="margin-top:4px">${CQ.map(([k,n])=>`<option value="${k}" ${k===q?'selected':''}>${t(n)}${past[k]?` (${t('zkoušeno')}, ${saving(past[k])})`:''}</option>`).join('')}</select>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="cGo">Zkomprimovat</button></div>`);
-  $('#cGo').onclick=async()=>{PREF.cq=$('#cQ').value;savePref();dlg.close();if(await cmp({action:'add',ids:list.map(i=>i.id),quality:PREF.cq})){clearSel();location.hash='compress';}};
+  const box=$('#cLog'),go=$('#cGo');let goes=list;
+  go.onclick=async()=>{PREF.cq=$('#cQ').value;savePref();dlg.close();if(await cmp({action:'add',ids:goes.map(i=>i.id),quality:PREF.cq})){clearSel();location.hash='compress';}};
+  api('/api/compress_log?ids='+list.map(i=>i.id).slice(0,500).join(',')).then(r=>{
+    if(!box.isConnected)return;
+    const log=new Set(r.log),names=list.filter(i=>log.has(i.id)).map(i=>i.n);goes=list.filter(i=>!log.has(i.id));
+    box.hidden=!names.length;
+    if(!names.length)return;
+    box.className='card note';
+    box.innerHTML=`<b>${tf('Natočené v Logu: {0}. Nezmenším, zůstane originál.',num(names.length))}</b><p style="margin:6px 0;overflow-wrap:anywhere">${esc(names.slice(0,5).join(', '))}${names.length>5?' '+tf('a další ({0})',num(names.length-5)):''}</p>${t(LOGWHY)}`;
+    go.disabled=!goes.length;go.textContent=goes.length?tf('Zkomprimovat ostatní ({0})',num(goes.length)):t('Zkomprimovat');
+  }).catch(()=>{box.hidden=true;});      // pozna se to i pri prevodu
 }
+const LOGTEXT='Video je natočené v Logu, zůstává v původní podobě',LOGWHY='Telefon ho ukazuje s barvami z LUTu, zmenšené by mohlo zůstat vybledlé. Uprav ho v telefonu, ulož jako kopii a zmenši tu kopii.';
 async function compressPage(){
   $('#page').innerHTML='<div id="cTop"></div>';
   try{cmpSet(await api('/api/compress'));}catch(e){return fail(e);}
@@ -5629,7 +5649,9 @@ function compressDraw(){
   if(ready.some(j=>j.halted)&&by('error').length)h+=`<div class="card">${t('Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.')}</div>`;
   h+=card('Čeká na tvoje potvrzení',ready.map(j=>line(j,gain(j.size,j.new_size)+likeness(j)+(j.losses||[]).map(k=>'<br>'+t(CNOTE[k])).join('')+(j.via==='share'||j.via&&CMP.share?'<br>'+t(j.via==='share'?'Originál přečtený ze síťové složky':'Originál stažený přímo z Monumentu'):''),`<button data-cmp="${j.id}">${t('Porovnat')}</button>`+act(j.id,'replace','Nahradit','acc')+act(j.id,'discard','Zahodit','ghost'))),'',all);
   h+=card('Nepřeneslo se všechno',review.map(j=>line(j,(j.lost?.length?tf('Na novém videu chybí: {0}.',j.lost.map(k=>t(CLOST[k])).join(', '))+' ':'')+t('V Monumentu jsou teď obě verze.'),act(j.id,'accept_loss','Dát originál do koše')+act(j.id,'undo','Nechat originál'))));
-  h+=card('Nepovedlo se',by('error').map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
+  const inLog=by('error').filter(j=>j.error===LOGTEXT);
+  h+=card('Natočené v Logu, nezmenšeno',inLog.map(j=>line(j,t(LOGWHY),act(j.id,'discard','Odebrat','ghost'))));
+  h+=card('Nepovedlo se',by('error').filter(j=>!inLog.includes(j)).map(j=>line(j,esc(t(j.error||'')),act(j.id,'retry','Zkusit znovu')+act(j.id,'discard','Odebrat','ghost'))));
   const next=by('send').filter(j=>!working.has(j.id));
   h+=card('Potvrzené, čeká na nahrání',next.map(j=>line(j,gain(j.size,j.new_size),act(j.id,'discard','Zastavit','ghost'))),'',next.length>1?`<div class="row" style="margin-bottom:12px"><button id="cStop">${tf('Zastavit všechna ({0})',num(next.length))}</button></div>`:'');
   h+=card('Ve frontě',by('queued').filter(j=>!working.has(j.id)).map(j=>line(j,bytes(j.size),act(j.id,'discard','Odebrat','ghost'))));

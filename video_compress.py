@@ -25,6 +25,9 @@ PROCESSING_LIMIT = 3600     # tak dlouho (s) se ceka, nez zarizeni nahrany soubo
 REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3                   # kolikrat se stahovani po vypadku zopakuje
 DROPS = 1                   # po kolika zahozenich se nahravani vzda; velke video se samo znovu neposila, rozhodne clovek
+LOG = "Video je natočené v Logu, zůstává v původní podobě"
+LOG_MARK, LOG_TAIL = b"Log_Video_Version_Info", 4096      # Samsung to pise uplne na konec souboru, staci tedy maly kousek
+LOG_TIME = 20               # sekund smi trvat zjistovani pred prevodem; na co nezbude cas, to se pozna pri prevodu
 KEEP_CONTAINER = ("mov", "m4v", "mp4")
 
 # stavy
@@ -81,7 +84,7 @@ def is_log(info):
 def encode_args(info, src, out, cq):
     v = video_stream(info)
     if is_log(info):
-        raise CompressError("Video je natočené v Logu, zůstává v původní podobě")
+        raise CompressError(LOG)
     if v.get("field_order") in ("tt", "bb", "tb", "bt"):
         raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
     deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
@@ -265,6 +268,7 @@ class Compressor:
         self.stopped = set()    # id, ktera uzivatel zastavil uprostred prace
         self.asked = set()      # id, ktera uzivatel zadal od spusteni Studia; ostatni jen pokracuji sama
         self.jobs, self.resting = {}, 0
+        self.logs = {}          # id -> je video v Logu? jen co uz se zjistilo
         try:
             with open(self.file, encoding="utf-8") as f:
                 self.jobs = {j["id"]: j for j in json.load(f)}
@@ -364,6 +368,32 @@ class Compressor:
                     self.jobs[r["id"]]["state"] = NOGAIN
             self.save()
         self.wake[QUEUED].set()
+
+    def shot_in_log(self, row):
+        """Je original podle konce souboru natoceny v Logu? None = nejde to ted zjistit."""
+        cid = row["id"]
+        if cid not in self.logs:
+            try:
+                self.logs[cid] = LOG_MARK in self.dev.tail(cid, row["filesize"], LOG_TAIL)
+            except (OSError, http.client.HTTPException):
+                return None
+        return self.logs[cid]
+
+    def log_videos(self, ids):
+        """Pro upozorneni pred prevodem: ktera z vybranych videi jsou v Logu a kolik se jich zjistit nepodarilo."""
+        found, unknown, until = [], 0, time.monotonic() + LOG_TIME
+        for n, cid in enumerate(ids):
+            row = self.dev.row(cid)
+            self.allowed(row)
+            if cid not in self.logs and (time.monotonic() > until or not self.dev.may_start(True)):
+                unknown += 1
+                continue
+            log = self.shot_in_log(row)
+            if log is None:         # zarizeni neodpovida, dalsi dotazy by mu nepomohly
+                return {"log": found, "unknown": unknown + len(ids) - n}
+            if log:
+                found.append(cid)
+        return {"log": found, "unknown": unknown}
 
     def allowed(self, row):
         if not row or row.get("type") != 2 or row.get("deleted_at"):
@@ -552,6 +582,8 @@ class Compressor:
             raise CompressError("Na počítači chybí program ffmpeg")
         if not self.tool.has_encoder("hevc_nvenc"):
             raise CompressError("Grafická karta převod videa neumí, nebo potřebuje novější ovladač")
+        if self.shot_in_log(row):       # driv, nez se bude cist cely original
+            raise CompressError(LOG)
         home, size = self.home(cid), row["filesize"]
         os.makedirs(home, exist_ok=True)
         if shutil.disk_usage(home).free < 2 * size + (1 << 30):

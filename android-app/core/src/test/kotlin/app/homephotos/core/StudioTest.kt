@@ -301,6 +301,8 @@ class StudioTest {
         val (before, after, film) = listOf("before", "after", "film").map { n -> dir.resolve(n).apply { writeBytes(n.toByteArray() + ByteArray(5_000_000)) } }
         fake.call("""{"pictures": ["$before", "$after"], "film": "$film"}""")
         assertEquals(Shrinks(true, true, emptyList(), emptyList(), false), studio.shrinks("serial"))
+        fake.call("""{"log": [130, 9], "unknown": 1}""")
+        assertEquals(LogVideos(setOf(9, 130), 2), studio.shrinkLogs((1L..150).toList(), "serial"))      // a hundred at a time
         studio.shrinkAdd(listOf(5, 6, 7), "normal", "serial")
         assertEquals(listOf(ShrinkStep(5, "encode", 0.4f)), studio.shrinks("serial").now)
         fake.call("""{"becomes": "ready"}""")

@@ -91,6 +91,9 @@ data class FilmPlan(val shots: List<Shot>, val of: Int, val seconds: Int)
 /** The same for making videos smaller. */
 class ShrinkFailed(val why: String) : DeviceException("Shrink: $why", 200)
 
+/** Videos that would lose their colors when made smaller, [found] by the end of their files. Of [unknown] others it could not be told. */
+data class LogVideos(val found: Set<Long> = emptySet(), val unknown: Int = 0)
+
 enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
 
 /**
@@ -466,6 +469,19 @@ class Studio(val pairing: StudioPairing) {
     fun shrinkAdd(videos: List<Long>, quality: String, serial: String) {
         videos.chunked(MOST_VIDEOS).forEach { shrink("add", serial) { put("ids", numbers(it)); put("quality", quality) } }
     }
+
+    /**
+     * Which of the videos were shot in Log. The phone shows them in colors of its own (LUT) that are not in the file. It can take twenty seconds
+     * for every hundred. A Studio that cannot tell yet says nothing about any.
+     */
+    fun shrinkLogs(videos: List<Long>, serial: String): LogVideos = videos.chunked(MOST_VIDEOS).map { some ->
+        try {
+            shrink("log", serial) { put("ids", numbers(some)) }.run { LogVideos(list("log").mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet(), long("unknown")?.toInt() ?: 0) }
+        } catch (e: DeviceException) {
+            if (e.status != 400) throw e
+            LogVideos()
+        }
+    }.fold(LogVideos()) { a, b -> LogVideos(a.found + b.found, a.unknown + b.unknown) }
 
     /** The user confirmed this one: Studio uploads the new version, checks it and then puts the original in the trash. */
     fun shrinkReplace(video: Long, serial: String) = shrinkDo("replace", video, serial)

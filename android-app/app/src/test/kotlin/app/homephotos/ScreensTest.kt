@@ -32,6 +32,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -1891,7 +1892,7 @@ class ShrinkTest : Screens() {
             File.createTempFile("frame", ".jpg").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
         }
         studio.call("""{"pictures": ["$before", "$after"], "film": "$after", "past": {"731": {"tried": {"small": [310000000, 90000000, 88.2]}},
-            "733": {"tried": {"normal": [930000000, 310000000, 95.4]}, "replaced": "normal"}}, "kinds": {"draw": [732]}}""".replace("\n", " "))
+            "733": {"tried": {"normal": [930000000, 310000000, 95.4]}, "replaced": "normal"}}, "kinds": {"draw": [732]}, "log": [731]}""".replace("\n", " "))
         fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             rule.mainClock.advanceTimeBy(20)
@@ -1924,7 +1925,15 @@ class ShrinkTest : Screens() {
             wait("Zmenšit na počítači")
             shot("ta-vyber", 20)
             tap("Zmenšit na počítači")
+            wait("Natočené v Logu, vynechá se: VID_731.mp4")
+            wait("Zmenšit videa: 1")
+            window("tl-log")
+            tap("Zrušit")
+            assertTrue("add" !in studio.call("shrunk"))
+            studio.call("""{"log": []}""")
+            tap("Zmenšit na počítači")
             wait("Zmenšit videa: 2")
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText("Zmenšit") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             window("tb-dotaz")
             rule.mainClock.autoAdvance = false
             tap("Zmenšit")

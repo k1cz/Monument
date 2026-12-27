@@ -214,7 +214,6 @@ def color(job):
 def paint(job):
     """Kontroly jsou stejne jako u upravy textem, jen se tykaji mista kolem malby."""
     import torch
-    from PIL import Image
     import ai_env
     import paint_edit
     import text_edit
@@ -236,17 +235,16 @@ def paint(job):
             raise SystemExit("Lidé v místě malby jsou málo oblečení, tady to proměnit neumím.")
         if not text and child():        # beze slov neni jak poznat, jestli malba neni obleceni
             raise SystemExit("Napiš, co jsi namaloval. Na fotce je nejspíš dítě a bez popisu to neudělám.")
-        new = paint_edit.draw(old, ink, text, ai_env.MODEL_DIR, int(job["seed"]), base.say, child)
+        new = paint_edit.draw(old, ink, paint_edit.shades(job["strokes"]), text, ai_env.MODEL_DIR, int(job["seed"]), base.say, child)
+        small = new.info.get("small")      # kvuli pameti karty kreslil model mensi obrazek
         torch.cuda.empty_cache()
-        mask = paint_edit.blend(old, new, ink.getchannel("A"))
-        new = paint_edit.match(old, new, mask)
-        mask = mask.resize(old.size, Image.Resampling.BICUBIC)
-        if text_edit.naked(Image.composite(new, old, mask), ai_env.MODEL_DIR) >= text_edit.NAKED:
+        new, mask = paint_edit.join(old, new, ink.getchannel("A"))
+        if text_edit.naked(new, ai_env.MODEL_DIR) >= text_edit.NAKED:
             raise SystemExit(text_edit.NO_NAKED)
     x, y, x1, y1 = mask.getbbox()
     new.putalpha(mask)
     new.crop((x, y, x1, y1)).save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
-    base.say(phase="done", x=box[0] + x, y=box[1] + y, w=x1 - x, h=y1 - y, W=im.width, H=im.height)
+    base.say(phase="done", x=box[0] + x, y=box[1] + y, w=x1 - x, h=y1 - y, W=im.width, H=im.height, **({"small": True} if small else {}))
 
 
 if __name__ == "__main__":

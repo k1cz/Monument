@@ -514,13 +514,15 @@ class PaintTest(unittest.TestCase):
             ys, xs = np.nonzero(red)
             seen["red"] = len(xs)
             a[max(0, ys.min() - 15):ys.max() + 15, max(0, xs.min() - 15):xs.max() + 15] = (20, 40, 220)
-            return self.image.fromarray(a.clip(0, 255).astype(np.uint8))
+            out = self.image.fromarray(a.clip(0, 255).astype(np.uint8))
+            out.info["small"] = True
+            return out
         with tempfile.TemporaryDirectory() as d:
             self.photo.save(os.path.join(d, "source.jpg"), quality=95)
             says = []
             fake = types.SimpleNamespace(cuda=types.SimpleNamespace(empty_cache=lambda: None))
             with mock.patch.dict(sys.modules, torch=fake), mock.patch.multiple(
-                    text_edit, fetch=lambda f: None, paint=draw, english=lambda t, f: "a hat", child=lambda im, f: child,
+                    text_edit, fetch=lambda f: None, paint=draw, english=lambda t, f: {"klobouk": "a hat", "vousy": "beard"}.get(t, t), child=lambda im, f: child,
                     naked=lambda im, f: naked, refuse=lambda a, b, yes: (no, clothes)), \
                     mock.patch.object(edit_worker.base, "say", lambda **k: says.append(k)):
                 edit_worker.paint({"dir": d, "strokes": strokes, "text": text, "seed": 1, "id": 1})
@@ -533,6 +535,7 @@ class PaintTest(unittest.TestCase):
         self.assertIn("a hat (klobouk)", seen["ask"])
         self.assertGreater(seen["red"], 1000)               # model malbu opravdu videl
         self.assertGreater(seen["size"][0] * seen["size"][1], 900_000)
+        self.assertTrue(at["small"])                         # malo pameti na karte, stranka to rekne
         self.assertEqual((at["phase"], at["W"], at["H"], patch.size), ("done", 1200, 900, (at["w"], at["h"])))
         new = old.copy()
         new.paste(patch.convert("RGB"), (at["x"], at["y"]), patch.getchannel("A"))
@@ -561,6 +564,31 @@ class PaintTest(unittest.TestCase):
                 self.run_paint([self.LINE], **kw)
         self.run_paint([self.LINE], text="lodka", child=True)       # lodka u ditete nevadi
         self.run_paint([self.LINE], text="klobouk", clothes=True)
+        self.run_paint([self.LINE], text="vousy", clothes=True, child=True)      # vousy nejsou obleceni
+        for text in ("prsa", "holá záda", "Kůže"):
+            with self.assertRaisesRegex(SystemExit, text_edit.NO_NAKED):
+                self.run_paint([self.LINE], text=text)
+
+    def test_face_next_to_the_painting_stays_the_same(self):
+        """Model prekresli i misto, ktere s malbou nesouvisi, a vrhne stin: puvodni body se smi nejvys ztmavit."""
+        import paint_edit
+        np = self.np
+        old = self.photo.resize((600, 450))
+        cover = paint_edit.layer(old.size, [{"c": "#111111", "r": .05, "p": [[.3, .5], [.7, .5]]}]).getchannel("A")
+        new = np.asarray(old).copy()
+        new[190:260, 170:430] = 10
+        new[285:300, 290:310] = (250, 250, 250)      # oko
+        new[330:345, 200:400] //= 2                 # stin
+        out, mask = paint_edit.join(old, self.image.fromarray(new), cover)
+        a, b = np.asarray(old).astype(int), np.asarray(self.image.composite(out, old, mask)).astype(int)
+        self.assertLess(b[225, 300].max(), 40)
+        self.assertLess(np.abs(b[285:300, 290:310] - a[285:300, 290:310]).max(), 40)
+        self.assertLess(b[337, 250:350].mean(), .85 * a[337, 250:350].mean())
+        self.assertTrue((a[:60] == b[:60]).all())
+
+    def test_colors_have_names(self):
+        import paint_edit
+        self.assertEqual(paint_edit.shades([{"c": "#fdd835", "r": .01, "p": [[0, 0]]}, {"c": "#e53935", "r": .05, "p": [[0, 0]]}, {"c": "", "r": .5, "p": [[0, 0]]}]), "red, yellow")
 
 
 if __name__ == "__main__":

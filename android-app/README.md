@@ -75,6 +75,11 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   needs AI is done by Studio (`/link/edit`): it returns a mask of the foreground or a patch, and the app lays that over its own copy of the photo.
 - **Emptying the trash** of the device: everything, a selection or one photo, always after a question that says how much room it frees and names
   original videos whose smaller version is not in the library. Only the items that were confirmed and still are in the trash are sent
+- **Free up space**: backed up photos and videos older than a chosen age can leave the phone. Nothing is selected in advance. What the app
+  remembers is only good for the offer: before deleting, every selected file is read again in the phone and compared with the device (SHA-1
+  in a fresh catalog and the start and end of the original; a video known by its name only is compared at nine places), the device must have
+  had it for at least a day, and a last look at the catalog follows the confirmation. Files go to Android's trash for 30 days. Videos that
+  Studio stored in a smaller version are not offered
 - **Phone clean-up** for drawings, screenshots and what came in messages: pictures in the phone by folder, those that look like drawings (a
   guess from their colors), without camera data, not backed up, and without photos of people the Monument knows. Nothing is selected in advance.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)

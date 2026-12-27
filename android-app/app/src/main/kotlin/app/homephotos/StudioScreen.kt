@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.homephotos.core.Computer
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Journal
 import app.homephotos.core.OtherLibrary
@@ -35,6 +36,8 @@ import app.homephotos.core.StudioPairing
 import app.homephotos.core.search
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +66,7 @@ data class Asked(val words: String = "", val text: List<Long> = emptyList(), val
 }
 
 enum class StudioTrouble(val text: Int) {
-    SILENT(R.string.studio_silent), DROPPED(R.string.studio_dropped), OTHER(R.string.studio_other), FAILED(R.string.studio_failed), BAD_CODE(R.string.studio_bad_code)
+    SILENT(R.string.studio_silent), DROPPED(R.string.studio_dropped), OTHER(R.string.studio_other), FAILED(R.string.studio_failed), LIMITED(R.string.studio_limited), BAD_CODE(R.string.studio_bad_code)
 }
 
 /** Everything the app wants from Studio. */
@@ -72,7 +75,8 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
     val state = _state.asStateFlow()
 
     /** Null until Studio says how it is. */
-    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null, /** Studio shares all that it could. */ val shares: Boolean = true)
+    data class Health(val working: Boolean = false, val trouble: StudioTrouble? = null, val describes: Boolean? = null, /** Studio shares all that it could. */ val shares: Boolean = true,
+                      val lost: Lost? = null)
     private val _health = MutableStateFlow(Health())
     val health = _health.asStateFlow()
 
@@ -97,15 +101,26 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
         e is OtherLibrary -> StudioTrouble.OTHER
         e.status == 0 -> StudioTrouble.SILENT
         e.status == 401 -> StudioTrouble.DROPPED
+        e.status == 403 -> StudioTrouble.LIMITED
         else -> StudioTrouble.FAILED
     }.also { home.journal.add("Studio: $it, " + if (e.status > 0) "HTTP ${e.status}" else Journal.brief(e.cause ?: e)) }
 
-    private fun work(what: () -> Health) = scope.launch(Dispatchers.IO) {
+    /** [tried] did not let the phone in. [near] says whether the phone is in the same network, null when it is in none. */
+    class Lost(val tried: String, val near: Boolean?)
+
+    /** Only when there was no connection at all; a wrong key or a broken answer is another matter. */
+    private fun lost(e: DeviceException, to: Computer?): Lost? {
+        if (to == null || e.status != 0 || e.cause !is SocketException && e.cause !is SocketTimeoutException) return null
+        val here = home.networks()
+        return Lost(to.hosts.joinToString { "$it:${to.port}" }, if (here.isEmpty()) null else to.hosts.any { it.substringBeforeLast('.') in here })
+    }
+
+    private fun work(to: () -> Computer? = { home.studio.value?.pairing?.computer }, what: () -> Health) = scope.launch(Dispatchers.IO) {
         _health.value = Health(working = true)
         _health.value = try {
             what()
         } catch (e: DeviceException) {
-            Health(trouble = trouble(e))
+            Health(trouble = trouble(e), lost = lost(e, to()))
         }
     }
 
@@ -146,7 +161,7 @@ class Asking(private val home: Home, private val scope: CoroutineScope) {
             _health.value = Health(trouble = StudioTrouble.BAD_CODE)
             return
         }
-        work {
+        work({ computer }) {
             val p = try {
                 Studio.join(computer, code, "${Build.MANUFACTURER} ${Build.MODEL}", serial())
             } catch (e: DeviceException) {
@@ -199,6 +214,14 @@ fun StudioScreen(model: Model) = Column {
         }, enabled = !health.working) { Text(stringResource(R.string.pair_scan)) }
         if (health.working) CircularProgressIndicator(Modifier.size(28.dp))
         health.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+        health.lost?.let {
+            Text(stringResource(R.string.studio_tried, it.tried))
+            Text(stringResource(when (it.near) {
+                null -> R.string.studio_no_wifi
+                false -> R.string.studio_far
+                true -> R.string.studio_blocked
+            }), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         health.describes?.let { Text(stringResource(if (it) R.string.studio_ready else if (alone) R.string.studio_no_ai else R.string.studio_no_look), color = MaterialTheme.colorScheme.primary) }
         if (health.describes != null && !health.shares) Text(stringResource(R.string.studio_old))
         if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

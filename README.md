@@ -258,6 +258,9 @@ automatic upload of new photos. **Settings → Connect a phone** shows a code it
 second, encrypted entry on port 8788 for paired phones in the home network (`phone_link.py`); it answers searches, exchanges those names, photos and people in both directions (the newer choice wins), restores a photo and saves the copy to the Monument when asked, finds the foreground of a photo, erases things from it, changes it by text or colors it for the editor in the app (also a photo sent from the phone, which is deleted when the editor is closed and needs no Monument to be set up), makes a highlight video, hands finished ones over together with a newer version of the app, makes videos smaller and replaces an original (which goes to the trash) only one at a time after it is confirmed on the phone, copies large videos from the phone to the Monument through its network folder (`phone_videos.py`), and does nothing else, and
 does not serve the page of Studio itself (that is a separate switch, see below). The key and the list of phones are in the git‑ignored `phone_link.pem` and `phones.json`.
 
+A phone can also be connected **for photo editing only** (for example a child's phone), or switched to that later in the same place. Studio itself then refuses
+everything but editing the phone's own photos and downloading a new version of the app.
+
 ## Studio in a phone browser
 Studio's own address, `127.0.0.1:8787`, answers this computer only and has no sign-in, so do not expose it. **Settings → Studio in a phone browser**
 (off by default) opens a second entry for the same page on port 8789 (`web_access.py`), for a phone or another computer at home or over a VPN:

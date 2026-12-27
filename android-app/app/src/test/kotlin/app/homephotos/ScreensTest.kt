@@ -504,6 +504,10 @@ class StudioTest : Screens() {
             tap("Připojit Studio")
             wait("Naskenovat kód")
             shot("studio-0", 20)
+            // a computer that the phone cannot get to
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].asking.join("""homephotos-studio:{"hosts":["127.0.0.1"],"port":1,"key":"k","code":"c"}""") }
+            wait("Telefon zkoušel 127.0.0.1:1")
+            shot("studio-nedostupne", 20)
             app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
             rule.onNode(hasContentDescription("Zpět")).performClick()
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio v počítači"))

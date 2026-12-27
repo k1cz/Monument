@@ -563,6 +563,11 @@
     <string name="room_when">Místo se uvolní, až Android koš sám vyprázdní, nebo až ho vysypeš v galerii telefonu.</string>
     <string name="room_here">porovnáno, v Monumentu je</string>
     <string name="room_not">v telefonu musí zůstat</string>
+    <string name="studio_limited">Tenhle telefon má ve Studiu povolené jen úpravy vlastních fotek</string>
+    <string name="studio_tried">Telefon zkoušel %1$s a nedostal se tam.</string>
+    <string name="studio_no_wifi">Telefon není na Wi-Fi. Připoj ho ke stejné, na které je počítač.</string>
+    <string name="studio_far">Telefon je v jiné síti než počítač. Možná je to Wi-Fi pro hosty, připoj ho k té hlavní.</string>
+    <string name="studio_blocked">Telefon je ve stejné síti, takže spojení něco zastavuje. Zkontroluj, že Studio běží, a v routeru síť pro hosty, oddělení zařízení a rodičovskou ochranu tohohle telefonu.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>

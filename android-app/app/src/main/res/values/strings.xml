@@ -563,6 +563,11 @@
     <string name="room_when">The space becomes free only when Android empties that trash, or when you empty it yourself in the phone\'s gallery.</string>
     <string name="room_here">compared, the Monument has it</string>
     <string name="room_not">it must stay in the phone</string>
+    <string name="studio_limited">In Studio this phone is allowed to edit its own photos only</string>
+    <string name="studio_tried">The phone tried %1$s and could not get there.</string>
+    <string name="studio_no_wifi">The phone is not on Wi-Fi. Connect it to the same one as the computer.</string>
+    <string name="studio_far">The phone is in another network than the computer. It may be the guest Wi-Fi; connect it to the main one.</string>
+    <string name="studio_blocked">The phone is in the same network, so something in between stops it. Check that Studio is running, and in the router the guest network, the isolation of devices and the parental controls of this phone.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>

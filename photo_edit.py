@@ -11,7 +11,7 @@ color()   necha v ai-env obarvit cernobilou fotku; zaplata pres celou fotku, kre
 save()    k hotovemu obrazku prida datum, misto a fotoaparat originalu a ulozi ho do slozky nebo do Monumentu
 Fotka pocitac neopusti. Filtry a orez zadnou AI nepotrebuji.
 """
-import json, os, random, re, shutil, subprocess, threading, time
+import json, os, random, re, shutil, subprocess, threading, time, secrets
 
 import ai_env
 import exif_write
@@ -200,7 +200,7 @@ def place(app, c, phone):
             shutil.rmtree(root, ignore_errors=True)     # co zbylo po minulem spusteni
         old = [JOBS.pop(k) for k in [k for k, j in JOBS.items() if phone and j["phone"]]]
         old += [JOBS.pop(k) for k in list(JOBS)[:max(0, len(JOBS) - KEEP + 1)]]
-        jid = str(time.time_ns())
+        jid = secrets.token_hex(8)     # cizi telefon ho nema jak uhodnout
         job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None,
                            "patches": {}, "cut_after": [], "stop": False,
                            "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "mime": ""}

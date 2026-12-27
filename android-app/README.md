@@ -75,6 +75,11 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   for those only in the phone; a filter and the sliders can be given to more photos at once. The picture is computed on the phone's processor in bands
   (`Render.kt`), the same way for the screen and the file, with the same formulas as Studio (`photo_edit.js`; `ToneTest` compares the colors). What
   needs AI is done by Studio (`/link/edit`): it returns a mask of the foreground or a patch, and the app lays that over its own copy of the photo.
+- **Portraits** in the photo editor: natural and soft styles, make-up and sliders for skin, eyes, teeth and light, for each face separately. It works without
+  Studio and downloads nothing. Two small networks of Google's MediaPipe Face Landmarker (Apache 2.0) are part of the app and find the points of a face (`Finder.kt`).
+  They run in the app's own code (`Net.kt`): Google's library for Android contains classes that log its use, and this app has to stay silent. The formulas are those
+  of Studio's `portrait.js` (`Portrait.kt`, masks in `Portraits.kt`), so a style looks the same in both; a change there has to be made here too. The app cannot
+  tell children from adults, so nothing is put on by itself and make-up is never carried over to other faces
 - **Emptying the trash** of the device: everything, a selection or one photo, always after a question that says how much room it frees and names
   original videos whose smaller version is not in the library. Only the items that were confirmed and still are in the trash are sent
 - **Free up space**: backed up photos and videos older than a chosen age can leave the phone. Nothing is selected in advance. What the app
@@ -147,6 +152,7 @@ JDK 21 and the Android SDK (platform 37.1); put `sdk.dir=...` into `local.proper
 ```
 
 `key.properties` has `storeFile`, `storePassword` and `keyAlias`. The key and the APK do not belong in the repository.
+The first build downloads the face model (3.8 MB, SHA-256 checked) from Google's storage and puts two of its networks into the app.
 The outlines in `world.bin` are the decoded data of `world_map.py` (Natural Earth, public domain).
 `core/` is plain Kotlin without Android (API, catalog, backup), `app/` is the Android part. The screen test leaves pictures in
 `app/build/shots`.

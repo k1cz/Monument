@@ -388,6 +388,9 @@ class Catalog(internal val db: Db, private val clid: String) {
      */
     fun dateHeld(id: Long) = byId(id)?.edited == true
 
+    /** The highest number of an item, whoever it belongs to. */
+    internal fun top() = db.long("SELECT MAX(id) FROM c_content") ?: 0
+
     internal fun bySum(sum: String): Stored? = stored("checksum=?", sum).minByOrNull { it.trashed }
     internal fun bySize(size: Long): List<Stored> = stored("filesize=?", size)
     internal fun byId(id: Long): Stored? = stored("id=?", id).firstOrNull()

@@ -228,11 +228,11 @@ class Uploader(
 
     /**
      * Compares the start and the end of the file on the device with the one in the phone. Needed where the device knows
-     * a file only by its name and size.
+     * a file only by its name and size. Other [places] to compare at can be given, none of them closer to the end than [PROBE].
      */
-    fun same(f: LocalFile, id: Long): Same = try {
+    fun same(f: LocalFile, id: Long, places: List<Long> = listOf(0L, maxOf(0, f.size - PROBE))): Same = try {
         val length = minOf(PROBE.toLong(), f.size).toInt()
-        val checks = listOf(0L, f.size - length).distinct().map { from ->
+        val checks = places.distinct().map { from ->
             pause(1000)
             device.piece(id, from, length) { input, start, total ->
                 when {

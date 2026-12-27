@@ -255,6 +255,76 @@ class PhoneFoldersTest : Screens() {
     }
 }
 
+class FreeingTest : Screens() {
+    @Test
+    fun `old files leave the phone only after they were compared with the device`() {
+        val old = System.currentTimeMillis() / 1000 - 200 * 86_400L
+        val media = FakeMedia.install(*Array(4) { FakeMedia.Entry(it + 1L, "PXL_$it.jpg", ByteArray(60_000 - it * 9000) { n -> (n * (it + 3)).toByte() }, taken = old) })
+        media.entries += FakeMedia.Entry(9, "PXL_9.jpg", ByteArray(700) { 5 }, taken = System.currentTimeMillis() / 1000)
+        start()
+        app.home.backUp()
+        media.entries += FakeMedia.Entry(10, "PXL_10.jpg", ByteArray(800) { 7 }, taken = old)       // not backed up
+        val link = app.home.link.value!!
+        assertEquals(5, link.backup.counts()[State.SAFE])
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            fun tile(name: String) = hasContentDescription("$name, ", substring = true)
+            fun answer(yes: Boolean) = activity.onActivity {
+                if (yes) media.agree()
+                val asked = shadowOf(it).nextStartedActivityForResult
+                it.activityResultRegistry.dispatchResult(asked.requestCode, if (yes) android.app.Activity.RESULT_OK else android.app.Activity.RESULT_CANCELED, null)
+            }
+            tap("Záloha")
+            wait("Nastavení")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Uvolnit místo"))
+            rule.onNode(hasText("Uvolnit místo")).performScrollTo().performClick()
+            wait("Vrať se zítra")
+            rule.waitUntilAtLeastOneExists(tile("PXL_0.jpg"), 10_000)
+            rule.onNode(tile("PXL_0.jpg")).performClick()
+            wait("Porovnat 1 soubor")
+            rule.onNode(hasText("Porovnat 1 soubor", substring = true)).assertIsNotEnabled()
+            rule.onNode(tile("PXL_0.jpg")).performClick()
+            // everything has been there for two days
+            AndroidDb(app).exec("UPDATE b_top SET at=at-172800, id=${link.catalog.items(Shelf.Library).maxOf { it.id }}")
+            app.home.changed()
+            wait("Nahoře jsou největší")
+            rule.onAllNodes(hasContentDescription("PXL_", substring = true)).assertCountEquals(4)
+            rule.onAllNodes(tile("PXL_9.jpg")).assertCountEquals(0)
+            tap("Vybrat všech 4")
+            // one of them is deleted on the device from elsewhere
+            server.call("""["write", ["DELETE", "content", [${link.catalog.items(Shelf.Library).single { it.name == "PXL_1.jpg" }.id}]], {}]""")
+            rule.onNode(hasText("Porovnat 4 soubory", substring = true)).performClick()
+            wait("Porovnává se s Monumentem")
+            shot("yb-porovnani")
+            wait("Smazat z telefonu 3 soubory")
+            wait("1 v Monumentu není")
+            shot("yc-uvolnit")
+            rule.onNode(hasText("Smazat z telefonu 3 soubory", substring = true)).performClick()
+            wait("Všechny appka právě porovnala")
+            window("yd-smazat")
+            // changed on the device while the question was open
+            server.call("""["write", ["DELETE", "content", [${link.catalog.items(Shelf.Library).single { it.name == "PXL_2.jpg" }.id}]], {}]""")
+            tap("Přesunout do koše")
+            wait("Porovnej je znovu")
+            assertEquals(null, media.request)
+            rule.onNode(tile("PXL_2.jpg")).performClick()
+            wait("Smazat z telefonu 2 soubory")
+            rule.onNode(hasText("Smazat z telefonu 2 soubory", substring = true)).performClick()
+            wait("Všechny appka právě porovnala")
+            tap("Přesunout do koše")
+            rule.waitUntil(20_000) { media.request != null }
+            rule.waitForIdle()
+            answer(true)
+            wait("V koši telefonu jsou 2 soubory")
+            assertEquals(setOf(1L, 4L), media.trash.map { it.id }.toSet())
+            tap("Vrátit zpět")
+            rule.waitForIdle()
+            answer(true)
+            rule.waitUntilAtLeastOneExists(tile("PXL_0.jpg"), 10_000)
+            assertEquals(emptySet<FakeMedia.Entry>(), media.trash)
+        }
+    }
+}
+
 class ClutterTest : Screens() {
     @Test
     fun `pictures from messages are looked through and go to the trash of the phone`() {

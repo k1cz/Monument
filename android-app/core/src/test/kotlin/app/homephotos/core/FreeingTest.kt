@@ -1,0 +1,126 @@
+package app.homephotos.core
+
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class FreeingTest {
+    private val fake = FakeDevice()
+    private var clock = 1_800_000_000L
+    private val device = Device.plain(fake.port, Credentials("127.0.0.1", 0, "1", "secret", "s"), now = { clock * 1000 })
+    private val db = JdbcDb()
+    private val catalog = Catalog(db, "1")
+    private val backup = Backup(db, catalog, device, Uploader(device) {}, now = { clock }, pause = {})
+    /** The device knows these videos by their name and size only. */
+    private val byName = Backup(db, catalog, device, Uploader(device, whole = 999) {}, { Carrier { f, _, _, stop, sent -> Uploader(device, 10_000_000, 999) {}.upload(f, f.modified, stop, sent) } }, { clock }, {})
+    private val freeing = Freeing(db, catalog, backup, device, Uploader(device) {}) { clock }
+
+    @AfterTest
+    fun close() = fake.close()
+
+    private fun photo(n: Int, name: String = "IMG_$n.jpg", taken: Long = 1_700_000_000) = MemoryFile("k$n", name, bytes(n, 500), takenAt = taken)
+    private fun video(n: Int, size: Int = 3500) = MemoryFile("v$n", "VID_$n.mp4", bytes(n, size), "video/mp4")
+    private fun prove(vararg files: LocalFile) = buildMap { freeing.prove(files.toList(), { false }) { l, p -> put(l.file.name, p) } }
+
+    private fun backUp(vararg files: LocalFile, with: Backup = backup) {
+        with.run(files.toList())
+        clock += 700
+        with.run(files.toList())
+        assertEquals(files.size, with.counts()[State.SAFE])
+    }
+
+    private fun dayLater() {
+        freeing.remember()
+        clock += 86_400 + 60
+    }
+
+    private fun id(name: String) = catalog.items(Shelf.Library).single { it.name == name }.id
+
+    @Test
+    fun `offers only old files that are on the device`() {
+        val old = photo(1)
+        val new = photo(2, taken = 1_750_000_000)
+        val trashed = photo(3)
+        backUp(old, new, trashed)
+        Actions(device, catalog).trash(listOf(id(trashed.name)))
+        assertEquals(listOf(old), freeing.offer(listOf(old, new, trashed, photo(4)), 1_720_000_000).map { it.file })
+    }
+
+    @Test
+    fun `what came less than a day ago is not proved`() {
+        val p = photo(1)
+        backUp(p)
+        assertEquals(mapOf(p.name to Proof.FRESH), prove(p))
+        assertFalse(freeing.ready)
+        dayLater()
+        assertTrue(freeing.ready)
+        assertEquals(mapOf(p.name to Proof.HERE), prove(p))
+        val q = photo(2)
+        backUp(p, q)
+        assertEquals(mapOf(p.name to Proof.HERE, q.name to Proof.FRESH), prove(p, q))
+    }
+
+    @Test
+    fun `content is compared, not what is remembered`() {
+        val files = List(6) { photo(it) }
+        backUp(*files.toTypedArray())
+        dayLater()
+        files[1].bytes = bytes(99, 500)                             // changed in the phone behind the back of the system
+        files[2].edited = true
+        Actions(device, catalog).trash(listOf(id(files[3].name)))
+        fake.set("gone" to listOf(id(files[4].name)))               // listed, but the device does not have it any more
+        assertEquals(listOf(Proof.HERE, Proof.ABSENT, Proof.UNREADABLE, Proof.ABSENT, Proof.SILENT, Proof.HERE), prove(*files.toTypedArray()).values.toList())
+    }
+
+    @Test
+    fun `video known by its name is compared at more places`() {
+        val v = video(1, 3_000_000)
+        backUp(v, with = byName)
+        dayLater()
+        assertEquals(mapOf(v.name to Proof.HERE), prove(v))
+        val other = MemoryFile(v.key, v.name, v.bytes.copyOf().also { it[1_500_000]++ }, "video/mp4")
+        assertEquals(mapOf(v.name to Proof.DIFFERENT), prove(other))
+    }
+
+    @Test
+    fun `a device in trouble ends it and what was proved stays`() {
+        val files = List(3) { photo(it) }
+        backUp(*files.toTypedArray())
+        dayLater()
+        val seen = mutableListOf<Proof>()
+        assertFailsWith<DeviceException> {
+            freeing.prove(files, { false }) { _, p ->
+                seen += p
+                fake.set("fail_next" to 99)
+            }
+        }
+        assertEquals(listOf(Proof.HERE), seen)
+    }
+
+    @Test
+    fun `the last look finds what has changed since`() {
+        val files = List(3) { photo(it) }
+        backUp(*files.toTypedArray())
+        dayLater()
+        val proved = mutableListOf<Leaving>()
+        freeing.prove(files, { false }) { l, _ -> proved += l }
+        assertEquals<List<LocalFile>>(files, freeing.still(proved))
+        fake.call("write", "DELETE", "content", listOf(id(files[0].name)))      // from another phone
+        files[1].edited = true
+        assertEquals<List<LocalFile>>(listOf(files[2]), freeing.still(proved))
+    }
+
+    @Test
+    fun `a mark from the future is not believed`() {
+        val p = photo(1)
+        backUp(p)
+        dayLater()
+        assertTrue(freeing.ready)
+        clock -= 3 * 86_400       // the clock of the phone was wrong
+        freeing.remember()
+        assertFalse(freeing.ready)
+    }
+}

@@ -246,6 +246,13 @@ class CompressTest(unittest.TestCase):
         self.send()
         self.assertEqual((job["state"], self.trashed()), (vc.DONE, [1]))
 
+    def test_result_made_before_the_frame_fix_is_converted_again(self):
+        self.make()
+        for score, frames, state in ((95.4, None, vc.READY), (None, True, vc.READY), (None, None, vc.QUEUED)):
+            self.c.jobs[1].update(state=vc.READY, score=score, frames=frames)
+            self.c.save()
+            self.assertEqual(vc.Compressor(self.c.folder, self.c.dev, self.c.tool).jobs[1]["state"], state)
+
     def test_failed_replacement_stops_the_others(self):
         for i in (2, 3):
             self.video(i, 9000 + i)

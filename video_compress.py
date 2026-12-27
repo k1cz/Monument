@@ -79,6 +79,8 @@ def encode_args(info, src, out, cq):
     args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0", "-map_chapters", "-1", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
             "-cq", str(cq), "-b:v", "0", "-maxrate", "200M", "-bufsize", "400M", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
     args += ["-profile:v", "main10", "-pix_fmt", "p010le"] if deep else ["-pix_fmt", "yuv420p"]
+    # mobil snima nepravidelne; v case zaokrouhlenem na 1/59 s by dva snimky pripadly na stejne misto a ffmpeg by jeden zahodil
+    args += ["-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
     if any(k.startswith("com.apple.quicktime.") for k in tags(info)):
         args += ["-movflags", "use_metadata_tags"]      # jinak by zdvojil creation_time
     # bez techto udaju by HDR video vypadalo vybledle
@@ -185,6 +187,9 @@ def check(before, after):
         raise CompressError("Převedené video má jinou délku než originál")
     if sorted((a["width"], a["height"])) != sorted((b["width"], b["height"])):
         raise CompressError("Převedené video má jiné rozlišení než originál")
+    frames = [int(s.get("nb_frames") or 0) for s in (a, b)]
+    if all(frames) and frames[0] - frames[1] > max(2, frames[0] // 1000):
+        raise CompressError("V převedeném videu chybí snímky")
     sound = [sum(s.get("codec_type") == "audio" for s in i["streams"]) for i in (before, after)]
     if sound[0] != sound[1]:
         raise CompressError("V převedeném videu chybí zvuk")
@@ -215,6 +220,10 @@ class Compressor:
             pass
         except (OSError, ValueError, KeyError, TypeError) as e:
             print("Could not load the compression queue:", e)
+        # do 27. 12. 2026 prevod videim z mobilu nekdy vynechal jednotlive snimky; obraz pak nesel ohodnotit, prevedou se znovu
+        for j in self.jobs.values():
+            if j["state"] == READY and j.get("score") is None and not j.get("frames"):
+                j.update(state=QUEUED, pictures=None)
         # co uz se s videi zkusilo; na rozdil od fronty se nemaze: {id: {"tried": {kvalita: [pred, po, obraz]}, "replaced": kvalita}}
         self.past_file, self.past = os.path.join(folder, "history.json"), {}
         try:
@@ -520,7 +529,7 @@ class Compressor:
             self.clean(cid)
             raise
         os.remove(src)
-        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, sha1=checksum(out),
+        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, frames=True, sha1=checksum(out),
                     losses=losses(before, after), codec=video_stream(before).get("codec_name"))
         self.remember(job)
 

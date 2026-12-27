@@ -51,29 +51,16 @@ def work(app, job, cid):
         job.update(phase="done", w=1200, h=900)
 
 
-def cut_start(app, p, phone):
-    """In place of the search for the foreground: "mask" is the file it ends with, "cutout" the error."""
-    cut_jobs[:] = [{"id": f"j{p['id']}", "load": {"phase": "done"}, "cut": {"phase": "run", "part": 0.4}, "open": True}]
-    return {"job": cut_jobs[0]["id"]}
-
-
-def cut_find(jid, phone):
-    job = next((j for j in cut_jobs if j["id"] == jid and j["open"]), None)
-    if not job:
-        raise pl.photo_edit.EditError("Tahle úprava už tu není, otevři fotku znovu")
-    if not data.get("hold"):
-        job["cut"] = {"phase": "error", "error": data["cutout"]} if data.get("cutout") else {"phase": "done"}
-    return job
-
-
-def cut_close(jid):
-    cut_jobs[0]["open"] = False
-    return {"ok": True}
-
-
-def cut_picture(job, kind):
-    with open(data["mask"], "rb") as f:
-        return "image/png", f.read()
+def edit_spawn(kind, job, **spec):
+    """In place of the real computation: "mask" and "patch" are the files it ends with, "at" where the patch belongs, "editing" the error."""
+    edits.append([kind, {k: [p["id"] for p in v] if k == "after" else v for k, v in spec.items() if k not in ("rotate", "seed")}])
+    yield {"phase": "run", "part": 0.4}
+    while data.get("hold") and not job["stop"] and not job["closed"]:
+        time.sleep(0.02)
+    if job["stop"] or data.get("editing"):
+        raise pl.photo_edit.EditError(data.get("editing") or "x")
+    shutil.copyfile(data["mask" if kind == "cut" else "patch"], os.path.join(job["dir"], "mask.png" if kind == "cut" else f"patch_{spec['id']}.png"))
+    yield dict({"phase": "done"}, **({} if kind == "cut" else dict(zip("xywhWH", data["at"]))))
 
 
 def save(app, p):
@@ -194,9 +181,12 @@ photo_repair = pl.photo_repair
 photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["describe"] else None
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
-taken, cut_jobs = [], []
+taken, edits = [], []
 pl.photo_edit.ai_ready = lambda: data["describe"]
-pl.photo_edit.start, pl.photo_edit.find, pl.photo_edit.close, pl.photo_edit.picture = cut_start, cut_find, cut_close, cut_picture
+pl.photo_edit.spawn = edit_spawn
+pl.photo_edit.row = lambda app, cid: {"id": cid, "filename": "a.jpg"}
+pl.photo_edit.fetch = lambda app, job, c: job.update(load={"phase": "done"})
+pl.photo_edit.adopt = lambda job, raw: (edits.append(["sent", hashlib.sha1(raw).hexdigest()]), job.update(load={"phase": "done"}))
 pl.phone_videos.WAIT = 0.05
 
 
@@ -252,11 +242,13 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"]
     elif line == "taken":
         answer = json.dumps(taken)
-    elif line == "cut":
-        answer = json.dumps([[j["id"], j["open"]] for j in cut_jobs])
+    elif line == "edits":
+        answer = json.dumps(edits)
+    elif line == "open":
+        answer = json.dumps(len(pl.photo_edit.JOBS))
     elif line == "saved":
         answer = json.dumps(saved)
     elif line == "films":

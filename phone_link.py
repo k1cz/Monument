@@ -43,6 +43,7 @@ MOST_BODY = 4096
 MOST_TRIPS = 1 << 18     # telefon posila vsechny sve volby u vyletu najednou
 MOST_FILM = 1 << 18      # vsechny polozky, ze kterych se sestrih vybira
 MOST_MARKS = 1 << 20     # telo dotazu se znackami lidi
+MOST_EDIT = 1 << 20     # tahy stetcem pres celou fotku
 MOST_VIDEOS = 100       # ke zmenseni jednim pokynem
 MOST_PIECE = 4 << 20    # kousek videa pro prehravac
 MOST_HITS = 1000
@@ -291,7 +292,7 @@ def _repair(link, p):
     raise LinkError("Neznámá akce")
 
 
-# Totez pro hledani popredi.
+# Totez pro upravy fotky.
 CUTOUT_TROUBLE = {
     "Tahle úprava už tu není, otevři fotku znovu": "gone",
     "Tenhle formát fotky neumím upravit": "format",
@@ -309,7 +310,7 @@ def _cutout(link, p):
                 raise LinkError("Chybí fotka")
             if not photo_edit.ai_ready():
                 return {"failed": "no_ai"}
-            return {"job": photo_edit.start(app, {"id": p["id"]}, phone=True)["job"]}
+            return {"job": photo_edit.start(app, {"id": p["id"]}, phone=True, people=True)["job"]}
         job = photo_edit.find(str(p.get("job") or ""), phone=True)
         if do == "stop":
             return photo_edit.close(job["id"])
@@ -321,6 +322,70 @@ def _cutout(link, p):
     except photo_edit.EditError as e:
         return {"failed": CUTOUT_TROUBLE.get(str(e), "failed")}
     raise LinkError("Neznámá akce")
+
+
+EDIT_TROUBLE = dict(CUTOUT_TROUBLE, **{
+    "Lokální AI není nainstalovaná": "no_ai",
+    "Fotky HEIC umí Studio upravit, až když je nainstalovaná místní AI": "no_ai",
+    "Fotka je moc velká": "large",
+    "Počkej, až doběhne předchozí výpočet": "busy",
+    "Nejdřív začmárej, co má zmizet": "empty",
+    "Začmárané je skoro všechno, není podle čeho domalovat zbytek": "much",
+    "Nejdřív napiš, co se má na fotce změnit": "empty",
+    "Zadání je moc dlouhé, zkus ho zkrátit": "long",
+    "Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří": "naked",
+    "Tohle neudělám: na fotce je nejspíš dítě a oblečení dětí tenhle nástroj nemění": "child",
+    "Lidé na fotce jsou málo oblečení, překreslit je neumím. Zapni Nechat lidi a popředí, jak jsou.": "bare",
+    "Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.": "memory",
+    "Model se nepodařilo stáhnout z internetu": "download",
+    "Model se nepodařilo stáhnout z internetu. Zkus to znovu, naváže se tam, kde to skončilo.": "download",
+})
+EDIT_STEPS = "load", "cut", "erase", "redraw", "color"
+
+
+def _edit(link, p):
+    """Upravy, ktere pocita AI: popredi, guma, zmena textem a barvy. Telefon dostane jen masku nebo zaplaty a fotku si slozi a ulozi sam."""
+    do, app = p.get("do"), link.app
+    try:
+        if do == "open":        # fotka z Monumentu, nebo jen z telefonu, ten ji pak posle pres /link/edit_part
+            mine = "id" not in p
+            if not mine:
+                _same_device(link, p)
+            if type(p.get("size" if mine else "id")) is not int or mine and not isinstance(p.get("name"), str):
+                raise LinkError("Chybí fotka")
+            if not photo_edit.ai_ready():
+                return {"failed": "no_ai"}
+            return photo_edit.receive(app, p["name"], p["size"]) if mine else {"job": photo_edit.start(app, {"id": p["id"]}, phone=True)["job"]}
+        job = photo_edit.find(str(p.get("job") or ""), phone=True)
+        if do == "close":
+            return photo_edit.close(job["id"])
+        if do == "stop":
+            return photo_edit.stop(job)
+        if do == "cut":
+            return photo_edit.cut(job, p.get("after"))
+        if do == "erase":
+            return photo_edit.erase(job, p.get("strokes"), p.get("after"))
+        if do == "redraw":
+            return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"))
+        if do == "color":
+            return photo_edit.color(job, p.get("after"))
+        if do == "status" and p.get("step") in EDIT_STEPS:
+            now = dict(job[p["step"]] or {"phase": "stopped"})
+            if now.get("error"):
+                now["error"] = EDIT_TROUBLE.get(now["error"], "failed")
+            return now
+        if do in ("mask", "patch"):
+            return photo_edit.picture(job, do, p.get("n"))[1]
+    except photo_edit.EditError as e:
+        return {"failed": EDIT_TROUBLE.get(str(e), "failed")}
+    raise LinkError("Neznámá akce")
+
+
+def _edit_part(link, job, start, raw):
+    try:
+        return photo_edit.part(photo_edit.find(job, phone=True), start, raw)
+    except photo_edit.EditError as e:
+        return {"failed": EDIT_TROUBLE.get(str(e), "failed")}
 
 
 # Totez pro sestrihy.
@@ -538,8 +603,10 @@ def _motion(link, p):
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video,
-         "/link/marks": _marks, "/link/cutout": _cutout, "/link/motion": _motion}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM}
+         "/link/marks": _marks, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion}
+# kusy souboru jako hola data: co s nimi
+PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT}
 
 
 def _cut(sock):
@@ -641,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
         return key if scheme == "Bearer" and key and link.knows(key) else None
 
     def _part(self, link):
-        """Kus videa jako hola data. Od neprihlaseneho se nic nedrzi v pameti."""
+        """Kus videa nebo fotky jako hola data. Od neprihlaseneho se nic nedrzi v pameti."""
         if link.server is not self.server:
             return
         try:
@@ -660,13 +727,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with updates.working():
-                self._send(200, phone_videos.videos(link.app).part(self.headers.get("X-Video") or "", start, raw))
+                self._send(200, PARTS[self.path](link, self.headers.get("X-Video") or "", start, raw))
         except updates.Held:
             self._send(503, {})
 
     def do_POST(self):
         link = self.server.link
-        if self.path == "/link/video_part":
+        if self.path in PARTS:
             return self._part(link)
         try:
             n = int(self.headers.get("Content-Length") or 0)

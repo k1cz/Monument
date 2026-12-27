@@ -334,14 +334,14 @@ class PhoneLinkTest(unittest.TestCase):
         key, device = self.pair(), self.link.serial()
         def ask(do, **kw):
             return self.ask("/link/cutout", dict(kw, do=do), key)
-        self.patch(pe, "start", lambda app, p, phone=False: calls.append((p, phone)) or {"job": "7", "ai": True, "installer": True})
+        self.patch(pe, "start", lambda app, p, phone=False, people=False: calls.append((p, phone, people)) or {"job": "7", "ai": True, "installer": True})
         self.patch(pe, "ai_ready", lambda: False)
         self.assertEqual(ask("start", id=5, device=device), (200, {"failed": "no_ai"}))
         self.patch(pe, "ai_ready", lambda: True)
         self.assertEqual((ask("start", id=5, device="jiny")[0], ask("start", id="5", device=device)[0]), (409, 400))
         self.assertEqual(calls, [])
         self.assertEqual(ask("start", id=5, device=device, dir="C:/"), (200, {"job": "7"}))
-        self.assertEqual(calls, [({"id": 5}, True)])
+        self.assertEqual(calls, [({"id": 5}, True, True)])
         folder = os.path.dirname(pl.FILE)
         job = {"id": "7", "phone": True, "dir": os.path.join(folder, "7"), "load": {"phase": "load"}, "cut": None, "busy": 0, "proc": None, "closed": False}
         os.makedirs(job["dir"])
@@ -363,11 +363,97 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(list(pe.JOBS), ["8"])
         self.assertEqual(ask("save", job="8")[1], {"failed": "gone"})
 
+    def test_phone_has_its_own_photo_edited(self):
+        """Pocita se jen naoko, zbytek je skutecny kod uprav."""
+        pe, runs = pl.photo_edit, []
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def ask(do, **kw):
+            return self.ask("/link/edit", dict(kw, do=do), key)
+        def spawn(kind, job, **spec):
+            runs.append((kind, spec))
+            if "nahý" in spec.get("text", ""):
+                raise pe.EditError("Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří")
+            name = "mask.png" if kind == "cut" else "patch_%d.png" % spec["id"]
+            with open(os.path.join(job["dir"], name), "wb") as f:
+                f.write(b"\x89PNG" + kind.encode())
+            yield dict({"phase": "done"}, **({} if kind == "cut" else dict(x=1, y=2, w=3, h=4, W=40, H=30)))
+        def done(step):
+            for _ in range(200):
+                now = ask("status", job=job, step=step)[1]
+                if now["phase"] in ("done", "error", "stopped"):
+                    return now
+                time.sleep(.01)
+        self.patch(pe, "JOBS", {})
+        self.patch(pe, "spawn", spawn)
+        self.patch(pe, "row", lambda app, cid: {"id": cid, "filename": "a.jpg"})
+        self.patch(pe, "fetch", lambda app, job, c: job.update(load={"phase": "done"}))
+        self.app.CACHE_DIR = os.path.dirname(pl.FILE)
+        self.patch(pe, "ai_ready", lambda: False)
+        self.assertEqual(ask("open", id=5, device=device), (200, {"failed": "no_ai"}))
+        self.patch(pe, "ai_ready", lambda: True)
+        self.assertEqual((ask("open", id=5, device="jiny")[0], ask("open", id="5", device=device)[0]), (409, 400))
+        job = ask("open", id=5, device=device)[1]["job"]
+        self.assertEqual(done("load"), {"phase": "done"})
+        self.assertEqual((runs, ask("status", job=job, step="dir")[0], ask("save", job=job)[0]), ([], 400, 400))
+        line = {"r": .05, "p": [[.1, .2], [.3, .4]]}
+        self.assertEqual(ask("erase", job=job, strokes=[line], after=[])[1], {"ok": True})
+        self.assertEqual(done("erase"), dict(phase="done", id=1, x=1, y=2, w=3, h=4, W=40, H=30))
+        self.assertEqual(self.ask("/link/edit", {"do": "patch", "job": job, "n": 1}, key, read=bytes), (200, b"\x89PNGerase"))
+        self.assertEqual(ask("patch", job=job, n="../1")[1], {"failed": "failed"})
+        ask("redraw", job=job, text="zima", keep=False, after=[1])
+        self.assertEqual((done("redraw")["id"], runs[-1][1]["keep"], [p["id"] for p in runs[-1][1]["after"]]), (2, False, [1]))
+        ask("redraw", job=job, text="nahý", after=[])
+        self.assertEqual((done("redraw"), runs[-1][1]["keep"]), ({"phase": "error", "error": "naked"}, True))
+        ask("color", job=job, after=[1, 2])
+        self.assertEqual(done("color")["id"], 3)
+        ask("cut", job=job, after=[1])
+        self.assertEqual(done("cut"), {"phase": "done"})
+        self.assertEqual(self.ask("/link/edit", {"do": "mask", "job": job}, key, read=bytes), (200, b"\x89PNGcut"))
+        self.assertEqual([ask("erase", job=job, strokes=s)[1] for s in ([], "x", [dict(line, r=9)])], [{"failed": "empty"}] * 3)
+        self.assertEqual(ask("color", job=job, after=[9])[1], {"failed": "gone"})
+        self.assertEqual(ask("redraw", job=job, text="x" * 500)[1], {"failed": "long"})
+        self.assertEqual(ask("close", job=job), (200, {"ok": True}))
+        self.assertEqual(ask("status", job=job, step="cut")[1], {"failed": "gone"})
+
+        # fotka, ktera je jen v telefonu
+        raw = b"\xff\xd8\xff" + os.urandom(3000)
+        self.assertEqual([ask("open", name=n, size=s)[1] for n, s in (("a.dng", 9), ("a.jpg", 1 << 40), ("a.jpg", 0))],
+                         [{"failed": "format"}, {"failed": "large"}, {"failed": "large"}])
+        self.assertEqual([ask("open", size=9)[0], ask("open", name="a.jpg", size="9")[0]], [400, 400])
+        job = ask("open", name="a.jpg", size=len(raw))[1]["job"]
+
+        def part(start, body, key=key, mark=None):
+            c = ssl.create_default_context()
+            c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
+            h = http.client.HTTPSConnection("127.0.0.1", self.link.port, context=c, timeout=10)
+            self.addCleanup(h.close)
+            h.request("POST", "/link/edit_part", body, {"Authorization": "Bearer " + key, "X-Video": mark or job, "X-From": str(start)})
+            r = h.getresponse()
+            return r.status, json.loads(r.read())
+        self.assertEqual(part(0, raw, key="x")[0], 401)
+        self.assertEqual(part(0, raw, mark="7")[1], {"failed": "gone"})
+        self.assertEqual(part(0, raw[:1000])[1], {"from": 1000})
+        self.assertEqual(part(0, raw[:1000])[1], {"from": 1000})        # ztracena odpoved, nic se nepridalo dvakrat
+        self.assertEqual(ask("erase", job=job, strokes=[line])[1], {"failed": "failed"})
+        self.assertEqual(ask("status", job=job, step="load")[1]["phase"], "send")
+        self.assertEqual(part(1000, raw[1000:])[1], {"from": len(raw)})
+        self.assertEqual(done("load"), {"phase": "done"})
+        with open(os.path.join(pe.JOBS[job]["dir"], "source.jpg"), "rb") as f:
+            self.assertEqual(f.read(), raw)
+        self.assertEqual(ask("erase", job=job, strokes=[line])[1], {"ok": True})
+        self.assertEqual(done("erase")["id"], 1)
+
     def test_every_trouble_still_exists(self):
         with open(os.path.join(pl.APP_DIR, "photo_edit.py"), encoding="utf-8") as f:
             source = f.read()
         for text in pl.CUTOUT_TROUBLE:
             self.assertIn('EditError("' + text + '"', source)
+        for name in ("edit_worker.py", "text_edit.py", "repair_worker.py"):
+            with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:
+                source += f.read()
+        for text in pl.EDIT_TROUBLE:
+            self.assertIn('"' + text + '"', source)
         source = ""
         for name in ("photo_repair.py", "repair_worker.py"):
             with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:

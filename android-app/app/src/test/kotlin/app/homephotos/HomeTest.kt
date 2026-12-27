@@ -1,30 +1,32 @@
 package app.homephotos
 
-import app.homephotos.core.Leveled
-import app.homephotos.core.Cut
-import android.graphics.Paint
-import android.graphics.Color
-import android.graphics.Canvas
-import android.graphics.Bitmap
-import java.io.ByteArrayOutputStream
-import androidx.media3.datasource.DataSpec
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.media3.datasource.DataSpec
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
-import app.homephotos.core.TripChoice
+import app.homephotos.core.Cut
 import app.homephotos.core.End
+import app.homephotos.core.Leveled
+import app.homephotos.core.Line
+import app.homephotos.core.Patch
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.TripChoice
+import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -303,5 +305,34 @@ class HomeTest {
         val turned = render(b, 0, Retouch(angle = 10f), level.largest(), null, 300, 150)
         assertTrue((0 until 300).all { x -> (0 until 150).all { y -> turned.getPixel(x, y) ushr 24 == 255 } })
         assertEquals(0, render(b, 0, Retouch(angle = 10f), level.whole, null, 300, 150, open = true).getPixel(0, 0))
+    }
+
+    @Test
+    fun `what the computer painted belongs to the same place of a photo that lies on its side`() {
+        val patch = Patch(1, 20, 0, 20, 10, 40, 20)     // the right half of the top
+        fun piece(p: Patch, most: Long) = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888).apply { assertTrue(most > 0); eraseColor(Color.GREEN) }
+        for (turn in listOf(0, 90, 180, 270)) {
+            val side = turn % 180 != 0
+            val b = Bitmap.createBitmap(if (side) 200 else 400, if (side) 400 else 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+            lay(b, turn, listOf(patch), ::piece)
+            val up = render(b, turn, Retouch(), Leveled(2f, 0f).whole, null, 400, 200)
+            assertEquals(listOf(Color.RED, Color.GREEN, Color.RED, Color.RED), listOf(100 to 50, 300 to 50, 100 to 150, 300 to 150).map { (x, y) -> up.getPixel(x, y) })
+        }
+        // the strength of the colors
+        val b = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        fun tinted(v: Int) = render(b, 0, Retouch(patches = listOf(patch.copy(colors = true)), tint = v), Leveled(2f, 0f).whole, null, 40, 20).getPixel(5, 5)
+        assertEquals(Color.RED, tinted(100))
+        assertEquals(Color.rgb(76, 76, 76), tinted(0))
+    }
+
+    @Test
+    fun `foreground is corrected by a finger`() {
+        val mask = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val add = Line(.1f, listOf(.25f to .5f, .75f to .5f))
+        val once = correct(mask, listOf(add))
+        assertEquals(listOf(Color.WHITE, Color.WHITE, Color.BLACK), listOf(50 to 50, 100 to 50, 100 to 10).map { (x, y) -> once.getPixel(x, y) })
+        val twice = correct(mask, listOf(add, Line(.05f, listOf(.5f to .5f), add = false)))
+        assertEquals(listOf(Color.WHITE, Color.BLACK), listOf(50 to 50, 100 to 50).map { (x, y) -> twice.getPixel(x, y) })
+        assertEquals(Color.BLACK, mask.getPixel(100, 50))
     }
 }

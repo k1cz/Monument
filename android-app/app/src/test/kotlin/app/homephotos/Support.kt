@@ -81,9 +81,10 @@ class FakeStudio : Closeable {
 /** Media library of the phone. Like the real one it wipes the place from a photo unless the original is asked for. */
 class FakeMedia : ContentProvider() {
     class Entry(val id: Long, val name: String, val bytes: ByteArray, val folder: String = Phone.CAMERA, val video: Boolean = false,
-                val taken: Long = 1_700_000_000, val camera: Boolean = true, val drawing: Boolean = false) {
+                val taken: Long = 1_700_000_000, val camera: Boolean = true, val drawing: Boolean = false, /** The bytes are a real picture. */ val real: Boolean = false) {
         /** What the system would show as a small picture of it. */
         val thumb: ByteArray by lazy {
+            if (real) return@lazy bytes
             val seed = id.toInt()
             val bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
             Canvas(bitmap).apply {

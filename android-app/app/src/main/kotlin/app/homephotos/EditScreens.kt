@@ -83,6 +83,7 @@ fun MoreEdits(model: Model, shelf: Shelf, items: List<Item>, done: () -> Unit) {
         DropdownMenu(open, { open = false }) {
             if (sheet) DropdownMenuItem({ Text(stringResource(R.string.collage_make)) }, { open = false; model.pages += Page.Making(items); done() })
             if (moving) DropdownMenuItem({ Text(stringResource(R.string.gif_make)) }, { open = false; model.pages += Page.Moving(items); done() })
+            if (still && items.size > 1) DropdownMenuItem({ Text(stringResource(R.string.retouch_look_make)) }, { open = false; model.retouch(*items.toTypedArray()); done() })
             if (filmed) DropdownMenuItem({ Text(stringResource(R.string.film_make)) }, { open = false; model.pages += Page.Filming(FilmSource(items.map { it.id }), dates, ""); done() })
             if (photos.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.turn_left)) }, { turn(-90) })

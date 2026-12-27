@@ -242,7 +242,7 @@ class EditTest(unittest.TestCase):
     def test_only_a_few_photos_stay_open_and_the_phone_takes_one_place(self):
         first = [self.open() for _ in range(photo_edit.KEEP - 1)]
         for _ in range(3):
-            phone = photo_edit.start(ms, {"id": 1}, phone=True)["job"]
+            phone = photo_edit.start(ms, {"id": 1}, phone=True, people=True)["job"]
             for _ in range(2000):
                 if (photo_edit.JOBS[phone]["cut"] or {}).get("phase") == "done":
                     break

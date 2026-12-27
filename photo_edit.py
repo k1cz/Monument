@@ -25,6 +25,7 @@ KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, 
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
 TEXT = 400              # nejdelsi zadani upravy slovy
+SENT = 150 << 20        # nejvetsi fotka poslana z telefonu
 OVER = (None, "done", "error", "stopped")
 
 LOCK = threading.Lock()
@@ -117,6 +118,11 @@ def fetch(app, job, c):
     if c.get("edited") and c.get("checksum") and c.get("filesize") and len(raw) != c["filesize"]:
         turn = 0                            # misto originalu prisla kopie, ktera uz otocena je
     job["rotate"] = turn or 0
+    adopt(job, raw)
+
+
+def adopt(job, raw):
+    """Prevezme soubor fotky; dal uz se nepozna, odkud prisel."""
     kind = "jpeg" if raw[:3] == b"\xff\xd8\xff" else "png" if raw[:4] == b"\x89PNG" else \
         "webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else "heif" if raw[4:8] == b"ftyp" else None
     if kind is None:
@@ -137,11 +143,57 @@ def fetch(app, job, c):
     job["load"] = {"phase": "done"}
 
 
-def start(app, p, phone=False):
-    """Otevre fotku. Z telefonu se rovnou hleda popredi a rozdelana je vzdy jen jedna, aby nevytlacila upravy otevrene v pocitaci."""
+def start(app, p, phone=False, people=False):
+    """Otevre fotku; people = rovnou na ni najde popredi. Z telefonu je rozdelana vzdy jen jedna, aby nevytlacila upravy otevrene v pocitaci."""
     c = row(app, int(p["id"]))
     if (c.get("filename") or "").lower().endswith(RAW):
         raise EditError("Surová data (DNG) Studio upravit neumí")
+    job = place(app, c, phone)
+
+    def work():
+        fetch(app, job, c)
+        if people:
+            cut(job)
+    background(job, work, "load")
+    return {"job": job["id"], "ai": ai_ready(), "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat"))}
+
+
+def receive(app, name, size):
+    """Otevre fotku, ktera v Monumentu neni a kterou telefon posle po castech; Monument k tomu netreba."""
+    if name.lower().endswith(RAW):
+        raise EditError("Surová data (DNG) Studio upravit neumí")
+    if not 0 < size <= SENT:
+        raise EditError("Fotka je moc velká")
+    job = place(app, {}, True)
+    job["size"], job["load"] = size, {"phase": "send", "part": 0}
+    return {"job": job["id"]}
+
+
+def part(job, start, raw):
+    """Dalsi kus poslane fotky. Vraci, odkud pokracovat; po poslednim kusu se fotka otevre."""
+    path = os.path.join(job["dir"], "sent")
+    with LOCK:
+        have = os.path.getsize(path) if os.path.isfile(path) else 0
+        if job["load"]["phase"] != "send" or job["closed"] or start != have or have + len(raw) > job["size"]:
+            return {"from": have}
+        with open(path, "ab") as f:
+            f.write(raw)
+        have += len(raw)
+        whole = have == job["size"]
+        job["load"] = {"phase": "load"} if whole else {"phase": "send", "part": have / job["size"]}
+
+    def work():
+        with open(path, "rb") as f:
+            data = f.read()
+        os.remove(path)
+        adopt(job, data)
+    if whole:
+        background(job, work, "load")
+    return {"from": have}
+
+
+def place(app, c, phone):
+    """Nova rozdelana fotka a jeji slozka."""
     root = os.path.join(app.CACHE_DIR, "edit")
     with LOCK:
         if not JOBS:
@@ -155,13 +207,7 @@ def start(app, p, phone=False):
         os.makedirs(job["dir"])
     for j in old:
         drop(j)
-
-    def work():
-        fetch(app, job, c)
-        if phone:
-            cut(job)
-    background(job, work, "load")
-    return {"job": jid, "ai": ai_ready(), "installer": os.path.isfile(os.path.join(HERE, "install-ai.bat"))}
+    return job
 
 
 def find(jid, phone=False):

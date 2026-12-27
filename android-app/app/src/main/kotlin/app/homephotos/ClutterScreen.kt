@@ -12,10 +12,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -146,15 +145,11 @@ fun ClutterScreen(model: Model) = Column {
         if (picked.size < shown.size) TextButton({ c.picked = shown.mapTo(HashSet()) { it.file.key } }) { Text(stringResource(R.string.clutter_all, shown.size)) }
     }
     if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column Empty(stringResource(R.string.trouble_access))
-    @Composable
-    fun Chips(what: @Composable () -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) { what() }
-    Chips {
-        FilterChip(c.group == null, { c.group = null }, { Text(stringResource(R.string.clutter_everything)) })
-        images.groupingBy { it.group }.eachCount().entries.sortedWith(compareBy({ it.key != PhoneImage.WHATSAPP }, { -it.value })).forEach { (name, n) ->
-            FilterChip(c.group == name, { c.group = name }, { Text("$name  %,d".format(locale(), n)) })
-        }
-    }
-    Chips {
+    FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        Choice(R.string.clutter_folder, c.group ?: stringResource(R.string.clutter_everything), c.group != null, {
+            listOf(Option<String?>(null, stringResource(R.string.clutter_everything))) +
+                images.groupingBy { it.group }.eachCount().entries.sortedWith(compareBy({ it.key != PhoneImage.WHATSAPP }, { -it.value })).map { (name, n) -> Option(name, name, "%,d".format(locale(), n)) }
+        }) { c.group = it }
         FilterChip(c.drawn, { c.drawn = !c.drawn }, { Text(stringResource(R.string.clutter_drawn)) })
         if (Build.VERSION.SDK_INT >= 30) FilterChip(c.noCamera, { c.noCamera = !c.noCamera }, { Text(stringResource(R.string.clutter_no_camera)) })
         if (!alone) FilterChip(c.noPeople, { c.noPeople = !c.noPeople }, { Text(stringResource(R.string.clutter_no_people)) })

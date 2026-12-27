@@ -280,6 +280,18 @@ class StudioTest {
     }
 
     @Test
+    fun `Studio sorts photos by content only when it is told to`() {
+        val studio = Studio(join())
+        fake.call("""{"kinds": {"draw": [1]}, "later": {"draw": [1, 2], "doc": [3], "other": [4]}}""")
+        assertEquals(setOf(1L), studio.kinds(false, "serial").run { assertTrue(ready && !busy && !failed); assertEquals(3, unread); of["draw"] })
+        assertTrue(studio.kinds(true, "serial").busy)
+        assertEquals(mapOf("draw" to setOf(1L, 2L), "graphic" to emptySet(), "screen" to emptySet(), "doc" to setOf(3L), "blank" to emptySet()), studio.kinds(false, "serial").of)
+        assertFailsWith<OtherLibrary> { studio.kinds(true, "other") }
+        fake.call("old")
+        assertEquals("old", assertFailsWith<KindsFailed> { studio.kinds(true, "serial") }.why)
+    }
+
+    @Test
     fun `videos are made smaller and replaced one by one`() {
         val studio = Studio(join())
         val dir = java.nio.file.Files.createTempDirectory("shrink").toFile()

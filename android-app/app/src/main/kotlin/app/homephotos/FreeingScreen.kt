@@ -7,10 +7,10 @@ import android.text.format.Formatter
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -169,10 +168,10 @@ fun FreeingScreen(model: Model) = Column {
         Text(text, Modifier.padding(12.dp, 0.dp, 12.dp, 6.dp), color, style = MaterialTheme.typography.bodySmall)
     if (access !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column Empty(stringResource(R.string.trouble_access))
     if (Build.VERSION.SDK_INT < 30) return@Column Empty(stringResource(R.string.clutter_old_android))
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+    FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
         listOf(1, 3, 6, 12).forEach { n -> FilterChip(r.months == n, { r.months = n }, { Text(pluralStringResource(R.plurals.room_older, n, n)) }) }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+    FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
         listOf(null to R.string.filter_all, true to R.string.trait_video, false to R.string.trait_photo).forEach { (on, name) ->
             FilterChip(r.videos == on, { r.videos = on }, { Text(stringResource(name)) })
         }

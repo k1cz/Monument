@@ -93,10 +93,18 @@ class Look(val across: Long, val down: Long, val color: Int, val ratio: Double, 
 class Alike(val items: List<Item>, val same: Boolean, val extra: Set<Long>)
 
 /**
- * What could be thrown away. [compared] of [comparable] photos have been looked at so far; the rest is known from the catalog.
+ * What could be thrown away. [compared] of [comparable] photos have been looked at so far; the rest is known from the catalog. [all] are own photos
+ * and videos from the newest and [traits] say what the catalog knows of them. [makers] is what took each of [videos], empty when unknown.
  */
 class Suggestions(val copies: List<Alike>, val series: List<Alike>, val blurry: List<Item>, val screenshots: List<Item>, val videos: List<Item>,
-                  val sizes: Map<Long, Long>, val compared: Int, val comparable: Int)
+                  val sizes: Map<Long, Long>, val compared: Int, val comparable: Int, val all: List<Item>, val makers: Map<Long, String>,
+                  val traits: Map<Sign, Set<Long>>)
+
+/**
+ * [WHATSAPP] is told by the name of the file, [PLAIN] is a photo without details of a camera. In [NO_FACE] the device found no face, or has not looked yet,
+ * and [STRANGER] has only faces without a name. Videos are in neither, the device looks for no faces in them.
+ */
+enum class Sign { WHATSAPP, PLAIN, NO_FACE, STRANGER }
 
 /**
  * Finds own photos that are the same, alike, blurred or just screenshots. Only photos taken a few seconds from each other are compared, because
@@ -109,18 +117,26 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
     }
 
     private class Photo(val id: Long, val at: Long?, val video: Boolean, val pixels: Long, val size: Long, val sum: String, val version: Long,
-                        val screenshot: Boolean, val look: Look?, val seen: Boolean, val moving: Boolean)
+                        val screenshot: Boolean, val look: Look?, val seen: Boolean, val moving: Boolean, val name: String, val camera: Long, val maker: String?)
 
-    /** Years with something to look at, from the newest. */
-    fun years(): List<Int> = own(null).mapNotNull { it.at }.map { time(it).year }.distinct().sortedDescending()
+    /** Years with something to look at, from the newest; [UNDATED] comes last. */
+    fun years(): List<Int> = own(null).map { p -> p.at?.let { time(it).year } ?: UNDATED }.distinct().sortedDescending()
 
     private fun time(wall: Long) = java.time.LocalDateTime.ofEpochSecond(wall, 0, ZoneOffset.UTC)
 
-    private fun own(year: Int?): List<Photo> {
-        val from = year?.let { LocalDate.of(it, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MIN_VALUE
-        val to = year?.let { LocalDate.of(it + 1, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC) } ?: Long.MAX_VALUE
+    private fun own(year: Int?): List<Photo> = everything().of(year)
+
+    private fun List<Photo>.of(year: Int?): List<Photo> {
+        if (year == null) return this
+        if (year == UNDATED) return filter { it.at == null }
+        val from = LocalDate.of(year, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC)
+        val to = LocalDate.of(year + 1, 1, 1).atStartOfDay().toEpochSecond(ZoneOffset.UTC)
+        return filter { it.at != null && it.at in from until to }
+    }
+
+    private fun everything(): List<Photo> {
         return db.query("SELECT c.id, c.shot, c.type, c.width, c.height, c.filesize, c.checksum, c.rv, c.filename, c.camera_id, l.id, l.across, l.down, l.color, " +
-            "l.ratio, l.contrast, l.sharp, m.moving FROM c_content c LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
+            "l.ratio, l.contrast, l.sharp, m.moving, COALESCE(NULLIF(k.display_name,''), k.model) FROM c_content c LEFT JOIN c_camera k ON k.id=c.camera_id LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
             "LEFT JOIN b_motion m ON m.id=c.id AND m.sum=COALESCE(c.checksum,'') " +
             "WHERE c.type>0 AND c.deleted_at IS NULL AND c.user_id=? ORDER BY c.shot, c.id", catalog.me ?: -1) {
             val width = it.long(3) ?: 0
@@ -129,8 +145,9 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
                 Look(it.long(11) ?: 0, it.long(12) ?: 0, (it.long(13) ?: 0).toInt(), it.double(14) ?: 1.0, it.double(15) ?: 0.0, sharp)
             }
             Photo(it.long(0)!!, it.long(1), it.long(2) == 2L, width * height, it.long(5) ?: 0, it.text(6).orEmpty(), it.long(7) ?: 0,
-                screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null, it.long(17) == 1L)
-        }.filter { year == null || it.at != null && it.at in from until to }
+                screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null, it.long(17) == 1L,
+                it.text(8).orEmpty(), it.long(9) ?: 0, it.text(18)?.ifEmpty { null })
+        }
     }
 
     private fun near(photos: List<Photo>): List<Photo> {
@@ -167,7 +184,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
     class Pixels(val argb: IntArray, val width: Int, val height: Int)
 
     fun suggestions(year: Int?): Suggestions {
-        val all = own(year)
+        val every = everything()
+        val all = every.of(year)
         val items = catalog.items(Shelf.Library).associateBy { it.id }
         val inAlbum = db.query("SELECT DISTINCT ac.content_id FROM c_albumcontent ac JOIN c_album a ON a.id=ac.album_id") { it.long(0) }.toHashSet()
         fun kept(p: Photo) = p.id in inAlbum || items[p.id]?.favorite == true
@@ -200,8 +218,17 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
         return Suggestions(copies.shown(), series.shown(),
             photos.filter { it.look!!.sharp < BLUR && !it.screenshot }.sortedBy { it.look!!.sharp }.mapNotNull { items[it.id] },
             all.filter { it.screenshot && !it.video }.asReversed().mapNotNull { items[it.id] },
-            all.filter { it.video }.sortedByDescending { it.size }.take(300).mapNotNull { items[it.id] },
-            all.associate { it.id to it.size }, near.count { it.seen }, near.size)
+            all.filter { it.video }.sortedByDescending { it.size }.mapNotNull { items[it.id] },
+            all.associate { it.id to it.size }, near.count { it.seen }, near.size,
+            all.asReversed().mapNotNull { items[it.id] }, Makers.of(every.map { Makers.Shot(it.id, it.video, it.name, it.maker, it.at) }), traits(all))
+    }
+
+    private fun traits(all: List<Photo>): Map<Sign, Set<Long>> {
+        val named = db.query("SELECT DISTINCT w.photo FROM $WHO w JOIN c_person p ON p.id=w.person AND p.name<>''") { it.long(0)!! }.toHashSet()
+        val faces = db.query("SELECT DISTINCT content_id FROM c_facecontent") { it.long(0)!! }.toHashSet()
+        fun ids(which: (Photo) -> Boolean) = all.filter(which).map { it.id }.toSet()
+        return mapOf(Sign.WHATSAPP to ids { Makers.WHATSAPP.containsMatchIn(it.name) }, Sign.PLAIN to ids { !it.video && it.camera == 0L },
+            Sign.NO_FACE to ids { !it.video && it.id !in named && it.id !in faces }, Sign.STRANGER to ids { !it.video && it.id !in named && it.id in faces })
     }
 
     /** Photos of one moment that look like the first of them, not one like another, otherwise a series would go on and on. */
@@ -218,6 +245,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
     }
 
     companion object {
+        /** In place of a year: photos without a date. */
+        const val UNDATED = 0
         private const val GAP = 10
         private const val COPY_BITS = 8
         private const val SERIES_BITS = 26

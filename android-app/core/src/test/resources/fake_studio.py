@@ -245,6 +245,22 @@ def compress(link, p, real=pl.POSTS["/link/compress"]):
 
 
 pl.POSTS["/link/compress"] = compress
+sorting = []
+
+
+def kinds(app):
+    """"kinds" is what is known already, "later" what comes once the sorting was started and asked about."""
+    if sorting and sorting[-1] == "busy":
+        sorting[-1] = "done"
+        data["kinds"] = data.pop("later")
+        busy = True
+    else:
+        busy = False
+    return {"ready": True, "busy": busy, "error": None, "unread": 3, "todo": "later" in data, "kinds": dict({k: [] for k in pl.photo_kinds.KINDS}, **data.get("kinds", {}))}
+
+
+pl.photo_kinds.view = kinds
+pl.photo_kinds.start = lambda: sorting.append("busy")
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []
@@ -266,7 +282,7 @@ for line in sys.stdin:
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":
@@ -290,8 +306,10 @@ for line in sys.stdin:
         ms.people_marks.share(app, new.pop("marks", []))
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
-        if "share" in new:
+        if "share" in new or "kinds" in new and not app.CAT:
             app.CAT = types.SimpleNamespace(tables={"content": {}})
+        begin = new.pop("begin", [])     # on the page of Studio
         data.update(new)
+        compressor.add(begin, "normal")
         compressor.turn()
     print(answer, flush=True)

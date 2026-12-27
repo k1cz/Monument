@@ -276,6 +276,29 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/motion", {"device": device}, key), (200, {"ids": [5, 9]}))
         self.assertEqual(self.ask("/link/motion", {"device": "jiny"}, key)[0], 409)
 
+    def test_phone_learns_what_is_in_the_photos(self):
+        pk, started = pl.photo_kinds, []
+        seen = {"ready": True, "busy": False, "error": None, "todo": 0, "unread": 2, "rev": 1, "size": {1: 5}, "noface": [1], "stranger": [],
+                "kinds": dict({k: [] for k in pk.KINDS}, draw=[1], wa=[2], plain=[3])}
+        self.patch(pk, "view", lambda app: seen)
+        self.patch(pk, "start", lambda: started.append(1))
+        self.app.CAT = None
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        ask = lambda do, **p: self.ask("/link/kinds", dict({"device": device, "do": do}, **p), key)
+        self.assertEqual(ask("state"), (200, {"failed": "empty"}))
+        self.app.CAT = object()
+        want = {"ready": True, "busy": False, "broken": False, "unread": 2, "kinds": dict({k: [] for k in pk.KINDS}, draw=[1])}
+        self.assertEqual(ask("start"), (200, want))
+        self.assertEqual(started, [])               # neni co zarazovat
+        seen["todo"] = 4
+        self.assertEqual(ask("state"), (200, want))
+        self.assertEqual(started, [])
+        self.assertEqual(ask("start"), (200, want))
+        self.assertEqual(started, [1])
+        self.assertEqual(ask("smazat")[0], 400)
+        self.assertEqual(ask("state", device="jiny")[0], 409)
+
     def test_photo_is_restored_only_the_way_the_page_does_it(self):
         pr, calls = pl.photo_repair, []
         def says(name, answer):

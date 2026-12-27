@@ -24,6 +24,7 @@ import highlights
 import motion_store
 import people_marks
 import photo_edit
+import photo_kinds
 import phone_videos
 import photo_repair
 import qr_code
@@ -537,14 +538,14 @@ def _compress_trouble(text):
 
 
 def _compress(link, p):
-    """Totez co stranka Komprese videi. Original jde do kose jen u jednoho videa naraz, ktere clovek v telefonu potvrdil."""
+    """Totez co stranka Komprese videi. Original jde do kose jen u videi, ktera clovek v telefonu potvrdil; appka je posila po jednom."""
     do, app = p.get("do"), link.app
     _same_device(link, p)
     c = app.get_compress()
     try:
         if do == "state":
             st = app.compress_status()
-            keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures")
+            keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures", "halted")
             return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now", "past")},
                         jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
         if do == "add":
@@ -653,9 +654,24 @@ def _motion(link, p):
     return {"ids": motion_store.store(link.app).overview()[0]}
 
 
+def _kinds(link, p):
+    """Maluvky, doklady a podobne pro Uklid v appce. WhatsApp a lidi si telefon najde sam ve svem seznamu."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if do not in ("state", "start"):
+        raise LinkError("Neznámá akce")
+    if not app.CAT:
+        return {"failed": "empty"}
+    if do == "start" and not photo_kinds.status()["busy"] and photo_kinds.view(app)["todo"]:
+        photo_kinds.start()
+    v = photo_kinds.view(app)
+    return {"ready": v["ready"], "busy": v["busy"], "broken": bool(v["error"]), "unread": v["unread"],
+            "kinds": {k: v["kinds"][k] for k in photo_kinds.KINDS}}
+
+
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
-         "/link/marks": _marks, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion}
+         "/link/marks": _marks, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}

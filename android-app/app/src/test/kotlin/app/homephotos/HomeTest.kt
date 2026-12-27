@@ -7,23 +7,28 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import androidx.media3.datasource.DataSpec
+import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.homephotos.core.Beauty
 import app.homephotos.core.Cut
 import app.homephotos.core.End
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
-import app.homephotos.core.Tune
-import app.homephotos.core.Tint
 import app.homephotos.core.Patch
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.Style
+import app.homephotos.core.Tint
 import app.homephotos.core.TripChoice
+import app.homephotos.core.Tune
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -34,8 +39,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -332,6 +337,38 @@ class HomeTest {
         fun tinted(v: Int) = render(b, 0, Retouch(patches = listOf(patch.copy(colors = true)), tint = v), Leveled(2f, 0f).whole, null, 40, 20).getPixel(5, 5)
         assertEquals(Color.RED, tinted(100))
         assertEquals(Color.rgb(76, 76, 76), tinted(0))
+    }
+
+    @Test
+    fun `faces are found and changed the same in a photo that lies on its side`() {
+        val b = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply { drawColor(Color.rgb(90, 120, 150)); person(this, 230f, 300f, 200f); person(this, 600f, 300f, 160f) }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(null, portraits(context, b) { true })
+        val faces = portraits(context, b) { false }!!
+        assertEquals(2, faces.size)
+        val (left, right) = faces
+        // the middle of the mouth and of an iris
+        assertEquals(230f, left.mesh.x(13) * 800, 8f)
+        assertEquals(370f, left.mesh.y(13) * 600, 8f)
+        assertEquals(listOf(186f, 274f), listOf(468, 473).map { left.mesh.x(it) * 800 }.map { x -> listOf(186f, 274f).minBy { abs(it - x) }.also { assertEquals(it, x, 6f) } }.sorted())
+        assertTrue(left.eyes && !left.gray)
+
+        val made = b.copy(Bitmap.Config.ARGB_8888, true)
+        beautify(made, 0, listOf(Worn(left, Beauty.of(Style.EVENING, 100)), Worn(right, Beauty.of(Style.EVENING, 0))))
+        fun lips(p: Bitmap) = p.getPixel(230, 378).let { Color.red(it) - Color.green(it) }
+        assertTrue(lips(made) > lips(b) + 30)
+        // the other face and the background stay
+        for (x in 0 until 800 step 7) for (y in 0 until 600 step 7) if (x > 380 || y < 60) assertEquals(b.getPixel(x, y), made.getPixel(x, y))
+        for (turn in listOf(90, 180, 270)) {
+            fun turned(p: Bitmap, by: Int) = Bitmap.createBitmap(p, 0, 0, p.width, p.height, Matrix().apply { postRotate(by.toFloat()) }, true).copy(Bitmap.Config.ARGB_8888, true)
+            val stored = turned(b, -turn)
+            beautify(stored, turn, listOf(Worn(left, Beauty.of(Style.EVENING, 100))))
+            val up = turned(stored, turn)
+            assertEquals(800 to 600, up.width to up.height)
+            assertEquals(lips(made).toFloat(), lips(up).toFloat(), 12f)
+            assertEquals(b.getPixel(600, 340), up.getPixel(600, 340))
+        }
     }
 
     @Test

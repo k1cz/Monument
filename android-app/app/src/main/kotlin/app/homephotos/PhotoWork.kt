@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import app.homephotos.core.Beauty
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
 import app.homephotos.core.Dates
@@ -18,16 +19,20 @@ import app.homephotos.core.Leveled
 import app.homephotos.core.Line
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Patch
+import app.homephotos.core.Portrait
 import app.homephotos.core.Problem
+import app.homephotos.core.Skin
 import app.homephotos.core.Step
 import app.homephotos.core.Stopped
 import app.homephotos.core.Studio
 import app.homephotos.core.Tint
 import app.homephotos.core.Tune
+import app.homephotos.core.Style
 import app.homephotos.core.autoTune
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +51,9 @@ import kotlinx.coroutines.withContext
 data class Retouched(/** As it was opened, and with what Studio painted on it. */ val first: Bitmap? = null, val photo: Bitmap? = null,
                      val picture: Bitmap? = null, /** The picture is of the whole photo, for the frame. */ val whole: Boolean = false, /** What is painted on the picture already. */ val inked: List<Line> = emptyList(), val looks: Map<Tint, Bitmap> = emptyMap(),
                      val mask: Bitmap? = null, val other: Bitmap? = null, val phase: Int? = null, val part: Float = 0f, /** The phase can be stopped. */ val stops: Boolean = false,
-                     val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null)
+                     val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null,
+                     /** From left to right, null until they are looked for. */ val faces: List<Portrait>? = null, /** The one that is being changed. */ val face: Int = 0, val searching: Boolean = false,
+                     val heads: List<Bitmap> = emptyList(), /** How each style would look on it. */ val styles: Map<Style, Bitmap> = emptyMap())
 
 /** How saving more photos at once goes: [done] of [all], those that needed no change and those that failed. */
 data class Report(val done: Int, val all: Int, val same: Int = 0, val failed: Int = 0, val over: Boolean = false)
@@ -154,7 +161,19 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val k = SHOWN / maxOf(frame.width, frame.height)
         val (w, h) = maxOf(1, (frame.width * k).roundToInt()) to maxOf(1, (frame.height * k).roundToInt())
         val mask = mask(e, now.mask)
-        return render(photo, 0, e, frame, if (red) null else backdrop(e, photo, mask, now.other), w, h, open = whole, red = mask.takeIf { red })
+        return render(dressed(photo, e.beauty), 0, e, frame, if (red) null else backdrop(e, photo, mask, now.other), w, h, open = whole, red = mask.takeIf { red })
+    }
+
+    private var skins: Pair<Bitmap, MutableMap<Portrait, Skin>>? = null
+    private var dressed: Triple<Bitmap, List<Worn>, Bitmap>? = null
+
+    /** The photo with its faces changed. */
+    private fun dressed(photo: Bitmap, worn: List<Worn>): Bitmap {
+        if (worn.all { it.look.plain }) return photo
+        dressed?.takeIf { it.first === photo && it.second == worn }?.let { return it.third }
+        val known = skins?.takeIf { it.first === photo }?.second ?: mutableMapOf<Portrait, Skin>().also { skins = photo to it }
+        known.keys.retainAll(worn.map { it.face }.toSet())
+        return photo.copy(Bitmap.Config.ARGB_8888, true).also { beautify(it, 0, worn, known); dressed = Triple(photo, worn, it) }
     }
 
     @Synchronized
@@ -224,8 +243,74 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         _edit.value = Retouch()
         _lines.value = emptyList()
         masking.value = false
-        if (s.photo !== s.first) scope.launch { base(s.first!!, s.first) }
+        if (s.photo !== s.first) scope.launch {
+            base(s.first!!, s.first)
+            if (s.faces != null) faces()
+        }
         _state.update { it.copy(mask = masks[emptyList()], note = null, trouble = null) }
+    }
+
+    // ---- faces ----
+    /** Looks for faces; those that were changed already keep what they have, unless they are gone. */
+    fun faces() {
+        val photo = _state.value.photo ?: return
+        if (_state.value.searching) return
+        _state.update { it.copy(searching = true) }
+        scope.launch {
+            val found = withContext(Dispatchers.Default) { portraits(home.context, photo) { closed || _state.value.photo !== photo } }
+            _state.update { it.copy(searching = false) }
+            if (_state.value.photo !== photo || found == null) return@launch if (!closed) faces() else Unit      // it was changed in the meantime
+            val before = _state.value.run { faces?.getOrNull(face) }
+            fun Portrait.at(o: Portrait) = hypot(x - o.x, (y - o.y) / ratio) < .4f * o.size
+            _edit.update { e -> e.copy(beauty = found.mapNotNull { f -> e.beauty.find { it.face.at(f) }?.copy(face = f) }) }
+            val chosen = found.indexOfFirst { f -> before?.at(f) == true }.takeIf { it >= 0 } ?: found.indices.maxByOrNull { found[it].size } ?: 0
+            val heads = withContext(Dispatchers.Default) { found.map { head(photo, it).first } }
+            _state.update { it.copy(faces = found, face = chosen, heads = heads, styles = emptyMap()) }
+            styles(photo)
+        }
+    }
+
+    /** A small picture of the face alone, and the face in it. */
+    private fun head(photo: Bitmap, f: Portrait): Pair<Bitmap, Portrait> {
+        val side = minOf(1.35f * f.size * photo.width, photo.width.toFloat(), photo.height.toFloat())
+        val left = (f.x * photo.width - side / 2).coerceIn(0f, photo.width - side)
+        val top = (f.y * photo.height - side / 2).coerceIn(0f, photo.height - side)
+        val n = side.roundToInt().coerceAtLeast(8)
+        val cut = Bitmap.createBitmap(photo, left.toInt(), top.toInt(), minOf(n, photo.width - left.toInt()), minOf(n, photo.height - top.toInt()))
+        val b = cut.fit(HEAD).let { if (it.isMutable && it !== photo) it else it.copy(Bitmap.Config.ARGB_8888, true) }
+        return b to f.within(left.toInt() / photo.width.toFloat(), top.toInt() / photo.height.toFloat(), cut.width / photo.width.toFloat(), cut.height / photo.height.toFloat())
+    }
+
+    private suspend fun styles(photo: Bitmap) {
+        val f = _state.value.run { faces?.getOrNull(face) } ?: return
+        val made = withContext(Dispatchers.Default) {
+            val (b, there) = head(photo, f)
+            val known = mutableMapOf<Portrait, Skin>()
+            Style.entries.associateWith { s -> b.copy(Bitmap.Config.ARGB_8888, true).also { beautify(it, 0, listOf(Worn(there, Beauty.of(s, 85))), known) } }
+        }
+        _state.update { if (it.photo === photo && it.faces?.getOrNull(it.face) === f) it.copy(styles = made) else it }
+    }
+
+    fun face(n: Int) {
+        val s = _state.value
+        if (n == s.face || s.faces?.getOrNull(n) == null) return
+        _state.update { it.copy(face = n, styles = emptyMap()) }
+        scope.launch { s.photo?.let { styles(it) } }
+    }
+
+    fun beauty(e: Retouch = _edit.value, s: Retouched = _state.value) = s.faces?.getOrNull(s.face)?.let { f -> e.beauty.find { it.face === f }?.look } ?: Beauty()
+
+    fun beauty(what: (Beauty) -> Beauty) {
+        val f = _state.value.run { faces?.getOrNull(face) } ?: return
+        _edit.update { e -> e.copy(beauty = e.beauty.filter { it.face !== f } + listOf(Worn(f, what(beauty(e)))).filter { it.look.care.isNotEmpty() }) }
+    }
+
+    /** The other faces get the same, only without make-up: there may be children among them. */
+    fun beautyForAll() {
+        val s = _state.value
+        val look = beauty()
+        val bare = look.bare
+        _edit.update { it.copy(beauty = s.faces.orEmpty().mapIndexed { n, f -> Worn(f, if (n == s.face) look else bare) }.filter { w -> w.look.care.isNotEmpty() }) }
     }
 
     /** Another photo to put behind the foreground. */
@@ -379,6 +464,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val first = _state.value.first ?: return
         val on = _edit.value.patches
         base(first, if (on.isEmpty()) first else ask { first.copy(Bitmap.Config.ARGB_8888, true).also { lay(it, 0, on, ::read) } })
+        if (_state.value.faces != null) faces()
     }
 
     private fun read(p: Patch, most: Long) = decode(ImageDecoder.createSource(file(p)), most)
@@ -569,6 +655,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
             val small = render(photo, turn, Retouch(), upright.whole, null, maxOf(1, (width * k).roundToInt()), maxOf(1, (height * k).roundToInt()))
             backdrop(small, mask, e.blur.takeIf { e.behind == Behind.BLUR }, other, SAVED_LAYERS)
         }
+        beautify(photo, turn, e.beauty)
         val frame = e.cut ?: (width.toFloat() / height).let { Leveled(it, e.angle).largest(e.shape.of(it) ?: it) }
         val out = render(photo, turn, e, frame, back, maxOf(1, (frame.width * long).roundToInt()), maxOf(1, (frame.height * long).roundToInt()))
         val png = e.behind == Behind.CUT
@@ -581,6 +668,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     private companion object {
         const val SHOWN = 1400
         const val LOOK = 160
+        const val HEAD = 220
         const val LAYERS = 600
         const val SAVED_LAYERS = 1000
         const val MASK = 2048
@@ -602,7 +690,7 @@ private class Made(private val file: File, override val mime: String) : LocalFil
 }
 
 /** Nothing would be different. A frame around the whole photo counts as a change, it is hardly ever set by chance. */
-val Retouch.same get() = paint.none { !it.ink.isNullOrEmpty() } && tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
+val Retouch.same get() = paint.none { !it.ink.isNullOrEmpty() } && beauty.all { it.look.plain } && tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
 
 private fun Bitmap.fit(size: Int): Bitmap {
     val k = size / maxOf(width, height).toFloat()

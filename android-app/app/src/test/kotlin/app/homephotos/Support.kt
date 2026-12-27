@@ -185,3 +185,27 @@ class FakeMedia : ContentProvider() {
 
 fun allowPhotos() = shadowOf(app as Application).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES,
     Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
+
+/** A drawn face that the networks take for a real one, [w] points wide, so that no photo of anybody has to be here. */
+fun person(on: android.graphics.Canvas, x: Float, y: Float, w: Float) {
+    fun paint(r: Int, g: Int, b: Int, soft: Float = 0f) = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(r, g, b)
+        if (soft > 0) maskFilter = android.graphics.BlurMaskFilter(soft * w, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    fun oval(cx: Float, cy: Float, rx: Float, ry: Float, p: android.graphics.Paint) = on.drawOval(x + (cx - rx) * w, y + (cy - ry) * w, x + (cx + rx) * w, y + (cy + ry) * w, p)
+    oval(0f, -.12f, .62f, .78f, paint(60, 40, 30))
+    on.drawRect(x - .2f * w, y + .5f * w, x + .2f * w, y + .95f * w, paint(190, 140, 115))
+    oval(0f, 0f, .5f, .68f, paint(215, 165, 140))
+    oval(0f, .16f, .1f, .03f, paint(150, 100, 85, .02f))
+    oval(0f, .02f, .035f, .14f, paint(232, 186, 162, .02f))
+    for (s in listOf(-1f, 1f)) {
+        oval(s * .22f, -.12f, .13f, .07f, paint(185, 135, 115, .03f))
+        oval(s * .22f, -.12f, .095f, .042f, paint(245, 243, 240))
+        oval(s * .22f, -.12f, .042f, .042f, paint(70, 50, 40))
+        oval(s * .22f, -.165f, .1f, .012f, paint(60, 40, 35))
+        oval(s * .22f, -.25f, .13f, .02f, paint(70, 48, 38, .008f))
+        oval(s * .05f, .165f, .02f, .012f, paint(110, 65, 55))
+    }
+    oval(0f, .35f, .17f, .05f, paint(180, 90, 90))
+    oval(0f, .35f, .15f, .006f, paint(100, 40, 45))
+}

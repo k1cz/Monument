@@ -18,12 +18,13 @@ import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -41,8 +42,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -53,6 +54,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.homephotos.core.Care
 import app.homephotos.core.Dates
 import app.homephotos.core.End
 import app.homephotos.core.Filter
@@ -60,10 +62,12 @@ import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
+import app.homephotos.core.Lipstick
 import app.homephotos.core.Local
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import app.homephotos.core.Studio
+import app.homephotos.core.Style
 import app.homephotos.core.Tint
 import app.homephotos.core.Tune
 import app.homephotos.core.Turned
@@ -82,6 +86,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -145,6 +150,8 @@ abstract class Screens {
 
     protected fun wait(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 10_000)
     protected fun tap(text: String) = rule.onAllNodesWithText(text).onFirst().performClick()
+    /** Tabs of the photo editor do not fit on the screen all at once. */
+    protected fun tab(text: String) = rule.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
     protected fun photo() = rule.onAllNodes(hasContentDescription("IMG_", substring = true)).onFirst()
 
     protected fun look(name: String) {
@@ -1284,7 +1291,7 @@ class RetouchTest : Screens() {
             wait("Síla filtru")
             settled()
             shot("tb-vzhled", 20)
-            tap("Ladění")
+            tab("Ladění")
             tap("Automaticky")
             assertTrue(work.edit.value.run { auto != null && tune.tint == Tint.FILM })
             shot("tc-automaticky", 20)
@@ -1294,7 +1301,7 @@ class RetouchTest : Screens() {
             assertTrue(work.edit.value.tune.light in 40..80)
             shot("tc-ladeni", 20)
 
-            tap("Ořez")
+            tab("Ořez")
             until { work.state.value.whole }
             rule.onNode(hasContentDescription("Srovnat horizont")).performTouchInput { down(center); moveTo(center.copy(x = width * 0.65f)); up() }
             val level = work.edit.value.angle
@@ -1314,7 +1321,7 @@ class RetouchTest : Screens() {
             tap("1:1")
             assertEquals(1f, work.cut().run { width / height }, 0.001f)
 
-            tap("Pozadí")
+            tab("Pozadí")
             wait("Najít popředí")
             shot("te-pozadi", 20)
             rule.mainClock.autoAdvance = false      // the progress never comes to rest
@@ -1365,7 +1372,7 @@ class RetouchTest : Screens() {
 
             // leaving asks only when something would be lost
             tap("Začít znovu")
-            tap("Vzhled")
+            tab("Vzhled")
             tap("Živý")
             rule.waitForIdle()
             rule.onNode(hasContentDescription("Zpět")).performClick()
@@ -1424,7 +1431,7 @@ class RetouchStudioTest : Screens() {
             until { work.state.value.run { picture != null || trouble != null } }
             assertEquals(Color.RED, at(.5f, .5f))
 
-            tap("Guma")
+            tab("Guma")
             wait("Začmárej")
             val paper = rule.onNode(hasContentDescription("Jedním prstem maluj", substring = true))
             // two fingers zoom and leave no line behind
@@ -1456,7 +1463,7 @@ class RetouchStudioTest : Screens() {
             assertTrue(""""sent"""" in studio.call("edits"))
             shot("uc-vymazano", 20)
 
-            tap("Pozadí")
+            tab("Pozadí")
             run("Najít popředí", "Studio hledá popředí")
             tap("Přidat do popředí")
             until { Color.red(at(.1f, .1f)) > 150 }
@@ -1467,7 +1474,7 @@ class RetouchStudioTest : Screens() {
             rule.onNode(hasText("Barva")).performScrollTo().performClick()
             until { at(.02f, .02f) == Color.WHITE }
 
-            tap("Textem")
+            tab("Textem")
             wait("Co se má změnit?")
             tap("Akvarel")
             shot("ue-text", 20)
@@ -1535,6 +1542,69 @@ class RetouchStudioTest : Screens() {
             rule.onNode(hasContentDescription("Zpět")).performClick()
             until { studio.call("open") == "0" }
             assertTrue(bytes.contentEquals(media.entries.single().bytes))
+        }
+    }
+}
+
+class RetouchPortraitTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `faces get a style each, without Studio`() {
+        val b = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply { drawColor(Color.rgb(90, 120, 150)); person(this, 460f, 600f, 400f); person(this, 1200f, 600f, 320f) }
+        val bytes = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.png", bytes, real = true))
+        start()
+        val file = app.home.phone.files(setOf(Phone.CAMERA)).single()
+        val item = Item(-1, 1_700_000_000, false, 0, file.name, 1, false, true, 4f / 3, Local(file, null))
+        fun until(what: () -> Boolean) = rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun red(p: Bitmap, x: Float, y: Float) = p.getPixel((p.width * x).toInt(), (p.height * y).toInt()).let { Color.red(it) - Color.green(it) }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.retouch(item) }
+            val work = (model.pages.last() as Page.Retouching).work
+            until { work.state.value.run { picture != null || trouble != null } }
+            rule.mainClock.autoAdvance = false      // the progress never comes to rest
+            tap("Portrét")
+            until { work.state.value.styles.isNotEmpty() }
+            rule.mainClock.autoAdvance = true
+            wait("Večerní")
+            // the larger one is chosen, and nothing is done by itself
+            assertEquals(0, work.state.value.face)
+            assertEquals(emptyList<Worn>(), work.edit.value.beauty)
+            rule.onNode(hasText("Do telefonu")).assertIsNotEnabled()
+            shot("ui-portret", 20)
+            val mouths = listOf(460f / 1600, 1200f / 1600).zip(listOf(756f / 1200, 725f / 1200))
+            val before = mouths.map { (x, y) -> red(work.state.value.picture!!, x, y) }
+            rule.onNode(hasText("Večerní")).performScrollTo().performClick()
+            until { red(work.state.value.picture!!, mouths[0].first, mouths[0].second) > before[0] + 15 }
+            assertEquals(before[1], red(work.state.value.picture!!, mouths[1].first, mouths[1].second))
+            rule.onNode(hasText("Síla")).performScrollTo()
+            shot("uj-portret-styl", 20)
+            // the other face gets all but the make-up
+            rule.onNode(hasText("Použít i na ostatní obličeje")).performScrollTo().performClick()
+            rule.waitForIdle()
+            assertEquals(listOf(true, false), work.edit.value.beauty.map { w -> w.look.makeup })
+            assertEquals(Style.EVENING.set[Care.SMOOTH], work.edit.value.beauty[1].look[Care.SMOOTH])
+            // a tap in the photo chooses the other one
+            rule.onNode(hasContentDescription("Podržením", substring = true)).performTouchInput { click(Offset(width * .75f, height * .5f)) }
+            until { work.state.value.face == 1 }
+            rule.onNode(hasText("Doladit")).performScrollTo().performClick()
+            rule.onNode(hasContentDescription("Vínová")).performScrollTo().performClick()
+            until { work.beauty().run { lipstick == Lipstick.BERRY && this[Care.LIPS] == 60 } }
+            shot("uk-portret-doladit", 20)
+            tap("Do telefonu")
+            wait("v galerii telefonu")
+            val saved = BitmapFactory.decodeFile(media.made.single().second.path)
+            assertEquals(1600 to 1200, saved.width to saved.height)
+            mouths.forEachIndexed { n, (x, y) -> assertEquals(red(work.state.value.picture!!, x, y).toFloat(), red(saved, x, y).toFloat(), 8f); assertNotEquals(before[n], red(saved, x, y)) }
+            assertEquals(b.getPixel(800, 100).let(Color::blue).toFloat(), Color.blue(saved.getPixel(800, 100)).toFloat(), 4f)
+            // started over, nothing is left
+            tap("Začít znovu")
+            until { work.edit.value == Retouch() && red(work.state.value.picture!!, mouths[0].first, mouths[0].second) == before[0] }
+            assertTrue(bytes.contentEquals(media.entries.first().bytes))
         }
     }
 }

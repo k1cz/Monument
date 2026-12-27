@@ -95,22 +95,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.homephotos.core.Beauty
 import app.homephotos.core.Behind
+import app.homephotos.core.Care
 import app.homephotos.core.Cut
 import app.homephotos.core.Item
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
+import app.homephotos.core.Lipstick
+import app.homephotos.core.Style
 import app.homephotos.core.Tint
 import app.homephotos.core.Tune
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class Part(val title: Int) { LOOK(R.string.retouch_look), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
+private enum class Part(val title: Int) { LOOK(R.string.retouch_look), FACE(R.string.portrait), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
 
 /** Prepared words: a button, what it writes and whether the foreground stays. */
 private val IDEAS = listOf(Triple(R.string.idea_winter, R.string.idea_winter_text, true), Triple(R.string.idea_autumn, R.string.idea_autumn_text, true), Triple(R.string.idea_night, R.string.idea_night_text, true),
@@ -127,6 +133,36 @@ private val Tint.title get() = when (this) {
     Tint.SEPIA -> R.string.tint_sepia
     Tint.GRAY -> R.string.tint_gray
     Tint.DRAMA -> R.string.tint_drama
+}
+
+private val Style.title get() = when (this) {
+    Style.NONE -> R.string.style_none
+    Style.NATURAL -> R.string.style_natural
+    Style.FRESH -> R.string.style_fresh
+    Style.SOFT -> R.string.style_soft
+    Style.DAY -> R.string.style_day
+    Style.EVENING -> R.string.style_evening
+}
+
+private val Care.title get() = when (this) {
+    Care.SMOOTH -> R.string.care_smooth
+    Care.SPOTS -> R.string.care_spots
+    Care.SHINE -> R.string.care_shine
+    Care.UNDER -> R.string.care_under
+    Care.EYES -> R.string.care_eyes
+    Care.TEETH -> R.string.care_teeth
+    Care.GLOW -> R.string.care_glow
+    Care.LIPS -> R.string.care_lips
+    Care.CHEEKS -> R.string.care_cheeks
+    Care.LIDS -> R.string.care_lids
+}
+
+private val Lipstick.title get() = when (this) {
+    Lipstick.NUDE -> R.string.lips_nude
+    Lipstick.ROSE -> R.string.lips_rose
+    Lipstick.CORAL -> R.string.lips_coral
+    Lipstick.RED -> R.string.lips_red
+    Lipstick.BERRY -> R.string.lips_berry
 }
 
 private val INKS = listOf("#ffffff" to R.string.ink_white, "#111111" to R.string.ink_black, "#8a8d95" to R.string.ink_gray, "#e53935" to R.string.ink_red, "#fb8c00" to R.string.ink_orange,
@@ -167,7 +203,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
                 part == Part.PAINT -> if (rub) Brush(brush, Color(0x99FFFFFF), ink = "") else Brush(brush, Color(ink.toColorInt()), ink = ink)
                 masking -> Brush(brush, if (add == true) GREEN else RED, add == true)
                 else -> null
-            }, if (part == Part.ERASE) lines else emptyList())
+            }, if (part == Part.ERASE) lines else emptyList(), part == Part.FACE)
             s.trouble == null -> CircularProgressIndicator()
         }
         if (picture != null && (part == Part.LOOK || part == Part.TUNE)) {
@@ -207,6 +243,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
     Column(Modifier.height(196.dp).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
         when (part) {
             Part.LOOK -> Looks(work, s, edit.tune)
+            Part.FACE -> Faces(work, s, edit)
             Part.TUNE -> Tuning(work, edit.tune)
             Part.CUT -> Cutting(work, edit)
             Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
@@ -254,7 +291,7 @@ private class Spread(val at: Rect, val c: Cut, val level: Leveled) {
  * one finger paints, two always zoom and move.
  */
 @Composable
-private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean, brush: Brush?, lines: List<Line>) {
+private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean, brush: Brush?, lines: List<Line>, faces: Boolean) {
     var held by remember { mutableStateOf(false) }
     var zoom by remember(cutting, work.item.id) { mutableFloatStateOf(1f) }
     var shift by remember(cutting, work.item.id) { mutableStateOf(Offset.Zero) }
@@ -265,6 +302,7 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
         else -> R.string.retouch_hold
     })
     val framed = cutting && s.whole
+    val choosing by rememberUpdatedState(faces)
     val ratio by rememberUpdatedState(picture.width / picture.height.toFloat())
     fun place(size: Size, of: Float = ratio, z: Float = zoom, by: Offset = shift) = fit(size, of).let { r -> Rect(r.center + by - Offset(r.width, r.height) * (z / 2), r.size * z) }
     fun spread(size: Size) = work.edit.value.let { Spread(place(size), work.cut(it), Leveled(work.ratio, it.angle)) }
@@ -280,7 +318,11 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
     }
     Box(Modifier.fillMaxSize().clipToBounds()) {
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = about }.then(if (cutting) Modifier.pointerInput(Unit) { frame(work) } else Modifier.pointerInput(brush == null, work.item.id) {
-            if (brush == null) detectTapGestures(onDoubleTap = { move(size.toSize(), it, if (zoom > 1f) 0f else 3f, Offset.Zero) }, onLongPress = { held = true }, onPress = { tryAwaitRelease(); held = false })
+            if (brush == null) detectTapGestures(onTap = { tap ->
+                if (choosing) spread(size.toSize()).place(tap).let { (x, y) ->
+                    work.state.value.faces.orEmpty().withIndex().filter { (_, f) -> hypot(x - f.x, (y - f.y) / work.ratio) < .6f * f.size }.minByOrNull { (_, f) -> hypot(x - f.x, (y - f.y) / work.ratio) }?.let { work.face(it.index) }
+                }
+            }, onDoubleTap = { move(size.toSize(), it, if (zoom > 1f) 0f else 3f, Offset.Zero) }, onLongPress = { held = true }, onPress = { tryAwaitRelease(); held = false })
         }.pointerInput(brush, work.item.id) {
             awaitEachGesture {
                 val from = awaitFirstDown(requireUnconsumed = false).position
@@ -323,6 +365,14 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
             if (edit.behind == Behind.CUT && !before) squares(at)
             draw(shown, at)
             if (framed) frame(work.cut(edit), at, Leveled(work.ratio, edit.angle).whole)
+        }
+        val chosen = s.faces?.takeIf { faces && !held && it.size > 1 }?.getOrNull(s.face)
+        if (chosen != null) Canvas(Modifier.fillMaxSize()) {
+            val on = spread(size)
+            // the longer side of the photo is 1
+            val r = .6f * chosen.size * minOf(1f, work.ratio) * on.scale
+            drawCircle(Color(0x80000000), r, on.point(chosen.x to chosen.y), style = Stroke(4.dp.toPx()))
+            drawCircle(Color.White, r, on.point(chosen.x to chosen.y), style = Stroke(2.dp.toPx()))
         }
         // painted lines that the picture does not have yet
         val fresh = edit.paint.takeIf { it.size > s.inked.size && it.subList(0, s.inked.size) == s.inked }?.drop(s.inked.size).orEmpty() + listOfNotNull(live?.takeIf { it.ink != null })
@@ -419,6 +469,65 @@ private fun Looks(work: PhotoWork, s: Retouched, tune: Tune) {
     }
     if (tune.tint != Tint.NONE) Slide(R.string.retouch_strength, tune.strength, 0, 100, 100) { v -> work.tune { it.copy(strength = v) } }
     else Hint(R.string.retouch_hold)
+}
+
+/** Done by the phone alone. Nothing is put on by itself, because the app does not know who is a child. */
+@Composable
+private fun Faces(work: PhotoWork, s: Retouched, edit: Retouch) {
+    LaunchedEffect(s.photo) { if (s.faces == null) work.faces() }
+    val faces = s.faces
+    if (faces == null) {
+        Hint(R.string.portrait_search)
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        return
+    }
+    if (faces.isEmpty()) return Hint(R.string.portrait_nobody)
+    val look = work.beauty(edit, s)
+    if (faces.size > 1) {
+        FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            s.heads.forEachIndexed { n, head ->
+                val on = n == s.face
+                val name = stringResource(R.string.portrait_face, n + 1)
+                Image(remember(head) { head.asImageBitmap() }, name, Modifier.size(44.dp).clip(CircleShape).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                    .selectable(on, role = Role.RadioButton) { work.face(n) }, contentScale = ContentScale.Crop)
+            }
+        }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
+        Style.entries.forEach { style ->
+            val on = style == look.style
+            Column(Modifier.width(76.dp).selectable(on, role = Role.RadioButton) { work.beauty { Beauty.of(style, it.strength.takeIf { v -> v > 0 } ?: Beauty.START) } }, Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                val frame = Modifier.size(76.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
+                s.styles[style]?.let { b -> Image(remember(b) { b.asImageBitmap() }, null, frame, contentScale = ContentScale.Crop) } ?: Box(frame)
+                Text(stringResource(style.title), color = if (on) MaterialTheme.colorScheme.primary else Color.Unspecified, maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+    if (look.care.isNotEmpty()) {
+        Slide(R.string.portrait_strength, look.strength, 0, 100, Beauty.START) { v -> work.beauty { it.copy(strength = v) } }
+        if (faces.size > 1) {
+            OutlinedButton(work::beautyForAll, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.portrait_all)) }
+            if (look.makeup) Hint(R.string.portrait_all_text)
+        }
+    }
+    if (faces.size > 1) Hint(R.string.portrait_choose)
+    if (!faces[s.face].eyes) Hint(R.string.portrait_eyes)
+    var fine by rememberSaveable { mutableStateOf(false) }
+    FilterChip(fine, { fine = !fine }, { Text(stringResource(R.string.portrait_fine)) }, Modifier.padding(horizontal = 16.dp))
+    if (fine) Care.entries.forEach { c ->
+        if (c == Care.LIPS) Text(stringResource(R.string.portrait_makeup), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleSmall)
+        Slide(c.title, look[c], 0, 100, 0) { v -> work.beauty { it.with(c, v) } }
+        if (c == Care.LIPS) FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
+            Lipstick.entries.forEach { stick ->
+                val on = look[Care.LIPS] > 0 && look.lipstick == stick
+                val name = stringResource(stick.title)
+                Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xff000000 or stick.color.toLong())).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                    .selectable(on, role = Role.RadioButton) { work.beauty { (if (it[Care.LIPS] == 0) it.with(Care.LIPS, 60) else it).copy(lipstick = stick) } }.semantics { contentDescription = name })
+            }
+        }
+    }
+    Hint(R.string.portrait_text)
 }
 
 /** Tapping the name puts it back. */

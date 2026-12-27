@@ -1,4 +1,7 @@
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -15,8 +18,8 @@ android {
         applicationId = "app.homephotos"
         minSdk = 29
         targetSdk = 36      // 37 adds a separate permission for the local network, to be done together
-        versionCode = 36
-        versionName = "0.34"
+        versionCode = 37
+        versionName = "0.35"
     }
     // The signing key stays out of the repository: pass its properties file with -Pkey=/path/key.properties
     val key = providers.gradleProperty("key").orNull?.let { path ->
@@ -64,6 +67,30 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+/** The two networks that find faces (MediaPipe Face Landmarker, Apache 2.0) go from Google's storage right into the app, which itself downloads nothing. */
+abstract class FaceModels : DefaultTask() {
+    @get:Input abstract val from: Property<String>
+    @get:Input abstract val sha256: Property<String>
+    @get:OutputDirectory abstract val to: DirectoryProperty
+
+    @TaskAction
+    fun fetch() {
+        val raw = URI(from.get()).toURL().openStream().use { it.readBytes() }
+        check(MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) } == sha256.get()) { "The face model is not the expected one" }
+        val dir = to.get().asFile.resolve("faces").apply { mkdirs() }
+        val file = temporaryDir.resolve("face_landmarker.task").apply { writeBytes(raw) }
+        ZipFile(file).use { zip ->
+            for (name in listOf("face_detector.tflite", "face_landmarks_detector.tflite")) dir.resolve(name).writeBytes(zip.getInputStream(zip.getEntry(name)).use { it.readBytes() })
+        }
+    }
+}
+
+val faceModels = tasks.register<FaceModels>("faceModels") {
+    from = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+    sha256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(faceModels, FaceModels::to) }
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = 2

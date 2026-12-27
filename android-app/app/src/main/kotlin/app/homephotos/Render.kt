@@ -47,7 +47,8 @@ data class Retouch(val tune: Tune = Tune(), val angle: Float = 0f, val shape: Sh
                    val color: Int = 0xffffffff.toInt(), val auto: Auto? = null,
                    /** What Studio painted, from the first; the colors it gave to a gray photo are used at the [tint] of 0 to 100. */ val patches: List<Patch> = emptyList(), val tint: Int = 80,
                    /** Corrections of the foreground by a finger. */ val strokes: List<Line> = emptyList(),
-                   /** Painted over the photo and all its changes, so the colors stay exact. */ val paint: List<Line> = emptyList())
+                   /** Painted over the photo and all its changes, so the colors stay exact. */ val paint: List<Line> = emptyList(),
+                   /** Faces that are changed, right in the photo and before everything else. */ val beauty: List<Worn> = emptyList())
 
 enum class Shape(val ratio: Float?, val title: String?) {
     FREE(null, null), ORIGINAL(null, null), SQUARE(1f, "1:1"), WIDE(4f / 3, "4:3"), PHOTO(3f / 2, "3:2"), FILM(16f / 9, "16:9"), TALL(3f / 4, "3:4"), PORTRAIT(2f / 3, "2:3"), STORY(9f / 16, "9:16");

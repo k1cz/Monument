@@ -52,10 +52,16 @@ NO_CHILD = "Tohle neudělám: na fotce je nejspíš dítě a oblečení dětí t
 
 
 # ======================= modely =======================
-def fetch(folder):
-    """Stahne modely (16 GB, jen poprve) a overi otisky. Prerusene stahovani priste navaze."""
-    total, got = sum(f[2] for f in FILES), 0
-    for name, url, size, want in FILES:
+def checks():
+    """Soubory, ktere jsou potreba ke kontrole zadani a fotek, tedy vsechno krome malire a kodeku."""
+    return [f for f in FILES if f[0] not in ("painter.safetensors", "codec.safetensors")]
+
+
+def fetch(folder, files=None):
+    """Stahne modely (FLUX a kontroly 16 GB, jen poprve) a overi otisky. Prerusene stahovani priste navaze."""
+    files = FILES if files is None else files
+    total, got = sum(f[2] for f in files), 0
+    for name, url, size, want in files:
         path = os.path.join(folder, *name.split("/"))
         if os.path.isfile(path) and os.path.getsize(path) == size:      # pod timhle jmenem je az overeny soubor
             got += size
@@ -202,8 +208,11 @@ def grid(size, area=None, cell=16):
     return tuple(max(4, round(v * k / cell)) * cell for v in size)
 
 
-def draw(im, text, folder, seed, say, wear=lambda: None):
-    """Prekresli fotku podle zadani a vrati obrazek pro sit velky. wear() se zavola, kdyz se zadani tyka obleceni."""
+def draw(im, text, folder, seed, say, wear=lambda: None, other=None):
+    """Prekresli fotku podle zadani a vrati obrazek pro sit velky. wear() se zavola, kdyz se zadani tyka obleceni.
+
+    other(hotove zadani) = jiny model misto FLUXu. Kontrola zadani je pred obema stejna.
+    """
     second = english(text, folder)
 
     def brief(reader):
@@ -215,7 +224,32 @@ def draw(im, text, folder, seed, say, wear=lambda: None):
         # cesky rozumi, ale presna slova plete (akvarel kreslil jako olejomalbu), preklad v zavorce to spravi
         ask = text if plain(second) == plain(text) else "{}\n({})".format(text, second)
         return ask if clothes else ask + KEEP
+    if other:
+        return other(read(folder, brief))
     return paint(im, brief, folder, seed, say)
+
+
+def clean():
+    import gc
+    import torch
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def read(folder, work):
+    """work(reader); kdyz se jazykovy model nevejde na kartu, pocita ho procesor."""
+    import torch
+    torch.set_grad_enabled(False)
+    out = None
+    for device in ("cuda", "cpu") if torch.cuda.is_available() else ("cpu",):
+        try:
+            out = work(Reader(os.path.join(folder, "textedit", "reader"), device))
+        except torch.cuda.OutOfMemoryError:
+            pass
+        clean()
+        if out is not None:
+            return out
 
 
 def paint(im, brief, folder, seed, say):
@@ -223,35 +257,16 @@ def paint(im, brief, folder, seed, say):
 
     Kdyz je na karte malo pameti, kresli mensi obrazek a oznaci ho info["small"].
     """
-    import gc
     import torch
-    torch.set_grad_enabled(False)
+    words = read(folder, lambda reader: reader.describe(brief(reader)).cpu())
     cuda = torch.cuda.is_available()
     device = "cuda" if cuda else "cpu"
-
-    def clean():
-        gc.collect()
-        if cuda:
-            torch.cuda.empty_cache()
-
-    def read(device):
-        reader = Reader(os.path.join(folder, "textedit", "reader"), device)
-        return reader.describe(brief(reader))
-    words = None
-    if cuda:
-        try:
-            words = read(device).cpu()
-        except torch.cuda.OutOfMemoryError:
-            pass
-        clean()
-    if words is None:
-        words = read("cpu")
     free = base.free_memory(torch.cuda.mem_get_info()[0] >> 20) if cuda else 0
     for area, need in SIZES:
         if cuda and free < need:
             continue
         try:
-            out = sketch(im, words.to(device), area, folder, seed, say, device, clean)
+            out = sketch(im, words.to(device), area, folder, seed, say, device)
         except torch.cuda.OutOfMemoryError:
             out = None
         clean()
@@ -262,7 +277,7 @@ def paint(im, brief, folder, seed, say):
     raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
 
 
-def sketch(im, words, area, folder, seed, say, device, clean):
+def sketch(im, words, area, folder, seed, say, device):
     """Jeden pokus o obrazek s nejvys area body."""
     import numpy as np
     import torch

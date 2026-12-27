@@ -36,6 +36,8 @@ Object.assign(EN,{
 'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'Only the surroundings change. Turn this off to restyle the whole picture or to change the foreground too.',
 'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.':'AI redraws the whole photo including faces, so people may look slightly different.',
 'Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.':'Done. If it did not turn out well, undo it and try again, each attempt comes out a little different.',
+'Licence modelu Qwen dovoluje jen výzkum a zkoušení, ne komerční použití. Jeho obrázky proto nepoužívej k výdělku.':'The license of the Qwen model allows only research and evaluation, not commercial use, so do not use its pictures to make money.',
+'Fotka počítač neopustí. Poprvé se stáhne asi {0} GB.':'The photo never leaves this computer. The first use downloads about {0} GB.','Fotka počítač neopustí. Model už v počítači je.':'The photo never leaves this computer. The model is already here.',
 'Barvy':'Colors','Kolorovat':'Colorize','Zkusit jiné barvy':'Try other colors','Koloruju':'Colorizing','Síla barev':'Color strength',
 'AI dá staré černobílé fotce barvy. Hodí se i na zažloutlé a hnědé skeny.':'AI gives an old black and white photo colors. It works for yellowed and brown scans too.',
 'Barvy si AI domýšlí, jaké byly ve skutečnosti, nepozná. Obličeje, oblečení a detaily zůstanou z původní fotky, přidá se jen barva.':'The colors are the AI\'s guess, it cannot know the real ones. Faces, clothes and details stay from the original photo, only color is added.',
@@ -345,7 +347,7 @@ async function edLoad(E,it){
   const quick=edFs(it).then(src=>{if(alive()&&!E.full){edBase(E,src,false);if(E.many&&E.auto){edAuto(E);edPanel();}edDraw();edLooks();}},()=>{});
   if(E.many){await quick;if(alive()&&!E.W)edSay(t('Velký náhled se nepodařilo načíst.'),'bad');return;}
   edSay(t('Stahuji originál ze zařízení, zatím vidíš menší náhled.'));
-  E.ready=edOriginal(it.id,alive,o=>{if(!alive())return edRelease(o.job);E.job=o.job;E.ai=o.ai;E.installer=o.installer;if(E.tab==='back')edPanel();}).then(o=>{
+  E.ready=edOriginal(it.id,alive,o=>{if(!alive())return edRelease(o.job);E.job=o.job;E.ai=o.ai;E.installer=o.installer;E.qwen=o.qwen;if(E.tab==='back')edPanel();}).then(o=>{
     if(!o)return false;E.full=true;edBase(E,o.src,o.wide);edDraw();edLooks();
     edSay(t(o.edited?'Fotka je upravená v mobilu (ořez, filtr). Tady se upravuje původní originál bez těch změn.':''));if(Math.max(E.W,E.H)===painter().max)edSay(tf('Fotka je na tenhle počítač moc velká, kopie bude mít delší stranu {0} bodů.',num(painter().max)));
     edPanel();edFoot();return true;
@@ -512,7 +514,7 @@ async function edErase(E){
 /* veta navic, kdyz AI kvuli pameti karty kreslila mensi obrazek */
 const edSmall=E=>E.erased.at(-1)?.small?' '+t('Na grafické kartě bylo málo volné paměti, proto má výsledek méně detailů než obvykle.'):'';
 async function edRedraw(E){
-  const n=await edCompute(E,'redraw',{text:E.words,keep:E.keep,after:edAfter(E)},'Překresluju',async s=>{E.erased.push(s.redraw);await edPatch(E);});
+  const n=await edCompute(E,'redraw',{text:E.words,keep:E.keep,after:edAfter(E),model:PREF.editModel},'Překresluju',async s=>{if(PREF.editModel==='qwen')E.qwen=0;E.erased.push(s.redraw);await edPatch(E);});
   if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.')+edSmall(E),'ok');
 }
 async function edColor(E){
@@ -631,12 +633,14 @@ const EDIT_TOOLS=[
   {id:'text',name:'Text',panel(E,box){
     if(E.ai===false){box.innerHTML=edNoAi(E,'Fotku překresluje místní AI na grafické kartě tohoto počítače, fotka ho neopustí. Zatím tu není nainstalovaná.');return;}
     if(!E.W||!E.full){box.innerHTML='';return;}
-    const off=E.cutting||E.saving||E.rubs.length>0,go=()=>{$('#eDraw').disabled=off||!E.words.trim();};
+    const off=E.cutting||E.saving||E.rubs.length>0,qwen=PREF.editModel==='qwen',go=()=>{$('#eDraw').disabled=off||!E.words.trim();};
     box.innerHTML=`<label>${t('Co se má na fotce změnit?')}<textarea id="eWords" rows="3" maxlength="400" placeholder="${t('Třeba: udělej z toho zimu')}" ${off?'disabled':''}></textarea></label>`+
       `<div class="opts">${EDIT_IDEAS.map(([n],i)=>`<button data-i="${i}" ${off?'disabled':''}>${t(n)}</button>`).join('')}</div>`+
       `<label class="row"><input type="checkbox" id="eKeep" ${E.keep?'checked':''} ${off?'disabled':''}> ${t('Nechat lidi a popředí, jak jsou')}</label><p>${t(E.keep?'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.')}</p>`+
+      `<p>${t('Model')}</p>${edOpts('model',[['flux','FLUX.2 klein'],['qwen','Qwen-Image 2.1']],qwen?'qwen':'flux')}${qwen?`<p>${t('Licence modelu Qwen dovoluje jen výzkum a zkoušení, ne komerční použití. Jeho obrázky proto nepoužívej k výdělku.')}</p>`:''}`+
       `<p class="row"><button class="acc" id="eDraw">${t('Překreslit')}</button>${E.erased.length?`<button id="eBack" ${E.cutting||E.saving?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button>`:''}</p>`+
-      `<p>${t(E.rubs.length?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':'Fotka počítač neopustí. Poprvé se stáhne model, má 16 GB. Jemné detaily překreslených míst budou měkčí než na originálu.')}</p>`;
+      `<p>${t(E.rubs.length?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':qwen?'':'Fotka počítač neopustí. Poprvé se stáhne model, má 16 GB. Jemné detaily překreslených míst budou měkčí než na originálu.')}${qwen&&!E.rubs.length?tf(E.qwen?'Fotka počítač neopustí. Poprvé se stáhne asi {0} GB.':'Fotka počítač neopustí. Model už v počítači je.',num(E.qwen)):''}</p>`;
+    box.querySelectorAll('[data-model]').forEach(b=>{b.disabled=off;b.onclick=()=>{PREF.editModel=b.dataset.model;savePref();edPanel();};});
     const w=$('#eWords');w.value=E.words;w.oninput=()=>{E.words=w.value;go();};w.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!$('#eDraw').disabled)edRedraw(E);};go();
     box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const [,text,keep]=EDIT_IDEAS[+b.dataset.i];E.words=t(text);E.keep=keep;edPanel();$('#eWords').focus();});
     $('#eKeep').onchange=e=>{E.keep=e.target.checked;edPanel();$('#eKeep').focus();};

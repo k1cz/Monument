@@ -31,7 +31,7 @@ Object.assign(EN,{
 'Výpočet skončil předčasně':'The computation ended unexpectedly','Fotka se ještě stahuje':'The photo is still downloading','Obrázek ještě není hotový':'The image is not ready yet',
 'Guma':'Eraser','Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.':'Brush over what should disappear: a stranger, a wire or a date stamp in the corner. Cover all of it including its edge and shadow. Zoom with the mouse wheel.',
 'AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.':'AI fills the place in from its surroundings, it cannot know what was really behind. Outside the brushed area the photo stays as it is.',
-'Vymazat':'Erase','Vrátit poslední úpravu AI':'Undo the last AI edit','Mažu':'Erasing','Zrušit tahy':'Clear strokes','Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.':'Erased. You can brush over another place or undo it.',
+'Na grafické kartě bylo málo volné paměti, proto má výsledek méně detailů než obvykle.':'The graphics card was short of free memory, so the result has less detail than usual.','Vymazat':'Erase','Vrátit poslední úpravu AI':'Undo the last AI edit','Mažu':'Erasing','Zrušit tahy':'Clear strokes','Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.':'Erased. You can brush over another place or undo it.',
 'Text':'Text','Co se má na fotce změnit?':'What should change in the photo?','Třeba: udělej z toho zimu':'For example: make it winter','Nechat lidi a popředí, jak jsou':'Keep people and the foreground as they are','Překreslit':'Redraw','Překresluju':'Redrawing',
 'Změní se jen okolí. Vypni to, když chceš styl na celou fotku nebo změnit i popředí.':'Only the surroundings change. Turn this off to restyle the whole picture or to change the foreground too.',
 'AI překreslí celou fotku i s obličeji, lidé pak můžou vypadat trochu jinak.':'AI redraws the whole photo including faces, so people may look slightly different.',
@@ -506,20 +506,22 @@ async function edErase(E){
   const n=await edCompute(E,'erase',{strokes:E.rubs.map(q=>({r:q.r,p:q.p})),after:edAfter(E)},'Mažu',async s=>{E.erased.push(s.erase);E.rubs=[];edRubPaint(E);await edPatch(E);});
   if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Vymazáno. Můžeš začmárat další místo, nebo mazání vrátit.'),'ok');
 }
+/* veta navic, kdyz AI kvuli pameti karty kreslila mensi obrazek */
+const edSmall=E=>E.erased.at(-1)?.small?' '+t('Na grafické kartě bylo málo volné paměti, proto má výsledek méně detailů než obvykle.'):'';
 async function edRedraw(E){
   const n=await edCompute(E,'redraw',{text:E.words,keep:E.keep,after:edAfter(E)},'Překresluju',async s=>{E.erased.push(s.redraw);await edPatch(E);});
-  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.'),'ok');
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, vrať úpravu a zkus to znovu, pokaždé to vyjde trochu jinak.')+edSmall(E),'ok');
 }
 async function edColor(E){
   const old=E.erased.at(-1)?.color?1:0; // dalsi pokus predchozi barvy nahradi, pocita se zase z puvodni fotky
   const n=await edCompute(E,'color',{after:edAfter(E).slice(0,E.erased.length-old)},'Koloruju',async s=>{E.erased.splice(E.erased.length-old,old,{...s.color,color:true});await edPatch(E);});
-  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když ti barvy nesedí, zkus jiné, pokaždé vyjdou trochu jinak.'),'ok');
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když ti barvy nesedí, zkus jiné, pokaždé vyjdou trochu jinak.')+edSmall(E),'ok');
 }
 /* z malby udela skutecnou vec; again = jina verze te posledni, pocita se zase z puvodni malby */
 async function edReal(E,again){
   const old=again?1:0,paint=again?E.erased.at(-1).paint:E.paint;
   const n=await edCompute(E,'paint',{strokes:paint.map(q=>({c:q.c,r:q.r,p:q.p})),text:E.thing,after:edAfter(E).slice(0,E.erased.length-old)},'Proměňuju malbu',async s=>{E.erased.splice(E.erased.length-old,old,{...s.paint,paint});if(!again){E.paint=[];edInkPaint(E);}await edPatch(E);});
-  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, zkus jinou verzi, nebo úpravu vrať a malbu oprav.'),'ok');
+  if(n&&ED===E&&!$('#eMsg').textContent)edSay(t('Hotovo. Když se to nepovedlo, zkus jinou verzi, nebo úpravu vrať a malbu oprav.')+edSmall(E),'ok');
 }
 async function edUnerase(E){
   const last=E.erased.pop(),mine=E.paint;if(last.paint){E.paint=[...last.paint,...mine];if(!E.inks)E.inks={};edInkPaint(E);} /* malba se vrati, at jde opravit */

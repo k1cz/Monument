@@ -37,7 +37,9 @@ FILES = (           # jmeno v ai-models/textedit, odkud, velikost, SHA-256
      "97b2ce64ec146884b37f98ee7944ca4891aa72f6827dc0cb10684a1cbecd5830"),
 )
 AREA = 1_500_000    # tolik bodu ma obrazek, ktery AI kresli; na velikost fotky se pak zvetsi
-NEED_MB = 5000      # volna pamet karty, kterou vypocet potrebuje; na RTX 5060 zabral 4,7 GB
+# mensi obrazky, kdyz je na karte malo mista: (pocet bodu, kolik MB musi byt volnych); posledni se zkusi vzdycky
+# RTX 5060: plna velikost zabrala 2,4 az 2,8 GB, milion bodu 2,3 GB
+SIZES = (AREA, 2800), (1_000_000, 2200), (600_000, 0)
 WORDS = 512         # na tolik slov je model uceny
 LAYERS = 9, 18, 27  # vrstvy jazykoveho modelu, ze kterych cte malir
 NAKED = .85         # mez z referencniho kodu FLUX.2
@@ -217,48 +219,78 @@ def draw(im, text, folder, seed, say, wear=lambda: None):
 
 
 def paint(im, brief, folder, seed, say):
-    """Vlastni vypocet; brief(reader) vrati hotove zadani pro malire. Kontroly zadani jsou v draw(), tady uz zadne nejsou."""
+    """Vlastni vypocet; brief(reader) vrati hotove zadani pro malire. Kontroly zadani jsou v draw(), tady uz zadne nejsou.
+
+    Kdyz je na karte malo pameti, kresli mensi obrazek a oznaci ho info["small"].
+    """
     import gc
+    import torch
+    torch.set_grad_enabled(False)
+    cuda = torch.cuda.is_available()
+    device = "cuda" if cuda else "cpu"
+
+    def clean():
+        gc.collect()
+        if cuda:
+            torch.cuda.empty_cache()
+
+    def read(device):
+        reader = Reader(os.path.join(folder, "textedit", "reader"), device)
+        return reader.describe(brief(reader))
+    words = None
+    if cuda:
+        try:
+            words = read(device).cpu()
+        except torch.cuda.OutOfMemoryError:
+            pass
+        clean()
+    if words is None:
+        words = read("cpu")
+    free = base.free_memory(torch.cuda.mem_get_info()[0] >> 20) if cuda else 0
+    for area, need in SIZES:
+        if cuda and free < need:
+            continue
+        try:
+            out = sketch(im, words.to(device), area, folder, seed, say, device, clean)
+        except torch.cuda.OutOfMemoryError:
+            out = None
+        clean()
+        if out:
+            if area < AREA and grid(im.size, area) != grid(im.size):
+                out.info["small"] = True
+            return out
+    raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
+
+
+def sketch(im, words, area, folder, seed, say, device, clean):
+    """Jeden pokus o obrazek s nejvys area body."""
     import numpy as np
     import torch
     from PIL import Image
     from safetensors.torch import load_file
     import text_edit_net as net
-    torch.set_grad_enabled(False)
-    mine = os.path.join(folder, "textedit")
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cuda" and base.free_memory(torch.cuda.mem_get_info()[0] >> 20) < NEED_MB:
-        raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
-    try:
-        reader = Reader(os.path.join(mine, "reader"), device)
-        words = reader.describe(brief(reader))
-        del reader
-        gc.collect()
-        kind = torch.bfloat16
-        with torch.device("meta"):
-            painter, codec = net.Painter(), net.Codec()
-        codec = net.fill(codec, load_file(os.path.join(mine, "codec.safetensors")), device, kind)
-        x = torch.from_numpy(np.asarray(im.resize(grid(im.size), Image.Resampling.LANCZOS)).copy()).permute(2, 0, 1)[None]
-        z = codec.encode((x.float() / 127.5 - 1).to(device, kind))
-        torch.cuda.empty_cache()
-        painter = net.fill(painter, load_file(os.path.join(mine, "painter.safetensors")))
-        blocks, n = [*painter.double_blocks, *painter.single_blocks], [0]
-        if device != "cpu":
-            net.stream(blocks, device)
-            for name, m in painter.named_children():
-                if name not in ("double_blocks", "single_blocks"):
-                    m.to(device)
+    mine, kind = os.path.join(folder, "textedit"), torch.bfloat16
+    with torch.device("meta"):
+        painter, codec = net.Painter(), net.Codec()
+    codec = net.fill(codec, load_file(os.path.join(mine, "codec.safetensors")), device, kind)
+    x = torch.from_numpy(np.asarray(im.resize(grid(im.size, area), Image.Resampling.LANCZOS)).copy()).permute(2, 0, 1)[None]
+    z = codec.encode((x.float() / 127.5 - 1).to(kind))
+    clean()
+    painter = net.fill(painter, load_file(os.path.join(mine, "painter.safetensors")))
+    blocks, n = [*painter.double_blocks, *painter.single_blocks], [0]
+    if device != "cpu":
+        net.stream(blocks, device)
+        for name, m in painter.named_children():
+            if name not in ("double_blocks", "single_blocks"):
+                m.to(device)
 
-        def step():
-            n[0] += 1
-            say(phase="run", part=n[0] / (net.STEPS * len(blocks) + 5))
-        z = net.paint(painter, words, z, seed, step)
-        del painter, blocks
-        gc.collect()
-        torch.cuda.empty_cache()
-        out = codec.decode(z)[0]
-    except torch.cuda.OutOfMemoryError:
-        raise SystemExit("Na grafické kartě není dost volné paměti. Zavři hru nebo jiný náročný program.")
+    def step():
+        n[0] += 1
+        say(phase="run", part=n[0] / (net.STEPS * len(blocks) + 5))
+    z = net.paint(painter, words, z, seed, step)
+    del painter, blocks
+    clean()
+    out = codec.decode(z)[0]
     if not torch.isfinite(out).all():
         raise SystemExit("Výpočet se nepovedl, zkus to znovu")
     return Image.fromarray(((out + 1) * 127.5).clamp(0, 255).round().byte().permute(1, 2, 0).numpy())

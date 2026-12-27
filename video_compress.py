@@ -28,6 +28,7 @@ DROPS = 1                   # po kolika zahozenich se nahravani vzda; velke vide
 LOG = "Video je natočené v Logu, zůstává v původní podobě"
 LOG_MARK, LOG_TAIL = b"Log_Video_Version_Info", 4096      # Samsung to pise uplne na konec souboru, staci tedy maly kousek
 LOG_TIME = 20               # sekund smi trvat zjistovani pred prevodem; na co nezbude cas, to se pozna pri prevodu
+PLACES, PLACE = 12, 256 << 10       # rychla kontrola nahraneho videa: kolik mist a kolik bajtu na kazdem
 KEEP_CONTAINER = ("mov", "m4v", "mp4")
 
 # stavy
@@ -229,7 +230,7 @@ def compare(tool, before, after, src, out, progress, stop):
     return score
 
 
-def convert(tool, src, out, quality, phase, stop, what):
+def convert(tool, src, out, quality, phase, stop, what, play=True, score=True):
     """Prevede video a cele ho zkontroluje. phase(nazev, delka) vrati funkci pro hlaseni prubehu, what je oznaceni do logu.
 
     Vrati (udaje originalu, udaje vysledku, velikost vysledku, podobnost); udaje vysledku jsou None, kdyz se prevod nevyplati.
@@ -251,8 +252,9 @@ def convert(tool, src, out, quality, phase, stop, what):
     after = tool.probe(out)
     check(before, after)
     # cele prehrani odhali i poskozeni uprostred souboru
-    tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"], phase("check", length), stop)
-    return before, after, new, compare(tool, before, after, src, out, phase("compare", length), stop)
+    if play:
+        tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"], phase("check", length), stop)
+    return before, after, new, compare(tool, before, after, src, out, phase("compare", length), stop) if score else None
 
 
 # ======================= fronta =======================
@@ -588,14 +590,15 @@ class Compressor:
         os.makedirs(home, exist_ok=True)
         if shutil.disk_usage(home).free < 2 * size + (1 << 30):
             raise CompressError("Na disku není dost místa")
-        name = output_name(self.dev.safe_name(row))
+        name, checks = output_name(self.dev.safe_name(row)), self.dev.checks()
         src, out = os.path.join(home, "source" + os.path.splitext(row.get("filename") or "")[1]), os.path.join(home, name)
         for f in os.listdir(home):      # rozdelane stahovani se nezahazuje, pokracuje se v nem
             if f != os.path.basename(src):
                 os.remove(os.path.join(home, f))
         self.download(cid, src, size, self._phase(QUEUED, "download", size), stop)
         try:
-            before, after, new, score = convert(self.tool, src, out, job["quality"], lambda phase, total: self._phase(QUEUED, phase, total), stop, cid)
+            before, after, new, score = convert(self.tool, src, out, job["quality"], lambda phase, total: self._phase(QUEUED, phase, total), stop, cid,
+                                                 checks["play"], checks["score"])
             if after is None:
                 self.clean(cid)
                 self.update(job, state=NOGAIN, new_size=new)
@@ -605,7 +608,7 @@ class Compressor:
             self.clean(cid)
             raise
         os.remove(src)
-        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, frames=True, sha1=checksum(out),
+        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, unscored=not checks["score"], frames=True, sha1=checksum(out),
                     losses=losses(before, after), codec=video_stream(before).get("codec_name"))
         self.remember(job)
 
@@ -740,7 +743,10 @@ class Compressor:
             return self.update(job, verified=True)      # otisk si zarizeni spocitalo z celeho souboru, netreba ho stahovat zpatky
         progress, got = self._phase(SEND, "verify", job["new_size"]), 0
         same = new.get("filesize") == job["new_size"] and self.dev.mine(new)
-        if same:
+        whole, begin = self.dev.checks()["readback"], time.monotonic()
+        if same and not whole:
+            same = self.places_match(job, new["id"], progress, stop)
+        elif same:
             h = hashlib.sha1()
             try:
                 with self.dev.open(new["id"], stop=stop) as r:
@@ -754,9 +760,32 @@ class Compressor:
             except (OSError, http.client.HTTPException) as e:
                 raise Unavailable("Nahrané video se nepodařilo ověřit: {}".format(e)) from e
             same = h.hexdigest() == job["sha1"]
+        studio_log.note("compress", "{}: stored video {}, {} B, {}, {:.0f} s".format(
+            job["id"], "read back" if whole else "checked in {} places".format(PLACES), job["new_size"], "matches" if same else "differs", time.monotonic() - begin))
         if not same:
             raise CompressError("Video v Monumentu se liší od převedeného, originál zůstal na místě")
         self.update(job, verified=True)
+
+
+    def places_match(self, job, new_id, progress, stop):
+        """Rychla kontrola: zacatek, konec a mista mezi nimi. Velikost uz sedi, nedokopirovane video ji ma mensi."""
+        size = job["new_size"]
+        try:
+            with open(self.output(job["id"]), "rb") as f:
+                for n in range(PLACES):
+                    if stop():
+                        raise InterruptedError
+                    at = (size - min(PLACE, size)) * n // (PLACES - 1)
+                    f.seek(at)
+                    mine = f.read(PLACE)
+                    if self.dev.piece(new_id, at, len(mine)) != mine:
+                        return False
+                    progress(size * (n + 1) // PLACES)
+        except InterruptedError:
+            raise
+        except (OSError, http.client.HTTPException) as e:
+            raise Unavailable("Nahrané video se nepodařilo ověřit: {}".format(e)) from e
+        return True
 
 
 # ======================= sluzba pro Studio =======================

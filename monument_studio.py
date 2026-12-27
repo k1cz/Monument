@@ -40,6 +40,7 @@ import share_read
 from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
 import fresh_video
+import compress_checks
 import video_compress
 import video_source
 from highlights_page import PAGE as FILM_PAGE
@@ -2813,6 +2814,12 @@ class CompressDevice:
             me = my_user_id(CAT)
         return me is not None and row.get("user_id") == me
 
+    def checks(self):
+        return compress_checks.view(CONFIG)
+
+    def piece(self, cid, start, count):
+        return original_piece(cid, start, count)
+
     def tail(self, cid, size, count):
         return original_piece(cid, max(0, size - count), min(size, count))
 
@@ -2938,6 +2945,13 @@ def fresh_save(p):
         CONFIG["fresh"] = {"on": p["on"], "quality": p["quality"]}
         write_atomic(CONFIG_FILE, json.dumps(CONFIG))
     return fresh_status()
+
+
+def compress_checks_save(p):
+    with LOCK:
+        compress_checks.save(CONFIG, p)
+        write_atomic(CONFIG_FILE, json.dumps(CONFIG))
+    return compress_checks.view(CONFIG)
 
 
 def compress_status():
@@ -3240,6 +3254,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
             return self._send(200, SHARE_JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/compress_checks.js":
+            return self._send(200, compress_checks.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/api/compress_checks":
+            return self._send(200, compress_checks.view(CONFIG))
         if p == "/fresh.js":
             return self._send(200, fresh_video.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/api/fresh":
@@ -3332,6 +3350,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, share_save(payload))
         if p == "/api/fresh":
             return self._send(200, fresh_save(payload))
+        if p == "/api/compress_checks":
+            return self._send(200, compress_checks_save(payload))
         if p == "/api/phone_code":      # jen POST: zadny odkaz ani obrazek v cizi strance kod neziska
             return self._send(200, {"rows": phone_code()})
         if p == "/api/update":
@@ -4095,7 +4115,7 @@ const EN={
 'Nahradit':'Replace',
 'Zahodit':'Discard',
 'Nahradit všechna ({0})':'Replace all ({0})','Zastavit všechna ({0})':'Stop all ({0})',
-'Nahradit i ostatní ({0})':'Replace the others too ({0})','{0} z {1}:':'{0} of {1}:','podobnost obrazu se nepodařilo změřit':'the picture could not be scored',
+'Nahradit i ostatní ({0})':'Replace the others too ({0})','{0} z {1}:':'{0} of {1}:','podobnost obrazu se neměřila':'the picture was not scored','Podobnost obrazu se neměřila.':'The picture was not scored.','podobnost obrazu se nepodařilo změřit':'the picture could not be scored',
 'Podobnost obrazu se nepodařilo změřit.':'The picture could not be scored.','Rozdíl v obraze může být vidět.':'The picture may look different.',
 'Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.':'One replacement failed, so the other videos were not replaced. Check the error below, then you can continue.',
 'Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.':'They go one at a time, and the next one starts when the previous one is verified. If one fails, the rest waits for you. Where albums or people are not carried over, both versions stay.',
@@ -5589,7 +5609,7 @@ function cmpSet(r){
   document.querySelectorAll('.cell').forEach(d=>{const it=BYID.get(+d.dataset.id);if(!it?.v)return;d.querySelector('.cz')?.remove();d.querySelector('.chk')?.insertAdjacentHTML('beforebegin',cmpBadge(it));});
   if(ROUTE.v==='cleanup'&&CLEAN&&cleanTab()==='videos')buildList();
 }
-const likeness=j=>j.score==null?' · '+t('podobnost obrazu se nepodařilo změřit'):' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
+const likeness=j=>j.score==null?' · '+t(j.unscored?'podobnost obrazu se neměřila':'podobnost obrazu se nepodařilo změřit'):' · '+tf('obraz {0} ze 100',num(Math.round(j.score)))+(j.score<SAFE?' · '+t('rozdíl může být vidět, porovnej'):'');
 const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
 async function cmp(body){try{cmpSet(await api('/api/compress',body));compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
 function compressDlg(ids){
@@ -5676,7 +5696,7 @@ function compressDraw(){
 }
 function compressReplace(js){
   const count=(f,text)=>{const n=js.filter(f).length;return n?' '+(js.length>1?tf('{0} z {1}:',num(n),num(js.length))+' ':'')+t(text):'';},lacks=k=>j=>(j.losses||[]).includes(k);
-  const notes=count(j=>j.score==null,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
+  const notes=count(j=>j.score==null&&!j.unscored,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.unscored,'Podobnost obrazu se neměřila.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
   ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):'')+notes,'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
 }
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
@@ -5954,6 +5974,7 @@ if(LANG==='en'){
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
 <script src="/fresh.js" onerror="LOST=true"></script>
+<script src="/compress_checks.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
 </body>

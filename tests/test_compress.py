@@ -192,6 +192,38 @@ class CompressTest(unittest.TestCase):
         self.assertIn("liší", self.c.jobs[1]["error"])
         self.assertEqual(self.trashed(), [])
 
+    def test_slow_checks_can_be_turned_off(self):
+        self.addCleanup(ms.CONFIG.pop, "checks", None)
+        ms.CONFIG["checks"] = {"readback": False, "play": False, "score": False}
+        for damage, state in ((False, vc.DONE), (True, vc.ERROR)):
+            cid = 2 + damage
+            self.video(cid, 9000 + damage)
+            ms.sync()
+            self.tool.new_size, self.tool.runs = 3000 + damage, []
+            self.make(cid)
+            self.assertFalse([a for a in self.tool.runs if a[-1] == "-"])
+            self.assertEqual((self.c.jobs[cid]["score"], self.c.jobs[cid]["unscored"]), (None, True))
+            store = self.dev.store
+
+            def keep(name, raw, *a, **k):       # zarizeni zna jen otisk nazvu jako u velkych videi
+                got = store(name, raw[:-1] + b"?" if damage else raw, *a, **k)
+                self.dev.add("Content", [{"id": max(self.dev.files), "checksum": "nazev"}])
+                return got
+            with mock.patch.object(self.dev, "store", keep), mock.patch.object(self.c.dev, "open", side_effect=AssertionError):
+                self.c.replace([cid])
+                self.send()
+            self.assertEqual((self.state(cid), cid in self.trashed()), (state, not damage))
+        self.assertIn("liší", self.c.jobs[3]["error"])
+
+    def test_checks_are_on_until_turned_off(self):
+        self.addCleanup(ms.CONFIG.pop, "checks", None)
+        self.addCleanup(setattr, ms, "CONFIG_FILE", ms.CONFIG_FILE)
+        ms.CONFIG_FILE = os.path.join(self.tmp.name, "config.json")
+        self.assertEqual(ms.compress_checks.view(ms.CONFIG), {"readback": True, "play": True, "score": True})
+        want = {"readback": False, "play": True, "score": True}
+        self.assertEqual(ms.compress_checks_save(want), want)
+        self.assertRaises(ValueError, ms.compress_checks_save, {"readback": False})
+
     def test_missing_place_or_people_waits_for_user(self):
         self.dev.add("Content", [{"id": 1, "geo_lat": 49.5, "geo_lon": 17.2}])
         self.dev.person(5, "Alena")

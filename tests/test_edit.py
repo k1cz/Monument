@@ -42,6 +42,10 @@ elif kind == "redraw":
     open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNG%d" % job["keep"] + job["text"].encode() + b"+" * len(job["after"]))
     print(json.dumps({"phase": "done", "x": 0, "y": 0, "w": 40, "h": 30, "W": 40, "H": 30}), flush=True)
     sys.exit()
+elif kind == "paint":
+    open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNG" + job["text"].encode() + "".join(s["c"] for s in job["strokes"]).encode())
+    print(json.dumps({"phase": "done", "x": 3, "y": 4, "w": 5, "h": 6, "W": 40, "H": 30}), flush=True)
+    sys.exit()
 elif kind == "color":
     open(os.path.join(job["dir"], "patch_%d.png" % job["id"]), "wb").write(b"\\x89PNGcolor" + b"+" * len(job["after"]))
     print(json.dumps({"phase": "done", "x": 0, "y": 0, "w": 40, "h": 30, "W": 40, "H": 30}), flush=True)
@@ -222,6 +226,27 @@ class EditTest(unittest.TestCase):
                 ask(do="erase", strokes=[{"r": .1, "p": [[.5, .5]]}])
             ask(do="stop")
             self.wait(jid, "color", ("stopped",))
+        self.assertEqual(self.writes(), [])
+
+    def test_painting_becomes_a_real_thing(self):
+        jid, dot = self.open(), {"r": 0.1, "p": [[0.5, 0.5], [0.6, 0.5]]}
+        ask = lambda **p: photo_edit.post(ms, "/api/edit", dict({"job": jid, "do": "paint"}, **p))
+        for bad in (None, [], [dot], [dict(dot, c="red")], [dict(dot, c=None)], [dict(dot, c="")], [dict(dot, c="#ff0000\n")], [dict(dot, c="#ff0000", r=5)]):
+            with self.assertRaisesRegex(photo_edit.EditError, "namaluj"):
+                ask(strokes=bad)
+        good = [dict(dot, c="#FF0000"), dict(dot, c="")]
+        with self.assertRaises(photo_edit.EditError):
+            ask(strokes=good, text="a" * (photo_edit.THING + 1))
+        for n, (text, want) in enumerate(((" bílá\n loďka", "bílá loďka"), (None, "")), 1):
+            ask(strokes=good, text=text)
+            self.assertEqual(self.wait(jid, "paint", ("done", "error")), {"phase": "done", "id": n, "x": 3, "y": 4, "w": 5, "h": 6, "W": 40, "H": 30})
+            self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "patch", "n": str(n)})[1], b"\x89PNG" + want.encode() + b"#FF0000")
+        with mock.patch.dict(os.environ, EDIT_TEST="slow"):
+            ask(strokes=good)
+            self.wait(jid, "paint", ("run",))
+            self.assertTrue(photo_edit.cutting())
+            ask(do="stop")
+            self.wait(jid, "paint", ("stopped",))
         self.assertEqual(self.writes(), [])
 
     def test_closing_stops_the_worker_and_cleans_up(self):
@@ -464,6 +489,106 @@ class ColorTest(unittest.TestCase):
         self.assertGreater(np.ptp(seen[0]), 240)
         self.assertEqual(seen[1], colorize.ASK)
         self.assertLess(np.ptp(np.asarray(out).astype(int)), 90)         # vysledek ma puvodni, ne zesileny kontrast
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("numpy", "PIL")), "needs the AI add-on")
+class PaintTest(unittest.TestCase):
+    """AI malovani: model je nahrazeny, vyrez, prechod do fotky a kontroly jsou skutecny kod."""
+    LINE = {"c": "#e53935", "r": .05, "p": [[.7, .5], [.8, .5]]}
+
+    def setUp(self):
+        import numpy as np
+        from PIL import Image
+        self.np, self.image = np, Image
+        self.photo = Image.fromarray(np.random.default_rng(3).integers(100, 130, (900, 1200, 3), np.uint8))
+
+    def run_paint(self, strokes, text="", child=False, naked=0., no=None, clothes=False):
+        """Pusti skutecny vypocet; model misto malby nakresli modrou vec o kus sirsi, nez je malba, a cely vyrez zesvetli."""
+        import edit_worker
+        np, seen = self.np, {}
+
+        def draw(im, brief, folder, seed, say):
+            seen["ask"], seen["size"] = brief(types.SimpleNamespace(yes=None)), im.size
+            a = np.asarray(im).astype(int) + 6
+            red = (a[..., 0] > 200) & (a[..., 1] < 90)
+            ys, xs = np.nonzero(red)
+            seen["red"] = len(xs)
+            a[max(0, ys.min() - 15):ys.max() + 15, max(0, xs.min() - 15):xs.max() + 15] = (20, 40, 220)
+            out = self.image.fromarray(a.clip(0, 255).astype(np.uint8))
+            out.info["small"] = True
+            return out
+        with tempfile.TemporaryDirectory() as d:
+            self.photo.save(os.path.join(d, "source.jpg"), quality=95)
+            says = []
+            fake = types.SimpleNamespace(cuda=types.SimpleNamespace(empty_cache=lambda: None))
+            with mock.patch.dict(sys.modules, torch=fake), mock.patch.multiple(
+                    text_edit, fetch=lambda f: None, paint=draw, english=lambda t, f: {"klobouk": "a hat", "vousy": "beard"}.get(t, t), child=lambda im, f: child,
+                    naked=lambda im, f: naked, refuse=lambda a, b, yes: (no, clothes)), \
+                    mock.patch.object(edit_worker.base, "say", lambda **k: says.append(k)):
+                edit_worker.paint({"dir": d, "strokes": strokes, "text": text, "seed": 1, "id": 1})
+            with self.image.open(os.path.join(d, "source.jpg")) as a, self.image.open(os.path.join(d, "patch_1.png")) as b:
+                return a.convert("RGB"), b.copy(), says[-1], seen
+
+    def test_only_the_place_of_the_painting_changes(self):
+        np = self.np
+        old, patch, at, seen = self.run_paint([self.LINE], "klobouk")
+        self.assertIn("a hat (klobouk)", seen["ask"])
+        self.assertGreater(seen["red"], 1000)               # model malbu opravdu videl
+        self.assertGreater(seen["size"][0] * seen["size"][1], 900_000)
+        self.assertTrue(at["small"])                         # malo pameti na karte, stranka to rekne
+        self.assertEqual((at["phase"], at["W"], at["H"], patch.size), ("done", 1200, 900, (at["w"], at["h"])))
+        new = old.copy()
+        new.paste(patch.convert("RGB"), (at["x"], at["y"]), patch.getchannel("A"))
+        a, b = np.asarray(old).astype(int), np.asarray(new).astype(int)
+        self.assertLess(np.abs(b[450, 900] - (20, 40, 220)).max(), 25)      # uprostred je nova vec, i s kusem pres okraj malby
+        self.assertGreater(b[450 - 66, 900, 2], 180)
+        self.assertTrue((a[:, :600] == b[:, :600]).all() and (a[:200] == b[:200]).all())
+        self.assertFalse(((b[..., 0] > 180) & (b[..., 1] < 90)).any())      # po barve nic nezbylo
+
+    def test_eraser_and_outline(self):
+        import paint_edit
+        wipe = {"c": "", "r": .5, "p": [[.5, .5]]}
+        with self.assertRaisesRegex(SystemExit, "namaluj"):
+            self.run_paint([self.LINE, wipe])
+        ring = [[.5 + .2 * x, .5 + .2 * y] for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))]
+        cover = paint_edit.layer((200, 200), [{"c": "#ffffff", "r": .01, "p": ring}]).getchannel("A")
+        self.assertEqual((cover.getpixel((100, 100)), paint_edit.filled(cover).getpixel((100, 100)), paint_edit.filled(cover).getpixel((5, 5))), (0, 255, 0))
+        for size, box in (((400, 300), (0, 0, 5, 5)), ((400, 300), (0, 0, 400, 300)), ((30, 4000), (10, 3990, 30, 4000))):
+            x, y, x1, y1 = paint_edit.view(size, box)
+            self.assertTrue(0 <= x <= box[0] and 0 <= y <= box[1] and box[2] <= x1 <= size[0] and box[3] <= y1 <= size[1])
+
+    def test_the_two_limits_hold_here_too(self):
+        for kw, why in ((dict(text="saty", child=True, clothes=True), text_edit.NO_CHILD), (dict(text="x", no=text_edit.NO_NAKED), text_edit.NO_NAKED),
+                        (dict(child=True), "Napiš"), (dict(text="klobouk", naked=.9), "málo oblečení")):
+            with self.assertRaisesRegex(SystemExit, why):
+                self.run_paint([self.LINE], **kw)
+        self.run_paint([self.LINE], text="lodka", child=True)       # lodka u ditete nevadi
+        self.run_paint([self.LINE], text="klobouk", clothes=True)
+        self.run_paint([self.LINE], text="vousy", clothes=True, child=True)      # vousy nejsou obleceni
+        for text in ("prsa", "holá záda", "Kůže"):
+            with self.assertRaisesRegex(SystemExit, text_edit.NO_NAKED):
+                self.run_paint([self.LINE], text=text)
+
+    def test_face_next_to_the_painting_stays_the_same(self):
+        """Model prekresli i misto, ktere s malbou nesouvisi, a vrhne stin: puvodni body se smi nejvys ztmavit."""
+        import paint_edit
+        np = self.np
+        old = self.photo.resize((600, 450))
+        cover = paint_edit.layer(old.size, [{"c": "#111111", "r": .05, "p": [[.3, .5], [.7, .5]]}]).getchannel("A")
+        new = np.asarray(old).copy()
+        new[190:260, 170:430] = 10
+        new[285:300, 290:310] = (250, 250, 250)      # oko
+        new[330:345, 200:400] //= 2                 # stin
+        out, mask = paint_edit.join(old, self.image.fromarray(new), cover)
+        a, b = np.asarray(old).astype(int), np.asarray(self.image.composite(out, old, mask)).astype(int)
+        self.assertLess(b[225, 300].max(), 40)
+        self.assertLess(np.abs(b[285:300, 290:310] - a[285:300, 290:310]).max(), 40)
+        self.assertLess(b[337, 250:350].mean(), .85 * a[337, 250:350].mean())
+        self.assertTrue((a[:60] == b[:60]).all())
+
+    def test_colors_have_names(self):
+        import paint_edit
+        self.assertEqual(paint_edit.shades([{"c": "#fdd835", "r": .01, "p": [[0, 0]]}, {"c": "#e53935", "r": .05, "p": [[0, 0]]}, {"c": "", "r": .5, "p": [[0, 0]]}]), "red, yellow")
 
 
 if __name__ == "__main__":

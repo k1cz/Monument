@@ -455,6 +455,8 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual((done("redraw"), runs[-1][1]["keep"]), ({"phase": "error", "error": "naked"}, True))
         ask("color", job=job, after=[1, 2])
         self.assertEqual(done("color")["id"], 3)
+        ask("paint", job=job, strokes=[dict(line, c="#ff0000")], text="loďka", after=[1])
+        self.assertEqual((done("paint")["id"], runs[-1][1]["text"], ask("paint", job=job, strokes=[line])[1]), (4, "loďka", {"failed": "empty"}))
         ask("cut", job=job, after=[1])
         self.assertEqual(done("cut"), {"phase": "done"})
         self.assertEqual(self.ask("/link/edit", {"do": "mask", "job": job}, key, read=bytes), (200, b"\x89PNGcut"))

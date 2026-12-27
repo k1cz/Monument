@@ -522,6 +522,7 @@ COMPRESS_TROUBLE = {
     "Grafická karta převod videa neumí, nebo potřebuje novější ovladač": "no_gpu",
     "Na disku není dost místa": "space",
     "Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality": "interlaced",
+    "Video je natočené v Logu, zůstává v původní podobě": "log",
     "Originál se mezitím změnil, spusť převod znovu": "changed",
     "Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž": "trash",
     "Zařízení nové video nepřijalo jako samostatný soubor": "refused",
@@ -559,6 +560,11 @@ def _compress(link, p):
                 raise LinkError("Špatný počet videí")
             video_compress.action(c, {"action": "add", "ids": ids, "quality": p.get("quality")})
             return {}
+        if do == "log":
+            ids = _numbers(p.get("ids"))
+            if not 0 < len(ids) <= MOST_VIDEOS:
+                raise LinkError("Špatný počet videí")
+            return c.log_videos(ids)
         cid = _numbers([p.get("id")])[0]
         if do in ("replace", "discard", "retry", "undo", "accept_loss"):
             video_compress.action(c, {"action": do, "ids": [cid]})

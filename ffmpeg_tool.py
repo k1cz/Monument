@@ -149,6 +149,17 @@ def run(args, on_progress=None, cancelled=None, cwd=None):
         raise FfmpegError("\n".join(said) or "ffmpeg skončil s chybou {}".format(p.returncode))
 
 
+HDR = {"arib-std-b67", "smpte2084"}
+
+
+def plain_colors(transfer):
+    """Filtr, ktery HDR obraz prevede do beznych barev; bez nej vypada vybledle. Konci carkou, u bezneho videa je prazdny."""
+    if transfer not in HDR:
+        return ""
+    return ("zscale=tin={}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,"
+            "tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,").format(transfer)
+
+
 def can_install():
     return os.name == "nt" and platform.machine().lower() in ("amd64", "x86_64")
 

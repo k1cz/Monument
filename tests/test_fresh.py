@@ -107,6 +107,7 @@ class FreshTest(unittest.TestCase):
                  "gain": lambda t: setattr(t, "new_size", 8800), "score": lambda t: setattr(t, "score", 89), "lost": lost,
                  "frames": lambda t: t.result["streams"][0].update(nb_frames="200"),
                  "one_frame": lambda t: t.result["streams"][0].update(nb_frames="299"),
+                 "log": lambda t: t.source["streams"][0].update(color_primaries="bt2020"),
                  "nodate": lambda t: t.source["format"]["tags"].pop("creation_time"),
                  "date": lambda t: t.result["format"]["tags"].update(creation_time="2020-01-01T00:00:00Z"),
                  "error": lambda t: setattr(t, "during", mock.Mock(side_effect=ffmpeg_tool.FfmpegError("x")))}

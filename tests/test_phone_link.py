@@ -545,7 +545,7 @@ class PhoneLinkTest(unittest.TestCase):
             with open(os.path.join(pl.APP_DIR, name), encoding="utf-8") as f:
                 source += f.read()
         for text in pl.COMPRESS_TROUBLE:
-            self.assertRegex(source, r'(CompressError|Unavailable|BackupError|NotFiled)\("' + re.escape(text) + '[":]')
+            self.assertRegex(source, r'((CompressError|Unavailable|BackupError|NotFiled)\(|LOG = )"' + re.escape(text) + '[":]')
 
     def test_film_is_made_only_the_way_the_page_does_it(self):
         folder = os.path.dirname(pl.FILE)

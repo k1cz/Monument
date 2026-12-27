@@ -33,6 +33,7 @@ import night
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
+from trash_page import PAGE as TRASH_PAGE
 import original_read
 import quick_import
 import share_read
@@ -56,6 +57,7 @@ import qr_code
 import safe_file
 import studio_launcher
 import studio_log
+import trash_bin
 import updates
 import web_access
 
@@ -1871,10 +1873,12 @@ def _unmark(p):
 
 
 def run_op(p):
-    if p.get("op") not in OPS:
+    if p.get("op") not in OPS and p.get("op") != "purge":
         raise OpError("Neznámá akce")
     if p["op"] != "restart" and (CAT is None or NEEDS_FULL):
         raise OpError("Počkej, až se dokončí stažení katalogu")
+    if p["op"] == "purge":
+        return trash_bin.purge(sys.modules[__name__], _ids(p))
     if p["op"] == "person_remove":
         p, done = _unmark(p)
         if done:
@@ -3298,6 +3302,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/op":
             return self._send(200, run_op(payload))
+        if p == "/api/trash_info":
+            return self._send(200, trash_bin.info(sys.modules[__name__], _ids(payload)))
         if p == "/api/group":
             people_hidden.group(sys.modules[__name__], payload)
             return self._send(200, {"ok": True})
@@ -3745,7 +3751,7 @@ input::placeholder{color:#7f8798}
     <span class="muted" id="vPos"></span>
     <button class="ghost" id="vSel"></button><button class="ghost" id="vRotL"></button><button class="ghost" id="vRotR"></button><button class="ghost" id="vEdit"></button><button class="ghost" id="vFix"></button><button class="ghost" id="vPlay"></button>
     <button class="ghost" id="vFav"></button><button class="ghost" id="vAlb"></button>
-    <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button>
+    <button class="ghost" id="vDl"></button><button class="ghost" id="vDel"></button><button class="ghost" id="vPurge"></button>
     <button class="ghost" id="vInf"></button>
   </div>
   <div class="vbody"><div class="stage"><button id="vPrev" aria-label="Předchozí">‹</button><div id="vMedia" style="display:contents"></div><button id="vNext" aria-label="Další">›</button></div><aside id="vInfo" hidden></aside></div>
@@ -4194,6 +4200,7 @@ function render(){
     if(v==='trip'&&!TRIPS){loadTrips();return;}
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
+    if(v==='trash')trashActions();
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
     if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
@@ -4616,7 +4623,7 @@ function selChanged(){
   const bar=$('#selbar');bar.hidden=!SEL.size;if(!SEL.size)return;
   bar.innerHTML='<b>'+tf('Vybráno {0}',num(SEL.size))+'</b>';
   const ids=[...SEL];
-  if(ROUTE.v==='trash')bar.append(button('Obnovit',()=>op({op:'recover',ids},'Obnoveno').then(clearSel,()=>{}),'acc'));
+  if(ROUTE.v==='trash')bar.append(button('Obnovit',()=>op({op:'recover',ids},'Obnoveno').then(clearSel,()=>{}),'acc'),button('Smazat natrvalo',()=>purgeAsk(ids),'bad'));
   else{
     bar.append(button('Do alba',()=>pickAlbum(ids),'acc'));
     if(ROUTE.v==='album'){
@@ -5134,7 +5141,7 @@ function show(){
   $('#vPrev').hidden=VP===0;$('#vNext').hidden=VP===LIST.length-1;
   const tr=ROUTE.v==='trash';$('#vFav').hidden=$('#vAlb').hidden=$('#vPlay').hidden=tr;
   $('#vRotL').hidden=$('#vRotR').hidden=$('#vFix').hidden=$('#vEdit').hidden=tr||!!it.v;
-  selBtn();favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');
+  selBtn();favBtn(it);iconBtn($('#vDel'),tr?'back':'bin',tr?'Obnovit':'Do koše');iconBtn($('#vPurge'),'bin','Smazat natrvalo').hidden=!tr;
   $('#vInfo').hidden=!PREF.info;$('#vInf').classList.toggle('on',PREF.info);if(PREF.info)info(it.id);
 }
 function selBtn(){const on=SEL.has(VID),b=iconBtn($('#vSel'),'check',on?'Vybraná':'Vybrat fotku');b.title+=' (X)';b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);}
@@ -5200,6 +5207,7 @@ $('#vDl').onclick=()=>{const a=document.createElement('a');a.href=img(VID,'orig'
 $('#vSel').onclick=()=>{SEL.has(VID)?SEL.delete(VID):SEL.add(VID);selChanged();};
 $('#vAlb').onclick=()=>pickAlbum([VID]);
 $('#vFav').onclick=()=>{const f=LIST[VP].fav;op({op:f?'fav_remove':'fav_add',ids:[VID]},f?'Odebráno z oblíbených':'Přidáno do oblíbených').catch(quiet);};
+$('#vPurge').onclick=()=>purgeAsk([VID]);
 $('#vDel').onclick=()=>ROUTE.v==='trash'?op({op:'recover',ids:[VID]},'Obnoveno').catch(quiet):toTrash([VID]);
 addEventListener('keydown',e=>{
   if(dlg.open||$('#fix')?.open||$('#ed')?.open)return;
@@ -5870,7 +5878,7 @@ if(LANG==='en'){
 </html>"""
 
 
-INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE + COMPARE_PAGE)
+INDEX_HTML = INDEX_HTML.replace("/*@film*/", FILM_PAGE + COLLAGE_PAGE + COMPARE_PAGE + TRASH_PAGE)
 
 
 def _build():

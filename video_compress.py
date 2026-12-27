@@ -235,6 +235,7 @@ class Compressor:
             self.past.setdefault(job["id"], {}).setdefault("tried", {}).update(result)
             if replaced:
                 self.past[job["new_id"]] = {"tried": result, "replaced": job["quality"]}
+                self.past[job["id"]]["into"] = job["new_id"]        # kos podle toho pozna original i po odebrani ze seznamu
             os.makedirs(self.folder, exist_ok=True)
             tmp = self.past_file + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:

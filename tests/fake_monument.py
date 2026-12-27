@@ -243,6 +243,8 @@ class FakeMonument:
         elif (method, path) == ("DELETE", "content"):
             for c in body:
                 self.add("Content", [{"id": c, "deleted_at": int(time.time())}])
+        elif (method, path) == ("DELETE", "content/now"):       # maze hned a na kos se nepta
+            self.add("Content", [{"id": c} for c in body], 20)
         elif (method, path) == ("POST", "content/recover"):
             for c in body:
                 self.add("Content", [{"id": c, "deleted_at": None}])

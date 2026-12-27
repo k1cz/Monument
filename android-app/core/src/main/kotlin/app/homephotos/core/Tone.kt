@@ -192,6 +192,9 @@ class Toner(private val tune: Tune, private val width: Int, private val height: 
     }
 }
 
+/** What was painted with a finger: a line [r] thick to each side, in parts of the longer side of the photo, through points in parts of its width and height. */
+data class Line(val r: Float, val points: List<Pair<Float, Float>>, val add: Boolean = true)
+
 /** What stays of a photo: a frame around [x], [y] from its middle, after the photo was turned by [angle] degrees. The longer side of the photo is 1. */
 data class Cut(val x: Float, val y: Float, val width: Float, val height: Float)
 
@@ -209,6 +212,16 @@ class Leveled(photo: Float, val angle: Float) {
             if (abs(px * c + py * s) > width / 2 + LITTLE || abs(py * c - px * s) > height / 2 + LITTLE) return false
         }
         return true
+    }
+
+    /** Which place of the photo, in parts of its width and height, is at [x], [y] from the middle after turning. */
+    fun place(x: Float, y: Float) = (x * c + y * s) / width + .5f to (y * c - x * s) / height + .5f
+
+    /** The opposite of [place]. */
+    fun at(place: Pair<Float, Float>): Pair<Float, Float> {
+        val x = (place.first - .5f) * width
+        val y = (place.second - .5f) * height
+        return x * c - y * s to x * s + y * c
     }
 
     /** The largest one in the middle with this shape. */

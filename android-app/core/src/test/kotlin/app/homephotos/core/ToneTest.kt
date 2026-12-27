@@ -45,6 +45,9 @@ class ToneTest {
         val flat = Leveled(1.5f, 0f)
         assertEquals(Cut(0f, 0f, 1f, 1 / 1.5f), flat.largest())
         val p = Leveled(1.5f, 10f)
+        val (x, y) = p.at(0.2f to 0.9f)
+        p.place(x, y).let { (u, v) -> assertEquals(0.2f, u, 1e-5f); assertEquals(0.9f, v, 1e-5f) }
+        assertEquals(1f to 0f, flat.place(flat.width / 2, -flat.height / 2))
         val big = p.largest()
         assertTrue(p.holds(big) && big.width < 1 && abs(big.width / big.height - 1.5f) < 1e-3)
         assertTrue(!p.holds(big.copy(width = big.width * 1.02f, height = big.height * 1.02f)))

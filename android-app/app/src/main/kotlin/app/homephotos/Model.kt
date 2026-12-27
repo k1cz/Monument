@@ -368,8 +368,8 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     private fun notes() = "${aboutPhone(getApplication())}\n\n${home.journal.text()}"
 
-    fun retouch(item: Item) {
-        pages += Page.Retouching(PhotoWork(home, viewModelScope, item, asking::trouble, ::say))
+    fun retouch(vararg items: Item) {
+        pages += Page.Retouching(PhotoWork(home, viewModelScope, items.toList(), asking::trouble, ::say))
     }
 
     // ---- sharing ----

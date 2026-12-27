@@ -2,11 +2,15 @@ package app.homephotos
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.media.ExifInterface
 import androidx.core.graphics.scale
@@ -14,6 +18,8 @@ import app.homephotos.core.Behind
 import app.homephotos.core.Cut
 import app.homephotos.core.Layers
 import app.homephotos.core.Leveled
+import app.homephotos.core.Line
+import app.homephotos.core.Patch
 import app.homephotos.core.Small
 import app.homephotos.core.Spot
 import app.homephotos.core.Toner
@@ -30,9 +36,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+/** The sliders [before] they were set by the photo, and what they were set to. What the user moves afterwards is on top of [base]. */
+data class Auto(val before: Tune, val base: Tune)
+
 /** All that is changed on a photo. Without [cut] it is the largest one that fits, [shape] is its width to height when it is to stay the same. */
 data class Retouch(val tune: Tune = Tune(), val angle: Float = 0f, val shape: Shape = Shape.FREE, val cut: Cut? = null, val behind: Behind = Behind.NOTHING, val blur: Int = 45,
-                   val color: Int = 0xffffffff.toInt(), /** The sliders before they were set by the photo. */ val before: Tune? = null)
+                   val color: Int = 0xffffffff.toInt(), val auto: Auto? = null,
+                   /** What Studio painted, from the first; the colors it gave to a gray photo are used at the [tint] of 0 to 100. */ val patches: List<Patch> = emptyList(), val tint: Int = 80,
+                   /** Corrections of the foreground by a finger. */ val strokes: List<Line> = emptyList())
 
 enum class Shape(val ratio: Float?, val title: String?) {
     FREE(null, null), ORIGINAL(null, null), SQUARE(1f, "1:1"), WIDE(4f / 3, "4:3"), PHOTO(3f / 2, "3:2"), FILM(16f / 9, "16:9"), TALL(3f / 4, "3:4"), PORTRAIT(2f / 3, "2:3"), STORY(9f / 16, "9:16");
@@ -60,9 +71,10 @@ private const val BAND = 128
 
 /**
  * Draws the changed photo, [width] x [height] points of what is in the [frame]. The same way for the screen and for the file. [photo] has to be
- * turned by [turn] degrees first. With [open] the frame may reach out of the photo, where nothing is drawn then.
+ * turned by [turn] degrees first. With [open] the frame may reach out of the photo, where nothing is drawn then. Where [red], a mask of the
+ * foreground, is dark, the picture is red.
  */
-fun render(photo: Bitmap, turn: Int, edit: Retouch, frame: Cut, back: Backdrop?, width: Int, height: Int, open: Boolean = false): Bitmap {
+fun render(photo: Bitmap, turn: Int, edit: Retouch, frame: Cut, back: Backdrop?, width: Int, height: Int, open: Boolean = false, red: Bitmap? = null): Bitmap {
     val side = turn % 180 != 0
     val ratio = if (side) photo.height.toFloat() / photo.width else photo.width.toFloat() / photo.height
     val level = Leveled(ratio, edit.angle)
@@ -84,7 +96,8 @@ fun render(photo: Bitmap, turn: Int, edit: Retouch, frame: Cut, back: Backdrop?,
         postTranslate(width / 2f, height / 2f)
     }
 
-    val behind = if (back == null || edit.behind == Behind.PHOTO && back.photo == null) Behind.NOTHING else edit.behind
+    val faded = if (edit.patches.any { it.colors }) edit.tint / 100f else 1f
+    val behind = if (red != null || back == null || edit.behind == Behind.PHOTO && back.photo == null) Behind.NOTHING else edit.behind
     val toner = Toner(edit.tune, width, height)
     val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     IntStream.range(0, (height + BAND - 1) / BAND).parallel().forEach { n ->
@@ -100,26 +113,85 @@ fun render(photo: Bitmap, turn: Int, edit: Retouch, frame: Cut, back: Backdrop?,
             else canvas.drawBitmap(b, m, Paint(Paint.FILTER_BITMAP_FLAG))
             return IntArray(width * rows).also { band.getPixels(it, 0, width, 0, 0, width, rows) }
         }
-        val pixels = read(photo, place(photo, turn), solid = !open)
+        val pixels = read(photo, place(photo, turn), solid = !open).fade(faded)
         if (behind != Behind.NOTHING && back != null) {
             val mask = read(back.mask, place(back.mask, 0)).also { for (i in it.indices) it[i] = it[i] and 255 }
             val edges = behind != Behind.GRAY
-            compose(pixels, mask, behind, if (edges) read(back.front, place(back.front, 0)) else null, if (edges) read(back.back, place(back.back, 0)) else null,
+            compose(pixels, mask, behind, if (edges) read(back.front, place(back.front, 0)).fade(faded) else null, if (edges) read(back.back, place(back.back, 0)).fade(faded) else null,
                 when (behind) {
-                    Behind.BLUR -> back.wide?.let { read(it, place(it, 0)) }
+                    Behind.BLUR -> back.wide?.let { read(it, place(it, 0)).fade(faded) }
                     Behind.PHOTO -> read(back.photo!!, fill(back.photo))
                     else -> null
                 }, edit.color)
         }
         toner.rows(pixels, top, rows)
+        if (red != null) {
+            val mask = read(red, place(red, 0))
+            for (i in pixels.indices) {
+                val k = .55f * (1 - (mask[i] and 255) / 255f)
+                fun one(shift: Int, to: Int) = (pixels[i] shr shift and 255).let { it + (to - it) * k }.roundToInt() shl shift
+                pixels[i] = (pixels[i] and 0xff000000.toInt()) or one(16, 255) or one(8, 31) or one(0, 41)
+            }
+        }
         out.setPixels(pixels, 0, width, 0, top, width, rows)
         band.recycle()
     }
     return out
 }
 
+/** Takes a part of the color away, with 1 all of it stays. */
+private fun IntArray.fade(stays: Float) = apply {
+    if (stays < 1) for (i in indices) {
+        val p = this[i]
+        val l = .299f * (p shr 16 and 255) + .587f * (p shr 8 and 255) + .114f * (p and 255)
+        fun one(shift: Int) = (l + ((p shr shift and 255) - l) * stays).roundToInt() shl shift
+        this[i] = (p and 0xff000000.toInt()) or one(16) or one(8) or one(0)
+    }
+}
+
+/** Puts what Studio painted on the [photo], which is to be turned by [turn] degrees. [read] gets a patch and how many points of it are enough. */
+fun lay(photo: Bitmap, turn: Int, patches: List<Patch>, read: (Patch, Long) -> Bitmap) {
+    val canvas = Canvas(photo)
+    val side = turn % 180 != 0
+    val width = if (side) photo.height else photo.width
+    val height = if (side) photo.width else photo.height
+    canvas.concat(Matrix().apply {
+        postTranslate(-width / 2f, -height / 2f)
+        postRotate(-turn.toFloat())
+        postTranslate(photo.width / 2f, photo.height / 2f)
+    })
+    patches.forEach { p ->
+        val x = width / p.photoWidth.toFloat()
+        val y = height / p.photoHeight.toFloat()
+        val picture = read(p, maxOf(1, (p.width * x * p.height * y).toLong()))
+        canvas.drawBitmap(picture, null, RectF(p.x * x, p.y * y, (p.x + p.width) * x, (p.y + p.height) * y), Paint(Paint.FILTER_BITMAP_FLAG))
+        picture.recycle()
+    }
+}
+
+/** The [mask] of the foreground with the user's corrections. */
+fun correct(mask: Bitmap, strokes: List<Line>): Bitmap {
+    if (strokes.isEmpty()) return mask
+    val out = mask.copy(Bitmap.Config.ARGB_8888, true)
+    val canvas = Canvas(out)
+    strokes.forEach { s ->
+        val r = maxOf(.75f, s.r * maxOf(out.width, out.height))
+        val path = Path().apply { s.points.forEachIndexed { n, (x, y) -> if (n == 0) moveTo(x * out.width, y * out.height).also { rLineTo(.01f, 0f) } else lineTo(x * out.width, y * out.height) } }
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 1.7f * r
+            color = if (s.add) Color.WHITE else Color.BLACK
+            maskFilter = BlurMaskFilter(maxOf(.5f, r * .17f), BlurMaskFilter.Blur.NORMAL)
+        })
+    }
+    return out
+}
+
 /** Reads a picture the way it was held, in the usual colors and not larger than [most] points. How many it has by itself goes to [points]. */
 fun decode(source: ImageDecoder.Source, most: Long, points: (Long) -> Unit = {}): Bitmap = ImageDecoder.decodeBitmap(source) { d, info, _ ->
+    d.isMutableRequired = true
     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
     val all = info.size.width.toLong() * info.size.height

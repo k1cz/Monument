@@ -132,28 +132,59 @@ class StudioTest {
     }
 
     @Test
-    fun `the foreground of a photo comes as a mask`() {
+    fun `photo is changed by the computer and comes back in pieces`() {
         val studio = Studio(join())
-        val mask = File.createTempFile("mask", ".png").apply { writeBytes(ByteArray(300) { it.toByte() }) }
-        fun why(what: () -> Unit) = assertFailsWith<CutoutFailed> { what() }.why
-        fake.call("""{"mask": "$mask", "hold": true}""")
-        val job = studio.cutoutStart(7, "serial")
-        assertEquals("run" to 0.4f, studio.cutoutState(job))
+        fun file(n: Int) = File.createTempFile("file", ".png").apply { writeBytes(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ByteArray(n) { it.toByte() }) }
+        val (mask, patch) = file(300) to file(500)
+        fun why(what: () -> Unit) = assertFailsWith<EditingFailed> { what() }.why
+        fun done(job: String, step: Step): Edited {
+            repeat(200) {
+                studio.editState(job, step).let { if (it.phase == "done") return it }
+                Thread.sleep(10)
+            }
+            error("Not done")
+        }
+        fake.call("""{"mask": "$mask", "patch": "$patch", "at": [1, 2, 3, 4, 40, 30], "hold": true}""")
+        val job = studio.editOpen(7, "serial")
+        done(job, Step.OPEN)
+        val line = Line(0.05f, listOf(0.25f to 0.5f, 0.75f to 0.5f))
+        studio.editErase(job, listOf(line), emptyList())
+        while (studio.editState(job, Step.ERASE).phase == "wait") Thread.sleep(10)
+        assertEquals("run" to 0.4f, studio.editState(job, Step.ERASE).run { phase to part })
+        assertEquals("busy", why { studio.editFront(job, emptyList()) })
         fake.call("""{"hold": false}""")
-        assertEquals("done" to 0f, studio.cutoutState(job))
+        assertEquals(Patch(1, 1, 2, 3, 4, 40, 30), done(job, Step.ERASE).patch)
         val got = File.createTempFile("got", ".png")
-        studio.cutoutMask(job, got)
+        studio.editPatch(job, 1, got)
+        assertContentEquals(patch.readBytes(), got.readBytes())
+        studio.editWords(job, "zima ❄", true, listOf(1))
+        assertEquals(2, done(job, Step.WORDS).patch!!.id)
+        studio.editColors(job, listOf(1, 2))
+        assertTrue(done(job, Step.COLORS).patch!!.colors)
+        studio.editFront(job, listOf(1))
+        done(job, Step.FRONT)
+        studio.editMask(job, got)
         assertContentEquals(mask.readBytes(), got.readBytes())
-        studio.cutoutStop(job)
-        assertEquals("""[["j7", false]]""", fake.call("cut"))
-        assertEquals("gone", why { studio.cutoutState(job) })
-        fake.call("""{"cutout": "Surová data (DNG) Studio upravit neumí"}""")
-        assertEquals("format", why { studio.cutoutState(studio.cutoutStart(8, "serial")) })
-        assertFailsWith<OtherLibrary> { studio.cutoutStart(8, "other") }
+        assertTrue("""["erase", {"after": [], "id": 1, "strokes": [{"r": 0.05, "p": [[0.25, 0.5], [0.75, 0.5]]}]}]""" in fake.call("edits"))
+        fake.call("""{"editing": "Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří"}""")
+        studio.editWords(job, "x", false, emptyList())
+        assertEquals("naked", why { done(job, Step.WORDS) })
+        studio.editClose(job)
+        assertEquals("gone", why { studio.editState(job, Step.FRONT) })
+        assertFailsWith<OtherLibrary> { studio.editOpen(8, "other") }
+
+        // a photo that is only in the phone
+        val bytes = ByteArray(5_000_000) { (it * 7 / 3).toByte() }
+        val parts = mutableListOf<Float>()
+        val sent = studio.editSend(MemoryFile("a", "a.jpg", bytes), { false }) { parts += it }
+        done(sent, Step.OPEN)
+        assertTrue(MemoryFile("a", "a.jpg", bytes).sha1() in fake.call("edits"))
+        assertEquals(2, parts.size)
+        assertEquals("format", why { studio.editSend(MemoryFile("a", "a.dng", bytes), { false }) {} })
         fake.call("""{"describe": false}""")
-        assertEquals("no_ai", why { studio.cutoutStart(8, "serial") })
+        assertEquals("no_ai", why { studio.editOpen(8, "serial") })
         fake.call("old")
-        assertEquals("old", why { studio.cutoutStart(8, "serial") })
+        assertEquals("old", why { studio.editOpen(8, "serial") })
     }
 
     @Test

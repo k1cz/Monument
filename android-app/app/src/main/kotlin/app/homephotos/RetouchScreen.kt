@@ -10,20 +10,30 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -36,7 +46,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -44,25 +55,39 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,13 +98,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
+import app.homephotos.core.Item
 import app.homephotos.core.Leveled
+import app.homephotos.core.Line
 import app.homephotos.core.Tint
 import app.homephotos.core.Tune
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private enum class Part(val title: Int) { LOOK(R.string.retouch_look), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back) }
+private enum class Part(val title: Int) { LOOK(R.string.retouch_look), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
+
+/** Prepared words: a button, what it writes and whether the foreground stays. */
+private val IDEAS = listOf(Triple(R.string.idea_winter, R.string.idea_winter_text, true), Triple(R.string.idea_autumn, R.string.idea_autumn_text, true), Triple(R.string.idea_night, R.string.idea_night_text, true),
+    Triple(R.string.idea_watercolor, R.string.idea_watercolor_text, false), Triple(R.string.idea_comic, R.string.idea_comic_text, false), Triple(R.string.idea_oil, R.string.idea_oil_text, false))
+private const val LONGEST = 400
 
 private val Tint.title get() = when (this) {
     Tint.NONE -> R.string.tint_none
@@ -96,7 +128,11 @@ private val Tint.title get() = when (this) {
 private val COLORS = listOf(Color.White, Color(0xFFE9E4DA), Color(0xFFBFC5CE), Color.Black, Color(0xFF26364D), Color(0xFF7FA8D1), Color(0xFF6F9A7B), Color(0xFFE8C46A), Color(0xFFD98C7A), Color(0xFFB48EAD))
 
 @Composable
-fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()) {
+fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize().imePadding()) {
+    val item by work.shown.collectAsStateWithLifecycle()
+    val lines by work.lines.collectAsStateWithLifecycle()
+    var brush by rememberSaveable { mutableIntStateOf(14) }
+    var add by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val s by work.state.collectAsStateWithLifecycle()
     val edit by work.edit.collectAsStateWithLifecycle()
     var part by rememberSaveable { mutableStateOf(Part.LOOK) }
@@ -105,19 +141,25 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
         if (work.changed && !s.saving) ask = true else model.back()
     }
     BackHandler(onBack = ::leave)
-    LaunchedEffect(part) { work.framing.value = part == Part.CUT }
+    val masking = part == Part.BACK && add != null && s.mask != null
+    LaunchedEffect(part, masking) { work.framing.value = part == Part.CUT; work.masking.value = masking }
 
-    Header(stringResource(R.string.retouch), ::leave) {
-        TextButton(work::startOver, enabled = edit != Retouch() && !s.saving) { Text(stringResource(R.string.retouch_reset)) }
+    Header(if (work.many) pluralStringResource(R.plurals.retouch_many, work.items.size, work.items.size) else stringResource(R.string.retouch), ::leave) {
+        TextButton(work::startOver, enabled = (edit != Retouch() || lines.isNotEmpty()) && s.phase == null) { Text(stringResource(R.string.retouch_reset)) }
     }
     Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
         val picture = s.picture
         when {
-            picture != null -> Shown(work, picture, s, edit, part == Part.CUT)
+            picture != null -> Shown(work, picture, s, edit, part == Part.CUT, when {
+                s.phase != null -> null
+                part == Part.ERASE -> Brush(brush, RED)
+                masking -> Brush(brush, if (add == true) GREEN else RED, add == true)
+                else -> null
+            }, if (part == Part.ERASE) lines else emptyList())
             s.trouble == null -> CircularProgressIndicator()
         }
         if (picture != null && (part == Part.LOOK || part == Part.TUNE)) {
-            FilterChip(edit.before != null, work::auto, { Text(stringResource(R.string.retouch_auto)) }, Modifier.align(Alignment.BottomEnd).padding(12.dp, 4.dp),
+            FilterChip(edit.auto != null, work::auto, { Text(stringResource(R.string.retouch_auto)) }, Modifier.align(Alignment.BottomEnd).padding(12.dp, 4.dp),
                 colors = FilterChipDefaults.filterChipColors(containerColor = Color(0x99000000), labelColor = Color.White,
                     selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary))
         }
@@ -125,8 +167,16 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
     s.phase?.let { phase ->
         Column(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), Arrangement.spacedBy(6.dp)) {
             Text(stringResource(phase), style = MaterialTheme.typography.bodyMedium)
-            if (s.part > 0 && s.part < 1) LinearProgressIndicator({ s.part }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (s.part > 0 && s.part < 1) LinearProgressIndicator({ s.part }, Modifier.weight(1f)) else LinearProgressIndicator(Modifier.weight(1f))
+                if (s.stops) TextButton(work::stop) { Text(stringResource(R.string.stop)) }
+            }
         }
+    }
+    s.report?.let { r ->
+        Text(listOfNotNull(stringResource(R.string.retouch_done, r.done, r.all), if (r.same > 0) stringResource(R.string.retouch_same, r.same) else null,
+            if (r.failed > 0) stringResource(R.string.retouch_bad, r.failed) else null, if (r.over && r.done > 0) stringResource(R.string.retouch_originals) else null).joinToString(" "),
+            Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium)
     }
     (s.trouble ?: s.note)?.let {
         Text(stringResource(it), Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), if (s.trouble != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
@@ -136,8 +186,10 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
         if (s.trouble != null) OutlinedButton(work::open, Modifier.padding(16.dp).navigationBarsPadding()) { Text(stringResource(R.string.try_again)) }
         return@Column
     }
-    PrimaryTabRow(part.ordinal) {
-        Part.entries.forEach { Tab(it == part, { part = it }, text = { Text(stringResource(it.title), maxLines = 1) }) }
+    if (work.many) Others(model, work, item, s.phase == null)
+    val parts = if (work.many) listOf(Part.LOOK, Part.TUNE) else Part.entries
+    PrimaryScrollableTabRow(parts.indexOf(part), edgePadding = 8.dp, minTabWidth = 72.dp) {
+        parts.forEach { Tab(it == part, { part = it }, text = { Text(stringResource(it.title), maxLines = 1) }) }
     }
     // the same height for all parts, so that the photo does not jump
     Column(Modifier.height(196.dp).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
@@ -145,12 +197,15 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
             Part.LOOK -> Looks(work, s, edit.tune)
             Part.TUNE -> Tuning(work, edit.tune)
             Part.CUT -> Cutting(work, edit)
-            Part.BACK -> Background(model, work, s, edit)
+            Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
+            Part.ERASE -> if (connected(model)) Eraser(work, s, edit, lines.isNotEmpty(), brush) { brush = it }
+            Part.WORDS -> if (connected(model)) Words(work, s, edit, lines.isEmpty())
+            Part.COLORS -> if (connected(model)) Colors(work, s, edit, lines.isEmpty())
         }
     }
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
-        val ready = !edit.same && s.phase == null
-        val local = work.item.local != null || edit.behind == Behind.CUT
+        val ready = !work.same(edit) && s.phase == null && lines.isEmpty()
+        val local = work.items.any { it.local != null } || edit.behind == Behind.CUT
         if (!local) Button({ work.save(toDevice = true) }, Modifier.weight(1f), ready) { Text(stringResource(R.string.retouch_to_device), maxLines = 1) }
         if (local) Button({ work.save(toDevice = false) }, Modifier.weight(1f), ready) { Text(stringResource(R.string.retouch_to_phone), maxLines = 1) }
         else OutlinedButton({ work.save(toDevice = false) }, Modifier.weight(1f), ready) { Text(stringResource(R.string.retouch_to_phone), maxLines = 1) }
@@ -168,40 +223,123 @@ private fun fit(size: Size, ratio: Float, edge: Float = 0f): Rect {
 private fun DrawScope.draw(b: Bitmap, at: Rect) = drawImage(b.asImageBitmap(), dstOffset = IntOffset(at.left.roundToInt(), at.top.roundToInt()),
     dstSize = IntSize(at.width.roundToInt(), at.height.roundToInt()), filterQuality = FilterQuality.Medium)
 
-/** The changed photo; holding a finger on it shows the original. While cutting, the frame can be moved and its corners pulled. */
+private val RED = Color(0xFFFF2B3A)
+private val GREEN = Color(0xFF37D67A)
+
+/** What a finger paints: [size] is in dp to each side. */
+private data class Brush(val size: Int, val color: Color, val add: Boolean = false)
+
+/** The part of the photo inside of [c] is shown [at] this place of the screen. */
+private class Spread(val at: Rect, val c: Cut, val level: Leveled) {
+    fun place(p: Offset) = level.place(c.x + ((p.x - at.left) / at.width - .5f) * c.width, c.y + ((p.y - at.top) / at.height - .5f) * c.height)
+    fun point(place: Pair<Float, Float>) = level.at(place).let { (x, y) -> Offset(at.left + ((x - c.x) / c.width + .5f) * at.width, at.top + ((y - c.y) / c.height + .5f) * at.height) }
+    val scale = at.width / c.width
+}
+
+/**
+ * The changed photo; holding a finger on it shows the original. While cutting, the frame can be moved and its corners pulled. With a [brush]
+ * one finger paints, two always zoom and move.
+ */
 @Composable
-private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean) {
+private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean, brush: Brush?, lines: List<Line>) {
     var held by remember { mutableStateOf(false) }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val about = stringResource(if (cutting) R.string.retouch_cut_text else R.string.retouch_hold)
+    var zoom by remember(cutting, work.item.id) { mutableFloatStateOf(1f) }
+    var shift by remember(cutting, work.item.id) { mutableStateOf(Offset.Zero) }
+    var live by remember { mutableStateOf<Line?>(null) }
+    val about = stringResource(when {
+        cutting -> R.string.retouch_cut_text
+        brush != null -> R.string.retouch_paint
+        else -> R.string.retouch_hold
+    })
     val framed = cutting && s.whole
-    Canvas(Modifier.fillMaxSize().onSizeChanged { size = it }.semantics { contentDescription = about }.pointerInput(cutting) {
-        if (!cutting) return@pointerInput detectTapGestures(onLongPress = { held = true }, onPress = { tryAwaitRelease(); held = false })
-        val edge = EDGE.toPx()
-        fun whole() = Leveled(work.ratio, work.edit.value.angle).whole
-        fun scale() = whole().let { fit(size.toSize(), it.width / it.height, edge).width / it.width }
-        var corner: Pair<Int, Int>? = null
-        detectDragGestures(onDragStart = { at ->
-            val c = work.cut()
-            val k = scale()
-            val x = (at.x - size.width / 2f) / k - c.x
-            val y = (at.y - size.height / 2f) / k - c.y
-            val near = 32.dp.toPx() / k
-            // of a small frame the middle stays free for moving
-            val close = abs(abs(x) - c.width / 2) < minOf(near, c.width / 3) || abs(x) > c.width / 2 && abs(x) - c.width / 2 < near
-            val level = abs(abs(y) - c.height / 2) < minOf(near, c.height / 3) || abs(y) > c.height / 2 && abs(y) - c.height / 2 < near
-            corner = if (close && level) (if (x < 0) -1 else 1) to (if (y < 0) -1 else 1) else null
-        }) { change, by ->
-            change.consume()
-            val k = scale()
-            corner?.let { (sx, sy) -> work.pull(sx, sy, by.x / k, by.y / k) } ?: work.move(by.x / k, by.y / k)
+    val ratio by rememberUpdatedState(picture.width / picture.height.toFloat())
+    fun place(size: Size, of: Float = ratio, z: Float = zoom, by: Offset = shift) = fit(size, of).let { r -> Rect(r.center + by - Offset(r.width, r.height) * (z / 2), r.size * z) }
+    fun spread(size: Size) = work.edit.value.let { Spread(place(size), work.cut(it), Leveled(work.ratio, it.angle)) }
+    fun move(size: Size, center: Offset, by: Float, pan: Offset) {
+        val new = (zoom * by).coerceIn(1f, 8f)
+        val middle = center - Offset(size.width / 2, size.height / 2)
+        val to = (shift - middle) * (new / zoom) + middle + pan
+        val r = fit(size, ratio)
+        val x = ((r.width * new - size.width) / 2).coerceAtLeast(0f)
+        val y = ((r.height * new - size.height) / 2).coerceAtLeast(0f)
+        zoom = new
+        shift = Offset(to.x.coerceIn(-x, x), to.y.coerceIn(-y, y))
+    }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = about }.then(if (cutting) Modifier.pointerInput(Unit) { frame(work) } else Modifier.pointerInput(brush == null, work.item.id) {
+            if (brush == null) detectTapGestures(onDoubleTap = { move(size.toSize(), it, if (zoom > 1f) 0f else 3f, Offset.Zero) }, onLongPress = { held = true }, onPress = { tryAwaitRelease(); held = false })
+        }.pointerInput(brush, work.item.id) {
+            awaitEachGesture {
+                val from = awaitFirstDown(requireUnconsumed = false).position
+                val area = size.toSize()
+                val points = mutableListOf(from)
+                var two = false
+                fun line(): Line? = brush?.let { b -> spread(area).let { on -> Line((b.size.dp.toPx() / on.scale).coerceIn(.001f, .9f), points.map(on::place), b.add) } }
+                live = line()
+                do {
+                    val e = awaitPointerEvent()
+                    if (e.changes.count { it.pressed } > 1) {
+                        two = true
+                        live = null
+                        val center = e.calculateCentroid(useCurrent = false)
+                        if (center != Offset.Unspecified) move(area, center, e.calculateZoom(), e.calculatePan())
+                        e.changes.forEach { if (it.positionChanged()) it.consume() }
+                    } else if (!two) {
+                        val now = e.changes[0]
+                        if (brush != null) {
+                            if ((now.position - points.last()).getDistance() > 3f) {
+                                points += now.position
+                                live = line()
+                            }
+                            now.consume()
+                        } else if (zoom > 1f && now.positionChanged()) {
+                            move(area, now.position, 1f, now.positionChange())
+                            now.consume()
+                        }
+                    }
+                } while (e.changes.any { it.pressed })
+                val painted = live
+                live = null
+                // far outside of the photo there is nothing to paint
+                painted?.copy(points = painted.points.filter { (x, y) -> x in -.5f..1.5f && y in -.5f..1.5f })?.takeIf { it.points.isNotEmpty() }?.let(work::paint)
+            }
+        })) {
+            val before = held && !cutting
+            val shown = if (before) s.first ?: picture else picture
+            val at = if (framed) fit(size, ratio, EDGE.toPx()) else place(size, shown.width / shown.height.toFloat())
+            if (edit.behind == Behind.CUT && !before) squares(at)
+            draw(shown, at)
+            if (framed) frame(work.cut(edit), at, Leveled(work.ratio, edit.angle).whole)
         }
-    }) {
-        val shown = if (held && !cutting) s.photo ?: picture else picture
-        val at = fit(this.size, shown.width / shown.height.toFloat(), if (framed) EDGE.toPx() else 0f)
-        if (edit.behind == Behind.CUT && !held) squares(at)
-        draw(shown, at)
-        if (framed) frame(work.cut(edit), at, Leveled(work.ratio, edit.angle).whole)
+        if (!held && !cutting && (lines.isNotEmpty() || live != null)) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = .55f; compositingStrategy = CompositingStrategy.Offscreen }) {
+            val on = spread(size)
+            (lines + listOfNotNull(live)).forEach { l ->
+                val path = Path().apply { l.points.map(on::point).forEachIndexed { n, p -> if (n == 0) { moveTo(p.x, p.y); lineTo(p.x + .1f, p.y) } else lineTo(p.x, p.y) } }
+                drawPath(path, if (live != null && brush != null) brush.color else RED, style = Stroke(2 * l.r * on.scale, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
+}
+
+/** Moving the frame and pulling its corners. */
+private suspend fun PointerInputScope.frame(work: PhotoWork) {
+    val edge = EDGE.toPx()
+    fun scale() = Leveled(work.ratio, work.edit.value.angle).whole.let { fit(size.toSize(), it.width / it.height, edge).width / it.width }
+    var corner: Pair<Int, Int>? = null
+    detectDragGestures(onDragStart = { at ->
+        val c = work.cut()
+        val k = scale()
+        val x = (at.x - size.width / 2f) / k - c.x
+        val y = (at.y - size.height / 2f) / k - c.y
+        val near = 32.dp.toPx() / k
+        // of a small frame the middle stays free for moving
+        val close = abs(abs(x) - c.width / 2) < minOf(near, c.width / 3) || abs(x) > c.width / 2 && abs(x) - c.width / 2 < near
+        val level = abs(abs(y) - c.height / 2) < minOf(near, c.height / 3) || abs(y) > c.height / 2 && abs(y) - c.height / 2 < near
+        corner = if (close && level) (if (x < 0) -1 else 1) to (if (y < 0) -1 else 1) else null
+    }) { change, by ->
+        change.consume()
+        val k = scale()
+        corner?.let { (sx, sy) -> work.pull(sx, sy, by.x / k, by.y / k) } ?: work.move(by.x / k, by.y / k)
     }
 }
 
@@ -302,14 +440,89 @@ private fun Cutting(work: PhotoWork, edit: Retouch) {
     }
 }
 
+/** The other photos that get the same look; the one that is tapped is shown. */
 @Composable
-private fun Background(model: Model, work: PhotoWork, s: Retouched, edit: Retouch) {
+private fun Others(model: Model, work: PhotoWork, item: Item, free: Boolean) {
+    val context = LocalContext.current
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(work.items, { it.id }) { o ->
+            val on = o.id == item.id
+            Picture(remember(o.id, o.version, device) { thumbnail(context, device, o) }, o.name, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp))
+                .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier)
+                .selectable(on, enabled = free, role = Role.RadioButton) { work.show(o) }, ContentScale.Crop)
+        }
+    }
+}
+
+/** Without Studio it says what it is for and how to connect it. */
+@Composable
+private fun connected(model: Model): Boolean {
     val studio by model.home.studio.collectAsStateWithLifecycle()
-    if (work.item.local != null) return Hint(R.string.retouch_back_local)
+    if (studio != null) return true
+    Hint(R.string.retouch_back_studio)
+    OutlinedButton({ model.pages += Page.Computer }, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.studio_connect)) }
+    return false
+}
+
+@Composable
+private fun Buttons(content: @Composable RowScope.() -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), content = content)
+
+@Composable
+private fun Unpatch(work: PhotoWork, s: Retouched, edit: Retouch) {
+    if (edit.patches.isNotEmpty()) OutlinedButton(work::unpatch, enabled = s.phase == null) { Text(stringResource(R.string.editing_back)) }
+}
+
+@Composable
+private fun Eraser(work: PhotoWork, s: Retouched, edit: Retouch, painted: Boolean, brush: Int, onBrush: (Int) -> Unit) {
+    Hint(R.string.eraser_text)
+    Buttons {
+        Button(work::erase, enabled = painted && s.phase == null) { Text(stringResource(R.string.eraser_go)) }
+        OutlinedButton(work::unpaint, enabled = painted && s.phase == null) { Text(stringResource(R.string.line_back)) }
+        Unpatch(work, s, edit)
+    }
+    Slide(R.string.brush_size, brush, 3, 48, 14, onBrush)
+    Hint(R.string.eraser_note)
+}
+
+@Composable
+private fun Words(work: PhotoWork, s: Retouched, edit: Retouch, free: Boolean) {
+    var words by rememberSaveable { mutableStateOf("") }
+    var keep by rememberSaveable { mutableStateOf(true) }
+    val keys = LocalSoftwareKeyboardController.current
+    OutlinedTextField(words, { words = it.take(LONGEST) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text(stringResource(R.string.words_what)) }, placeholder = { Text(stringResource(R.string.words_hint)) }, maxLines = 3)
+    Buttons {
+        IDEAS.forEach { (name, text, stays) ->
+            val full = stringResource(text)
+            FilterChip(words == full, { words = full; keep = stays }, { Text(stringResource(name)) })
+        }
+    }
+    Buttons {
+        Button({ keys?.hide(); work.words(words.trim(), keep) }, enabled = free && s.phase == null && words.isNotBlank()) { Text(stringResource(R.string.words_go)) }
+        Unpatch(work, s, edit)
+    }
+    Box(Modifier.padding(horizontal = 16.dp)) { Choice(R.string.words_keep, keep) { keep = it } }
+    Hint(if (keep) R.string.words_keep_text else R.string.words_all_text)
+    if (!free) Hint(R.string.lines_open)
+}
+
+@Composable
+private fun Colors(work: PhotoWork, s: Retouched, edit: Retouch, free: Boolean) {
+    val on = edit.patches.any { it.colors }
+    Hint(R.string.colors_text)
+    Buttons {
+        Button(work::colors, enabled = free && s.phase == null) { Text(stringResource(if (on) R.string.colors_again else R.string.colors_go)) }
+        Unpatch(work, s, edit)
+    }
+    if (on) Slide(R.string.colors_strength, edit.tint, 0, 100, 80, work::tint)
+    Hint(if (free) R.string.colors_note else R.string.lines_open)
+}
+
+@Composable
+private fun Background(work: PhotoWork, s: Retouched, edit: Retouch, brush: Int, onBrush: (Int) -> Unit, add: Boolean?, onAdd: (Boolean?) -> Unit) {
     if (s.mask == null) {
-        Hint(if (studio == null) R.string.retouch_back_studio else R.string.retouch_back_text)
-        if (studio == null) OutlinedButton({ model.pages += Page.Computer }, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.studio_connect)) }
-        else Button(work::find, Modifier.padding(horizontal = 16.dp), enabled = s.phase == null) { Text(stringResource(R.string.retouch_find)) }
+        Hint(R.string.retouch_back_text)
+        Button(work::find, Modifier.padding(horizontal = 16.dp), enabled = s.phase == null) { Text(stringResource(R.string.retouch_find)) }
         return
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(work::other) }
@@ -317,10 +530,10 @@ private fun Background(model: Model, work: PhotoWork, s: Retouched, edit: Retouc
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         listOf(Behind.NOTHING to R.string.behind_nothing, Behind.BLUR to R.string.behind_blur, Behind.GRAY to R.string.behind_gray, Behind.COLOR to R.string.behind_color,
             Behind.PHOTO to R.string.behind_photo, Behind.CUT to R.string.behind_cut).forEach { (b, name) ->
-            FilterChip(b == edit.behind, { if (b == Behind.PHOTO && s.other == null) choose() else work.behind(b) }, { Text(stringResource(name)) })
+            FilterChip(b == edit.behind, { if (b == Behind.PHOTO && s.other == null) choose() else { work.behind(b); onAdd(null) } }, { Text(stringResource(name)) })
         }
     }
-    when (edit.behind) {
+    if (add == null) when (edit.behind) {
         Behind.BLUR -> Slide(R.string.retouch_blur, edit.blur, 1, 100, 45, work::blur)
         Behind.COLOR -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 4.dp), Arrangement.spacedBy(10.dp)) {
             COLORS.forEachIndexed { n, c ->
@@ -333,5 +546,14 @@ private fun Background(model: Model, work: PhotoWork, s: Retouched, edit: Retouc
         Behind.PHOTO -> OutlinedButton(::choose, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.retouch_other)) }
         Behind.CUT -> Hint(R.string.retouch_cut_out)
         else -> Hint(R.string.retouch_back_same)
+    }
+    Text(stringResource(R.string.mask_correct), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleSmall)
+    Buttons {
+        listOf(true to R.string.mask_add, false to R.string.mask_take).forEach { (way, name) -> FilterChip(add == way, { onAdd(if (add == way) null else way) }, { Text(stringResource(name)) }) }
+        if (add != null) TextButton(work::unpaint, enabled = edit.strokes.isNotEmpty()) { Text(stringResource(R.string.line_back)) }
+    }
+    if (add != null) {
+        Slide(R.string.brush_size, brush, 3, 48, 14, onBrush)
+        Hint(R.string.mask_text)
     }
 }

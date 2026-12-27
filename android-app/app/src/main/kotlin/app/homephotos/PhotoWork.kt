@@ -8,15 +8,18 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
-import app.homephotos.core.CutoutFailed
 import app.homephotos.core.Dates
 import app.homephotos.core.DeviceException
 import app.homephotos.core.EditFailed
+import app.homephotos.core.EditingFailed
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
+import app.homephotos.core.Line
 import app.homephotos.core.LocalFile
+import app.homephotos.core.Patch
 import app.homephotos.core.Problem
+import app.homephotos.core.Step
 import app.homephotos.core.Stopped
 import app.homephotos.core.Studio
 import app.homephotos.core.Tint
@@ -40,32 +43,64 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** [picture] is the changed photo, or all of it before cutting. [phase] is what is being done right now, null when nothing is. */
-data class Retouched(val photo: Bitmap? = null, val picture: Bitmap? = null, /** The picture is of the whole photo, for the frame. */ val whole: Boolean = false, val looks: Map<Tint, Bitmap> = emptyMap(),
-                     val mask: Bitmap? = null, val other: Bitmap? = null, val phase: Int? = null, val part: Float = 0f, val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null)
+data class Retouched(/** As it was opened, and with what Studio painted on it. */ val first: Bitmap? = null, val photo: Bitmap? = null,
+                     val picture: Bitmap? = null, /** The picture is of the whole photo, for the frame. */ val whole: Boolean = false, val looks: Map<Tint, Bitmap> = emptyMap(),
+                     val mask: Bitmap? = null, val other: Bitmap? = null, val phase: Int? = null, val part: Float = 0f, /** The phase can be stopped. */ val stops: Boolean = false,
+                     val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null)
+
+/** How saving more photos at once goes: [done] of [all], those that needed no change and those that failed. */
+data class Report(val done: Int, val all: Int, val same: Int = 0, val failed: Int = 0, val over: Boolean = false)
+
+private class Halted : Exception()
 
 /**
- * Changes one photo and saves the result as a new one; the original is never touched. Everything is counted in the phone, only the foreground
- * is found by Studio. It lives as long as its page.
+ * Changes one photo, or the look of more [items] at once, and saves the results as new ones; the originals are never touched. Everything is
+ * counted in the phone, only what needs to understand or paint a photo is done by Studio. It lives as long as its page.
  */
-class PhotoWork(private val home: Home, private val scope: CoroutineScope, val item: Item, private val trouble: (DeviceException) -> StudioTrouble, private val say: (Int) -> Unit) {
+class PhotoWork(private val home: Home, private val scope: CoroutineScope, val items: List<Item>, private val trouble: (DeviceException) -> StudioTrouble, private val say: (Int) -> Unit) {
+    private val _shown = MutableStateFlow(items[0])
+    /** The one that is on the screen. */
+    val shown = _shown.asStateFlow()
+    val item get() = _shown.value
+    val many get() = items.size > 1
     private val _state = MutableStateFlow(Retouched())
     val state = _state.asStateFlow()
     private val _edit = MutableStateFlow(Retouch())
     val edit = _edit.asStateFlow()
     val framing = MutableStateFlow(false)
+    /** The mask is being corrected, so it has to be seen. */
+    val masking = MutableStateFlow(false)
+    private val _lines = MutableStateFlow(emptyList<Line>())
+    /** What is to be erased. */
+    val lines = _lines.asStateFlow()
     /** What is in the last saved copy. */
     private var saved = Retouch()
-    val changed get() = _edit.value.let { it.copy(before = null) != saved && !it.same }
+    /** A copy would look the same. For more photos that is known only when each of them is looked at, if it is set by the photo. */
+    fun same(e: Retouch) = e.same && !(many && e.auto != null)
+    val changed get() = _lines.value.isNotEmpty() || _edit.value.let { it.copy(auto = null) != saved && !same(it) }
 
     @Volatile private var closed = false
+    @Volatile private var halted = false
     private var drawing: Job? = null
-    private var finding: Job? = null
-    private var job: String? = null         // the mark of the open photo in Studio
+    private var working: Job? = null
+    @Volatile private var job: String? = null         // the mark of the open photo in Studio
     private var layers: Pair<List<Any?>, Backdrop>? = null
+    private var corrected: Pair<Pair<Bitmap, List<Line>>, Bitmap>? = null
+    /** The foreground found for each set of patches, so that taking one back is quick. */
+    private val masks = mutableMapOf<List<Int>, Bitmap>()
+    private val patches = File(home.context.cacheDir, "patches")
 
     val ratio get() = _state.value.photo?.let { it.width.toFloat() / it.height } ?: item.ratio
 
     init {
+        open()
+    }
+
+    /** Shows another one of the photos; the look and the sliders stay. */
+    fun show(other: Item) {
+        if (other.id == item.id || _state.value.phase != null) return
+        _shown.value = other
+        _state.update { Retouched(report = it.report) }
         open()
     }
 
@@ -77,61 +112,92 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 load()
             } catch (e: IOException) {
                 home.journal.add("Retouch: ${Journal.brief(e)}")
-                _state.update { it.copy(trouble = R.string.retouch_no_photo) }
+                _state.update { it.copy(trouble = if (e is EditFailed) R.string.retouch_edited else R.string.retouch_no_photo) }
                 return@launch
             }
-            combine(_edit, framing, _state) { e, whole, s -> Triple(e, whole, s.mask to s.other) }.distinctUntilChanged().conflate().collect { (e, whole, _) ->
-                val picture = withContext(Dispatchers.Default) { draw(e, whole) }
+            combine(_edit, framing, masking, _state) { e, whole, red, s -> listOf(e, whole, red, s.photo, s.mask, s.other) }.distinctUntilChanged().conflate().collect { key ->
+                val whole = key[1] as Boolean
+                val picture = withContext(Dispatchers.Default) { draw(key[0] as Retouch, whole, key[2] as Boolean) }
                 _state.update { it.copy(picture = picture, whole = whole) }
             }
         }
     }
 
-    private suspend fun load() {
+    private suspend fun preview(of: Item): Bitmap {
         val link = home.link.value ?: throw IOException("No device")
-        val photo = picture(home.context as Application, link, item, SHOWN, SHOWN).fit(SHOWN)
+        if (of.local == null && withContext(Dispatchers.IO) { link.turner.turned(of.id) } == null) throw EditFailed(Problem.EDITED_ELSEWHERE)
+        return picture(home.context as Application, link, of, SHOWN, SHOWN).fit(SHOWN)
+    }
+
+    private suspend fun load() {
+        val photo = preview(item)
+        base(photo, photo)
+        _edit.update { e -> if (e.auto == null) e else e.follow(photo) }
+    }
+
+    private suspend fun base(first: Bitmap, photo: Bitmap) {
         val small = photo.fit(LOOK)
         val looks = withContext(Dispatchers.Default) {
             Tint.entries.associateWith { render(small, 0, Retouch(Tune(it)), Leveled(small.width.toFloat() / small.height, 0f).whole, null, small.width, small.height) }
         }
-        _state.update { it.copy(photo = photo, looks = looks) }
+        _state.update { it.copy(first = first, photo = photo, looks = looks) }
     }
 
-    private fun draw(e: Retouch, whole: Boolean): Bitmap {
+    private fun draw(e: Retouch, whole: Boolean, red: Boolean): Bitmap {
         val photo = _state.value.photo!!
         val frame = if (whole) Leveled(ratio, e.angle).whole else cut(e)
         val k = SHOWN / maxOf(frame.width, frame.height)
         val (w, h) = maxOf(1, (frame.width * k).roundToInt()) to maxOf(1, (frame.height * k).roundToInt())
-        return render(photo, 0, e, frame, backdrop(e, photo, LAYERS), w, h, open = whole)
+        val mask = mask(e)
+        return render(photo, 0, e, frame, if (red) null else backdrop(e, photo, mask, LAYERS), w, h, open = whole, red = mask.takeIf { red })
     }
 
-    private fun backdrop(e: Retouch, photo: Bitmap, size: Int): Backdrop? {
-        val s = _state.value
-        val mask = s.mask ?: return null
-        if (e.behind == Behind.NOTHING) return null
+    @Synchronized
+    private fun mask(e: Retouch): Bitmap? {
+        val found = _state.value.mask ?: return null
+        corrected?.takeIf { it.first.first === found && it.first.second == e.strokes }?.let { return it.second }
+        return correct(found, e.strokes).also { corrected = found to e.strokes to it }
+    }
+
+    private fun backdrop(e: Retouch, photo: Bitmap, mask: Bitmap?, size: Int): Backdrop? {
+        if (mask == null || e.behind == Behind.NOTHING) return null
+        val other = _state.value.other
         val blur = e.blur.takeIf { e.behind == Behind.BLUR }
-        val key = listOf(photo, mask, blur, s.other, size)
-        layers?.takeIf { it.first == key }?.let { return it.second }
-        return backdrop(photo, mask, blur, s.other, size).also { if (size == LAYERS) layers = key to it }
+        val key = listOf(photo, mask, blur, other)
+        if (size == LAYERS) layers?.takeIf { it.first == key }?.let { return it.second }
+        return backdrop(photo, mask, blur, other, size).also { if (size == LAYERS) layers = key to it }
     }
 
     fun cut(e: Retouch = _edit.value): Cut = e.cut ?: Leveled(ratio, e.angle).largest(e.shape.of(ratio) ?: ratio)
 
     // ---- what the user does ----
     fun tune(what: (Tune) -> Tune) = _edit.update { it.copy(tune = what(it.tune)) }
+
     /** Sets the sliders by the photo inside the frame; for the second time puts them back. */
     fun auto() {
         val photo = _state.value.photo ?: return
         val now = _edit.value
-        _edit.value = if (now.before != null) now.copy(tune = now.before.copy(tint = now.tune.tint, strength = now.tune.strength, corners = now.tune.corners), before = null) else {
-            val c = cut(now)
-            val k = 256 / maxOf(c.width, c.height)
-            val b = render(photo, 0, now.copy(tune = Tune()), c, null, maxOf(1, (c.width * k).roundToInt()), maxOf(1, (c.height * k).roundToInt()))
-            val tune = autoTune(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }, now.tune)
-            _state.update { it.copy(note = if (tune.copy(tint = Tint.NONE, corners = 0).plain) R.string.retouch_auto_nothing else null) }
-            now.copy(tune = tune, before = now.tune)
-        }
+        _edit.value = if (now.auto != null) now.copy(tune = now.auto.before.copy(tint = now.tune.tint, strength = now.tune.strength, corners = now.tune.corners), auto = null)
+        else now.suited(photo).let { base -> now.copy(tune = base, auto = Auto(now.tune, base)) }
+        _state.update { it.copy(note = if (_edit.value.auto?.base?.copy(tint = Tint.NONE, corners = 0)?.plain == true) R.string.retouch_auto_nothing else null) }
     }
+
+    private fun Retouch.suited(photo: Bitmap): Tune {
+        val c = cut ?: (photo.width.toFloat() / photo.height).let { Leveled(it, angle).largest(shape.of(it) ?: it) }
+        val k = 256 / maxOf(c.width, c.height)
+        val b = render(photo, 0, copy(tune = Tune()), c, null, maxOf(1, (c.width * k).roundToInt()), maxOf(1, (c.height * k).roundToInt()))
+        return autoTune(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }, tune)
+    }
+
+    /** Suits another photo, with what the user has moved since on top. */
+    private fun Retouch.follow(photo: Bitmap): Retouch {
+        val old = auto?.base ?: return this
+        val new = suited(photo)
+        fun on(what: (Tune) -> Int) = (what(new) + what(tune) - what(old)).coerceIn(-100, 100)
+        return copy(tune = tune.copy(light = on(Tune::light), contrast = on(Tune::contrast), highlights = on(Tune::highlights), shadows = on(Tune::shadows),
+            warmth = on(Tune::warmth), saturation = on(Tune::saturation)), auto = auto.copy(base = new))
+    }
+
     fun shape(s: Shape) = _edit.update { it.copy(shape = s, cut = if (s == Shape.FREE) it.cut else null) }
     fun level(angle: Float) = _edit.update { it.copy(angle = angle, cut = it.cut?.let { c -> Leveled(ratio, angle).keep(c) }) }
     fun move(x: Float, y: Float) = _edit.update { it.copy(cut = Leveled(ratio, it.angle).move(cut(it), x, y)) }
@@ -139,8 +205,22 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     fun behind(b: Behind) = _edit.update { it.copy(behind = b) }
     fun blur(v: Int) = _edit.update { it.copy(blur = v) }
     fun color(c: Int) = _edit.update { it.copy(behind = Behind.COLOR, color = c) }
+    fun tint(v: Int) = _edit.update { it.copy(tint = v) }
+
+    /** A finished line: a correction of the foreground, or what is to be erased. */
+    fun paint(line: Line) = if (masking.value) _edit.update { it.copy(strokes = it.strokes + line) } else _lines.update { it + line }
+    fun unpaint() = if (masking.value) _edit.update { it.copy(strokes = it.strokes.dropLast(1)) } else _lines.update { it.dropLast(1) }
+    fun clearLines() {
+        _lines.value = emptyList()
+    }
+
     fun startOver() {
+        val s = _state.value
         _edit.value = Retouch()
+        _lines.value = emptyList()
+        masking.value = false
+        if (s.photo !== s.first) scope.launch { base(s.first!!, s.first) }
+        _state.update { it.copy(mask = masks[emptyList()], note = null, trouble = null) }
     }
 
     /** Another photo to put behind the foreground. */
@@ -155,81 +235,203 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         }
     }
 
-    // ---- the foreground, found by Studio ----
-    fun find() {
+    // ---- what Studio does ----
+    private suspend fun <T> ask(what: () -> T): T = withContext(Dispatchers.IO) { what() }
+    private val used get() = _edit.value.patches.map { it.id }
+
+    /** One work at a time. What it has to say when it is done is a [note]. */
+    private fun work(note: Int?, what: suspend (Studio) -> Unit) {
         val studio = home.studio.value ?: return
-        if (finding?.isActive == true || _state.value.phase != null) return
-        finding = scope.launch {
-            _state.update { it.copy(phase = R.string.retouch_studio_load, part = 0f, trouble = null, note = null) }
-            val why = try {
-                val mask = search(studio)
-                _state.update { it.copy(mask = mask) }
-                null
-            } catch (e: CutoutFailed) {
-                home.journal.add("Cutout: ${e.why}")
-                e.text
+        if (working?.isActive == true || _state.value.phase != null) return
+        halted = false
+        _state.update { it.copy(phase = R.string.retouch_studio_load, part = 0f, stops = true, trouble = null, note = null) }
+        working = scope.launch {
+            var why: Int? = null
+            var said: Int? = null
+            try {
+                try {
+                    what(studio)
+                } catch (e: EditingFailed) {
+                    // Studio was restarted; without patches nothing is lost by opening the photo again
+                    if (e.why != "gone" || used.isNotEmpty()) throw e
+                    job = null
+                    what(studio)
+                }
+                said = note
+            } catch (_: Halted) {
+                // by the user
+            } catch (_: Stopped) {
+                // by the user, while the photo was being sent
+            } catch (e: EditingFailed) {
+                home.journal.add("Editing: ${e.why}")
+                why = e.text
             } catch (e: DeviceException) {
-                trouble(e).text
+                why = trouble(e).text
             } catch (e: IOException) {
-                home.journal.add("Cutout: ${Journal.brief(e)}")
-                R.string.retouch_not_found
+                home.journal.add("Editing: ${Journal.brief(e)}")
+                why = R.string.editing_failed
             }
-            _state.update { it.copy(phase = null, trouble = why) }
+            _state.update { it.copy(phase = null, stops = false, trouble = why, note = said) }
         }
     }
 
-    private suspend fun <T> ask(what: () -> T): T = withContext(Dispatchers.IO) { what() }
-
-    private suspend fun search(studio: Studio): Bitmap {
+    /** The mark of the photo in Studio, where it gets opened first. */
+    private suspend fun ready(studio: Studio): String {
+        job?.let { return it }
+        masks.clear()
+        val local = item.local
+        if (local != null) _state.update { it.copy(phase = R.string.retouch_studio_send) }
         // the mark has to be known even when the page is left meanwhile, otherwise the photo would stay open in Studio
-        val mark = ask { studio.cutoutStart(item.id, home.pairing?.who?.serial.orEmpty()).also { job = it; if (closed) leave() } }
+        return ask {
+            val mark = if (local != null) studio.editSend(local.file, { halted || closed }) { p -> _state.update { it.copy(part = p) } }
+            else studio.editOpen(item.id, home.pairing?.who?.serial.orEmpty())
+            job = mark
+            if (closed) leave()
+            mark
+        }.also { wait(studio, it, Step.OPEN, R.string.retouch_studio_load) }
+    }
+
+    /** Waits until the [step] is done. */
+    private suspend fun wait(studio: Studio, mark: String, step: Step, label: Int): Patch? {
         var silent = 0
         while (true) {
-            val (phase, part) = try {
-                ask { studio.cutoutState(mark) }.also { silent = 0 }
+            if (halted) throw Halted()
+            val s = try {
+                ask { studio.editState(mark, step) }.also { silent = 0 }
             } catch (e: DeviceException) {
                 if (e.status != 0 || ++silent > 5) throw e      // a moment without the Wi-Fi is not the end of the work
-                null to 0f
+                null
             }
-            if (phase == "done") break
-            if (phase == "error" || phase == "stopped") throw CutoutFailed("failed")
-            if (phase != null) _state.update { it.copy(phase = PHASES[phase] ?: R.string.retouch_studio_find, part = part) }
+            when (s?.phase) {
+                "done" -> return s.patch
+                "stopped" -> throw Halted()
+                null -> {}
+                else -> _state.update { it.copy(phase = PHASES[s.phase] ?: label, part = s.part) }
+            }
             delay(1000)
-        }
-        return ask {
-            val file = File.createTempFile("mask", ".png", home.context.cacheDir)
-            try {
-                studio.cutoutMask(mark, file)
-                val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.path, size)
-                var less = 1
-                while (maxOf(size.outWidth, size.outHeight) / less > MASK) less *= 2
-                BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = less }) ?: throw IOException("Not a mask")
-            } finally {
-                file.delete()
-            }
         }
     }
 
-    private fun leave() {
+    private suspend fun <T> fetch(what: (File) -> Unit, read: (File) -> T): T = ask {
+        val file = File.createTempFile("mask", ".png", home.context.cacheDir)
+        try {
+            what(file)
+            read(file)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private suspend fun front(studio: Studio): Bitmap {
+        val mark = ready(studio)
+        val on = used
+        ask { studio.editFront(mark, on) }
+        wait(studio, mark, Step.FRONT, R.string.retouch_studio_find)
+        return fetch({ studio.editMask(mark, it) }) { file ->
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, size)
+            var less = 1
+            while (maxOf(size.outWidth, size.outHeight) / less > MASK) less *= 2
+            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = less }) ?: throw IOException("Not a mask")
+        }.also { masks[on] = it }
+    }
+
+    fun find() = work(null) { studio ->
+        val mask = front(studio)
+        _state.update { it.copy(mask = mask) }
+    }
+
+    /** Has a patch painted and puts it on the photo in place of the last [instead] ones. */
+    private fun patch(step: Step, label: Int, note: Int, instead: Int = 0, start: (Studio, String, List<Int>) -> Unit) = work(note) { studio ->
+        val mark = ready(studio)
+        val kept = _edit.value.patches.dropLast(instead)
+        ask { start(studio, mark, kept.map { it.id }) }
+        val new = wait(studio, mark, step, label) ?: throw IOException("No patch")
+        _state.update { it.copy(phase = R.string.retouch_studio_fetch, part = 0f, stops = false) }
+        ask {
+            patches.mkdirs()
+            studio.editPatch(mark, new.id, file(new))
+        }
+        if (step == Step.ERASE) _lines.value = emptyList()
+        val before = _state.value.mask
+        _edit.update { it.copy(patches = kept + new) }
+        relay()
+        if (before == null) return@work
+        // only the colors have changed, so everything stays in its place
+        if (step == Step.COLORS) masks[used] = before else refresh(studio)
+    }
+
+    private fun file(p: Patch) = patches.resolve("${p.id}.png")
+
+    /** Puts the patches on the photo again. */
+    private suspend fun relay() {
+        val first = _state.value.first ?: return
+        val on = _edit.value.patches
+        base(first, if (on.isEmpty()) first else ask { first.copy(Bitmap.Config.ARGB_8888, true).also { lay(it, 0, on, ::read) } })
+    }
+
+    private fun read(p: Patch, most: Long) = decode(ImageDecoder.createSource(file(p)), most)
+
+    /** The mask belongs to the photo before the change, so without a new one there is none. */
+    private suspend fun refresh(studio: Studio) {
+        _state.update { it.copy(mask = null, stops = true) }
+        val mask = masks[used] ?: front(studio)
+        _state.update { it.copy(mask = mask) }
+    }
+
+    fun erase() {
+        val what = _lines.value
+        if (what.isNotEmpty()) patch(Step.ERASE, R.string.eraser_run, R.string.eraser_done) { studio, mark, after -> studio.editErase(mark, what, after) }
+    }
+
+    fun words(text: String, keep: Boolean) = patch(Step.WORDS, R.string.words_run, R.string.words_done) { studio, mark, after -> studio.editWords(mark, text, keep, after) }
+
+    /** Another try replaces the colors of the one before. */
+    fun colors() = patch(Step.COLORS, R.string.colors_run, R.string.colors_done, if (_edit.value.patches.lastOrNull()?.colors == true) 1 else 0) { studio, mark, after -> studio.editColors(mark, after) }
+
+    /** Takes back the last thing that Studio painted. */
+    fun unpatch() {
+        if (_state.value.phase != null || _edit.value.patches.isEmpty()) return
+        val had = _state.value.mask != null
+        _edit.update { it.copy(patches = it.patches.dropLast(1)) }
+        val known = masks[used]
+        _state.update { it.copy(mask = known, note = null, trouble = null) }
+        if (had && known == null) work(null) { studio ->
+            relay()
+            refresh(studio)
+        } else scope.launch { relay() }
+    }
+
+    fun stop() {
+        halted = true
         val mark = job ?: return
+        tell { it.editStop(mark) }
+    }
+
+    private fun tell(what: (Studio) -> Unit) {
         val studio = home.studio.value ?: return
-        job = null
         scope.launch(Dispatchers.IO) {
             try {
-                studio.cutoutStop(mark)
+                what(studio)
             } catch (_: DeviceException) {
                 // it was over already, or the computer is off
             }
         }
     }
 
+    private fun leave() {
+        val mark = job ?: return
+        job = null
+        tell { it.editClose(mark) }
+    }
+
     /** The page is gone. A copy that is just being saved gets saved. */
     fun close() {
         closed = true
         drawing?.cancel()
-        finding?.cancel()
+        working?.cancel()
         leave()
+        if (!_state.value.saving) scope.launch(Dispatchers.IO) { patches.deleteRecursively() }
     }
 
     // ---- saving ----
@@ -237,78 +439,125 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     fun save(toDevice: Boolean) {
         val e = _edit.value
         val s = _state.value
-        val link = home.link.value ?: return
-        if (s.phase != null || e.same) return
+        if (s.phase != null || same(e) || _lines.value.isNotEmpty()) return
+        if (many) return saveAll(e, toDevice)
         _state.update { it.copy(phase = R.string.retouch_load, part = 0f, saving = true, trouble = null, note = null) }
         scope.launch {
-            val dir = File(home.context.cacheDir, "retouch")
-            val (note, why) = try {
-                withContext(Dispatchers.IO) {
-                    dir.deleteRecursively()
-                    dir.mkdirs()
-                    val source = dir.resolve("original")
-                    val turn = item.local?.let { l -> l.file.open().use { from -> source.outputStream().use { from.copyTo(it) } }; 0 }
-                        ?: link.turner.original(item.id, source) { false }
-                    _state.update { it.copy(phase = R.string.retouch_draw) }
-                    val (made, smaller) = make(e, s, source, turn, dir)
-                    _state.update { it.copy(phase = R.string.retouch_send) }
-                    val spot = if (item.local == null) link.library.spot(item.id) else null
-                    if (e.behind != Behind.CUT) dress(made, source, item.shot, spot)
-                    if (toDevice) {
-                        home.put(Made(made, made.mime), item.shot?.let { Dates.fromWall(it) } ?: 0) ?: return@withContext null to R.string.retouch_busy
-                    } else saveToGallery(home.context as Application, made.name, made.mime) { out -> made.inputStream().use { it.copyTo(out) } }
-                    (if (smaller) R.string.retouch_smaller else if (toDevice) R.string.retouch_sent else R.string.retouch_saved) to null
-                }
-            } catch (x: EditFailed) {
-                null to if (x.problem == Problem.EDITED_ELSEWHERE) R.string.retouch_edited else R.string.retouch_failed
-            } catch (x: IOException) {
-                home.journal.add("Retouch, saving: ${Journal.brief(x)}")
-                null to if (toDevice && x is DeviceException) R.string.retouch_not_sent else R.string.retouch_failed
-            } catch (_: Stopped) {
-                null to R.string.retouch_failed
-            } catch (_: OutOfMemoryError) {
-                home.journal.add("Retouch, saving: no memory")
-                null to R.string.retouch_memory
-            } finally {
-                withContext(Dispatchers.IO) { dir.deleteRecursively() }
-            }
-            if (note != null) saved = e.copy(before = null)
+            val (note, why) = put(item, e, mask(e), s.other, toDevice)
+            if (note != null) saved = e.copy(auto = null)
             _state.update { it.copy(phase = null, saving = false, note = note, trouble = why) }
-            if (closed) (note ?: why)?.let(say)
+            if (closed) {
+                (note ?: why)?.let(say)
+                withContext(Dispatchers.IO) { patches.deleteRecursively() }
+            }
             if (note != null && toDevice) withContext(Dispatchers.IO) { home.refresh() }
+        }
+    }
+
+    /** One after another, with a rest in between. Ends after three failures in a row. */
+    private fun saveAll(e: Retouch, toDevice: Boolean) {
+        halted = false
+        _state.update { it.copy(phase = R.string.retouch_load, part = 0f, saving = true, stops = true, trouble = null, note = null, report = Report(0, items.size)) }
+        scope.launch {
+            var r = Report(0, items.size)
+            var row = 0
+            var why: Int? = null
+            for ((n, one) in items.withIndex()) {
+                if (halted || row >= 3) break
+                if (n > 0) delay(1000)
+                _state.update { it.copy(phase = R.string.retouch_load, part = n / items.size.toFloat(), report = r) }
+                val own = try {
+                    if (e.auto == null) e else preview(one).let { p -> withContext(Dispatchers.Default) { e.follow(p) } }
+                } catch (x: IOException) {
+                    home.journal.add("Retouch: ${Journal.brief(x)}")
+                    null
+                }
+                if (own != null && own.same) {
+                    r = r.copy(same = r.same + 1)
+                    row = 0
+                    continue
+                }
+                val (note, bad) = if (own == null) null to R.string.retouch_no_photo else put(one, own, null, null, toDevice)
+                if (note != null) row = 0 else row++
+                r = if (note != null) r.copy(done = r.done + 1) else r.copy(failed = r.failed + 1)
+                bad?.let { why = it }
+                if (bad == R.string.retouch_busy) break
+            }
+            if (r.done + r.same == items.size) saved = e.copy(auto = null)
+            _state.update { it.copy(phase = null, saving = false, stops = false, trouble = why, report = r.copy(over = true)) }
+            if (closed) say(if (r.failed == 0 && r.done + r.same == items.size) R.string.retouch_all_saved else R.string.retouch_not_all)
+            if (r.done > 0 && toDevice) withContext(Dispatchers.IO) { home.refresh() }
+        }
+    }
+
+    /** Makes and saves one photo. Returns what to say, either about the success or about the failure. */
+    private suspend fun put(one: Item, e: Retouch, mask: Bitmap?, other: Bitmap?, toDevice: Boolean): Pair<Int?, Int?> {
+        val link = home.link.value ?: return null to R.string.retouch_failed
+        val dir = File(home.context.cacheDir, "retouch")
+        fun phase(what: Int) = _state.update { it.copy(phase = what) }
+        return try {
+            withContext(Dispatchers.IO) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                val source = dir.resolve("original")
+                val turn = one.local?.let { l -> l.file.open().use { from -> source.outputStream().use { from.copyTo(it) } }; 0 }
+                    ?: link.turner.original(one.id, source) { false }
+                phase(R.string.retouch_draw)
+                val (made, smaller) = make(one, e, mask, other, source, turn, dir)
+                phase(R.string.retouch_send)
+                val spot = if (one.local == null) link.library.spot(one.id) else null
+                if (e.behind != Behind.CUT) dress(made, source, one.shot, spot)
+                if (toDevice) {
+                    home.put(Made(made, made.mime), one.shot?.let { Dates.fromWall(it) } ?: 0) ?: return@withContext null to R.string.retouch_busy
+                } else saveToGallery(home.context as Application, made.name, made.mime) { out -> made.inputStream().use { it.copyTo(out) } }
+                (if (smaller) R.string.retouch_smaller else if (toDevice) R.string.retouch_sent else R.string.retouch_saved) to null
+            }
+        } catch (x: EditFailed) {
+            null to if (x.problem == Problem.EDITED_ELSEWHERE) R.string.retouch_edited else R.string.retouch_failed
+        } catch (x: IOException) {
+            home.journal.add("Retouch, saving: ${Journal.brief(x)}")
+            null to if (toDevice && x is DeviceException) R.string.retouch_not_sent else R.string.retouch_failed
+        } catch (_: Stopped) {
+            null to R.string.retouch_failed
+        } catch (_: OutOfMemoryError) {
+            home.journal.add("Retouch, saving: no memory")
+            null to R.string.retouch_memory
+        } finally {
+            withContext(Dispatchers.IO) { dir.deleteRecursively() }
         }
     }
 
     private val File.mime get() = if (extension == "png") "image/png" else "image/jpeg"
 
     /** Makes the file, and says whether it had to be smaller than the original because of the memory. */
-    private fun make(e: Retouch, s: Retouched, source: File, turn: Int, dir: File): Pair<File, Boolean> {
+    private fun make(one: Item, e: Retouch, mask: Bitmap?, other: Bitmap?, source: File, turn: Int, dir: File): Pair<File, Boolean> {
         val memory = ActivityManager.MemoryInfo().also { home.context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        // the photo and the result, with something left for the rest
+        // the photo and the result or a patch, with something left for the rest
         val most = ((memory.availMem - memory.threshold) / 12).coerceIn(LEAST, MOST)
         var full = 0L
         val photo = decode(ImageDecoder.createSource(source), most) { full = it }
+        if (e.patches.isNotEmpty()) lay(photo, turn, e.patches, ::read)
         val side = turn % 180 != 0
         val width = if (side) photo.height else photo.width
         val height = if (side) photo.width else photo.height
         val long = maxOf(width, height)
-        val back = if (e.behind == Behind.NOTHING || s.mask == null) null else {
+        val back = if (e.behind == Behind.NOTHING || mask == null) null else {
             val k = minOf(1f, SAVED_LAYERS / long.toFloat())
             val upright = Leveled(width.toFloat() / height, 0f)
             val small = render(photo, turn, Retouch(), upright.whole, null, maxOf(1, (width * k).roundToInt()), maxOf(1, (height * k).roundToInt()))
-            backdrop(small, s.mask, e.blur.takeIf { e.behind == Behind.BLUR }, s.other, SAVED_LAYERS)
+            backdrop(small, mask, e.blur.takeIf { e.behind == Behind.BLUR }, other, SAVED_LAYERS)
         }
-        val frame = cut(e)
+        val frame = e.cut ?: (width.toFloat() / height).let { Leveled(it, e.angle).largest(e.shape.of(it) ?: it) }
         val out = render(photo, turn, e, frame, back, maxOf(1, (frame.width * long).roundToInt()), maxOf(1, (frame.height * long).roundToInt()))
         val png = e.behind == Behind.CUT
-        val name = item.name.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').ifBlank { "${item.id}" }
+        val name = one.name.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').replace(Regex("_(upraveno|edited)$"), "").ifBlank { "${one.id}" }
         val file = dir.resolve(name + "_" + home.context.getString(R.string.retouch_file) + if (png) ".png" else ".jpg")
         file.outputStream().use { if (!out.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 94, it)) throw IOException("Not saved") }
         return file to (full > most)
     }
 
     private companion object {
-        const val SHOWN = 1100
+        const val SHOWN = 1400
         const val LOOK = 160
         const val LAYERS = 600
         const val SAVED_LAYERS = 1000
@@ -331,7 +580,7 @@ private class Made(private val file: File, override val mime: String) : LocalFil
 }
 
 /** Nothing would be different. A frame around the whole photo counts as a change, it is hardly ever set by chance. */
-val Retouch.same get() = tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && (shape == Shape.FREE || shape == Shape.ORIGINAL)
+val Retouch.same get() = tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
 
 private fun Bitmap.fit(size: Int): Bitmap {
     val k = size / maxOf(width, height).toFloat()
@@ -339,10 +588,18 @@ private fun Bitmap.fit(size: Int): Bitmap {
     return if (k >= 1) b else Bitmap.createScaledBitmap(b, maxOf(1, (width * k).roundToInt()), maxOf(1, (height * k).roundToInt()), true)
 }
 
-private val CutoutFailed.text get() = when (why) {
+private val EditingFailed.text get() = when (why) {
     "no_ai" -> R.string.repair_no_ai
     "format" -> R.string.retouch_studio_format
-    "gone" -> R.string.repair_gone
-    "old" -> R.string.repair_old
-    else -> R.string.retouch_not_found
+    "large" -> R.string.editing_large
+    "gone" -> R.string.editing_gone
+    "old" -> R.string.editing_old
+    "busy" -> R.string.editing_busy
+    "much" -> R.string.editing_much
+    "naked" -> R.string.editing_naked
+    "child" -> R.string.editing_child
+    "bare" -> R.string.editing_bare
+    "memory" -> R.string.repair_memory
+    "download" -> R.string.editing_download
+    else -> R.string.editing_failed
 }

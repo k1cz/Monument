@@ -11,12 +11,16 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonArray
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -48,8 +52,17 @@ data class RepairState(val phase: String, val part: Float, val error: String?, v
 /** Studio understood but did not do it, [why] is one of the words in its phone_link.py. */
 class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
 
-/** The same for finding the foreground of a photo. */
-class CutoutFailed(val why: String) : DeviceException("Cutout: $why", 200)
+/** The same for changes of a photo. */
+class EditingFailed(val why: String) : DeviceException("Editing: $why", 200)
+
+/** What Studio can do with an open photo. */
+enum class Step(internal val word: String) { OPEN("load"), FRONT("cut"), ERASE("erase"), WORDS("redraw"), COLORS("color") }
+
+/** A piece of a photo painted by Studio: where it belongs on the photo of [photoWidth] x [photoHeight] points. [colors] only add color. */
+data class Patch(val id: Int, val x: Int, val y: Int, val width: Int, val height: Int, val photoWidth: Int, val photoHeight: Int, val colors: Boolean = false)
+
+/** The [phase] "done" means that the mask or the [patch] is ready. */
+class Edited(val phase: String, val part: Float, val patch: Patch?)
 
 /** The same for highlights. */
 class FilmFailed(val why: String) : DeviceException("Film: $why", 200)
@@ -257,25 +270,97 @@ class Studio(val pairing: StudioPairing) {
         put("lang", language)
     }["new"] as? JsonPrimitive)?.booleanOrNull != false
 
-    // ---- who or what is in front in a photo; the phone then changes the rest by itself ----
-    /** Starts looking for the foreground and returns the mark of the work. */
-    fun cutoutStart(photo: Long, serial: String): String = task("cutout", "start", ::CutoutFailed, client) { photo(photo, serial) }.text("job") ?: throw DeviceException("No job", 502)
+    // ---- changes of a photo that need the computer; the phone puts the photo together and saves it by itself ----
+    /** Opens a photo that is on the device and returns the mark of the work. A photo opened by this phone before gets closed. */
+    fun editOpen(photo: Long, serial: String): String = edit("open") { photo(photo, serial) }.text("job") ?: throw DeviceException("No job", 502)
 
-    /** What is being done and how much of it is done. The phase "done" means that the mask is ready. */
-    fun cutoutState(job: String): Pair<String, Float> = task("cutout", "status", ::CutoutFailed, client) { put("job", job) }.run {
-        text("error")?.let { throw CutoutFailed(it) }
-        text("phase").orEmpty() to ((this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
+    /** Opens a photo that is only in the phone, which needs no device at all. */
+    fun editSend(f: LocalFile, stop: () -> Boolean, progress: (Float) -> Unit): String {
+        val job = edit("open") {
+            put("name", f.name)
+            put("size", f.size)
+        }.text("job") ?: throw DeviceException("No job", 502)
+        var at = 0L
+        var stuck = 0
+        while (at < f.size) {
+            if (stop()) throw Stopped()
+            progress(at.toFloat() / f.size)
+            val part = f.open().use { it.skipFully(at); it.fill(minOf(PART, f.size - at).toInt()) }
+            if (part.isEmpty()) throw FileChanged()
+            val told = turn {
+                client.post(pairing.computer, "link/edit_part", part.toRequestBody(), headers(pairing.key) + mapOf("X-Video" to job, "X-From" to "$at"), works, { works = it }, ::json)
+            }
+            told.text("failed")?.let { throw EditingFailed(it) }
+            val next = told.long("from") ?: throw DeviceException("Unexpected answer", 502)
+            if (next <= at && ++stuck > 3) throw DeviceException("The photo does not move on", 502)
+            at = next
+        }
+        return job
     }
 
-    /** White is the foreground, turned the way the device shows the photo. */
-    fun cutoutMask(job: String, to: File) = picture("cutout", ::CutoutFailed, to) {
+    /** Finds the foreground. [after] are the patches that the photo has on it already, here and below. */
+    fun editFront(job: String, after: List<Int>) = start(Step.FRONT, job, after)
+
+    /** Removes what the lines cover and paints there what may be behind it. */
+    fun editErase(job: String, lines: List<Line>, after: List<Int>) = start(Step.ERASE, job, after) {
+        putJsonArray("strokes") {
+            lines.forEach { l ->
+                addJsonObject {
+                    put("r", l.r)
+                    putJsonArray("p") { l.points.forEach { (x, y) -> addJsonArray { add(x); add(y) } } }
+                }
+            }
+        }
+    }
+
+    /** Paints the photo again by the user's words. With [keep] the foreground stays from the photo. */
+    fun editWords(job: String, words: String, keep: Boolean, after: List<Int>) = start(Step.WORDS, job, after) {
+        put("text", words)
+        put("keep", keep)
+    }
+
+    /** Gives colors to a black and white photo. */
+    fun editColors(job: String, after: List<Int>) = start(Step.COLORS, job, after)
+
+    private fun start(step: Step, job: String, after: List<Int>, more: JsonObjectBuilder.() -> Unit = {}) {
+        edit(step.word) {
+            put("job", job)
+            putJsonArray("after") { after.forEach { add(it) } }
+            more()
+        }
+    }
+
+    fun editState(job: String, step: Step): Edited = edit("status") {
+        put("job", job)
+        put("step", step.word)
+    }.run {
+        text("error")?.let { if (text("phase") == "error") throw EditingFailed(it) }
+        fun n(key: String) = long(key)?.toInt() ?: 0
+        Edited(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, long("id")?.let { Patch(it.toInt(), n("x"), n("y"), n("w"), n("h"), n("W"), n("H"), step == Step.COLORS) })
+    }
+
+    /** White is the foreground, turned the way the photo is shown. */
+    fun editMask(job: String, to: File) = picture("edit", ::EditingFailed, to) {
         put("do", "mask")
         put("job", job)
     }
 
-    fun cutoutStop(job: String) {
-        task("cutout", "stop", ::CutoutFailed, client) { put("job", job) }
+    fun editPatch(job: String, patch: Int, to: File) = picture("edit", ::EditingFailed, to) {
+        put("do", "patch")
+        put("job", job)
+        put("n", patch)
     }
+
+    /** Ends what is being computed, the photo stays open. */
+    fun editStop(job: String) {
+        edit("stop") { put("job", job) }
+    }
+
+    fun editClose(job: String) {
+        edit("close") { put("job", job) }
+    }
+
+    private fun edit(what: String, body: JsonObjectBuilder.() -> Unit) = task("edit", what, ::EditingFailed, client, body)
 
     // ---- highlights; Studio chooses, makes the film and keeps it ----
     fun films(serial: String): Films = film("state") { put("device", mark(serial)) }.run {

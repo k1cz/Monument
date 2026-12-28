@@ -1,4 +1,5 @@
 """Komprese videi proti falesnemu zarizeni. Prevod dela nahradni nastroj, skutecny ffmpeg jen v TestRealFfmpeg."""
+import hashlib
 import os
 import struct
 import subprocess
@@ -337,6 +338,38 @@ class CompressTest(unittest.TestCase):
         self.c.replace([3])
         self.send()
         self.assertEqual((self.c.jobs[3]["state"], self.c.jobs[3]["halted"]), (vc.DONE, False))
+
+    def test_phone_learns_which_originals_are_replaced(self):
+        """Podle SHA-1 obsahu i podle otisku z katalogu, i kdyz uz original v kosi neni."""
+        self.make()
+        row, made = dict(ms.CAT.tables["content"][1]), hashlib.sha1(self.dev.files[1]).hexdigest()
+        self.assertEqual(self.c.jobs[1]["source_sha1"], made)
+        rows = lambda: ms.CAT.tables["content"].get
+        self.assertEqual(self.c.originals(rows()), {})
+        self.c.replace([1])
+        self.send()
+        new, out = self.c.jobs[1]["new_id"], self.c.jobs[1]
+        link = {"id": new, "size": out["new_size"], "sha1": out["sha1"], "was": row["filesize"]}
+        self.assertEqual(self.c.originals(rows()), {made: link, row["checksum"]: link})
+        # vymena z doby, kdy se otisky nepsaly: vezme se z katalogu a zapise
+        del self.c.past[1]["sums"]
+        self.c.discard(1)
+        self.assertEqual(self.c.originals(rows()), {row["checksum"]: dict(link, sha1="")})
+        ms.COMPRESS = None
+        c = ms.get_compress()
+        gone = {k: v for k, v in ms.CAT.tables["content"].items() if k != 1}
+        self.assertEqual(list(c.originals(gone.get)), [row["checksum"]])
+        ask = {"user": ms.my_user_id(ms.CAT), "files": [{"sha1": hashlib.sha1(b"x").hexdigest(), "size": 9000}]}
+        with mock.patch.object(pl, "_same_device"):
+            link = types.SimpleNamespace(app=ms)
+            self.assertEqual(pl._small(link, ask), {"found": []})
+            c.past[1]["sums"] = [ask["files"][0]["sha1"]]
+            self.assertEqual([(f["original"], f["id"], f["checksum"]) for f in pl._small(link, ask)["found"]],
+                             [(ask["files"][0]["sha1"], new, ms.CAT.tables["content"][new]["checksum"])])
+            ask["files"][0]["size"] = 9001
+            self.assertEqual(pl._small(link, ask), {"found": []})
+        ms.run_op({"op": "trash", "ids": [new]})
+        self.assertEqual(c.originals(rows()), {})
 
     def test_history_survives_and_replaced_video_is_not_offered_again(self):
         self.make()

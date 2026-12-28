@@ -561,9 +561,14 @@
     <string name="room_late">Porovnání už je staré, nebo se něco změnilo. Porovnej je znovu.</string>
     <string name="room_ask_text">Všechny appka právě porovnala s Monumentem. Android se ještě zeptá a pak je 30 dní nechá ve svém koši.</string>
     <string name="room_when">Místo se uvolní, až Android koš sám vyprázdní, nebo až ho vysypeš v galerii telefonu.</string>
-    <string name="room_last_short">Poslední</string>
-    <string name="room_last_text">„Poslední“: Monument má jen zmenšenou verzi videa, plná kvalita je jen tady.</string>
-    <string name="room_last">Poslední v plné kvalitě</string>
+    <string name="room_last_text">Optimalizované: v Monumentu je jen zmenšená verze videa, plná kvalita je už jen tady v telefonu.</string>
+    <string name="room_last">Optimalizované, v Monumentu %1$s</string>
+    <string name="room_smaller">Optimalizovaná videa</string>
+    <string name="room_full">Neoptimalizovaná videa</string>
+    <string name="room_smaller_one">Optimalizované</string>
+    <string name="room_not_smaller">Neoptimalizované</string>
+    <string name="room_deaf">Studio neodpovědělo. Videa, která optimalizovalo, tu můžou chybět.</string>
+    <string name="room_no_smaller">O žádném takhle starém videu appka neví, že by bylo v Monumentu optimalizované.</string>
     <string name="room_here">porovnáno, v Monumentu je</string>
     <string name="room_not">v telefonu musí zůstat</string>
     <string name="studio_limited">Tenhle telefon má ve Studiu povolené jen úpravy vlastních fotek</string>
@@ -1056,6 +1061,12 @@
         <item quantity="few">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
         <item quantity="other">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
         <item quantity="many">%d: zmenšené verze Studio nepotvrdilo. Je spuštěné?</item>
+    </plurals>
+    <plurals name="room_unsure">
+        <item quantity="one">%d: podle názvu a velikosti je optimalizované, ale už není podle čeho ověřit, že je to opravdu ono.</item>
+        <item quantity="few">%d: podle názvu a velikosti jsou optimalizovaná, ale už není podle čeho ověřit, že jsou to opravdu ona.</item>
+        <item quantity="other">%d: podle názvu a velikosti jsou optimalizovaná, ale už není podle čeho ověřit, že jsou to opravdu ona.</item>
+        <item quantity="many">%d: podle názvu a velikosti jsou optimalizovaná, ale už není podle čeho ověřit, že jsou to opravdu ona.</item>
     </plurals>
     <plurals name="room_last_ask">
         <item quantity="one">%d video je v Monumentu jen zmenšené. Smazáním z telefonu přijdeš o poslední kopii v plné kvalitě.</item>

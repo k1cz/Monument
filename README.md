@@ -355,7 +355,8 @@ the gain is under 15 %, the picture scores under 90 or cannot be scored, camera 
 inside. HDR10+ becomes regular HDR. `small_videos.json` (git-ignored) records which original is stored as which smaller item; the backup check counts
 such an original as stored only while that item is in the library with the same size. Keep that file: without it Studio cannot tell they belong together.
 The phone app asks with `POST /link/small` (`{device, user, files: [{sha1, size}]}`, up to 200) and gets
-`{found: [{original, id, size, sha1, checksum}]}`. In `/link/video` it sends `small: true` to allow a smaller version and then gets `small: {size, sha1}` with the
+`{found: [{original, id, size, sha1, checksum}]}`, also for originals replaced later on the compression page (kept in its history by SHA-1 and by the
+original's catalog checksum, so it works after the trash is emptied). In `/link/video` it sends `small: true` to allow a smaller version and then gets `small: {size, sha1}` with the
 `id`, and `making` (0 to 1) while it is being compressed; without `small` its original is stored.
 
 Restoring photos runs on this computer's graphics card. The only download is the model weights (up to 145 MB, on first

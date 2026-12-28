@@ -751,6 +751,8 @@
     <string name="loose_thrown">Thrown away</string>
     <string name="thrown_text">Faces you threw away. The photos are where they were. They can be named or offered again.</string>
     <string name="faces_thrown">Thrown away. You find them in Other faces</string>
+    <string name="shrink_telling">Telling the computer: %1$d of %2$d</string>
+    <string name="shrink_waiting">Waiting to be replaced: %1$d</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -1054,6 +1056,10 @@
     <plurals name="left_title">
         <item quantity="one">What about the %d left-out face?</item>
         <item quantity="other">What about the %d left-out faces?</item>
+    </plurals>
+    <plurals name="shrink_told">
+        <item quantity="one">The computer has taken %d video and will replace it.</item>
+        <item quantity="other">The computer has taken %d videos and will replace them one by one.</item>
     </plurals>
     <plurals name="name_text">
         <item quantity="one">%d face will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>

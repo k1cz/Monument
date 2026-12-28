@@ -2087,6 +2087,38 @@ class LogTest : Screens() {
     private fun box(kind: String, body: ByteArray) = ByteBuffer.allocate(8).putInt(body.size + 8).put(kind.toByteArray()).array() + body
 }
 
+class ReplacingTest : Screens() {
+    @Test
+    fun `videos confirmed in the list are handed over to the computer`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        studio.call("""{"becomes": "ready", "slow": true, "refuse": [742], "begin": [740, 741, 742, 743, 744, 745]}""")
+        fun replaced() = Regex(""""replace", (\d+)""").findAll(studio.call("shrunk")).map { it.groupValues[1].toInt() }.toList()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> androidx.lifecycle.ViewModelProvider(a)[Model::class.java].pages += Page.Shrinking }
+            wait("Nahradit všechna (6)")
+            rule.onAllNodesWithText("Nahradit").onFirst().performClick()
+            wait("Nahradit originál videa")
+            rule.onAllNodesWithText("Nahradit originál").onLast().performClick()
+            wait("Počítač převzal 1 video")
+            assertEquals(listOf(740), replaced())
+            wait("Čeká na výměnu: 1")
+
+            // one of the others is refused, the rest goes on
+            wait("Nahradit všechna (5)")
+            tap("Nahradit všechna (5)")
+            wait("Nahradit originály: 5")
+            rule.onAllNodesWithText("Nahradit").onLast().performClick()
+            wait("Počítač převzal 4 videa")
+            wait("Video už je v jiném stavu")
+            wait("Čeká na výměnu: 5")
+            assertEquals(listOf(740, 741, 742, 743, 744, 745), replaced())
+            shot("ti-predano", 20)
+        }
+    }
+}
+
 class ShrinkTest : Screens() {
     @Test
     fun `a video is made smaller by Studio and replaced after it was compared`() = FakeStudio().use { studio ->

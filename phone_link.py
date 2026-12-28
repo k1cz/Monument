@@ -569,7 +569,7 @@ def _compress(link, p):
     try:
         if do == "state":
             st = app.compress_status()
-            keep = ("id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures", "halted")
+            keep = ("id", "new_id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures", "halted")
             return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now", "past")},
                         jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
         if do == "add":

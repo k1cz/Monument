@@ -5654,7 +5654,8 @@ function compressDraw(){
   $('#nCmp').textContent=ready.length+review.length?num(ready.length+review.length):'';
   if(ROUTE.v!=='compress'||!$('#cTop'))return;
   const act=(id,a,label,cls)=>`<button data-act="${a}" data-id="${id}" class="${cls||''}">${t(label)}</button>`;
-  const line=(j,text,btns)=>`<div class="row cjob"><img alt="" loading="lazy" src="${img(j.id)}"><div><b>${esc(j.name)}</b><div class="muted">${text}</div></div><span class="row">${btns}</span></div>`;
+  const shot=j=>j.state==='done'&&j.new_id||j.id;       // po vysypani kose uz original nahled nema
+  const line=(j,text,btns)=>`<div class="row cjob"><img alt="" loading="lazy" src="${img(shot(j))}"${shot(j)!==j.id?` data-old="${j.id}"`:''}><div><b>${esc(j.name)}</b><div class="muted">${text}</div></div><span class="row">${btns}</span></div>`;
   const card=(title,rows,extra='',top='')=>rows.length?`<div class="card"><h2>${t(title)}</h2>${top}${rows.join('')}${extra}</div>`:'';
   const I=CMP.install;let h='';
   if(I.running)h+=`<div class="card"><h2>Stahuji ffmpeg</h2><div class="bar"><i style="width:${I.size?100*I.bytes/I.size:0}%"></i></div><div class="muted">${tf('{0} z {1}',bytes(I.bytes),bytes(I.size))}</div></div>`;
@@ -5681,6 +5682,8 @@ function compressDraw(){
   if(!CMP.jobs.length)h+='<div class="card"><h2>Zmenšení velkých videí</h2><p class="muted" style="margin-top:0">Vyber videa a dej Zkomprimovat. Originál půjde do koše, až výsledek porovnáš a potvrdíš.</p></div>';
   h+=`<button id="cPick" ${CMP.jobs.length?'':'class="acc"'}>${t('Vybrat z největších videí')}</button>`;
   $('#cTop').innerHTML=h;
+  // nove video zase nemusi mit nahled hned, Monument ho teprve vyrabi
+  $('#cTop').querySelectorAll('img[data-old]').forEach(i=>i.onerror=()=>{i.onerror=null;i.src=img(+i.dataset.old);});
   $('#cPick').onclick=()=>{location.hash='cleanup/'+CTABS.findIndex(x=>x[0]==='videos');};
   if($('#cInst'))$('#cInst').onclick=()=>cmp({action:'install'});
   if($('#cAll'))$('#cAll').onclick=()=>compressReplace(safe);

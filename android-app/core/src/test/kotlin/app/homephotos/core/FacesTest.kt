@@ -158,16 +158,55 @@ class FacesTest {
         fun loose(kind: Loose) = catalog.loose(kind).map { it.id }
         fun counts() = catalog.faceWork().loose.values.toList()
         assertEquals(listOf(901L, 902L, 903L, 904L) to listOf(905L), loose(Loose.FREE) to loose(Loose.REFUSED))
-        assertEquals(listOf(4, 1, 0), counts())
+        assertEquals(listOf(4, 1, 0, 0), counts())
         actions.nameFaces(listOf(901, 905), "alena")
         actions.nameFaces(listOf(902, 903), "Dana")
         assertEquals(listOf("Alena" to 3L, "Dana" to 2L), catalog.people().map { it.name to it.count })
         catalog.hidden.put(listOf(904), true)
-        assertEquals(listOf(0, 0, 1) to listOf(904L), counts() to loose(Loose.UNKNOWN))
+        assertEquals(listOf(0, 0, 1, 0) to listOf(904L), counts() to loose(Loose.UNKNOWN))
         // Studio knows that this one is not Alena, though the device still offers it
         catalog.hidden.merge(catalog.hidden.unsent(), listOf(904L to 0L, 906L to 50L))
         assertEquals(emptyList<Long>() to listOf(906L), catalog.guesses(50).map { it.id } to loose(Loose.REFUSED))
         assertEquals(listOf(0, 0), listOf(catalog.people().first().guessed, catalog.checks().size))
+    }
+
+    @Test
+    fun `faces are thrown away or unknown, and both can be taken back`() {
+        (1..8).forEach { photo(it) }
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("face", 901, listOf(2), 50, 0)
+        fake.call("face", 902, listOf(3), 0, 100)
+        fake.call("person", 60, "")
+        (0..3).forEach { fake.call("face", 910 + it, listOf(4 + it), 60, 0) }
+        catalog.sync(device)
+        val hidden = catalog.hidden
+        fun loose(kind: Loose) = catalog.loose(kind).map { it.id }.sorted()
+        fun group(unknown: Boolean = false) = catalog.groups(unknown).map { it.count } to catalog.guesses(60, unknown).map { it.id }
+        // a suggestion for somebody is not offered to them either
+        hidden.put(listOf(901, 902), true, thrown = true)
+        assertEquals(listOf(901L, 902L), loose(Loose.THROWN))
+        assertEquals(listOf(0, 0, 0), listOf(catalog.people().single().guessed, catalog.checks().size, catalog.guesses(50).size))
+        assertEquals(emptyList(), loose(Loose.REFUSED))
+        // the rest of the group stays, however many of its faces were thrown away
+        hidden.put(listOf(910, 911, 912), true, thrown = true)
+        assertEquals(listOf(1L) to listOf(913L), group())
+        assertEquals(listOf(901L, 902L, 910L, 911L, 912L), loose(Loose.THROWN))
+        hidden.put(listOf(901, 910), true)              // unknown after all
+        assertEquals(listOf(901L), loose(Loose.UNKNOWN))
+        assertEquals(listOf(1L) to listOf(910L, 913L), group(true).let { listOf(1L) to it.second })
+        hidden.put(listOf(902), false)
+        assertEquals(listOf(902L) to listOf(911L, 912L), loose(Loose.REFUSED) to loose(Loose.THROWN))
+        // Studio takes them all as unknown, and what is offered again there is not thrown away any more
+        assertEquals(listOf(901L, 902L, 910L, 911L, 912L), hidden.unsent().map { it.first })
+        hidden.merge(hidden.unsent(), listOf(901L to 0L, 911L to 0L))
+        assertEquals(listOf(901L) to listOf(911L), loose(Loose.UNKNOWN) to loose(Loose.THROWN))
+        hidden.put(listOf(912), true)
+        assertEquals(listOf(911L), loose(Loose.THROWN))
+        // a name is only for those that were shown
+        actions.nameGroup(60, "Dana", listOf(910, 913), emptyList())
+        assertEquals(2L, catalog.people().single { it.name == "Dana" }.count)
+        assertEquals(listOf(901L, 912L) to listOf(911L), loose(Loose.UNKNOWN) to loose(Loose.THROWN))
     }
 
     @Test

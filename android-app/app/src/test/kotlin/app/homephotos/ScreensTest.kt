@@ -1047,7 +1047,44 @@ class NamingTest : Screens() {
             rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == refused - 1 }
             rule.onAllNodes(tile)[0].performClick()
             tap("Neznám")
-            rule.waitUntil(10_000) { loose() == listOf(free - 2, refused - 2, 1) }
+            rule.waitUntil(10_000) { loose() == listOf(free - 2, refused - 2, 1, 0) }
+
+            // no name at all: the whole choice is thrown away right where the name is asked for
+            tap("Nezařazené (${free - 2})")
+            wait("nedokázal zařadit")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == free - 2 }
+            fun ask() { rule.onAllNodes(tile)[0].performClick(); wait("Je to někdo jiný"); tap("Je to někdo jiný"); wait("Jméno známého nebo nového") }
+            ask()
+            window("uo-zahodit")
+            tap("Zahodit")
+            rule.waitUntil(10_000) { loose() == listOf(free - 3, refused - 2, 1, 1) }
+            wait("Zahozené (1)")
+            tap("Zahozené (1)")
+            wait("Zahozené obličeje.")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
+            shot("up-zahozene", 60)
+            ask()
+            tap("Neznámý")
+            rule.waitUntil(10_000) { loose() == listOf(free - 3, refused - 2, 2, 0) }
+
+            // faces left out while looking at all of them are asked about after the name
+            val two = catalog.loose(Loose.UNKNOWN).map { it.id }
+            app.home.link.value!!.catalog.hidden.put(two, false)
+            app.home.changed()
+            val (more, single) = two
+            val spots = catalog.places(two)
+            it.onActivity { a -> androidx.lifecycle.ViewModelProvider(a)[Model::class.java].pages += Page.Look(two, null, "") }
+            wait("Vybráno ${spots.size} z ${spots.size}")
+            val out = spots.indices.filter { n -> spots[n].id == single }
+            out.forEach { n -> rule.onAllNodes(tile)[n].performClick() }
+            wait("Vybráno ${spots.size - out.size} z")
+            tap("Pojmenovat…")
+            wait("Jméno známého nebo nového")
+            tap("Alena")
+            wait("Co s 1 vynechaným obličejem?")
+            window("uq-vynechane")
+            tap("Zahodit")
+            rule.waitUntil(20_000) { catalog.loose(Loose.THROWN).map { f -> f.id } == listOf(single) && (catalog.loose(Loose.FREE) + catalog.loose(Loose.REFUSED)).none { f -> f.id == more } }
         }
     }
 }

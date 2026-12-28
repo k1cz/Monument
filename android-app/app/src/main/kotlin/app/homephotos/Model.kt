@@ -242,12 +242,12 @@ class Model(app: Application) : AndroidViewModel(app) {
         _messages.tryEmit(if (left == 0) R.string.who_saved else R.string.look_left)
     }
 
-    /** Puts faces aside as unknown, or offers them again. The device is not told, Studio is. */
-    fun hide(faces: List<Long>, on: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        home.link.value?.catalog?.hidden?.put(faces, on) ?: return@launch
+    /** Puts faces aside as unknown or [thrown] away, or offers them again. The device is not told, Studio is. */
+    fun hide(faces: List<Long>, on: Boolean, thrown: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.catalog?.hidden?.put(faces, on, thrown) ?: return@launch
         home.changed()
         asking.shareNow()
-        _messages.emit(if (on) R.string.faces_hidden else R.string.faces_offered)
+        _messages.emit(if (thrown) R.string.faces_thrown else if (on) R.string.faces_hidden else R.string.faces_offered)
     }
 
     fun restart() = viewModelScope.launch(Dispatchers.IO) {

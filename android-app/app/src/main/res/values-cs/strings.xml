@@ -685,6 +685,40 @@
     <string name="shrink_log_more">a další: %1$d</string>
     <string name="shrink_log_ask">Zjišťuji, která videa jsou natočená v Logu</string>
     <string name="shrink_log_unknown">Nešlo zjistit, jestli jsou v Logu: %1$d. Studio to před převodem ověří znovu a takové video nechá být.</string>
+    <string name="named_people">Pojmenovaní lidé</string>
+    <string name="to_check">%1$d ke kontrole</string>
+    <string name="checks">Návrhy ke kontrole</string>
+    <string name="checks_text">Monument si myslí, že tyhle lidi poznal i na dalších fotkách, ale jistý si není. Klepni na člověka a řekni, kde má pravdu.</string>
+    <string name="groups_none">Na jméno nikdo nečeká</string>
+    <string name="groups_text">Monument dal podobné obličeje k sobě. Klepni na skupinu a řekni, kdo to je. Když vybereš někoho, kdo už mezi lidmi je, fotky se přidají k němu.</string>
+    <string name="groups_new">K pojmenování (%1$d)</string>
+    <string name="groups_unknown">Neznámí (%1$d)</string>
+    <string name="groups_unknown_text">Skupiny, u kterých padlo „Neznám“. Můžeš je pojmenovat nebo zase nabízet.</string>
+    <string name="group_text">Klepni na obličeje, které sem nepatří. Podržením otevřeš celou fotku.</string>
+    <string name="group_text_one">Podržením obličeje otevřeš celou fotku.</string>
+    <string name="skip">Přeskočit</string>
+    <string name="dont_know">Neznám</string>
+    <string name="offer_again">Znovu nabízet</string>
+    <string name="say_name">Pojmenovat…</string>
+    <string name="faces_hidden">Už se nebudou nabízet</string>
+    <string name="faces_offered">Zase se nabízejí</string>
+    <string name="loose">Další obličeje</string>
+    <string name="loose_wait">Nezařazené: %1$d, zamítnuté: %2$d</string>
+    <string name="loose_free">Nezařazené (%1$d)</string>
+    <string name="loose_refused">Zamítnuté (%1$d)</string>
+    <string name="loose_none">Žádné obličeje tu nejsou</string>
+    <string name="loose_text">Obličeje, které Monument nedokázal zařadit. Vyber ty, které patří jednomu člověku, a řekni, kdo to je. Podržením otevřeš celou fotku.</string>
+    <string name="refused_text">Obličeje, u kterých padlo, že k navržené osobě nepatří. Vyber ty, které patří jednomu člověku, a řekni, kdo to je.</string>
+    <string name="unknown_text">Obličeje, u kterých padlo „Neznám“. Můžeš je pojmenovat nebo zase nabízet.</string>
+    <string name="check_guesses">Zkontrolovat návrhy (%1$d)</string>
+    <string name="more_faces">Přidat další obličeje</string>
+    <string name="more_faces_of">Další obličeje: %1$s</string>
+    <string name="select_all">Vše</string>
+    <string name="select_none">Nic</string>
+    <string name="model">Model</string>
+    <string name="model_old">Pro výběr modelu je potřeba aktualizovat Studio v počítači.</string>
+    <string name="qwen_text">Qwen je pomalejší, ale věrněji drží obličeje, když se překresluje celá fotka. Jeho licence dovoluje jen výzkum a zkoušení, jeho obrázky proto nepoužívej k výdělku.</string>
+    <string name="qwen_rest">Poprvé si počítač stáhne asi %1$.1f GB.</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -1030,6 +1064,24 @@
         <item quantity="few">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
         <item quantity="other">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
         <item quantity="many">Stejný obličej vidí Monument ještě na %d fotkách. Změna bude platit i tam.</item>
+    </plurals>
+    <plurals name="groups_wait">
+        <item quantity="one">%d skupina podobných obličejů bez jména</item>
+        <item quantity="few">%d skupiny podobných obličejů bez jména</item>
+        <item quantity="other">%d skupin podobných obličejů bez jména</item>
+        <item quantity="many">%d skupin podobných obličejů bez jména</item>
+    </plurals>
+    <plurals name="checks_wait">
+        <item quantity="one">%d obličejem si Monument není jistý</item>
+        <item quantity="few">%d obličeji si Monument není jistý</item>
+        <item quantity="other">%d obličeji si Monument není jistý</item>
+        <item quantity="many">%d obličeji si Monument není jistý</item>
+    </plurals>
+    <plurals name="name_text">
+        <item quantity="one">%d obličej bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
+        <item quantity="few">%d obličeje budou patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
+        <item quantity="other">%d obličejů bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
+        <item quantity="many">%d obličejů bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d položka</item>

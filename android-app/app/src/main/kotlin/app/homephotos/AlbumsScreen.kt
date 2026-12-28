@@ -137,7 +137,7 @@ private fun RowScope.Tool(model: Model, page: Page, title: Int, icon: Int) =
     }
 
 /** The device draws a new picture of a person under the same address, so the version keeps them apart. */
-private fun face(context: coil3.PlatformContext, device: app.homephotos.core.Device, p: app.homephotos.core.Person) = "face${p.id}.${p.version}".let {
+fun face(context: coil3.PlatformContext, device: app.homephotos.core.Device, p: app.homephotos.core.Person) = "face${p.id}.${p.version}".let {
     coil3.request.ImageRequest.Builder(context).data(device.face(p.id).toString()).memoryCacheKey(it).diskCacheKey(it).build()
 }
 
@@ -145,19 +145,24 @@ private fun face(context: coil3.PlatformContext, device: app.homephotos.core.Dev
 fun PeopleScreen(model: Model) = Column {
     val context = LocalContext.current
     val people by read(model) { it.catalog.people() }
+    val work by read(model) { it.catalog.faceWork() }
     Header(stringResource(R.string.tab_people))
     SyncStrip(model)
-    if (people?.isEmpty() == true) return@Column Empty(stringResource(R.string.empty_people))
     LazyVerticalGrid(GridCells.Adaptive(104.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        work?.let { item(span = { GridItemSpan(maxLineSpan) }) { FaceWorkCards(model, it) } }
+        if (people?.isEmpty() == true) item(span = { GridItemSpan(maxLineSpan) }) { Empty(stringResource(R.string.empty_people)) }
+        else item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(stringResource(R.string.named_people), Modifier.padding(4.dp, 0.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+        }
         items(people.orEmpty(), key = { it.id }) { p ->
-            Tile(p.name, p.count, CircleShape, { model.pages += Page.Photos(Shelf.OfPerson(p.id), p.name) }, p.version) { face(context, it.device, p) }
+            Tile(p.name, p.count, CircleShape, { model.pages += Page.Photos(Shelf.OfPerson(p.id), p.name) }, p.version, stringResource(R.string.to_check, p.guessed).takeIf { p.guessed > 0 }) { face(context, it.device, p) }
         }
     }
 }
 
 @Composable
-fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
+fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, note: String? = null, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
     val link = LocalContext.current.home.link.value ?: return@Column
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -167,6 +172,7 @@ fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: 
     Text(name, line.padding(4.dp, 6.dp, 4.dp, 0.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     Text(pluralStringResource(R.plurals.items, count.toInt(), count.toInt()), line.padding(4.dp, 0.dp),
         MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    if (note != null) Text(note, line.padding(4.dp, 0.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

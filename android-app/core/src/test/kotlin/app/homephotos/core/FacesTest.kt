@@ -97,6 +97,79 @@ class FacesTest {
     }
 
     @Test
+    fun `groups without a name are named, joined to somebody or put aside`() {
+        (1..9).forEach { photo(it) }
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("face", 901, listOf(2), 50, 0)
+        fake.call("person", 60, "")
+        fake.call("face", 910, listOf(3, 4), 60, 0)
+        fake.call("face", 911, listOf(4, 5), 60, 0)
+        fake.call("face", 912, listOf(9), 60, 0)
+        fake.call("person", 61, "")
+        fake.call("face", 920, listOf(6), 61, 0)
+        fake.call("face", 921, listOf(7), 61, 0)
+        fake.call("person", 62, "Cyril")            // nobody is sure about any of his photos
+        fake.call("face", 930, listOf(8), 62, 0)
+        catalog.sync(device)
+        fun groups(unknown: Boolean = false) = catalog.groups(unknown).map { it.id to it.count }
+        assertEquals(listOf(60L to 4L, 61L to 2L), groups())
+        assertEquals(listOf(50L to 1, 62L to 1), catalog.checks().map { it.id to it.guessed })
+        assertEquals(listOf(910L to 2, 911L to 2, 912L to 1), catalog.guesses(60).map { it.id to it.count })
+
+        catalog.hidden.put(listOf(920), true)       // half of the group is enough
+        assertEquals(listOf(60L) to listOf(61L), groups().map { it.first } to groups(true).map { it.first })
+        catalog.hidden.put(listOf(920), false)
+        assertEquals(2, groups().size)
+
+        actions.nameGroup(60, "Bořek", listOf(910, 911), listOf(912))
+        assertEquals("Bořek" to 3L, catalog.people().single { it.id == 60L }.run { name to count })
+        assertEquals(listOf(912L), catalog.loose(Loose.REFUSED).map { it.id })
+        actions.nameGroup(61, "ALENA", listOf(920), listOf(921))
+        assertEquals("Alena" to 2L, catalog.people().single { it.name == "Alena" }.run { name to count })
+        assertEquals(emptyList(), groups())
+        assertEquals(setOf(912L, 921L), catalog.loose(Loose.REFUSED).map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a name is saved even when the device takes no refused faces`() {
+        (1..3).forEach { photo(it) }
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("person", 60, "")
+        fake.call("face", 910, listOf(2), 60, 0)
+        fake.call("face", 911, listOf(3), 60, 0)
+        catalog.sync(device)
+        fake.set("fail_reject" to true)
+        actions.nameGroup(60, "Alena", listOf(910), listOf(911))
+        assertEquals(listOf("Alena" to 2L), catalog.people().map { it.name to it.count })
+    }
+
+    @Test
+    fun `single faces are given to one person or put aside`() {
+        (1..6).forEach { photo(it) }
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1), 50, 1)
+        (1..4).forEach { fake.call("face", 900 + it, listOf(it), 0, 0) }
+        fake.call("face", 905, listOf(5, 6), 0, 100)
+        fake.call("face", 906, listOf(6), 50, 0)
+        catalog.sync(device)
+        fun loose(kind: Loose) = catalog.loose(kind).map { it.id }
+        fun counts() = catalog.faceWork().loose.values.toList()
+        assertEquals(listOf(901L, 902L, 903L, 904L) to listOf(905L), loose(Loose.FREE) to loose(Loose.REFUSED))
+        assertEquals(listOf(4, 1, 0), counts())
+        actions.nameFaces(listOf(901, 905), "alena")
+        actions.nameFaces(listOf(902, 903), "Dana")
+        assertEquals(listOf("Alena" to 3L, "Dana" to 2L), catalog.people().map { it.name to it.count })
+        catalog.hidden.put(listOf(904), true)
+        assertEquals(listOf(0, 0, 1) to listOf(904L), counts() to loose(Loose.UNKNOWN))
+        // Studio knows that this one is not Alena, though the device still offers it
+        catalog.hidden.merge(catalog.hidden.unsent(), listOf(904L to 0L, 906L to 50L))
+        assertEquals(emptyList<Long>() to listOf(906L), catalog.guesses(50).map { it.id } to loose(Loose.REFUSED))
+        assertEquals(listOf(0, 0), listOf(catalog.people().first().guessed, catalog.checks().size))
+    }
+
+    @Test
     fun `people the device did not see are added by the user`() {
         photo(1); photo(2); photo(3)
         fake.call("person", 50, "Alena")

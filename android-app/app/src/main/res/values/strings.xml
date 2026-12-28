@@ -685,6 +685,40 @@
     <string name="shrink_log_more">and %1$d more</string>
     <string name="shrink_log_ask">Checking which videos were shot in Log</string>
     <string name="shrink_log_unknown">Could not check for Log: %1$d. Studio checks again before it starts and leaves such a video as it is.</string>
+    <string name="named_people">Named people</string>
+    <string name="to_check">%1$d to check</string>
+    <string name="checks">Suggestions to check</string>
+    <string name="checks_text">The device thinks it knows these people in more photos, but it is not sure. Tap somebody and say where it is right.</string>
+    <string name="groups_none">Nobody is waiting for a name</string>
+    <string name="groups_text">The device put similar faces together. Tap a group and say who it is. With the name of somebody who is already among people, the photos are added to them.</string>
+    <string name="groups_new">To name (%1$d)</string>
+    <string name="groups_unknown">Unknown (%1$d)</string>
+    <string name="groups_unknown_text">Groups you said you do not know. They can be named or offered again.</string>
+    <string name="group_text">Tap the faces that do not belong here. Hold one to see the whole photo.</string>
+    <string name="group_text_one">Hold the face to see the whole photo.</string>
+    <string name="skip">Skip</string>
+    <string name="dont_know">I don\'t know them</string>
+    <string name="offer_again">Offer again</string>
+    <string name="say_name">Name…</string>
+    <string name="faces_hidden">They will not be offered any more</string>
+    <string name="faces_offered">They are offered again</string>
+    <string name="loose">Other faces</string>
+    <string name="loose_wait">Not assigned: %1$d, refused: %2$d</string>
+    <string name="loose_free">Not assigned (%1$d)</string>
+    <string name="loose_refused">Refused (%1$d)</string>
+    <string name="loose_none">No faces here</string>
+    <string name="loose_text">Faces the device could not put anywhere. Select those of one person and say who it is. Hold one to see the whole photo.</string>
+    <string name="refused_text">Faces somebody said do not belong to the suggested person. Select those of one person and say who it is.</string>
+    <string name="unknown_text">Faces you said you do not know. They can be named or offered again.</string>
+    <string name="check_guesses">Check suggestions (%1$d)</string>
+    <string name="more_faces">Add more faces</string>
+    <string name="more_faces_of">More faces: %1$s</string>
+    <string name="select_all">All</string>
+    <string name="select_none">None</string>
+    <string name="model">Model</string>
+    <string name="model_old">Studio on the computer needs an update for the choice of the model.</string>
+    <string name="qwen_text">Qwen is slower, but keeps faces closer to the original when the whole photo is painted again. Its licence allows only research and trying out, so do not use its pictures to earn money.</string>
+    <string name="qwen_rest">The first time the computer downloads about %1$.1f GB.</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -976,6 +1010,18 @@
     <plurals name="who_elsewhere">
         <item quantity="one">The device sees the same face in %d more photo. The change will apply there too.</item>
         <item quantity="other">The device sees the same face in %d more photos. The change will apply there too.</item>
+    </plurals>
+    <plurals name="groups_wait">
+        <item quantity="one">%d group of similar faces without a name</item>
+        <item quantity="other">%d groups of similar faces without a name</item>
+    </plurals>
+    <plurals name="checks_wait">
+        <item quantity="one">The device is not sure about %d face</item>
+        <item quantity="other">The device is not sure about %d faces</item>
+    </plurals>
+    <plurals name="name_text">
+        <item quantity="one">%d face will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>
+        <item quantity="other">%d faces will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d item</item>

@@ -86,6 +86,13 @@ sealed interface Page {
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
     data class Faces(val person: Long, val name: String) : Page
+    /** Named people with faces to check. */
+    data object Checks : Page
+    /** Similar faces without a name, and one such group. */
+    data object Groups : Page
+    data class Group(val id: Long, val unknown: Boolean = false) : Page
+    /** Faces that belong to nobody, to be given to the [person] or to anybody. */
+    data class Loose(val person: Long? = null, val name: String = "") : Page
     data object Folders : Page
     /** Drawings, screenshots and what came in messages. */
     data object Clutter : Page
@@ -224,6 +231,14 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.changed()
         asking.shareNow()
         done?.let { _messages.emit(it) }
+    }
+
+    /** Puts faces aside as unknown, or offers them again. The device is not told, Studio is. */
+    fun hide(faces: List<Long>, on: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.catalog?.hidden?.put(faces, on) ?: return@launch
+        home.changed()
+        asking.shareNow()
+        _messages.emit(if (on) R.string.faces_hidden else R.string.faces_offered)
     }
 
     fun restart() = viewModelScope.launch(Dispatchers.IO) {

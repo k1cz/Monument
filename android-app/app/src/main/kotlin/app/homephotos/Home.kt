@@ -127,6 +127,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         if (link.value === l && l.library.addTripChoices(trips)) changed()
         val marks = with.marks(l.catalog.marks.all(), serial) ?: return false
         if (link.value === l && l.catalog.marks.merge(marks)) changed()
+        val told = l.catalog.hidden.unsent().take(5000)
+        with.hidden(told, serial)?.let { if (link.value === l && l.catalog.hidden.merge(told, it)) changed() }
         val moving = with.motion(serial) ?: return true      // Studio from before it knew them
         if (link.value === l && l.motions.add(moving)) changed()
         return true
@@ -152,6 +154,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     var showPhone by Setting("show_phone", true)
     /** Details are open next to a photo. */
     var info by Setting("info", false)
+    /** Changes of a photo by words are left to the second model of Studio. */
+    var qwen by Setting("qwen", false)
     /** The user has decided what to do with the photos that were in the phone before. */
     var decided by Setting("decided", false)
     /** The device stopped answering during an upload. Nothing more is sent until the user says so. */

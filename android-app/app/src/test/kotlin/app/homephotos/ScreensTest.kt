@@ -59,6 +59,7 @@ import app.homephotos.core.Care
 import app.homephotos.core.Dates
 import app.homephotos.core.End
 import app.homephotos.core.Filter
+import app.homephotos.core.Loose
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
@@ -952,6 +953,83 @@ class FacesTest : Screens() {
     }
 }
 
+class NamingTest : Screens() {
+    @Test
+    fun `everything about faces starts among the people`() {
+        // groups, single faces and a refused one
+        listOf(80 to 12, 81 to 9, 82 to 6).forEach { (group, n) ->
+            server.call("""["person", [$group, ""], {}]""")
+            repeat(3) { k -> server.call("""["face", [${group * 100 + k}, ${(0 until n).map { 420 + it * 3 + k }}, $group, 0], {}]""") }
+        }
+        repeat(4) { server.call("""["face", [${9000 + it}, [${450 + it * 5}], 0, ${if (it == 3) 100 else 0}], {}]""") }
+        start()
+        val catalog by lazy { app.home.link.value!!.catalog }
+        fun loose() = catalog.faceWork().loose.values.toList()
+        val tile = hasContentDescription("polož", substring = true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Lidé")
+            tap("Lidé")
+            wait("podobných obličejů bez jména")
+            shot("ug-lide", 60)
+            val before = catalog.groups()
+            val alena = catalog.people().first { it.name == "Alena" }
+            tap("Kdo je to?")
+            wait("dal podobné obličeje k sobě")
+            shot("uh-kdo-je-to", 60)
+            rule.onAllNodesWithText("Kdo je to?")[1].performClick()
+            wait("které sem nepatří")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == catalog.guesses(before[0].id).size }
+            val faces = catalog.guesses(before[0].id).map { it.id }
+            rule.onAllNodes(tile)[1].performClick()
+            shot("ui-skupina", 60)
+            tap("Pojmenovat…")
+            wait("Jméno známého nebo nového")
+            window("uj-jmeno")
+            tap("Alena")
+            rule.waitUntil(20_000) { catalog.groups().size == before.size - 1 }
+            assertTrue(catalog.people().first { it.name == "Alena" }.count > alena.count)
+            assertEquals(listOf(faces[1]), catalog.loose(Loose.REFUSED).map { it.id } - 9003L)
+
+            // the next group comes by itself
+            rule.waitUntilAtLeastOneExists(hasText("Neznám") and isEnabled(), 10_000)
+            tap("Neznám")
+            rule.waitUntil(10_000) { catalog.groups(unknown = true).map { it.id } == listOf(before[1].id) }
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Zpět"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("Neznámí (1)")
+            tap("Neznámí (1)")
+            wait("u kterých padlo")
+            rule.onAllNodesWithText("Kdo je to?")[1].performClick()
+            rule.waitUntilAtLeastOneExists(hasText("Znovu nabízet") and isEnabled(), 10_000)
+            tap("Znovu nabízet")
+            rule.waitUntil(10_000) { catalog.groups(unknown = true).isEmpty() }
+            rule.waitUntilAtLeastOneExists(hasText("Na jméno nikdo nečeká"), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+
+            // more faces for somebody who is known already
+            wait("Alena")
+            tap("Alena")
+            wait("Přidat další obličeje")
+            shot("uk-osoba", 60)
+            tap("Přidat další obličeje")
+            wait("nedokázal zařadit")
+            val (free, refused) = loose()
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == free }
+            rule.onAllNodes(tile)[0].performClick()
+            rule.onAllNodes(tile)[1].performClick()
+            shot("ul-dalsi-obliceje", 60)
+            tap("Ano, je to Alena")
+            rule.waitUntil(20_000) { loose()[0] == free - 2 }
+            tap("Zamítnuté ($refused)")
+            wait("že k navržené osobě nepatří")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == refused }
+            rule.onAllNodes(tile)[0].performClick()
+            tap("Neznám")
+            rule.waitUntil(10_000) { loose() == listOf(free - 2, refused - 1, 1) }
+        }
+    }
+}
+
 class WhoTest : Screens() {
     @Test
     fun `names are on faces and can be changed there`() {
@@ -1475,12 +1553,18 @@ class RetouchStudioTest : Screens() {
             rule.onNode(hasText("Barva")).performScrollTo().performClick()
             until { at(.02f, .02f) == Color.WHITE }
 
+            studio.call("""{"qwen": 11.4}""")
             tab("Textem")
             wait("Co se má změnit?")
             tap("Akvarel")
+            until { sees("Qwen-Image 2.1") }
+            rule.onNode(hasText("Qwen-Image 2.1")).performScrollTo()
+            until { rule.onAllNodes(hasText("Qwen-Image 2.1") and isEnabled()).fetchSemanticsNodes().size == 1 }
+            rule.onNode(hasText("Qwen-Image 2.1")).performClick()
+            until { sees("Jeho licence dovoluje jen výzkum") }
             shot("ue-text", 20)
             run("Překreslit", "Studio kreslí")
-            assertTrue(""""text": "Převeď to na akvarel", "keep": false""" in studio.call("edits").replace(Regex("\\\\u([0-9a-f]{4})")) { m -> m.groupValues[1].toInt(16).toChar().toString() })
+            assertTrue(""""text": "Převeď to na akvarel", "keep": false, "model": "qwen"""" in studio.call("edits").replace(Regex("\\\\u([0-9a-f]{4})")) { m -> m.groupValues[1].toInt(16).toChar().toString() })
             studio.call("""{"editing": "Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří"}""")
             rule.mainClock.autoAdvance = false
             rule.onNode(hasText("Překreslit")).performScrollTo().performClick()

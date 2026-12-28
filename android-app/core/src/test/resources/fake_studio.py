@@ -1,6 +1,6 @@
 """The real phone entry of Monument Studio (phone_link.py) with made-up search results.
 
-Prints its port, then answers one line for each line on the input: code, drop, off, on, taken, trips, marks, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
+Prints its port, then answers one line for each line on the input: code, drop, off, on, taken, trips, marks, hidden, old, saved, films, shrunk or a JSON object {"text": [...], "said": [...],
 "look": [[id, score], ...], "years": [...], "device": serial}.
 """
 import hashlib, json, os, shutil, sys, tempfile, threading, time, types
@@ -13,6 +13,7 @@ folder = tempfile.mkdtemp()
 pl.FILE, pl.CERT = os.path.join(folder, "phones.json"), os.path.join(folder, "key.pem")
 ms.COVERS_FILE = os.path.join(folder, "covers.json")
 ms.people_marks.FILE = os.path.join(folder, "marks.json")
+ms.people_hidden.FILE = os.path.join(folder, "hidden.json")
 data = {"text": [], "said": [], "look": [], "describe": True}
 asked = []
 
@@ -185,6 +186,7 @@ photo_repair.ai = lambda: types.SimpleNamespace(MODEL_DIR=folder) if data["descr
 photo_repair.row = lambda app, cid: {"width": 1200, "height": 900, "filename": "a.jpg"}
 photo_repair.work, photo_repair.save = work, save
 taken, edits = [], []
+pl.qwen_edit.size = lambda: data.get("qwen", 0)
 pl.photo_edit.ai_ready = lambda: data["describe"]
 pl.photo_edit.spawn = edit_spawn
 pl.photo_edit.row = lambda app, cid: {"id": cid, "filename": "a.jpg"}
@@ -284,8 +286,10 @@ for line in sys.stdin:
         answer = json.dumps(ms.trip_choices())
     elif line == "marks":
         answer = json.dumps(ms.people_marks.share(app, []))
+    elif line == "hidden":
+        answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":
@@ -307,6 +311,8 @@ for line in sys.stdin:
         if "device" in new:
             app.CONFIG["serial"] = new["device"]
         ms.people_marks.share(app, new.pop("marks", []))
+        for face, person, on in new.pop("hidden", []):      # said in Studio
+            ms.people_hidden.put(app, [face], person, on)
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
         if "share" in new or "kinds" in new and not app.CAT:

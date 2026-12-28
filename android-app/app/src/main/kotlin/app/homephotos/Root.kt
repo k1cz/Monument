@@ -114,7 +114,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
         when (page) {
             is Page.Viewer -> ViewerScreen(model, page)
             is Page.Photos -> saved.SaveableStateProvider("${page.shelf}") {
-                PhotosScreen(model, page.shelf, page.title, onBack = model::back)
+                PhotosScreen(model, page.shelf, page.title, onBack = model::back, above = (page.shelf as? Shelf.OfPerson)?.let { { PersonWork(model, it.id) } })
             }
             Page.Pairing -> PairScreen(model)
             Page.Uploads -> UploadsScreen(model)
@@ -124,6 +124,10 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             is Page.Map -> saved.SaveableStateProvider("$page") { MapScreen(model, page) }
             Page.Cleaning -> saved.SaveableStateProvider("cleaning") { CleanupScreen(model) }
             is Page.Faces -> FacesScreen(model, page)
+            Page.Checks -> saved.SaveableStateProvider("checks") { ChecksScreen(model) }
+            Page.Groups -> saved.SaveableStateProvider("groups") { GroupsScreen(model) }
+            is Page.Group -> GroupScreen(model, page)
+            is Page.Loose -> saved.SaveableStateProvider("$page") { LooseScreen(model, page) }
             is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
             is Page.Moving -> saved.SaveableStateProvider("gif") { GifScreen(model, page) }
             Page.Films -> saved.SaveableStateProvider("films") { FilmsScreen(model) }

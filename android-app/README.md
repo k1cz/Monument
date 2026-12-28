@@ -48,6 +48,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   new one, and only after you confirm does Studio upload it, verify it and put the original in the Monument's trash, one video at a time also when you confirm more of them at once. A card among the albums shows what is being done, also when it was started on the computer. Videos made smaller before
   are left out and labeled with the quality and the saving, as long as Studio on the computer remembers them; other qualities that were tried are shown too.
   Videos shot in Log would stay faded, so they are named before the start and left out
+- **Videos shot in Log** are recognized by the end of the file and opened in Samsung Gallery, which can give them full colors. One that is only on the
+  device is first saved to the phone, in small parts and only when asked for (`LogShot.kt`, `LogScreens.kt`)
 - **People the device did not see**: "Also in the photo…" says who else is there. It works in the person's photos and in search. The device has no way to
   store it, so the list is kept in the phone and shared with Studio both ways; the official app does not show it
 - **Updates**: when Studio on the computer has a newer version of the app, the Backup tab offers it. The app checks that the file is whole,

@@ -171,7 +171,12 @@ class FakeMedia : ContentProvider() {
         return Uri.withAppendedPath(uri, "made/${made.lastIndex}")
     }
 
-    override fun delete(uri: Uri, where: String?, args: Array<String>?) = error("The app must only read")
+    /** Only its own unfinished file, never anything that was in the phone. */
+    override fun delete(uri: Uri, where: String?, args: Array<String>?): Int {
+        check("made" in uri.pathSegments) { "The app must only read" }
+        made.removeAt(uri.lastPathSegment!!.toInt())
+        return 1
+    }
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?): Int {
         check("made" in uri.pathSegments) { "The app must only read" }
         made[uri.lastPathSegment!!.toInt()].first.putAll(values!!)

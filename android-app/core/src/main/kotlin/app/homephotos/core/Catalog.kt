@@ -104,6 +104,7 @@ class Catalog(internal val db: Db, private val clid: String) {
             db.exec("ALTER TABLE c_person ADD COLUMN rv INTEGER NOT NULL DEFAULT 0")
         }
         db.exec("CREATE TABLE IF NOT EXISTS b_motion(id INTEGER PRIMARY KEY, sum TEXT NOT NULL, moving INTEGER NOT NULL)")
+        db.exec("CREATE TABLE IF NOT EXISTS b_log(id INTEGER PRIMARY KEY, sum TEXT NOT NULL, log INTEGER NOT NULL)")
         db.exec("CREATE INDEX IF NOT EXISTS c_shot ON c_content(shot DESC, id DESC)")
         db.exec("CREATE INDEX IF NOT EXISTS c_sum ON c_content(checksum)")
         db.exec("CREATE INDEX IF NOT EXISTS c_size ON c_content(filesize)")

@@ -18,6 +18,7 @@ import app.homephotos.core.Faces
 import app.homephotos.core.Freeing
 import app.homephotos.core.Journal
 import app.homephotos.core.Library
+import app.homephotos.core.LogShots
 import app.homephotos.core.Motions
 import app.homephotos.core.LocalFile
 import app.homephotos.core.Progress
@@ -82,6 +83,7 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String,
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
     val faces = Faces(device, catalog)
     val motions = Motions(device, catalog, db)
+    val logs = LogShots(device, db)
     val cleanup = Cleanup(device, catalog, db)
     val freeing = Freeing(db, catalog, backup, device, smaller = smaller)
     val redate = Redate(device, catalog, db)

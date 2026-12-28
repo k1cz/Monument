@@ -155,6 +155,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val clutter = Clutter()
+    val logged = LogSaving(home, viewModelScope)
     val room = Room(home, viewModelScope, ::say)
 
     val messages = _messages.asSharedFlow()

@@ -824,6 +824,9 @@ def action(c, p):
         c.replace(ids)
     elif act in ("accept_loss", "retry", "undo", "discard"):
         for i in ids:
+            # hromadna akce plati jen pro videa, ktera jsou porad v seznamu, na ktery clovek kliknul
+            if p.get("state") and (c.jobs.get(i) or {}).get("state") != p["state"]:
+                continue
             getattr(c, act)(i)
     else:
         raise CompressError("Neznámá akce")

@@ -371,6 +371,14 @@ class CompressTest(unittest.TestCase):
         ms.run_op({"op": "trash", "ids": [new]})
         self.assertEqual(c.originals(rows()), {})
 
+    def test_clearing_a_list_leaves_videos_that_moved_on(self):
+        self.make()                             # video 1 je mezitim hotove a ceka na potvrzeni
+        self.video(2)
+        ms.sync()
+        self.c.add([2], "normal")
+        vc.action(self.c, {"action": "discard", "state": "queued", "ids": [1, 2, 99]})
+        self.assertEqual({k: j["state"] for k, j in self.c.jobs.items()}, {1: "ready"})
+
     def test_history_survives_and_replaced_video_is_not_offered_again(self):
         self.make()
         self.c.discard(1)

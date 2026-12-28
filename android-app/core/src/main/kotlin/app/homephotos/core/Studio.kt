@@ -99,10 +99,13 @@ enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
 /**
  * A video that Studio makes smaller. [score] says how close the picture is to the original (100 is the same), [losses] is what the new file
  * lacks, [lost] what could not be carried over on the device. [pictures] is how many pairs of pictures there are to compare. [halted] means that
- * it was confirmed, but the replacement of another one failed first.
+ * it was confirmed, but the replacement of another one failed first. [newId] is the smaller video on the device.
  */
 data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
-                  val pictures: Int, val error: String?, val halted: Boolean = false) {
+                  val pictures: Int, val error: String?, val halted: Boolean = false, val newId: Long? = null) {
+    /** Whose picture to show, the first that the device has. A replaced original loses its picture when the trash is emptied. */
+    val shown get() = if (state == ShrinkState.DONE) listOfNotNull(newId, id) else listOf(id)
+
     /** Close to the original and without losing anything that could be missed; only these are offered to be replaced together. */
     val safe get() = (score == null || score >= ALIKE) && "telemetry" !in losses
 
@@ -467,7 +470,7 @@ class Studio(val pairing: StudioPairing) {
             val o = j as? JsonObject ?: return@mapNotNull null
             val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
             Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
-                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"))
+                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"), o.long("new_id"))
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null
             ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)

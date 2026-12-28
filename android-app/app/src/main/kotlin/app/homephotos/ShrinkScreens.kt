@@ -564,7 +564,7 @@ private fun VideoRow(model: Model, v: Shrunk, modifier: Modifier = Modifier, con
     .background(MaterialTheme.colorScheme.surfaceContainer).then(modifier).padding(10.dp), Arrangement.spacedBy(14.dp)) {
     val context = LocalContext.current
     val device = model.home.link.collectAsStateWithLifecycle().value?.device
-    val found by read(model, v.id) { it.catalog.item(v.id) }
+    val found by read(model, v.shown) { l -> v.shown.firstNotNullOfOrNull(l.catalog::item) }
     Box(Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         val item = found
         if (item != null && device != null) Picture(remember(item.id, item.version, device) { thumbnail(context, device, item) }, null, Modifier.fillMaxSize(), ContentScale.Crop)

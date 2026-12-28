@@ -184,6 +184,9 @@ class Studio(val pairing: StudioPairing) {
         return ((r["search"] as? JsonObject)?.get("describe") as? JsonPrimitive)?.booleanOrNull == true
     }
 
+    /** How many GB Studio still has to download for its second model for changes by words. Null when it does not have the choice yet. */
+    fun qwen(): Float? = (ask("status")["qwen"] as? JsonPrimitive)?.floatOrNull
+
     /** What is written in photos and said in videos. */
     fun find(words: String): Heard = ask("find") { put("q", words) }.run {
         fun ids(key: String) = list(key).mapNotNull { (it as? JsonObject)?.long("id") }
@@ -233,6 +236,19 @@ class Studio(val pairing: StudioPairing) {
         r.list("marks").mapNotNull { m ->
             val (person, photo, on, at) = (m as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }?.takeIf { it.size == 4 } ?: return@mapNotNull null
             PersonMark(person, photo, on == 1L, at)
+        }
+    }
+
+    /** Tells Studio which faces were put aside here or are offered again. Returns all that are hidden and from whom, null when Studio is too old. */
+    fun hidden(mine: List<Pair<Long, Boolean>>, serial: String): List<Pair<Long, Long>>? = shared {
+        val r = ask("hidden") {
+            put("device", mark(serial))
+            put("faces", JsonArray(mine.map { (face, on) -> numbers(listOf(face, if (on) 1 else 0)) }))
+        }
+        check(r.text("device"), serial)
+        r.list("faces").mapNotNull { f ->
+            val (face, person) = (f as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }?.takeIf { it.size == 2 } ?: return@mapNotNull null
+            face to person
         }
     }
 
@@ -348,7 +364,8 @@ class Studio(val pairing: StudioPairing) {
     }
 
     /** Paints the photo again by the user's words. With [keep] the foreground stays from the photo. */
-    fun editWords(job: String, words: String, keep: Boolean, after: List<Int>) = start(Step.WORDS, job, after) {
+    fun editWords(job: String, words: String, keep: Boolean, after: List<Int>, qwen: Boolean = false) = start(Step.WORDS, job, after) {
+        if (qwen) put("model", "qwen")
         put("text", words)
         put("keep", keep)
     }

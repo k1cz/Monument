@@ -27,7 +27,10 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   without anyone you have named (what is in a photo is told by Monument Studio, the rest the app knows by itself). Filters by year, month, kind of groups
   and the device that took a video. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
-- **Suggested faces** of a person to confirm or refuse, and another photo for a person
+- **Faces**, on top of the People tab: groups of similar faces without a name, one after another, to be named, joined to somebody or put aside
+  ("I don't know them", which can be taken back and is shared with Studio both ways); suggestions to confirm or refuse; and single faces nobody
+  has, also the refused ones. A page of a person offers their suggestions and **Add more faces**. Another photo can be chosen for a person.
+  One face can be in many photos: **Look at all faces** (or holding a tile) shows it in each of them, and those left out do not get the name
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it
   away or gives it to somebody else, also to a new person. In a turned photo the frames are turned as well; in a cropped one, where the
   place of a face is not known, only the names are shown

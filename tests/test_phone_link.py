@@ -269,6 +269,21 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/marks", {"device": device, "marks": "x"}, key)[0], 400)
         self.assertEqual(len(share(*([7, n + 1, 1, 1000 + n] for n in range(3000)))), 3002)
 
+    def test_unknown_groups_are_shared(self):
+        self.patch(pl.people_hidden, "FILE", os.path.join(os.path.dirname(pl.FILE), "hidden.json"))
+        self.app.LOCK, self.app.CAT, self.app.write_atomic = threading.RLock(), None, ms.write_atomic
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        def share(rows, device=device):
+            code, got = self.ask("/link/hidden", {"device": device, "faces": rows}, key)
+            return got["faces"] if code == 200 else code
+        pl.people_hidden.put(self.app, [7], 50)         # "neni to Alena", reklo se ve Studiu
+        self.assertEqual(share([[900, 1], [901, 1]]), [[7, 50], [900, 0], [901, 0]])
+        self.assertEqual(share([[900, 0], [7, 0]]), [[7, 50], [901, 0]])
+        for bad in ("x", [5], [[1]], [["1", 1]], [[0, 1]], [[True, 1]]):
+            self.assertEqual(share(bad), 400, bad)
+        self.assertEqual((share([], device="jiny"), share([])), (409, [[7, 50], [901, 0]]))
+
     def test_phone_learns_which_photos_move(self):
         self.patch(pl.motion_store, "store", lambda app: types.SimpleNamespace(overview=lambda: ([5, 9], [7])))
         self.link.switch(True)
@@ -464,6 +479,8 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(ask("open", id=5, device=device), (200, {"failed": "no_ai"}))
         self.patch(pe, "ai_ready", lambda: True)
         self.assertEqual((ask("open", id=5, device="jiny")[0], ask("open", id="5", device=device)[0]), (409, 400))
+        self.patch(pl.qwen_edit, "size", lambda: 11.4)
+        self.assertEqual(self.ask("/link/status", {}, key)[1]["qwen"], 11.4)
         job = ask("open", id=5, device=device)[1]["job"]
         self.assertEqual(done("load"), {"phase": "done"})
         self.assertEqual((runs, ask("status", job=job, step="dir")[0], ask("save", job=job)[0]), ([], 400, 400))
@@ -474,8 +491,13 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(ask("patch", job=job, n="../1")[1], {"failed": "failed"})
         ask("redraw", job=job, text="zima", keep=False, after=[1])
         self.assertEqual((done("redraw")["id"], runs[-1][1]["keep"], [p["id"] for p in runs[-1][1]["after"]]), (2, False, [1]))
+        self.assertNotIn("model", runs[-1][1])
         ask("redraw", job=job, text="nahý", after=[])
         self.assertEqual((done("redraw"), runs[-1][1]["keep"]), ({"phase": "error", "error": "naked"}, True))
+        for model in ("qwen", "../x"):
+            ask("redraw", job=job, text="nahý", model=model, after=[])
+            done("redraw")
+            self.assertEqual(runs[-1][1].get("model"), "qwen" if model == "qwen" else None)
         ask("color", job=job, after=[1, 2])
         self.assertEqual(done("color")["id"], 3)
         ask("paint", job=job, strokes=[dict(line, c="#ff0000")], text="loďka", after=[1])
@@ -630,7 +652,7 @@ class PhoneLinkTest(unittest.TestCase):
         key = self.pair()
         self.patch(pl.ai_search, "status", lambda: {"installed": True, "done": {"look": [3, 5]}, "error": "C:\\x"})
         self.assertEqual(self.ask("/link/status", {}, key)[1],
-                         {"version": 1, "device": hashlib.sha256(b"S1").hexdigest(), "search": {"describe": True, "done": {"look": [3, 5]}}})
+                         {"version": 1, "device": hashlib.sha256(b"S1").hexdigest(), "search": {"describe": True, "done": {"look": [3, 5]}}, "qwen": pl.qwen_edit.size()})
         for bad in (None, "x", "á", key[:-1]):
             self.assertEqual(self.ask("/link/status", {}, bad.encode().decode("latin-1") if bad else None)[0], 401)
         for path in ("/", "/api/config", "/api/phone_code", "/api/img?id=1", "/link/../api/config"):

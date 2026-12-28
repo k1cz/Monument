@@ -132,6 +132,34 @@ class StudioTest {
     }
 
     @Test
+    fun `faces put aside are the same on both sides`() {
+        val studio = Studio(join())
+        val hidden = HiddenFaces(JdbcDb())
+        fun share(meanwhile: () -> Unit = {}): Boolean {
+            val told = hidden.unsent()
+            val all = studio.hidden(told, "serial")!!
+            meanwhile()
+            return hidden.merge(told, all)
+        }
+        hidden.put(listOf(900, 901), true)
+        assertFalse(share())
+        assertEquals("[[900, 0], [901, 0]]", fake.call("hidden"))
+        assertEquals(emptyList(), hidden.unsent())
+        fake.call("""{"hidden": [[900, 0, 0], [902, 50, 1]]}""")       // offered again on the computer, and somebody was refused there
+        assertTrue(share())
+        assertFalse(share())
+        hidden.put(listOf(901), false)
+        share { hidden.put(listOf(903), true); hidden.put(listOf(901), true) }      // changed while the answer was on its way
+        assertEquals("[[902, 50]]", fake.call("hidden"))
+        assertEquals(listOf(901L to true, 903L to true), hidden.unsent())
+        assertFalse(share())
+        assertEquals("[[901, 0], [902, 50], [903, 0]]", fake.call("hidden"))
+        assertFailsWith<OtherLibrary> { studio.hidden(emptyList(), "other") }
+        fake.call("old")
+        assertEquals(null, studio.hidden(emptyList(), "serial"))
+    }
+
+    @Test
     fun `photo is changed by the computer and comes back in pieces`() {
         val studio = Studio(join())
         fun file(n: Int) = File.createTempFile("file", ".png").apply { writeBytes(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ByteArray(n) { it.toByte() }) }
@@ -170,7 +198,9 @@ class StudioTest {
         assertContentEquals(mask.readBytes(), got.readBytes())
         assertTrue("""["erase", {"after": [], "id": 1, "strokes": [{"r": 0.05, "p": [[0.25, 0.5], [0.75, 0.5]]}]}]""" in fake.call("edits"))
         fake.call("""{"editing": "Tohle neudělám: svlečené nebo sexuální obrázky lidí tenhle nástroj nevytváří"}""")
-        studio.editWords(job, "x", false, emptyList())
+        fake.call("""{"qwen": 11.4}""")
+        assertEquals(11.4f, studio.qwen())
+        studio.editWords(job, "x", false, emptyList(), qwen = true)
         assertEquals("naked", why { done(job, Step.WORDS) })
         studio.editClose(job)
         assertEquals("gone", why { studio.editState(job, Step.FRONT) })

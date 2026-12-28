@@ -1,16 +1,19 @@
 package app.homephotos
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -22,13 +25,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -51,7 +61,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Face
+import app.homephotos.core.FaceWork
+import app.homephotos.core.Loose
+import app.homephotos.core.Person
 import app.homephotos.core.Shelf
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -65,16 +79,11 @@ fun FacesScreen(model: Model, page: Page.Faces) = Column(Modifier.fillMaxSize())
         model.change { reviewFaces(page.person, if (yes) shown else emptyList(), if (yes) emptyList() else shown) }
         picked = emptyList()
     }
-    Header(stringResource(R.string.faces_title, page.name), model::back)
+    Header(stringResource(R.string.faces_title, page.name), model::back) { Everything(faces.orEmpty().map { it.id }, picked) { picked = it } }
     SyncStrip(model)
     if (faces?.isEmpty() == true) return@Column Empty(stringResource(R.string.no_faces))
-    LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Text(stringResource(R.string.faces_text, page.name), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-        items(faces.orEmpty(), key = { it.id }) { f -> FaceTile(model, f, f.id in picked) { picked = if (f.id in picked) picked - f.id else picked + f.id } }
-    }
+    FaceGrid(model, stringResource(R.string.faces_text, page.name), faces.orEmpty(), { it.id in picked }, Modifier.weight(1f), page.person, page.name) { picked = if (it.id in picked) picked - it.id else picked + it.id }
+    LookAll(model, faces.orEmpty().filter { it.id in shown }, page.person, page.name)
     if (shown.isNotEmpty()) Row(Modifier.padding(16.dp, 8.dp).navigationBarsPadding(), Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ answer(false) }, Modifier.weight(1f)) { Text(stringResource(R.string.faces_no)) }
         Button({ answer(true) }, Modifier.weight(1f)) { Text(stringResource(R.string.faces_yes)) }
@@ -82,12 +91,260 @@ fun FacesScreen(model: Model, page: Page.Faces) = Column(Modifier.fillMaxSize())
 }
 
 @Composable
-private fun FaceTile(model: Model, face: Face, on: Boolean, onFlip: () -> Unit) {
+private fun Everything(all: List<Long>, picked: List<Long>, onPick: (List<Long>) -> Unit) {
+    val on = all.isNotEmpty() && picked.containsAll(all)
+    if (all.size > 1) TextButton({ onPick(if (on) emptyList() else all) }) { Text(stringResource(if (on) R.string.select_none else R.string.select_all)) }
+}
+
+@Composable
+private fun FaceGrid(model: Model, text: String, faces: List<Face>, on: (Face) -> Boolean, modifier: Modifier, person: Long? = null, name: String = "", above: @Composable () -> Unit = {}, onFlip: (Face) -> Unit) =
+    LazyVerticalGrid(GridCells.Adaptive(104.dp), modifier, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                above()
+                Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        items(faces, key = { "${it.id} ${it.sample.id}" }) { f ->
+            FaceTile(model, f, on(f), { model.pages += if (f.count > 1) Page.Look(listOf(f.id), person, name) else Page.Viewer(listOf(f.sample), 0, Shelf.Library) }) { onFlip(f) }
+        }
+    }
+
+/** A face can be in many photos, and the picture on its tile is only one of them. */
+@Composable
+private fun LookAll(model: Model, faces: List<Face>, person: Long?, name: String) {
+    val photos = faces.sumOf { it.count }
+    if (photos > faces.size) OutlinedButton({ model.pages += Page.Look(faces.map { it.id }, person, name) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 0.dp)) {
+        Text(stringResource(R.string.look_all, photos))
+    }
+}
+
+/** Every photo of the chosen faces, to leave out those where the device took somebody else for the same person. */
+@Composable
+fun LookScreen(model: Model, page: Page.Look) = Column(Modifier.fillMaxSize()) {
+    val places by read(model) { it.catalog.places(page.faces) }
+    var off by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var naming by remember { mutableStateOf(false) }
+    val key = { f: Face -> "${f.id} ${f.sample.id}" }
+    val all = places.orEmpty()
+    val yes = all.filter { key(it) !in off }
+    fun give(name: String) {
+        val faces = yes.map { it.id }.distinct()
+        // a photo stays when another of the faces is right there
+        val right = yes.map { it.sample.id }.toSet()
+        model.give(faces, name, all.filter { it.id in faces && it.sample.id !in right }.map { it.sample.id }.distinct())
+        model.back()
+    }
+    Header(stringResource(R.string.look_title), model::back) {
+        if (all.size > 1) TextButton({ off = if (off.isEmpty()) all.map(key) else emptyList() }) { Text(stringResource(if (off.isEmpty()) R.string.select_none else R.string.select_all)) }
+    }
+    SyncStrip(model)
+    if (places?.isEmpty() == true) return@Column Empty(stringResource(R.string.loose_none))
+    FaceGrid(model, stringResource(R.string.look_text), all, { key(it) !in off }, Modifier.weight(1f)) { f -> off = if (key(f) in off) off - key(f) else off + key(f) }
+    Column(Modifier.padding(16.dp, 8.dp).navigationBarsPadding()) {
+        Text(stringResource(R.string.look_count, yes.size, all.size), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        if (page.person != null) Button({ give(page.name) }, Modifier.fillMaxWidth(), enabled = yes.isNotEmpty()) { Text(stringResource(R.string.who_yes, page.name)) }
+        OutlinedButton({ naming = true }, Modifier.fillMaxWidth(), enabled = yes.isNotEmpty()) { Text(stringResource(if (page.person == null) R.string.say_name else R.string.who_other)) }
+    }
+    if (naming) NameSheet(model, yes.size, { naming = false }, ::give)
+}
+
+/** What can be done with faces, on top of the people so that it cannot be missed. */
+@Composable
+fun FaceWorkCards(model: Model, work: FaceWork) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val context = LocalContext.current
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
+    @Composable
+    fun Card(icon: Int, title: Int, text: String, page: Page, below: @Composable () -> Unit = {}) =
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { model.pages += page }.padding(16.dp, 12.dp),
+            Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(icon), null, Modifier.size(24.dp), MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+                    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            below()
+        }
+    if (work.groups.isNotEmpty() || work.checks.isEmpty()) Card(R.drawable.ic_people, R.string.who_unknown,
+        if (work.groups.isEmpty()) stringResource(R.string.groups_none) else pluralStringResource(R.plurals.groups_wait, work.groups.size, work.groups.size), Page.Groups) {
+        if (device != null && work.groups.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(FEW) { n ->
+                val box = Modifier.weight(1f).aspectRatio(1f)
+                work.groups.getOrNull(n)?.let { p ->
+                    AsyncImage(remember(p, device) { face(context, device, p) }, null, box.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentScale = ContentScale.Crop)
+                } ?: Box(box)
+            }
+        }
+    }
+    val guessed = work.checks.sumOf { it.guessed }
+    if (guessed > 0) Card(R.drawable.ic_check, R.string.checks, pluralStringResource(R.plurals.checks_wait, guessed, guessed), Page.Checks)
+    val free = work.loose.getValue(Loose.FREE)
+    val refused = work.loose.getValue(Loose.REFUSED)
+    if (work.loose.values.sum() > 0) Card(R.drawable.ic_add, R.string.loose, stringResource(R.string.loose_wait, free, refused), Page.Loose())
+}
+
+private const val FEW = 5
+
+/** What there is to do with the faces of one person, above their photos. */
+@Composable
+fun PersonWork(model: Model, id: Long) {
+    val me by read(model, id) { l -> l.catalog.people().find { it.id == id } }
+    val p = me ?: return
+    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+        if (p.guessed > 0) AssistChip({ model.pages += Page.Faces(id, p.name) }, { Text(stringResource(R.string.check_guesses, p.guessed)) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) })
+        AssistChip({ model.pages += Page.Loose(id, p.name) }, { Text(stringResource(R.string.more_faces)) }, leadingIcon = { Icon(painterResource(R.drawable.ic_add), null, Modifier.size(18.dp)) })
+    }
+}
+
+@Composable
+private fun PersonGrid(people: List<Person>, name: @Composable (Person) -> String, note: @Composable (Person) -> String?, above: @Composable () -> Unit, onClick: (Person) -> Unit) {
+    val context = LocalContext.current
+    LazyVerticalGrid(GridCells.Adaptive(104.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { above() } }
+        items(people, key = { it.id }) { p -> Tile(name(p), p.count, CircleShape, { onClick(p) }, p.version, note(p)) { face(context, it.device, p) } }
+    }
+}
+
+@Composable
+private fun Note(text: Int) = Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+
+/** People about whom the device guesses. */
+@Composable
+fun ChecksScreen(model: Model) = Column(Modifier.fillMaxSize()) {
+    val people by read(model) { it.catalog.checks() }
+    Header(stringResource(R.string.checks), model::back)
+    SyncStrip(model)
+    if (people?.isEmpty() == true) return@Column Empty(stringResource(R.string.no_faces))
+    PersonGrid(people.orEmpty(), { it.name }, { stringResource(R.string.to_check, it.guessed) }, { Note(R.string.checks_text) }) { model.pages += Page.Faces(it.id, it.name) }
+}
+
+/** Similar faces the device put together and nobody has named. */
+@Composable
+fun GroupsScreen(model: Model) = Column(Modifier.fillMaxSize()) {
+    var aside by rememberSaveable { mutableStateOf(false) }
+    val both by read(model) { l -> l.catalog.groups() to l.catalog.groups(unknown = true) }
+    val (new, unknown) = both ?: (null to null)
+    val shown = if (aside) unknown else new
+    Header(stringResource(R.string.who_unknown), model::back)
+    SyncStrip(model)
+    PersonGrid(shown.orEmpty(), { stringResource(R.string.who_unknown) }, { null }, {
+        if (aside || !unknown.isNullOrEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!aside, { aside = false }, { Text(stringResource(R.string.groups_new, new.orEmpty().size)) })
+            FilterChip(aside, { aside = true }, { Text(stringResource(R.string.groups_unknown, unknown.orEmpty().size)) })
+        }
+        Note(if (shown?.isEmpty() == true) R.string.groups_none else if (aside) R.string.groups_unknown_text else R.string.groups_text)
+    }) { model.pages += Page.Group(it.id, aside) }
+}
+
+/** One such group: who it is, without the faces that do not belong there. After the answer comes the next one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GroupScreen(model: Model, page: Page.Group) = key(page.id) {
+    Column(Modifier.fillMaxSize()) {
+        val faces by read(model) { it.catalog.guesses(page.id) }
+        val groups by read(model) { it.catalog.groups(page.unknown) }
+        var off by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+        var naming by remember { mutableStateOf(false) }
+        // the order is remembered, because the answered group leaves the list
+        val order = remember(groups == null) { groups?.map { it.id } }
+        val next = order?.let { all -> all.drop(all.indexOf(page.id) + 1).firstOrNull { id -> groups.orEmpty().any { it.id == id } } }
+        fun go() {
+            if (next == null) model.back() else model.pages[model.pages.lastIndex] = Page.Group(next, page.unknown)
+        }
+        val all = faces.orEmpty().map { it.id }
+        val yes = all - off.toSet()
+        Header(stringResource(R.string.who_unknown), model::back) { if (next != null) TextButton(::go) { Text(stringResource(R.string.skip)) } }
+        SyncStrip(model)
+        if (faces?.isEmpty() == true) return@Column Empty(stringResource(R.string.no_faces))
+        FaceGrid(model, stringResource(if (all.size > 1) R.string.group_text else R.string.group_text_one), faces.orEmpty(), { it.id !in off }, Modifier.weight(1f)) {
+            if (all.size > 1) off = if (it.id in off) off - it.id else off + it.id
+        }
+        Row(Modifier.padding(16.dp, 8.dp).navigationBarsPadding(), Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ model.hide(all, !page.unknown); go() }, Modifier.weight(1f), enabled = all.isNotEmpty()) {
+                Text(stringResource(if (page.unknown) R.string.offer_again else R.string.dont_know))
+            }
+            Button({ naming = true }, Modifier.weight(1f), enabled = yes.isNotEmpty()) { Text(stringResource(R.string.say_name)) }
+        }
+        if (naming) NameSheet(model, yes.size, { naming = false }) { name ->
+            val no = off.filter { it in all }
+            model.change(R.string.who_saved) { nameGroup(page.id, name, yes, no) }
+            go()
+        }
+    }
+}
+
+/** Single faces nobody has. With a person on the page they are offered to them first. */
+@Composable
+fun LooseScreen(model: Model, page: Page.Loose) = Column(Modifier.fillMaxSize()) {
+    var kind by rememberSaveable { mutableStateOf(Loose.FREE) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var naming by remember { mutableStateOf(false) }
+    val found by read(model, kind) { kind to it.catalog.loose(kind) }
+    val counts by read(model) { it.catalog.looseCounts() }
+    val faces = found?.takeIf { it.first == kind }?.second
+    val shown = faces.orEmpty().map { it.id }.filter { it in picked }
+    fun give(name: String) {
+        model.change(R.string.who_saved) { nameFaces(shown, name) }
+        picked = emptyList()
+    }
+    Header(if (page.person == null) stringResource(R.string.loose) else stringResource(R.string.more_faces_of, page.name), model::back)
+    SyncStrip(model)
+    val text = when {
+        faces?.isEmpty() == true -> R.string.loose_none
+        kind == Loose.FREE -> R.string.loose_text
+        kind == Loose.REFUSED -> R.string.refused_text
+        else -> R.string.unknown_text
+    }
+    FaceGrid(model, stringResource(text), faces.orEmpty(), { it.id in picked }, Modifier.weight(1f), page.person, page.name, {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Loose.entries.forEach { k ->
+                val n = faces?.size?.takeIf { k == kind } ?: counts?.get(k)
+                val name = stringResource(when (k) { Loose.FREE -> R.string.loose_free; Loose.REFUSED -> R.string.loose_refused; Loose.UNKNOWN -> R.string.loose_unknown })
+                // until it is counted there is no number, rather than a wrong one
+                if (n != 0 || k == kind || k == Loose.FREE) FilterChip(k == kind, { kind = k; picked = emptyList() }, { Text(if (n == null) name else "$name ($n)") })
+            }
+        }
+    }) { picked = if (it.id in picked) picked - it.id else picked + it.id }
+    LookAll(model, faces.orEmpty().filter { it.id in shown }, page.person, page.name)
+    if (shown.isNotEmpty()) Column(Modifier.padding(16.dp, 8.dp).navigationBarsPadding()) {
+        if (page.person != null) Button({ give(page.name) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.who_yes, page.name)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ model.hide(shown, kind != Loose.UNKNOWN); picked = emptyList() }, Modifier.weight(1f)) {
+                Text(stringResource(if (kind == Loose.UNKNOWN) R.string.offer_again else R.string.dont_know))
+            }
+            if (page.person == null) Button({ naming = true }, Modifier.weight(1f)) { Text(stringResource(R.string.say_name)) }
+            else OutlinedButton({ naming = true }, Modifier.weight(1f)) { Text(stringResource(R.string.who_other)) }
+        }
+    }
+    if (naming) NameSheet(model, shown.size, { naming = false }, ::give)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NameSheet(model: Model, faces: Int, onDismiss: () -> Unit, onName: (String) -> Unit) =
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 24.dp).imePadding()) {
+            Text(stringResource(R.string.who_unknown), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleMedium)
+            Text(pluralStringResource(R.plurals.name_text, faces, faces), Modifier.padding(24.dp, 0.dp, 24.dp, 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            People(model, null) { _, name ->
+                onDismiss()
+                onName(name)
+            }
+        }
+    }
+
+@Composable
+private fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, onFlip: () -> Unit) {
     val context = LocalContext.current
     val device = model.home.link.collectAsStateWithLifecycle().value?.device ?: return
     val name = pluralStringResource(R.plurals.items, face.count, face.count)
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .combinedClickable(onLongClick = { model.pages += Page.Viewer(listOf(face.sample), 0, Shelf.Library) }, onClick = onFlip).semantics { contentDescription = name; selected = on }) {
+        .combinedClickable(onLongClick = onHold, onClick = onFlip).semantics { contentDescription = name; selected = on }) {
         val photo = face.sample
         var ratio by remember(photo.id, photo.version) { mutableFloatStateOf(photo.ratio) }     // the catalog may be wrong, the picture is not
         // In an edited photo the face may have moved. Until its place is known, or when it cannot be, the whole photo is shown.
@@ -109,7 +366,7 @@ private fun FaceTile(model: Model, face: Face, on: Boolean, onFlip: () -> Unit) 
         Picture(request, null, Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(-x, -y).size(width, height), ContentScale.FillBounds) { w, h ->
             if (w > 0 && h > 0) ratio = w.toFloat() / h
         }
-        Text("${face.count}", Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp), Color.White,
+        if (face.count > 1) Text("${face.count}", Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp), Color.White,
             style = MaterialTheme.typography.labelSmall)
         if (on) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .3f)))
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(6.dp).size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp),

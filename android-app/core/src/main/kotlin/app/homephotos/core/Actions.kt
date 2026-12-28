@@ -9,13 +9,14 @@ import kotlinx.serialization.json.JsonPrimitive
 class Actions(private val device: Device, private val catalog: Catalog) {
     private fun list(ids: Collection<Long>) = JsonArray(ids.map(::JsonPrimitive))
 
-    private fun change(method: String, path: String, body: JsonElement?) {
-        device.json(method, path, body)
+    private fun change(method: String, path: String, body: JsonElement?): Reply {
+        val reply = device.json(method, path, body)
         // The change reaches the log a moment later.
         for (pause in longArrayOf(0, 400, 800, 1500)) {
             Thread.sleep(pause)
-            if (catalog.sync(device)) return
+            if (catalog.sync(device)) break
         }
+        return reply
     }
 
     fun favorite(ids: Collection<Long>, on: Boolean) = change(if (on) "POST" else "DELETE", "faves", list(ids))
@@ -71,7 +72,7 @@ class Actions(private val device: Device, private val catalog: Catalog) {
 
     /** Says which of the guessed faces belong to the person and which do not. */
     fun reviewFaces(id: Long, yes: Collection<Long>, no: Collection<Long>) {
-        fun send(yes: Collection<Long>) = change("PUT", "person/$id", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no))))
+        fun send(yes: Collection<Long>) { change("PUT", "person/$id", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no)))) }
         if (yes.isNotEmpty()) return send(yes)
         // The device refuses a change with nothing accepted, and the person's own name as taken. A face it already knows changes nothing.
         try {
@@ -87,10 +88,54 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         if (catalog.confirmed(id, listOf(face)).isEmpty()) removePerson(id, listOf(photo)) else reviewFaces(id, emptyList(), listOf(face))
 
     /** Says who the face is, in all photos where the device sees it. Somebody of that name gets it, otherwise a new person is made. */
-    fun nameFace(face: Long, name: String) {
-        val known = catalog.namesakes(-1, name).firstOrNull()
-        if (known != null) change("PUT", "person/${known.id}", JsonObject(mapOf("acceptFaceIds" to list(listOf(face)))))
-        else change("POST", "person", JsonObject(mapOf("name" to JsonPrimitive(name), "fid" to JsonPrimitive(face))))
+    fun nameFace(face: Long, name: String) = nameFaces(listOf(face), name)
+
+    /**
+     * The same for more faces of one person. The device takes a face with all its photos, so those where it is somebody else, [wrong], are taken
+     * from the person right after that. Returns in how many of them the name has stayed.
+     */
+    fun nameFaces(faces: List<Long>, name: String, wrong: Collection<Long> = emptyList()): Int {
+        fun sure(): Set<Long> = catalog.nameTaken(name)?.let { p -> catalog.items(Shelf.OfPerson(p)).map { it.id }.toSet() }.orEmpty()
+        val before = sure()     // here the person has been recognized by another face
+        give(faces, name)
+        val away = wrong.filter { it !in before }
+        if (away.isEmpty()) return 0
+        val person = catalog.nameTaken(name) ?: return away.size
+        try {
+            away.chunked(200).forEach { removePerson(person, it) }
+        } catch (_: DeviceException) {      // the name is saved, what is left is counted
+        }
+        return sure().let { now -> away.count { it in now } }
+    }
+
+    private fun give(faces: List<Long>, name: String) {
+        fun add(person: Long, some: List<Long>) = change("PUT", "person/$person", JsonObject(mapOf("acceptFaceIds" to list(some))))
+        catalog.nameTaken(name)?.let { add(it, faces); return }
+        // a new person can be made of one face only
+        val made = change("POST", "person", JsonObject(mapOf("name" to JsonPrimitive(name), "fid" to JsonPrimitive(faces.first()))))
+        if (faces.size > 1) add(made.obj.long("personId") ?: catalog.nameTaken(name) ?: throw DeviceException("Unexpected answer"), faces.drop(1))
+    }
+
+    /** Says who the unnamed [group] is: the faces in [yes] are theirs, those in [no] are not. Somebody of that name gets them, and there is no way back from that. */
+    fun nameGroup(group: Long, name: String, yes: List<Long>, no: List<Long>) {
+        val known = catalog.nameTaken(name, group)
+        if (known != null) {
+            // Putting people together takes no refused faces, they have to leave the group before that. Without it the name is still worth saving.
+            if (no.isNotEmpty()) optional { change("PUT", "person/$group", JsonObject(mapOf("acceptFaceIds" to list(yes), "rejectFaceIds" to list(no)))) }
+            merge(known, group, yes)
+            return
+        }
+        change("PUT", "person/$group", JsonObject(mapOf("name" to JsonPrimitive(name), "acceptFaceIds" to list(yes), "rejectFaceIds" to list(no))))
+        // the picture of the group may have been of a face that was just refused
+        if (no.isNotEmpty()) catalog.photoOf(yes)?.let { optional { personPhoto(group, it) } }
+    }
+
+    /** The device may refuse this without harm, but it has to be there. */
+    private fun optional(what: () -> Unit) = try {
+        what()
+    } catch (e: DeviceException) {
+        if (e.status !in 400..499) throw e
+        Unit
     }
 
     fun personPhoto(id: Long, photo: Long) {
@@ -108,10 +153,12 @@ class Actions(private val device: Device, private val catalog: Catalog) {
     }
 
     /** Puts two people together under the name of the first one. There is no way back. Returns who is left. */
-    fun mergePeople(keep: Long, other: Long): Long {
+    fun mergePeople(keep: Long, other: Long): Long = merge(keep, other, catalog.faces(listOf(keep, other)))
+
+    private fun merge(keep: Long, other: Long, faces: Collection<Long>): Long {
         val name = catalog.personName(keep).orEmpty()
         val both = listOf(keep, other)
-        change("POST", "person/merge", JsonObject(mapOf("pids" to list(both), "fids" to list(catalog.faces(both)))))
+        change("POST", "person/merge", JsonObject(mapOf("pids" to list(both), "fids" to list(faces))))
         // Which of them stays is up to the device, so the name may have to be put back.
         val left = both.filter { catalog.personName(it) != null }.singleOrNull() ?: return keep
         both.filter { it != left }.forEach { catalog.marks.move(it, left) }

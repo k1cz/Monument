@@ -22,12 +22,14 @@ import app_apk
 import ffmpeg_tool
 import highlights
 import motion_store
+import people_hidden
 import people_marks
 import photo_edit
 import photo_kinds
 import phone_videos
 import photo_repair
 import qr_code
+import qwen_edit
 import tls_cert
 import updates
 import video_compress
@@ -240,7 +242,8 @@ class Link:
 # ------- co telefon smi -------
 def _status(link, p):
     st = ai_search.status()
-    return {"version": 1, "device": link.serial(), "search": {"describe": st["installed"], "done": st["done"]}}
+    # podle qwen telefon pozna, ze si pro upravy textem smi vybrat i druhy model; je to pocet GB, ktere se k nemu jeste stahnou
+    return {"version": 1, "device": link.serial(), "search": {"describe": st["installed"], "done": st["done"]}, "qwen": qwen_edit.size()}
 
 
 def _find(link, p):
@@ -276,6 +279,21 @@ def _marks(link, p):
     if not isinstance(rows, list):
         raise LinkError("Chybí seznam")
     return {"device": mine, "marks": people_marks.share(link.app, rows)}
+
+
+def _hidden(link, p):
+    """Odmitnuti "tuhle skupinu neznam": zapise zmeny z telefonu [oblicej, plati (0/1)] a vrati vsechno, co se nema nabizet."""
+    mine, rows = _same_device(link, p), p.get("faces")
+    if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 2 and all(type(v) is int for v in r) and r[0] > 0 for r in rows):
+        raise LinkError("Chybí seznam")
+    for on in (1, 0):
+        faces = [f for f, v in rows if v == on]
+        if faces:
+            try:
+                people_hidden.put(link.app, faces, people_hidden.NOBODY, bool(on))
+            except people_hidden.HiddenError as e:
+                raise LinkError(str(e)) from e
+    return {"device": mine, "faces": [list(pair) for pair in people_hidden.shown(link.app)]}
 
 
 # Proc oprava nejde, tak, aby to appka umela rict vlastnimi slovy; na ostatni staci "failed".
@@ -401,7 +419,7 @@ def _edit(link, p):
         if do == "erase":
             return photo_edit.erase(job, p.get("strokes"), p.get("after"))
         if do == "redraw":
-            return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"))
+            return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"), p.get("model"))
         if do == "color":
             return photo_edit.color(job, p.get("after"))
         if do == "paint":
@@ -682,10 +700,10 @@ def _kinds(link, p):
 
 POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
-         "/link/marks": _marks, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
+         "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 # telefon jen na upravy: vlastni fotka z telefonu a nova verze appky

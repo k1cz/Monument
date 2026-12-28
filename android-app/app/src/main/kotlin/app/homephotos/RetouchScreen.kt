@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,6 +106,7 @@ import app.homephotos.core.Beauty
 import app.homephotos.core.Behind
 import app.homephotos.core.Care
 import app.homephotos.core.Cut
+import app.homephotos.core.DeviceException
 import app.homephotos.core.Item
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
@@ -115,6 +117,8 @@ import app.homephotos.core.Tune
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class Part(val title: Int) { LOOK(R.string.retouch_look), FACE(R.string.portrait), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
 
@@ -249,7 +253,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
             Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
             Part.PAINT -> Painting(model, work, s, edit, ink, { ink = it; rub = false }, rub, { rub = it }, brush) { brush = it }
             Part.ERASE -> if (connected(model)) Eraser(work, s, edit, lines.isNotEmpty(), brush) { brush = it }
-            Part.WORDS -> if (connected(model)) Words(work, s, edit, lines.isEmpty())
+            Part.WORDS -> if (connected(model)) Words(model, work, s, edit, lines.isEmpty())
             Part.COLORS -> if (connected(model)) Colors(work, s, edit, lines.isEmpty())
         }
     }
@@ -673,10 +677,17 @@ private fun Eraser(work: PhotoWork, s: Retouched, edit: Retouch, painted: Boolea
 }
 
 @Composable
-private fun Words(work: PhotoWork, s: Retouched, edit: Retouch, free: Boolean) {
+private fun Words(model: Model, work: PhotoWork, s: Retouched, edit: Retouch, free: Boolean) {
     var words by rememberSaveable { mutableStateOf("") }
     var keep by rememberSaveable { mutableStateOf(true) }
     val keys = LocalSoftwareKeyboardController.current
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    var qwen by remember { mutableStateOf(model.home.qwen) }
+    // What Studio says about its second model: how many GB are missing, or nothing when it does not have the choice. Null until it answers.
+    val told by produceState<Pair<Boolean, Float?>?>(null, studio) {
+        value = withContext(Dispatchers.IO) { try { studio?.let { true to it.qwen() } } catch (_: DeviceException) { null } }
+    }
+    val rest = told?.second
     OutlinedTextField(words, { words = it.take(LONGEST) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text(stringResource(R.string.words_what)) }, placeholder = { Text(stringResource(R.string.words_hint)) }, maxLines = 3)
     Buttons {
         IDEAS.forEach { (name, text, stays) ->
@@ -685,11 +696,21 @@ private fun Words(work: PhotoWork, s: Retouched, edit: Retouch, free: Boolean) {
         }
     }
     Buttons {
-        Button({ keys?.hide(); work.words(words.trim(), keep) }, enabled = free && s.phase == null && words.isNotBlank()) { Text(stringResource(R.string.words_go)) }
+        Button({ keys?.hide(); work.words(words.trim(), keep, qwen && rest != null) }, enabled = free && s.phase == null && words.isNotBlank()) { Text(stringResource(R.string.words_go)) }
         Unpatch(work, s, edit)
     }
     Box(Modifier.padding(horizontal = 16.dp)) { Choice(R.string.words_keep, keep) { keep = it } }
     Hint(if (keep) R.string.words_keep_text else R.string.words_all_text)
+    Text(stringResource(R.string.model), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleSmall)
+    Buttons {
+        FilterChip(!qwen || rest == null, { qwen = false; model.home.qwen = false }, { Text("FLUX.2 klein") }, enabled = s.phase == null)
+        FilterChip(qwen && rest != null, { qwen = true; model.home.qwen = true }, { Text("Qwen-Image 2.1") }, enabled = rest != null && s.phase == null)
+    }
+    if (told != null && rest == null) Hint(R.string.model_old)
+    if (qwen && rest != null) {
+        Hint(R.string.qwen_text)
+        if (rest > 0) Text(stringResource(R.string.qwen_rest, rest), Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
     if (!free) Hint(R.string.lines_open)
 }
 

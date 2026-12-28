@@ -481,7 +481,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         if (what.isNotEmpty()) patch(Step.ERASE, R.string.eraser_run, R.string.eraser_done) { studio, mark, after -> studio.editErase(mark, what, after) }
     }
 
-    fun words(text: String, keep: Boolean) = patch(Step.WORDS, R.string.words_run, R.string.words_done) { studio, mark, after -> studio.editWords(mark, text, keep, after) }
+    fun words(text: String, keep: Boolean, qwen: Boolean) = patch(Step.WORDS, R.string.words_run, R.string.words_done) { studio, mark, after -> studio.editWords(mark, text, keep, after, qwen) }
 
     /** Another try replaces the colors of the one before. */
     fun colors() = patch(Step.COLORS, R.string.colors_run, R.string.colors_done, if (_edit.value.patches.lastOrNull()?.colors == true) 1 else 0) { studio, mark, after -> studio.editColors(mark, after) }

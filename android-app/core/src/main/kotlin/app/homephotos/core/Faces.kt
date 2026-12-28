@@ -83,7 +83,7 @@ class Faces(private val device: Device, private val catalog: Catalog) {
 /** Faces as the catalog has them, from the left. */
 private fun Catalog.marks(photo: Long): List<Who> = db.query(
     "SELECT f.id, p.id, p.name, f.status, fc.posx, fc.posy, fc.width, fc.height, (SELECT COUNT(DISTINCT o.content_id) FROM c_facecontent o " +
-        "JOIN c_content c ON c.id=o.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE o.face_id=f.id AND o.content_id<>fc.content_id) " +
+        "JOIN c_content c ON c.id=o.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE o.face_id=+f.id AND o.content_id<>fc.content_id) " +
         "FROM c_facecontent fc JOIN c_face f ON f.id=fc.face_id LEFT JOIN c_person p ON p.id=f.person_id AND p.name<>'' AND f.status IN (0,1) " +
         "WHERE fc.content_id=? ORDER BY fc.posx, f.id", photo) {
     fun part(i: Int) = ((it.double(i) ?: 0.0) / 10_000).toFloat()

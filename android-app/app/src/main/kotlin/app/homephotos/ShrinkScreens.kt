@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,12 +82,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** [all] is null until Studio answers, [working] while it is being told something. */
-data class Shrinkage(val all: Shrinks? = null, val trouble: Int? = null, val working: Boolean = false)
+/** [all] is null until Studio answers, [working] while it is being told something. [told] of [telling] confirmed videos Studio has taken so far. */
+data class Shrinkage(val all: Shrinks? = null, val trouble: Int? = null, val working: Boolean = false, val told: Int = 0, val telling: Int = 0) {
+    val busy get() = all?.videos.orEmpty().any { it.state == ShrinkState.QUEUED || it.state == ShrinkState.SEND }
+}
 
 /** Studio makes videos smaller. An original is replaced only after the user confirms it for that one video. */
 class Shrinking(private val home: Home, private val scope: CoroutineScope, private val trouble: (DeviceException) -> StudioTrouble) {
@@ -106,7 +111,7 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
     suspend fun watch() {
         while (true) {
             look()
-            delay(if (_state.value.all?.videos.orEmpty().any { it.state == ShrinkState.QUEUED || it.state == ShrinkState.SEND }) 2000 else 15_000)
+            if (_state.value.busy) delay(2000) else withTimeoutOrNull(15_000) { _state.first { it.busy } }
         }
     }
 
@@ -139,17 +144,27 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
 
     fun add(videos: List<Long>, quality: String) = tell { it.shrinkAdd(videos, quality, serial()) }
 
-    /** Studio does them one after another and stops at the first that fails. */
-    fun replace(videos: List<Long>) = tell { studio -> videos.forEach { studio.shrinkReplace(it, serial()) } }
+    /** Studio does them one after another and stops at the first that fails. A video it does not take does not hold up the others. */
+    fun replace(videos: List<Long>) = tell(videos.size) { studio ->
+        var refused: ShrinkFailed? = null
+        for (video in videos) try {
+            studio.shrinkReplace(video, serial())
+            _state.update { it.copy(told = it.told + 1) }
+        } catch (e: ShrinkFailed) {
+            if (e.why !in PASSING) throw e
+            refused = e
+        }
+        refused?.let { throw it }
+    }
     fun accept(video: Long) = tell { it.shrinkAccept(video, serial()) }
     fun undo(video: Long) = tell { it.shrinkUndo(video, serial()) }
     fun retry(video: Long) = tell { it.shrinkRetry(video, serial()) }
     fun discard(video: Long) = discard(listOf(video))
     fun discard(videos: List<Long>) = tell { studio -> videos.forEach { studio.shrinkDiscard(it, serial()) } }
 
-    private fun tell(what: (Studio) -> Unit) {
+    private fun tell(telling: Int = 0, what: (Studio) -> Unit) {
         if (_state.value.working) return
-        _state.update { it.copy(working = true, trouble = null) }
+        _state.update { it.copy(working = true, trouble = null, told = 0, telling = telling) }
         scope.launch {
             try {
                 ask(what)
@@ -181,6 +196,11 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
     } catch (e: IOException) {
         home.journal.add("Smaller video, pictures: ${Journal.brief(e)}")
         null
+    }
+
+    private companion object {
+        /** Reasons that say something about one video only. */
+        val PASSING = setOf("state", "gone")
     }
 
     @OptIn(UnstableApi::class)
@@ -350,9 +370,9 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val idle = !s.working
 
     Header(stringResource(R.string.shrinking), model::back)
+    ShrinkNews(s)
     LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val all = s.all
-        s.trouble?.let { item("trouble") { Text(stringResource(it), color = MaterialTheme.colorScheme.error) } }
         if (all == null) {
             if (s.trouble == null) item("asking") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             return@LazyColumn
@@ -360,11 +380,17 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         if (!all.ready || !all.able) item("cannot") {
             Text(stringResource(if (all.ready) R.string.shrink_no_gpu else R.string.shrink_no_ffmpeg), color = MaterialTheme.colorScheme.error)
         }
-        if (all.waits) item("waits") { Text(stringResource(R.string.shrink_rest), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         val busy = all.now.associateBy { it.id }
         val left = all.videos.filter { it.id !in busy }.groupBy { it.state }
         val ready = left[ShrinkState.READY].orEmpty()
         if (ready.any { it.halted } && ShrinkState.ERROR in left) item("halted") { Text(stringResource(R.string.shrink_halted), color = MaterialTheme.colorScheme.error) }
+        section(R.string.shrink_now, all.videos.filter { it.id in busy }) { v ->
+            val step = busy.getValue(v.id)
+            VideoRow(model, v) {
+                Step(step)
+                TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.stop)) }
+            }
+        }
         section(R.string.shrink_ready, ready, {
             if (ready.size > 1) Column {
                 val safe = ready.filter { it.safe }
@@ -389,13 +415,6 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                 Small(stringResource(R.string.shrink_both, v.lost.mapNotNull { LOST[it] }.map { stringResource(it) }.joinToString()))
                 TextButton({ shrinking.undo(v.id) }, enabled = idle) { Text(stringResource(R.string.shrink_undo)) }
                 TextButton({ losing = v }, enabled = idle) { Text(stringResource(R.string.shrink_accept)) }
-            }
-        }
-        section(R.string.shrink_now, all.videos.filter { it.id in busy }) { v ->
-            val step = busy.getValue(v.id)
-            VideoRow(model, v) {
-                Step(step)
-                TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.stop)) }
             }
         }
         section(R.string.shrink_error, left[ShrinkState.ERROR]) { v ->
@@ -430,7 +449,27 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             shrinking.accept(v.id)
         }
     }
-    if (replacing.isNotEmpty()) AskReplace(replacing, { replacing = emptyList() }) { shrinking.replace(replacing.map { it.id }) }
+    val chosen = replacing      // the question forgets them before it gives the answer
+    if (chosen.isNotEmpty()) AskReplace(chosen, { replacing = emptyList() }) { shrinking.replace(chosen.map { it.id }) }
+}
+
+/** What has become of the last tap and what the computer is doing. It stays above the list, which can be long. */
+@Composable
+private fun ShrinkNews(s: Shrinkage) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp)) {
+    s.trouble?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+    val told = when {
+        s.telling == 0 -> null
+        s.working -> stringResource(R.string.shrink_telling, s.told, s.telling)
+        s.told > 0 -> pluralStringResource(R.plurals.shrink_told, s.told, s.told)
+        else -> null
+    }
+    told?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+    if (s.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val step = s.all?.now?.firstOrNull()
+    val waiting = s.all?.videos.orEmpty().count { it.state == ShrinkState.SEND && it.id != step?.id }
+    val lines = listOfNotNull(step?.let { doing(it) }, waiting.takeIf { it > 0 }?.let { stringResource(R.string.shrink_waiting, it) })
+    if (lines.isNotEmpty()) Text(lines.joinToString(" · "))
+    if (s.all?.waits == true) Small(stringResource(R.string.shrink_rest))
 }
 
 /** The originals go to the trash only after this. Says of how many videos something is lost. */

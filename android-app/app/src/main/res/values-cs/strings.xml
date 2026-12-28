@@ -751,6 +751,8 @@
     <string name="loose_thrown">Zahozené</string>
     <string name="thrown_text">Zahozené obličeje. Jejich fotky zůstaly, kde byly. Můžeš je pojmenovat nebo zase nabízet.</string>
     <string name="faces_thrown">Zahozeno, najdeš je v Dalších obličejích</string>
+    <string name="shrink_telling">Předává se počítači: %1$d z %2$d</string>
+    <string name="shrink_waiting">Čeká na výměnu: %1$d</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -1114,6 +1116,12 @@
         <item quantity="few">Co s %d vynechanými obličeji?</item>
         <item quantity="other">Co s %d vynechanými obličeji?</item>
         <item quantity="many">Co s %d vynechanými obličeji?</item>
+    </plurals>
+    <plurals name="shrink_told">
+        <item quantity="one">Počítač převzal %d video a vymění ho.</item>
+        <item quantity="few">Počítač převzal %d videa a vymění je jedno po druhém.</item>
+        <item quantity="other">Počítač převzal %d videí a vymění je jedno po druhém.</item>
+        <item quantity="many">Počítač převzal %d videí a vymění je jedno po druhém.</item>
     </plurals>
     <plurals name="name_text">
         <item quantity="one">%d obličej bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>

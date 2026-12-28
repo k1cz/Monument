@@ -148,8 +148,12 @@ class Compressor:
             self.told.append([what, cid])
             if self.jobs.get(cid, {}).get("state") in (None, "done"):
                 raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
+            if what == "replace" and cid in data.get("refuse", []):
+                raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
             if what in ("discard", "undo"):
                 del self.jobs[cid]
+            elif what == "replace" and data.get("slow"):
+                self.jobs[cid].update(state="send")
             else:
                 self.jobs[cid].update(state="review", lost=["place"]) if what == "replace" and data.get("lose") else self.jobs[cid].update(state="done")
         return f

@@ -303,7 +303,31 @@ class Compressor:
             if replaced:
                 self.past[job["new_id"]] = {"tried": result, "replaced": job["quality"]}
                 self.past[job["id"]]["into"] = job["new_id"]        # kos podle toho pozna original i po odebrani ze seznamu
+                self.past[job["id"]]["sums"] = [s for s in (job.get("source_sha1"), job.get("checksum")) if s]
             self._save_past()
+
+    def originals(self, row):
+        """Zmensene verze v knihovne podle otisku originalu: {otisk: {id, size, sha1, was}}; row(id) = radek katalogu.
+
+        Otisk je SHA-1 obsahu, nebo to, co original mel v katalogu (u videi z mobilu to byva SHA-1 z "nazev.velikost"). Pise se do historie,
+        protoze po vyprazdneni kose uz v katalogu neni.
+        """
+        with self.lock:
+            out, new = {}, False
+            for cid, one in self.past.items():
+                if not one.get("into"):
+                    continue
+                sizes = next(iter(self.past.get(one["into"], {}).get("tried", {}).values()), None)
+                job, now = self.jobs.get(cid) or {}, row(one["into"]) or {}
+                if not one.get("sums"):         # vymena z doby, kdy se otisky jeste nepsaly
+                    one["sums"] = [s for s in {job.get("checksum"), (row(cid) or {}).get("checksum")} if s]
+                    new = new or bool(one["sums"])
+                if sizes and now.get("type") and not now.get("deleted_at") and now.get("filesize") == sizes[1]:
+                    for s in one["sums"]:
+                        out[s] = {"id": one["into"], "size": sizes[1], "sha1": job.get("sha1") or "", "was": sizes[0]}
+            if new:
+                self._save_past()
+            return out
 
     def stored(self, cid, link):
         """Nove video se do Monumentu ulozilo rovnou zmensene (fresh_video.py)."""
@@ -604,11 +628,12 @@ class Compressor:
                 self.update(job, state=NOGAIN, new_size=new)
                 return self.remember(job)
             pictures = self.pictures(before, after, src, out, duration(before))
+            source = checksum(src, stop)
         except BaseException:
             self.clean(cid)
             raise
         os.remove(src)
-        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), out=name, new_size=new, score=score, unscored=not checks["score"], frames=True, sha1=checksum(out),
+        self.update(job, state=READY, pictures=pictures, size=size, checksum=row.get("checksum"), source_sha1=source, out=name, new_size=new, score=score, unscored=not checks["score"], frames=True, sha1=checksum(out),
                     losses=losses(before, after), codec=video_stream(before).get("codec_name"))
         self.remember(job)
 

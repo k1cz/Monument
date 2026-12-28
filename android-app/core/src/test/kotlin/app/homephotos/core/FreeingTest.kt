@@ -104,7 +104,7 @@ class FreeingTest {
         assertEquals(State.SAFE, backup.lookUp(v, read = true).state)
         assertEquals(emptyList(), backup.notThere(listOf(v), read = true))
         dayLater()
-        assertEquals(listOf(Leaving(v, id(name), last = true)), freeing.offer(listOf(v), 1_720_000_000))
+        assertEquals(listOf(Leaving(v, id(name), last = true, size = little.size.toLong())), freeing.offer(listOf(v), 1_720_000_000))
         fun prove() = buildList { freeing.prove(listOf(v), { false }) { l, p -> add(l.last to p) } }.single()
         assertEquals(true to Proof.UNCONFIRMED, prove())        // Studio is silent
         told = emptyMap()
@@ -125,6 +125,50 @@ class FreeingTest {
         assertEquals(emptyList(), freeing.offer(listOf(v), 1_720_000_000))
         backup.run(listOf(v))
         assertEquals(mapOf(State.TRASHED to 1), backup.counts())
+    }
+
+    @Test
+    fun `video replaced by Studio is offered and leaves only when it is surely the one`() {
+        val little = byteArrayOf(0, 0, 0, 20) + "ftyp".toByteArray() + bytes(8, 900)
+        val (v, w) = listOf(video(1, 60_000), video(2, 61_000))
+        val told = HashMap<String, Pair<Smaller, String>>()
+        var answers = false
+        val asked = mutableListOf<String>()
+        val freeing = Freeing(db, catalog, backup, device, Uploader(device) {}, { files, _ ->
+            asked += files.map { it.first }
+            if (answers) told.filterKeys { k -> files.any { it.first == k } } else null
+        }) { clock }
+        backUp(v, w, with = byName)
+        assertEquals(false, freeing.learn(listOf(v, w)))                // both are there in full
+        assertEquals(emptyList(), asked)
+        val original = id(v.name)
+        val s = Uploader(device) {}.upload(MemoryFile("s", "VID_1_komprese.mp4", little, "video/mp4"), 1_700_000_000, { false }) {}
+        Actions(device, catalog).trash(listOf(original))
+        catalog.sync(device)
+        dayLater()
+        fun offer() = freeing.offer(listOf(v, w), 1_720_000_000).associate { it.file.name to it.last }
+        fun prove(f: LocalFile = v) = buildList { freeing.prove(listOf(f), { false }) { l, p -> add(l.last to p) } }.single()
+        assertEquals(mapOf(w.name to false), offer())
+        assertEquals(null, freeing.learn(listOf(v, w)))                 // Studio is off
+        answers = true
+        assertEquals(false, freeing.learn(listOf(v, w)))                // an older one does not know
+        assertEquals(mapOf(w.name to false), offer())
+        val pair = Smaller(s.id!!, little.size.toLong(), "") to catalog.byId(s.id!!)!!.checksum
+        told[nameKey(v.name, v.size)] = pair
+        assertEquals(true, freeing.learn(listOf(v, w)))
+        assertEquals(mapOf(v.name to true, w.name to false), offer())
+        // compared with the original in the trash
+        assertEquals(true to Proof.HERE, prove())
+        val other = MemoryFile(v.key, v.name, v.bytes.copyOf().also { it[30_000]++ }, "video/mp4")
+        assertEquals(true to Proof.DIFFERENT, prove(other))
+        // the trash was emptied: the content has to be known to Studio
+        fake.set("gone" to listOf(original))
+        assertEquals(true to Proof.UNSURE, prove())
+        told[v.sha1()] = pair
+        assertEquals(true to Proof.HERE, prove())
+        assertEquals(true to Proof.UNSURE, prove(other))
+        answers = false
+        assertEquals(true to Proof.UNCONFIRMED, prove())
     }
 
     @Test

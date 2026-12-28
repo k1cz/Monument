@@ -126,6 +126,9 @@ class Compressor:
             self.jobs[i] = {"id": i, "name": "VID_{}.mp4".format(i), "state": "queued", "size": 9000000, "at": len(self.jobs)}
         self.turn()
 
+    def originals(self, row):
+        return {}
+
     def log_videos(self, ids):
         return {"log": [i for i in ids if i in data.get("log", [])], "unknown": data.get("unknown", 0)}
 

@@ -561,9 +561,14 @@
     <string name="room_late">The comparison is too old or something has changed. Compare them again.</string>
     <string name="room_ask_text">All of them were just compared with the Monument. Android will ask you once more and then keep them in its trash for 30 days.</string>
     <string name="room_when">The space becomes free only when Android empties that trash, or when you empty it yourself in the phone\'s gallery.</string>
-    <string name="room_last_short">Last copy</string>
-    <string name="room_last_text">“Last copy”: the Monument has only a smaller version of the video, the full quality is only here.</string>
-    <string name="room_last">Last in full quality</string>
+    <string name="room_last_text">Optimized: the Monument has only a smaller version of the video, the full quality is only here.</string>
+    <string name="room_last">Optimized, %1$s in the Monument</string>
+    <string name="room_smaller">Optimized videos</string>
+    <string name="room_full">Not optimized videos</string>
+    <string name="room_smaller_one">Optimized</string>
+    <string name="room_not_smaller">Not optimized</string>
+    <string name="room_deaf">Studio did not answer. Videos it has optimized may be missing here.</string>
+    <string name="room_no_smaller">No video this old is known to be optimized in the Monument.</string>
     <string name="room_here">compared, the Monument has it</string>
     <string name="room_not">it must stay in the phone</string>
     <string name="studio_limited">In Studio this phone is allowed to edit its own photos only</string>
@@ -1016,6 +1021,10 @@
     <plurals name="room_unconfirmed">
         <item quantity="one">%d: Studio did not confirm the smaller version. Is it running?</item>
         <item quantity="other">%d: Studio did not confirm the smaller versions. Is it running?</item>
+    </plurals>
+    <plurals name="room_unsure">
+        <item quantity="one">%d: the Monument has a smaller version of a video of this name and size, but there is nothing left to check that it is this one.</item>
+        <item quantity="other">%d: the Monument has smaller versions of videos of these names and sizes, but there is nothing left to check that they are these.</item>
     </plurals>
     <plurals name="room_last_ask">
         <item quantity="one">Of %d video the Monument has only a smaller version. Deleting it from the phone removes the last copy in full quality.</item>

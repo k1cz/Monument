@@ -74,8 +74,13 @@ import kotlinx.coroutines.withContext
 class Room(private val home: Home, private val scope: CoroutineScope, private val say: (Int) -> Unit) {
     class Proved(val proof: Proof, val id: Long, val last: Boolean, val at: Long)
 
+    enum class Show { ALL, VIDEOS, PHOTOS, SMALLER, FULL }
+
     var months by mutableStateOf(3)
-    var videos by mutableStateOf<Boolean?>(null)
+    var show by mutableStateOf(Show.ALL)
+    /** Studio did not answer, so videos replaced by a smaller version there may be missing from the offer. */
+    var deaf by mutableStateOf(false)
+        private set
     var picked by mutableStateOf(emptySet<String>())
     /** By address, size and time of change of the file. */
     val proofs = mutableStateMapOf<String, Proved>()
@@ -88,6 +93,13 @@ class Room(private val home: Home, private val scope: CoroutineScope, private va
     private var job: Job? = null
 
     fun stop() = job?.cancel()
+
+    /** Asks Studio which videos of the phone it has replaced by a smaller version. */
+    fun learn(link: Link) {
+        val new = link.freeing.learn(home.phone.files())
+        deaf = new == null
+        if (new == true) home.changed()
+    }
 
     fun compare(files: List<LocalFile>) = work {
         progress = 0 to files.size
@@ -149,18 +161,28 @@ fun FreeingScreen(model: Model) = Column {
     val r = model.room
     val context = LocalContext.current
     LaunchedEffect(Unit) { model.home.phone.changes.collect { model.home.changed() } }
+    val link by model.home.link.collectAsStateWithLifecycle()
+    LaunchedEffect(link) { link?.let { withContext(Dispatchers.IO) { r.learn(it) } } }
     val access = model.home.phone.access()
     val offered by read(model, r.months) { link ->
         val before = ZonedDateTime.now().minusMonths(r.months.toLong()).toEpochSecond()
         (link.freeing.offer(model.home.phone.files(), before).sortedByDescending { it.file.size }) to link.freeing.ready
     }
-    val shown = offered?.first.orEmpty().filter { r.videos == null || it.file.isVideo == r.videos }
+    val shown = offered?.first.orEmpty().filter {
+        when (r.show) {
+            Room.Show.ALL -> true
+            Room.Show.VIDEOS -> it.file.isVideo
+            Room.Show.PHOTOS -> !it.file.isVideo
+            Room.Show.SMALLER -> it.last
+            Room.Show.FULL -> it.file.isVideo && !it.last
+        }
+    }
     val picked = shown.filter { it.file.key in r.picked }.map { it.file }     // what a filter hides is never deleted
     fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
 
     Header(stringResource(R.string.room), model::back) {
         if (picked.isNotEmpty()) Action(R.drawable.ic_close, R.string.cancel) { r.picked = emptySet() }
-        val some = shown.filter { !it.last }.take(Room.MOST)      // the last copies in full quality are chosen one by one
+        val some = shown.filter { !it.last || r.show == Room.Show.SMALLER }.take(Room.MOST)      // elsewhere the last copies in full quality are chosen one by one
         if (some.any { it.file.key !in r.picked }) TextButton({ r.picked += some.mapTo(HashSet()) { it.file.key } }) { Text(stringResource(R.string.room_all, some.size)) }
     }
     @Composable
@@ -172,22 +194,24 @@ fun FreeingScreen(model: Model) = Column {
         listOf(1, 3, 6, 12).forEach { n -> FilterChip(r.months == n, { r.months = n }, { Text(pluralStringResource(R.plurals.room_older, n, n)) }) }
     }
     FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-        listOf(null to R.string.filter_all, true to R.string.trait_video, false to R.string.trait_photo).forEach { (on, name) ->
-            FilterChip(r.videos == on, { r.videos = on }, { Text(stringResource(name)) })
+        listOf(Room.Show.ALL to R.string.filter_all, Room.Show.VIDEOS to R.string.trait_video, Room.Show.PHOTOS to R.string.trait_photo,
+            Room.Show.SMALLER to R.string.room_smaller, Room.Show.FULL to R.string.room_full).forEach { (on, name) ->
+            FilterChip(r.show == on, { r.show = on }, { Text(stringResource(name)) })
         }
     }
     Note(stringResource(R.string.room_free, size(remember(offered) { StatFs(Environment.getDataDirectory().path).availableBytes })))
     if (offered?.second == false) Note(stringResource(R.string.room_first_day), MaterialTheme.colorScheme.primary)
     else Note(stringResource(R.string.room_text))
     if (shown.any { it.last }) Note(stringResource(R.string.room_last_text))
+    if (r.deaf && r.show != Room.Show.PHOTOS) Note(stringResource(R.string.room_deaf), MaterialTheme.colorScheme.error)
     val said = shown.mapNotNull { r.proofs[it.file.mark]?.proof }.groupingBy { it }.eachCount()
     said.forEach { (proof, n) -> proof.text?.let { Note(pluralStringResource(it, n, n), MaterialTheme.colorScheme.error) } }
 
     if (offered == null) return@Column Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-    if (shown.isEmpty()) Box(Modifier.weight(1f)) { Empty(stringResource(R.string.room_none)) }
+    if (shown.isEmpty()) Box(Modifier.weight(1f)) { Empty(stringResource(if (r.show == Room.Show.SMALLER) R.string.room_no_smaller else R.string.room_none)) }
     else LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(shown, key = { _, l -> l.file.key }) { n, l ->
-            Tile(l.file, size(l.file.size), l.last, r.proofs[l.file.mark]?.proof, l.file.key in r.picked, {
+            Tile(l.file, size(l.file.size), if (l.last) size(l.size) else null, r.proofs[l.file.mark]?.proof, l.file.key in r.picked, {
                 r.picked = if (l.file.key in r.picked) r.picked - l.file.key else r.picked + l.file.key
             }) { model.pages += Page.Viewer(shown.map { Local(it.file, State.SAFE).item() }, n, Shelf.Library) }
         }
@@ -203,17 +227,21 @@ private val Proof.text get() = when (this) {
     Proof.UNREADABLE -> R.plurals.room_unreadable
     Proof.SILENT -> R.plurals.room_silent
     Proof.UNCONFIRMED -> R.plurals.room_unconfirmed
+    Proof.UNSURE -> R.plurals.room_unsure
 }
 
+/** [smaller]: the size of the version on the device, when it has only a smaller one. */
 @Composable
-private fun Tile(f: LocalFile, size: String, last: Boolean, proof: Proof?, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
-    val label = listOfNotNull(f.name, size, if (last) stringResource(R.string.room_last) else null, proof?.let { stringResource(if (it == Proof.HERE) R.string.room_here else R.string.room_not) }).joinToString()
+private fun Tile(f: LocalFile, size: String, smaller: String?, proof: Proof?, on: Boolean, onFlip: () -> Unit, onOpen: () -> Unit) {
+    val label = listOfNotNull(f.name, size, if (smaller != null) stringResource(R.string.room_last, smaller) else if (f.isVideo) stringResource(R.string.room_not_smaller) else null,
+        proof?.let { stringResource(if (it == Proof.HERE) R.string.room_here else R.string.room_not) }).joinToString()
     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onLongClick = onOpen, onClick = onFlip).semantics { contentDescription = label; selected = on }) {
         PhonePicture(f.key, Modifier.fillMaxSize().padding(if (on) 12.dp else 0.dp))
-        if (last) Text(stringResource(R.string.room_last_short), Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.error, RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
-            MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
-        Text(size, Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0xCC0E0F13), RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
+        if (f.isVideo) Text(stringResource(if (smaller != null) R.string.room_smaller_one else R.string.room_not_smaller),
+            Modifier.align(Alignment.TopEnd).padding(4.dp).background(if (smaller != null) MaterialTheme.colorScheme.primary else Color(0xCC0E0F13), RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
+            if (smaller != null) MaterialTheme.colorScheme.onPrimary else Color.White, style = MaterialTheme.typography.labelSmall)
+        Text(if (smaller != null) "$size → $smaller" else size, Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0xCC0E0F13), RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
             Color.White, style = MaterialTheme.typography.labelSmall)
         if (proof != null) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) { Badge(Mark(if (proof == Proof.HERE) State.SAFE else State.FAILED, true)) }
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(4.dp).size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp),

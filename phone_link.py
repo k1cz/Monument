@@ -622,7 +622,10 @@ def _video(link, p):
 
 
 def _small(link, p):
-    """Ktere z originalu v telefonu jsou v Monumentu ulozene zmensene. Jen dvojice, ktere zapsalo Studio, a jen dokud v katalogu jsou."""
+    """Ktere z originalu v telefonu jsou v Monumentu jen zmensene, hned od nahrani nebo po vymene tady ve Studiu.
+
+    Jen dvojice, ktere zapsalo Studio, a jen dokud zmensena verze v katalogu je. Otisk je SHA-1 obsahu nebo SHA-1 z "nazev.velikost".
+    """
     _same_device(link, p)
     app, files = link.app, p.get("files")
     if not isinstance(files, list) or len(files) > MOST_SMALL or \
@@ -634,9 +637,9 @@ def _small(link, p):
         return {"failed": "catalog"}
     if p.get("user") != me:
         return {"failed": "user"}
-    found, videos = [], phone_videos.videos(app)
+    found, videos, swapped = [], phone_videos.videos(app), app.get_compress().originals(app.CAT.tables["content"].get)
     for f in files:
-        got = videos.small(f["sha1"], f["size"], me)
+        got = videos.small(f["sha1"], f["size"], me) or videos.swapped(swapped.get(f["sha1"]), f["size"], me)
         if got:
             found.append(dict(got, original=f["sha1"]))
     return {"found": found}

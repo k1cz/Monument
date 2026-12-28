@@ -81,7 +81,10 @@ class Videos:
 
     def small(self, sha1, size, user):
         """{id, size, sha1, checksum z katalogu} zmensene verze, ktera je v knihovne tohoto uzivatele, nebo None."""
-        link = self.app.get_fresh().known(sha1, self._row)
+        return self.swapped(self.app.get_fresh().known(sha1, self._row), size, user)
+
+    def swapped(self, link, size, user):
+        """Totez pro zaznam, ktery uz se nasel."""
         if not link or link["was"] != size or self._row(link["id"]).get("user_id") != user:
             return None
         return dict({k: link[k] for k in ("id", "size", "sha1")}, checksum=self._row(link["id"]).get("checksum"))

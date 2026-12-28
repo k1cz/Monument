@@ -95,7 +95,7 @@ class Backup(
         db.exec("CREATE TABLE IF NOT EXISTS b_seen(sum TEXT PRIMARY KEY)")
         db.exec("CREATE TABLE IF NOT EXISTS b_undated(id INTEGER PRIMARY KEY, taken_at INTEGER, tries INTEGER NOT NULL DEFAULT 0)")
         db.exec("CREATE TABLE IF NOT EXISTS b_drop(sum TEXT PRIMARY KEY, n INTEGER NOT NULL)")
-        // Originals in the phone of which the device has a smaller version only, as Studio told when it stored it.
+        // Originals in the phone of which the device has a smaller version only, as Studio told. By their content or by [nameKey].
         db.exec("CREATE TABLE IF NOT EXISTS b_small(sum TEXT PRIMARY KEY, id INTEGER NOT NULL, size INTEGER NOT NULL)")
         db.exec("CREATE TABLE IF NOT EXISTS b_meta(name TEXT PRIMARY KEY, value INTEGER)")
     }
@@ -133,7 +133,16 @@ class Backup(
             ?.let { (id, size) -> catalog.byId(id)?.takeIf { it.video && it.size == size } }
 
     /** Whether the device has only a smaller version of this file, as far as the phone knows. */
-    fun isSmaller(f: LocalFile): Boolean = f.isVideo && known(f)?.let { catalog.bySum(it) == null && smaller(it) != null } == true
+    fun isSmaller(f: LocalFile): Boolean = stored(f)?.let { it.id == smaller(f)?.id } == true
+
+    /** By what is known of the file without reading it. */
+    internal fun smaller(f: LocalFile): Catalog.Stored? = if (!f.isVideo) null else keys(f).firstNotNullOfOrNull(::smaller)
+
+    /** What the device or Studio may know the file by. */
+    internal fun keys(f: LocalFile): List<String> = listOfNotNull(known(f), nameKey(f.name, f.size).takeIf { f.isVideo })
+
+    /** Studio said that [it] stands on the device for the original with this content or [nameKey]. */
+    internal fun pair(sum: String, it: Smaller) = db.exec("INSERT OR REPLACE INTO b_small VALUES(?,?,?)", sum, it.id, it.size)
 
     private fun known(f: LocalFile): String? =
         db.query("SELECT sum FROM b_file WHERE file=? AND modified=? AND size=? AND sum IS NOT NULL", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
@@ -150,11 +159,11 @@ class Backup(
         }.firstOrNull()
         // It was there at the last backup, but the device may have lost it since.
         val lost = old?.first == State.SAFE && catalog.bySize(f.size).none { it.video == f.isVideo && !it.trashed } &&
-            old.second?.let(::smaller)?.trashed != false
+            (old.second?.let(::smaller) ?: smaller(f))?.trashed != false
         if (old != null && !lost && old.first !in listOf(State.MISSING, State.SKIPPED)) return Mark(old.first, true)
         val named = nameKey(f.name, f.size)
         if (f.isVideo) catalog.bySum(named)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
-        if (f.isVideo) (old?.second ?: known(f))?.let(::smaller)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
+        if (f.isVideo) (old?.second?.let(::smaller) ?: smaller(f))?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
         val sameSize = catalog.bySize(f.size).filter { it.video == f.isVideo }
         if (sameSize.isNotEmpty()) {
             val sum = old?.second ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
@@ -169,9 +178,12 @@ class Backup(
     }
 
     /** The number of the file on the device, from what is known by now; the content is not read. */
-    fun there(f: LocalFile): Long? {
-        val sum = known(f)
-        return (sum?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size)) ?: sum?.takeIf { f.isVideo }?.let(::smaller))?.id
+    fun there(f: LocalFile): Long? = stored(f)?.id
+
+    /** An original in the trash gives way to its smaller version. */
+    internal fun stored(f: LocalFile): Catalog.Stored? {
+        val exact = known(f)?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size))
+        return exact?.takeIf { !it.trashed } ?: smaller(f)?.takeIf { !it.trashed } ?: exact
     }
 
     /**
@@ -317,6 +329,8 @@ class Backup(
         for (there in sameSize.filter { it.video == f.isVideo && it.checksum != sum && (f.isVideo || it.checksum == named) }) {
             if (uploader.same(f, there.id) == Uploader.Same.YES) return found(there, sum ?: named, force)
         }
+        // its original is not even in the trash any more
+        if (f.isVideo) smaller(named)?.let { return found(it, sum ?: named, force) }
         if (!force && listOfNotNull(sum, named.takeIf { f.isVideo }).any { db.long("SELECT 1 FROM b_seen WHERE sum=?", it) != null }) {
             return State.REMOVED
         }

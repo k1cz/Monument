@@ -116,8 +116,9 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         if (faces.size > 1) add(made.obj.long("personId") ?: catalog.nameTaken(name) ?: throw DeviceException("Unexpected answer"), faces.drop(1))
     }
 
-    /** Says who the unnamed [group] is: the faces in [yes] are theirs, those in [no] are not. Somebody of that name gets them, and there is no way back from that. */
+    /** Says who the unnamed [group] is: the faces in [yes] are theirs, those in [no] and those put aside before are not. Somebody of that name gets them, and there is no way back from that. */
     fun nameGroup(group: Long, name: String, yes: List<Long>, no: List<Long>) {
+        val no = (no + catalog.aside(group) - yes.toSet()).distinct()
         val known = catalog.nameTaken(name, group)
         if (known != null) {
             // Putting people together takes no refused faces, they have to leave the group before that. Without it the name is still worth saving.

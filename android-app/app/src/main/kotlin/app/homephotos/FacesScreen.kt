@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,6 +127,7 @@ fun LookScreen(model: Model, page: Page.Look) = Column(Modifier.fillMaxSize()) {
     val places by read(model) { it.catalog.places(page.faces) }
     var off by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var naming by remember { mutableStateOf(false) }
+    var left by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     val key = { f: Face -> "${f.id} ${f.sample.id}" }
     val all = places.orEmpty()
     val yes = all.filter { key(it) !in off }
@@ -134,7 +136,9 @@ fun LookScreen(model: Model, page: Page.Look) = Column(Modifier.fillMaxSize()) {
         // a photo stays when another of the faces is right there
         val right = yes.map { it.sample.id }.toSet()
         model.give(faces, name, all.filter { it.id in faces && it.sample.id !in right }.map { it.sample.id }.distinct())
-        model.back()
+        // nobody has the faces that were left out as a whole, and they would be offered again
+        left = all.map { it.id }.distinct() - faces.toSet()
+        if (left.isEmpty()) model.back()
     }
     Header(stringResource(R.string.look_title), model::back) {
         if (all.size > 1) TextButton({ off = if (off.isEmpty()) all.map(key) else emptyList() }) { Text(stringResource(if (off.isEmpty()) R.string.select_none else R.string.select_all)) }
@@ -147,7 +151,23 @@ fun LookScreen(model: Model, page: Page.Look) = Column(Modifier.fillMaxSize()) {
         if (page.person != null) Button({ give(page.name) }, Modifier.fillMaxWidth(), enabled = yes.isNotEmpty()) { Text(stringResource(R.string.who_yes, page.name)) }
         OutlinedButton({ naming = true }, Modifier.fillMaxWidth(), enabled = yes.isNotEmpty()) { Text(stringResource(if (page.person == null) R.string.say_name else R.string.who_other)) }
     }
-    if (naming) NameSheet(model, yes.size, { naming = false }, ::give)
+    if (naming) {
+        val faces = yes.map { it.id }.distinct()
+        NameSheet(model, yes.size, { naming = false }, { thrown -> model.hide(faces, true, thrown); model.back() }, all.count { it.id in faces } > yes.size, ::give)
+    }
+    if (left.isNotEmpty()) AlertDialog(model::back, title = { Text(pluralStringResource(R.plurals.left_title, left.size, left.size)) }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.aside_text))
+            AsideButtons { thrown -> model.hide(left, true, thrown); model.back() }
+        }
+    }, confirmButton = { TextButton(model::back) { Text(stringResource(R.string.left_keep)) } })
+}
+
+/** The two answers for faces that are to get no name. */
+@Composable
+private fun AsideButtons(modifier: Modifier = Modifier, onAside: (thrown: Boolean) -> Unit) = Row(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+    OutlinedButton({ onAside(false) }, Modifier.weight(1f)) { Text(stringResource(R.string.aside_unknown)) }
+    OutlinedButton({ onAside(true) }, Modifier.weight(1f)) { Text(stringResource(R.string.aside_throw)) }
 }
 
 /** What can be done with faces, on top of the people so that it cannot be missed. */
@@ -246,7 +266,7 @@ fun GroupsScreen(model: Model) = Column(Modifier.fillMaxSize()) {
 @Composable
 fun GroupScreen(model: Model, page: Page.Group) = key(page.id) {
     Column(Modifier.fillMaxSize()) {
-        val faces by read(model) { it.catalog.guesses(page.id) }
+        val faces by read(model) { it.catalog.guesses(page.id, page.unknown) }
         val groups by read(model) { it.catalog.groups(page.unknown) }
         var off by rememberSaveable { mutableStateOf(emptyList<Long>()) }
         var naming by remember { mutableStateOf(false) }
@@ -270,7 +290,7 @@ fun GroupScreen(model: Model, page: Page.Group) = key(page.id) {
             }
             Button({ naming = true }, Modifier.weight(1f), enabled = yes.isNotEmpty()) { Text(stringResource(R.string.say_name)) }
         }
-        if (naming) NameSheet(model, yes.size, { naming = false }) { name ->
+        if (naming) NameSheet(model, yes.size, { naming = false }, { thrown -> model.hide(yes, true, thrown); go() }) { name ->
             val no = off.filter { it in all }
             model.change(R.string.who_saved) { nameGroup(page.id, name, yes, no) }
             go()
@@ -288,6 +308,7 @@ fun LooseScreen(model: Model, page: Page.Loose) = Column(Modifier.fillMaxSize())
     val counts by read(model) { it.catalog.looseCounts() }
     val faces = found?.takeIf { it.first == kind }?.second
     val shown = faces.orEmpty().map { it.id }.filter { it in picked }
+    val aside = kind == Loose.UNKNOWN || kind == Loose.THROWN
     fun give(name: String) {
         model.change(R.string.who_saved) { nameFaces(shown, name) }
         picked = emptyList()
@@ -298,13 +319,14 @@ fun LooseScreen(model: Model, page: Page.Loose) = Column(Modifier.fillMaxSize())
         faces?.isEmpty() == true -> R.string.loose_none
         kind == Loose.FREE -> R.string.loose_text
         kind == Loose.REFUSED -> R.string.refused_text
-        else -> R.string.unknown_text
+        kind == Loose.UNKNOWN -> R.string.unknown_text
+        else -> R.string.thrown_text
     }
     FaceGrid(model, stringResource(text), faces.orEmpty(), { it.id in picked }, Modifier.weight(1f), page.person, page.name, {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Loose.entries.forEach { k ->
                 val n = faces?.size?.takeIf { k == kind } ?: counts?.get(k)
-                val name = stringResource(when (k) { Loose.FREE -> R.string.loose_free; Loose.REFUSED -> R.string.loose_refused; Loose.UNKNOWN -> R.string.loose_unknown })
+                val name = stringResource(when (k) { Loose.FREE -> R.string.loose_free; Loose.REFUSED -> R.string.loose_refused; Loose.UNKNOWN -> R.string.loose_unknown; Loose.THROWN -> R.string.loose_thrown })
                 // until it is counted there is no number, rather than a wrong one
                 if (n != 0 || k == kind || k == Loose.FREE) FilterChip(k == kind, { kind = k; picked = emptyList() }, { Text(if (n == null) name else "$name ($n)") })
             }
@@ -314,22 +336,28 @@ fun LooseScreen(model: Model, page: Page.Loose) = Column(Modifier.fillMaxSize())
     if (shown.isNotEmpty()) Column(Modifier.padding(16.dp, 8.dp).navigationBarsPadding()) {
         if (page.person != null) Button({ give(page.name) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.who_yes, page.name)) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ model.hide(shown, kind != Loose.UNKNOWN); picked = emptyList() }, Modifier.weight(1f)) {
-                Text(stringResource(if (kind == Loose.UNKNOWN) R.string.offer_again else R.string.dont_know))
+            OutlinedButton({ model.hide(shown, !aside); picked = emptyList() }, Modifier.weight(1f)) {
+                Text(stringResource(if (aside) R.string.offer_again else R.string.dont_know))
             }
             if (page.person == null) Button({ naming = true }, Modifier.weight(1f)) { Text(stringResource(R.string.say_name)) }
             else OutlinedButton({ naming = true }, Modifier.weight(1f)) { Text(stringResource(R.string.who_other)) }
         }
     }
-    if (naming) NameSheet(model, shown.size, { naming = false }, ::give)
+    if (naming) NameSheet(model, shown.size, { naming = false }, { thrown -> model.hide(shown, true, thrown); picked = emptyList() }, onName = ::give)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NameSheet(model: Model, faces: Int, onDismiss: () -> Unit, onName: (String) -> Unit) =
+private fun NameSheet(model: Model, faces: Int, onDismiss: () -> Unit, onAside: (thrown: Boolean) -> Unit, whole: Boolean = false, onName: (String) -> Unit) =
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp).imePadding()) {
             Text(stringResource(R.string.who_unknown), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleMedium)
+            AsideButtons(Modifier.padding(horizontal = 24.dp)) { thrown ->
+                onDismiss()
+                onAside(thrown)
+            }
+            Text(stringResource(R.string.aside_text) + if (whole) " " + stringResource(R.string.aside_whole) else "", Modifier.padding(24.dp, 4.dp, 24.dp, 16.dp),
+                MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Text(pluralStringResource(R.plurals.name_text, faces, faces), Modifier.padding(24.dp, 0.dp, 24.dp, 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             People(model, null) { _, name ->
                 onDismiss()

@@ -28,7 +28,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   and the device that took a video. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
 - **Faces**, on top of the People tab: groups of similar faces without a name, one after another, to be named, joined to somebody or put aside
-  ("I don't know them", which can be taken back and is shared with Studio both ways); suggestions to confirm or refuse; and single faces nobody
+  ("I don't know them", which can be taken back and is shared with Studio both ways; "Throw away" does the same and only the app keeps those apart); suggestions to confirm or refuse; and single faces nobody
   has, also the refused ones. A page of a person offers their suggestions and **Add more faces**. Another photo can be chosen for a person.
   One face can be in many photos: **Look at all faces** (or holding a tile) shows it in each of them, and those left out do not get the name
 - **Who is in the photo**: a button in the opened photo frames the faces and shows their names. Tapping one confirms the name, takes it

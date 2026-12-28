@@ -10,14 +10,21 @@ import java.util.concurrent.atomic.AtomicLong
 class HiddenFaces internal constructor(private val db: Db) {
     init {
         db.exec("CREATE TABLE IF NOT EXISTS b_hidden(face INTEGER, person INTEGER, live INTEGER, sent INTEGER, PRIMARY KEY(face, person))")
+        // Those the user threw away, for example a statue. To Studio they are unknown like the others, only the app keeps them apart.
+        db.exec("CREATE TABLE IF NOT EXISTS b_thrown(face INTEGER PRIMARY KEY)")
     }
 
     private val changes = AtomicLong()
     internal val stamp get() = changes.get()
 
-    fun put(faces: Collection<Long>, on: Boolean) {
+    fun put(faces: Collection<Long>, on: Boolean, thrown: Boolean = false) {
         if (faces.isEmpty()) return
-        db.tx { faces.forEach { db.exec("INSERT OR REPLACE INTO b_hidden VALUES(?,?,?,0)", it, NOBODY, if (on) 1 else 0) } }
+        db.tx {
+            faces.forEach {
+                db.exec("INSERT OR REPLACE INTO b_hidden VALUES(?,?,?,0)", it, NOBODY, if (on) 1 else 0)
+                db.exec(if (on && thrown) "INSERT OR IGNORE INTO b_thrown VALUES(?)" else "DELETE FROM b_thrown WHERE face=?", it)
+            }
+        }
         changes.incrementAndGet()
     }
 
@@ -31,6 +38,7 @@ class HiddenFaces internal constructor(private val db: Db) {
             told.forEach { (face, on) -> db.exec("UPDATE b_hidden SET sent=1 WHERE face=? AND person=? AND live=?", face, NOBODY, if (on) 1 else 0) }
             db.exec("DELETE FROM b_hidden WHERE sent=1")
             all.forEach { (face, person) -> db.exec("INSERT OR IGNORE INTO b_hidden VALUES(?,?,1,1)", face, person) }
+            db.exec("DELETE FROM b_thrown WHERE face NOT IN (SELECT face FROM b_hidden WHERE person=? AND live=1)", NOBODY)
         }
         return (live() != before).also { if (it) changes.incrementAndGet() }
     }

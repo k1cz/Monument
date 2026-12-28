@@ -743,6 +743,14 @@
     <string name="log_find">Galerie video nepřevzala přímo. Najdi ho v ní jako %1$s.</string>
     <string name="log_missing">Galerie Samsung v telefonu není, vyber jinou aplikaci.</string>
     <string name="log_nothing">Video v tomhle telefonu nemá co otevřít.</string>
+    <string name="aside_unknown">Neznámý</string>
+    <string name="aside_throw">Zahodit</string>
+    <string name="aside_text">Neznámý je někdo, koho neznáš, zahodit můžeš to, co nechceš vůbec řešit. Obojí se přestane nabízet, fotky zůstanou a jde to vrátit.</string>
+    <string name="aside_whole">Platí to pro celé obličeje, i pro jejich fotky, které jsou teď vynechané.</string>
+    <string name="left_keep">Nabízet dál</string>
+    <string name="loose_thrown">Zahozené</string>
+    <string name="thrown_text">Zahozené obličeje. Jejich fotky zůstaly, kde byly. Můžeš je pojmenovat nebo zase nabízet.</string>
+    <string name="faces_thrown">Zahozeno, najdeš je v Dalších obličejích</string>
     <string name="shrink_high">Vysoká kvalita</string>
     <string name="shrink_normal">Vyvážená</string>
     <string name="shrink_small">Nejmenší soubor</string>
@@ -1100,6 +1108,12 @@
         <item quantity="few">%d obličeji si Monument není jistý</item>
         <item quantity="other">%d obličeji si Monument není jistý</item>
         <item quantity="many">%d obličeji si Monument není jistý</item>
+    </plurals>
+    <plurals name="left_title">
+        <item quantity="one">Co s %d vynechaným obličejem?</item>
+        <item quantity="few">Co s %d vynechanými obličeji?</item>
+        <item quantity="other">Co s %d vynechanými obličeji?</item>
+        <item quantity="many">Co s %d vynechanými obličeji?</item>
     </plurals>
     <plurals name="name_text">
         <item quantity="one">%d obličej bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>

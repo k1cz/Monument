@@ -743,6 +743,14 @@
     <string name="log_find">Gallery did not take the video directly. Find it there as %1$s.</string>
     <string name="log_missing">Samsung Gallery is not in this phone, pick another app.</string>
     <string name="log_nothing">No app in this phone can open the video.</string>
+    <string name="aside_unknown">Unknown person</string>
+    <string name="aside_throw">Throw away</string>
+    <string name="aside_text">Unknown is somebody you do not know, throw away what you do not want to deal with at all. Neither is offered any more, the photos stay and both can be taken back.</string>
+    <string name="aside_whole">It applies to the whole faces, also to their photos you left out.</string>
+    <string name="left_keep">Keep offering</string>
+    <string name="loose_thrown">Thrown away</string>
+    <string name="thrown_text">Faces you threw away. The photos are where they were. They can be named or offered again.</string>
+    <string name="faces_thrown">Thrown away. You find them in Other faces</string>
     <string name="shrink_high">High quality</string>
     <string name="shrink_normal">Balanced</string>
     <string name="shrink_small">Smallest file</string>
@@ -1042,6 +1050,10 @@
     <plurals name="checks_wait">
         <item quantity="one">The device is not sure about %d face</item>
         <item quantity="other">The device is not sure about %d faces</item>
+    </plurals>
+    <plurals name="left_title">
+        <item quantity="one">What about the %d left-out face?</item>
+        <item quantity="other">What about the %d left-out faces?</item>
     </plurals>
     <plurals name="name_text">
         <item quantity="one">%d face will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>

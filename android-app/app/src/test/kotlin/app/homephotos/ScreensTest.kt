@@ -1023,9 +1023,27 @@ class NamingTest : Screens() {
             tap("Zamítnuté ($refused)")
             wait("že k navržené osobě nepatří")
             rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == refused }
+            // one of them is in more photos, and in some of those it is somebody else
+            fun danny() = catalog.items(Shelf.OfPerson(alena.id)).map { it.id }.toSet()
+            val mixed = catalog.loose(Loose.REFUSED).first { it.count > 1 }
+            val had = danny()
+            val there = catalog.places(listOf(mixed.id)).map { it.sample.id }
+            rule.onAllNodes(tile)[0].performClick()
+            wait("Prohlédnout všechny obličeje (${mixed.count})")
+            shot("um-vybrany", 60)
+            tap("Prohlédnout všechny obličeje (${mixed.count})")
+            wait("Vybráno ${mixed.count} z ${mixed.count}")
+            rule.onAllNodes(tile)[0].performClick()
+            rule.onAllNodes(tile)[1].performClick()
+            wait("Vybráno ${mixed.count - 2} z ${mixed.count}")
+            shot("un-vsechny-obliceje", 60)
+            tap("Ano, je to Alena")
+            rule.waitUntil(20_000) { loose()[1] == refused - 1 && danny() == had + there.drop(2) }
+            wait("že k navržené osobě nepatří")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == refused - 1 }
             rule.onAllNodes(tile)[0].performClick()
             tap("Neznám")
-            rule.waitUntil(10_000) { loose() == listOf(free - 2, refused - 1, 1) }
+            rule.waitUntil(10_000) { loose() == listOf(free - 2, refused - 2, 1) }
         }
     }
 }

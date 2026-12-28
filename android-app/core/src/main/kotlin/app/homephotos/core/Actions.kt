@@ -90,8 +90,25 @@ class Actions(private val device: Device, private val catalog: Catalog) {
     /** Says who the face is, in all photos where the device sees it. Somebody of that name gets it, otherwise a new person is made. */
     fun nameFace(face: Long, name: String) = nameFaces(listOf(face), name)
 
-    /** The same for more faces of one person. */
-    fun nameFaces(faces: List<Long>, name: String) {
+    /**
+     * The same for more faces of one person. The device takes a face with all its photos, so those where it is somebody else, [wrong], are taken
+     * from the person right after that. Returns in how many of them the name has stayed.
+     */
+    fun nameFaces(faces: List<Long>, name: String, wrong: Collection<Long> = emptyList()): Int {
+        fun sure(): Set<Long> = catalog.nameTaken(name)?.let { p -> catalog.items(Shelf.OfPerson(p)).map { it.id }.toSet() }.orEmpty()
+        val before = sure()     // here the person has been recognized by another face
+        give(faces, name)
+        val away = wrong.filter { it !in before }
+        if (away.isEmpty()) return 0
+        val person = catalog.nameTaken(name) ?: return away.size
+        try {
+            away.chunked(200).forEach { removePerson(person, it) }
+        } catch (_: DeviceException) {      // the name is saved, what is left is counted
+        }
+        return sure().let { now -> away.count { it in now } }
+    }
+
+    private fun give(faces: List<Long>, name: String) {
         fun add(person: Long, some: List<Long>) = change("PUT", "person/$person", JsonObject(mapOf("acceptFaceIds" to list(some))))
         catalog.nameTaken(name)?.let { add(it, faces); return }
         // a new person can be made of one face only

@@ -284,7 +284,7 @@ class Catalog(internal val db: Db, private val clid: String) {
 
     /** Named people with at least one sure photo. */
     fun people(): List<Person> = db.query(
-        "SELECT p.id, p.name, COUNT(DISTINCT c.id) n, p.rv, (SELECT COUNT(*) FROM c_face g WHERE g.person_id=p.id AND g.status=0 AND $OFFERED AND EXISTS " +
+        "SELECT p.id, p.name, COUNT(DISTINCT c.id) n, p.rv, (SELECT COUNT(*) FROM c_face g WHERE g.person_id=+p.id AND g.status=0 AND $OFFERED AND EXISTS " +
             "($LIVE_FACE)) FROM c_person p JOIN $WHO w ON w.person=p.id " +
             "JOIN c_content c ON c.id=w.photo AND c.type>0 AND c.deleted_at IS NULL " +
             "WHERE p.name<>'' GROUP BY p.id ORDER BY n DESC, p.name") {
@@ -294,7 +294,7 @@ class Catalog(internal val db: Db, private val clid: String) {
     /** Named people about whom the device guesses, from those with the most faces to check. Nobody has to be sure about any of their photos yet. */
     fun checks(): List<Person> {
         val sure = people().associateBy { it.id }
-        return db.query("SELECT p.id, p.name, p.rv, COUNT(*) FROM c_person p JOIN c_face g ON g.person_id=p.id AND g.status=0 AND EXISTS ($LIVE_FACE) AND $OFFERED " +
+        return db.query("SELECT p.id, p.name, p.rv, COUNT(*) FROM c_person p JOIN c_face g ON g.person_id=+p.id AND g.status=0 AND EXISTS ($LIVE_FACE) AND $OFFERED " +
                 "WHERE p.name<>'' GROUP BY p.id ORDER BY 4 DESC, p.name") {
             Person(it.long(0)!!, it.text(1).orEmpty(), sure[it.long(0)!!]?.count ?: 0, it.long(2) ?: 0, (it.long(3) ?: 0).toInt())
         }
@@ -308,7 +308,7 @@ class Catalog(internal val db: Db, private val clid: String) {
         class Group(val version: Long) { val photos = HashSet<Long>(); val faces = HashSet<Long>(); val aside = HashSet<Long>() }
         val found = LinkedHashMap<Long, Group>()
         db.query("SELECT p.id, p.rv, g.id, fc.content_id, $ASIDE FROM c_person p " +
-                "JOIN c_face g ON g.person_id=p.id AND g.status IN (0,1) JOIN c_facecontent fc ON fc.face_id=g.id " +
+                "JOIN c_face g ON g.person_id=+p.id AND g.status IN (0,1) JOIN c_facecontent fc ON fc.face_id=+g.id " +
                 "JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE COALESCE(p.name,'')=''") {
             val group = found.getOrPut(it.long(0)!!) { Group(it.long(1) ?: 0) }
             group.faces += it.long(2)!!
@@ -319,9 +319,11 @@ class Catalog(internal val db: Db, private val clid: String) {
             .sortedWith(compareBy({ -it.count }, { it.id }))
     }
 
-    fun faceWork() = FaceWork(groups(), checks(), Loose.entries.associateWith { kind ->
+    fun faceWork() = FaceWork(groups(), checks(), looseCounts())
+
+    fun looseCounts(): Map<Loose, Int> = Loose.entries.associateWith { kind ->
         (db.long("SELECT COUNT(*) FROM c_face g WHERE ${LOOSE.getValue(kind)} AND EXISTS ($LIVE_FACE)") ?: 0).toInt()
-    })
+    }
 
     /** Faces the device only thinks belong to the person, from the most frequent. For a group without a name all its faces. */
     fun guesses(person: Long): List<Face> = faces("g.person_id=? AND $OFFERED AND (g.status=0 OR g.status=1 AND EXISTS (SELECT 1 FROM c_person n " +
@@ -330,20 +332,32 @@ class Catalog(internal val db: Db, private val clid: String) {
     /** Single faces, from those in the most photos. */
     fun loose(kind: Loose): List<Face> = faces(LOOSE.getValue(kind))
 
-    private fun faces(where: String, vararg args: Any?): List<Face> {
-        class Row(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)
-        val rows = db.query("SELECT g.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height, c.edited FROM c_face g JOIN c_facecontent fc ON fc.face_id=g.id " +
+    /** These faces in every photo where they are, from the newest: the device takes a face as a whole, but it may have mixed more people up. */
+    fun places(faces: Collection<Long>): List<Face> = if (faces.isEmpty()) emptyList() else
+        shown(spots("g.id IN (${faces.joinToString()})").distinctBy { it.face to it.photo }.map { it to 1 }).sortedWith(compareBy({ -(it.sample.shot ?: 0) }, { it.sample.id }))
+
+    private class Spot(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)
+
+    private fun spots(where: String, vararg args: Any?): List<Spot> =
+        db.query("SELECT g.id, fc.content_id, fc.posx, fc.posy, fc.width, fc.height, c.edited FROM c_face g JOIN c_facecontent fc ON fc.face_id=+g.id " +
             "JOIN c_content c ON c.id=fc.content_id AND c.type>0 AND c.deleted_at IS NULL WHERE $where", *args) {
-            Row(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0, (it.long(6) ?: 0) != 0L)
+            Spot(it.long(0)!!, it.long(1)!!, it.double(2) ?: 0.0, it.double(3) ?: 0.0, it.double(4) ?: 0.0, it.double(5) ?: 0.0, (it.long(6) ?: 0) != 0L)
         }
-        val found = rows.groupBy { it.face }.map { (id, all) -> Triple(id, all, all.maxWith(compareBy({ !it.edited }, { it.width * it.height }))) }     // in a turned photo the face may be elsewhere
-        val photos = found.map { it.third.photo }.distinct().chunked(500).flatMap { some ->
+
+    private fun faces(where: String, vararg args: Any?): List<Face> = shown(spots(where, *args).groupBy { it.face }.values.map { all ->
+        // in a turned photo the face may be elsewhere
+        all.maxWith(compareBy({ !it.edited }, { it.width * it.height })) to all.distinctBy { it.photo }.size
+    }).sortedWith(compareBy({ -it.count }, { it.id }))
+
+    /** The best place of each face with the number of its photos. */
+    private fun shown(found: List<Pair<Spot, Int>>): List<Face> {
+        val photos = found.map { it.first.photo }.distinct().chunked(500).flatMap { some ->
             select("c.deleted_at IS NULL AND c.id IN (${some.joinToString()})", null, "c.id")
         }.associateBy { it.id }
-        return found.mapNotNull { (id, all, best) ->
+        return found.mapNotNull { (best, count) ->
             fun part(v: Double) = (v / 10_000).toFloat()
-            photos[best.photo]?.let { Face(id, it, Box(part(best.x), part(best.y), part(best.width), part(best.height)), all.distinctBy { r -> r.photo }.size, best.edited) }
-        }.sortedWith(compareBy({ -it.count }, { it.id }))
+            photos[best.photo]?.let { Face(best.face, it, Box(part(best.x), part(best.y), part(best.width), part(best.height)), count, best.edited) }
+        }
     }
 
     /** The device draws another picture of the person under the same address. */
@@ -467,7 +481,9 @@ class Catalog(internal val db: Db, private val clid: String) {
         const val PICTURE = 11L
         const val DELETE = 20L
         const val DELETE_ALL = 21L
-        const val LIVE_FACE = "SELECT 1 FROM c_facecontent h JOIN c_content d ON d.id=h.content_id AND d.type>0 AND d.deleted_at IS NULL WHERE h.face_id=g.id"
+        // Columns of the copy have no type. Without the plus SQLite would turn their values into numbers first, and so not use the index: with
+        // a real library that took most of a minute instead of a few milliseconds.
+        const val LIVE_FACE = "SELECT 1 FROM c_facecontent h JOIN c_content d ON d.id=h.content_id AND d.type>0 AND d.deleted_at IS NULL WHERE h.face_id=+g.id"
         const val ASIDE = "EXISTS (SELECT 1 FROM b_hidden b WHERE b.face=g.id AND b.person=0 AND b.live=1)"
         /** The user has not said yet that the face does not belong to that person. */
         const val OFFERED = "NOT EXISTS (SELECT 1 FROM b_hidden o WHERE o.face=g.id AND o.person=g.person_id AND o.live=1)"

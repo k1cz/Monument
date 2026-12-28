@@ -4,6 +4,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FacesTest {
     private val fake = FakeDevice()
@@ -167,6 +168,47 @@ class FacesTest {
         catalog.hidden.merge(catalog.hidden.unsent(), listOf(904L to 0L, 906L to 50L))
         assertEquals(emptyList<Long>() to listOf(906L), catalog.guesses(50).map { it.id } to loose(Loose.REFUSED))
         assertEquals(listOf(0, 0), listOf(catalog.people().first().guessed, catalog.checks().size))
+    }
+
+    @Test
+    fun `photos where the device mixed somebody else in are left out`() {
+        (1..6).forEach { photo(it) }
+        fake.call("person", 50, "Danny")
+        fake.call("face", 900, listOf(1, 2), 50, 1)
+        fake.call("face", 901, listOf(2, 3, 4, 5), 0, 0)
+        fake.call("face", 902, listOf(5, 6), 0, 0)
+        catalog.sync(device)
+        assertEquals(listOf(901L to 5L, 902L to 6L), catalog.places(listOf(901, 902)).filter { it.sample.id > 4 && !(it.id == 902L && it.sample.id == 5L) }.map { it.id to it.sample.id })
+        assertEquals(6, catalog.places(listOf(901, 902)).size)
+        fun danny() = catalog.items(Shelf.OfPerson(50)).map { it.id }.toSet()
+        // he was in the second photo already, so he stays there
+        assertEquals(0, actions.nameFaces(listOf(901), "Danny", listOf(2, 4)))
+        assertEquals(setOf(1L, 2L, 3L, 5L), danny())
+        // somebody new, and nothing is asked about what is not wrong
+        assertEquals(0, actions.nameFaces(listOf(902), "Eva", listOf(6)))
+        assertEquals(listOf(5L), catalog.items(Shelf.OfPerson(catalog.people().single { it.name == "Eva" }.id)).map { it.id })
+    }
+
+    @Test
+    fun `questions about faces use indexes`() {
+        val asked = ArrayList<Pair<String, Array<out Any?>>>()
+        val real = JdbcDb()
+        val db = object : Db by real {
+            override fun <T> query(sql: String, vararg args: Any?, read: (Row) -> T): List<T> = real.query(sql, *args, read = read).also { asked += sql to args }
+        }
+        val catalog = Catalog(db, "1")
+        (1..3).forEach { photo(it) }
+        fake.call("person", 50, "Alena")
+        fake.call("face", 900, listOf(1), 50, 1)
+        fake.call("face", 901, listOf(2), 50, 0)
+        catalog.sync(device)
+        asked.clear()
+        catalog.faceWork(); catalog.guesses(50); catalog.places(listOf(900)); Faces(device, catalog).of(1)
+        assertTrue(asked.size > 6)
+        // one pass through all faces is fine, but not one for each of them
+        for ((sql, args) in asked) real.query("EXPLAIN QUERY PLAN $sql", *args) { it.text(3)!! }.let { plan ->
+            assertTrue(plan.none { it.startsWith("SCAN h") || it.startsWith("SCAN o") }, "$sql\n$plan")
+        }
     }
 
     @Test

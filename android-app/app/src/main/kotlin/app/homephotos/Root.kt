@@ -127,6 +127,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Checks -> saved.SaveableStateProvider("checks") { ChecksScreen(model) }
             Page.Groups -> saved.SaveableStateProvider("groups") { GroupsScreen(model) }
             is Page.Group -> GroupScreen(model, page)
+            is Page.Look -> saved.SaveableStateProvider("$page") { LookScreen(model, page) }
             is Page.Loose -> saved.SaveableStateProvider("$page") { LooseScreen(model, page) }
             is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
             is Page.Moving -> saved.SaveableStateProvider("gif") { GifScreen(model, page) }
@@ -172,7 +173,8 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
                 }
             }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
+        // the pages with faces have more buttons at the bottom, and a message must not lie over them
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (page is Page.Loose || page is Page.Look || page is Page.Faces) 200.dp else 88.dp))
     }
 }
 

@@ -3,7 +3,9 @@ package app.homephotos
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -30,9 +32,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -59,13 +61,13 @@ import app.homephotos.core.Care
 import app.homephotos.core.Dates
 import app.homephotos.core.End
 import app.homephotos.core.Filter
-import app.homephotos.core.Loose
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
 import app.homephotos.core.Lipstick
 import app.homephotos.core.Local
+import app.homephotos.core.Loose
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
 import app.homephotos.core.Studio
@@ -84,6 +86,7 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
+import org.junit.Assert.assertArrayEquals
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -97,6 +100,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 /** Walks through the app against the fake device and leaves pictures of the screens in build/shots. */
 @OptIn(ExperimentalTestApi::class)
@@ -1975,6 +1979,77 @@ class FilmTest : Screens() {
     }
 }
 
+class LogTest : Screens() {
+    @Test
+    fun `a video shot in Log is opened in Samsung Gallery, from the device it is saved first`() {
+        val log = box("ftyp", "mp42isommp42".toByteArray()) + ByteArray(9_000_000) { it.toByte() } + "Log_Video_Version_Info".toByteArray() + ByteArray(100)
+        val media = FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        fun add(id: Int, raw: ByteArray) {
+            val file = File.createTempFile("log", ".hex").apply { writeText(raw.toHexString()) }
+            server.call("""["hold_file", [$id, "${file.readText()}"], {}]""")
+            server.call("""["photo", [$id], {"taken": "2026-12-20 18:30:%02d", "taken_at": ${1797791400 + id}, "width": 1920, "height": 1080, "type": 2, "duration": 9, "filesize": ${raw.size}, "filename": "VID_$id.mp4"}]""".format(id - 700))
+        }
+        add(701, log)
+        add(702, ByteArray(6000))
+        start()
+        app.home.decided = true
+        app.home.backUp()
+        val shadow = shadowOf(app)
+        fun until(what: () -> Boolean) = rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_702.mp4", substring = true), 10_000)
+            rule.onNode(hasContentDescription("VID_702.mp4", substring = true)).performClick()
+            until { server.call("""["reads", [], {}]""").toInt() > 0 }
+            assertEquals(false, sees("Natočeno v Logu"))
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_701.mp4", substring = true), 10_000)
+            rule.onNode(hasContentDescription("VID_701.mp4", substring = true)).performClick()
+            until { sees("Natočeno v Logu") }
+            shot("u1-log", 20)
+            tap("Natočeno v Logu · Galerie Samsung")
+            until { sees("Uložit do telefonu") }
+            window("u2-log-monument")
+            tap("Uložit do telefonu")
+            until { sees("Ukládá se") && media.made.isNotEmpty() }
+            window("u3-log-uklada")
+            tap("Zastavit")
+            until { media.made.isEmpty() && sees("Uložit do telefonu") }       // nothing unfinished is left
+            tap("Uložit do telefonu")
+            until { sees("Originál je uložený") }
+            val (values, file) = media.made.single()
+            assertEquals(listOf<Any?>("VID_701.mp4", 0, "Movies/Domácí fotky"), listOf("_display_name", "is_pending", "relative_path").map { values.get(it) })
+            assertArrayEquals(log, file.readBytes())
+            window("u4-log-ulozene")
+            while (shadow.nextStartedActivity != null) Unit
+            rule.waitUntilAtLeastOneExists(hasText("Otevřít v Galerii Samsung") and isEnabled(), 10_000)
+            tap("Otevřít v Galerii Samsung")
+            val opened = shadow.nextStartedActivity
+            assertEquals(listOf(Intent.ACTION_VIEW, "com.sec.android.gallery3d", "video/mp4", true),
+                listOf(opened.action, opened.`package`, opened.type, "made" in opened.data!!.pathSegments))
+
+            // the same video is found in the phone, and nothing is downloaded; without Gallery another app is offered
+            media.entries += FakeMedia.Entry(9, "VID_701.mp4", log, video = true)
+            val read = server.call("""["reads", [], {}]""")
+            shadow.checkActivities(true)
+            tap("Natočeno v Logu · Galerie Samsung")
+            rule.waitUntilAtLeastOneExists(hasText("Otevřít v Galerii Samsung") and isEnabled(), 10_000)
+            tap("Otevřít v Galerii Samsung")
+            until { ShadowToast.getTextOfLatestToast() == "Video v tomhle telefonu nemá co otevřít." }
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName("other.player", "other.player.Main"))
+            shadowOf(app.packageManager).addIntentFilterForActivity(ComponentName("other.player", "other.player.Main"), IntentFilter(Intent.ACTION_VIEW, "video/mp4").apply {
+                addCategory(Intent.CATEGORY_DEFAULT); addDataScheme("content") })
+            tap("Natočeno v Logu · Galerie Samsung")
+            rule.waitUntilAtLeastOneExists(hasText("Otevřít v Galerii Samsung") and isEnabled(), 10_000)
+            tap("Otevřít v Galerii Samsung")
+            until { ShadowToast.getTextOfLatestToast().startsWith("Galerie Samsung v telefonu není") }
+            assertEquals(read, server.call("""["reads", [], {}]"""))
+        }
+    }
+
+    private fun box(kind: String, body: ByteArray) = ByteBuffer.allocate(8).putInt(body.size + 8).put(kind.toByteArray()).array() + body
+}
+
 class ShrinkTest : Screens() {
     @Test
     fun `a video is made smaller by Studio and replaced after it was compared`() = FakeStudio().use { studio ->
@@ -2030,6 +2105,11 @@ class ShrinkTest : Screens() {
             wait("Natočené v Logu, vynechá se: VID_731.mp4")
             wait("Zmenšit videa: 1")
             window("tl-log")
+            tap("Otevřít v Galerii Samsung")
+            wait("Video natočené v Logu")
+            wait("V tomhle telefonu video není")
+            tap("Zrušit")
+            wait("Zmenšit videa: 1")
             tap("Zrušit")
             assertTrue("add" !in studio.call("shrunk"))
             studio.call("""{"log": []}""")

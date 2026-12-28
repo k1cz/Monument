@@ -99,6 +99,8 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     val marks by read(model, item.id, now?.version, who) { l -> if (who) l.faces.of(item.id)?.let { item.id to it } else null }
     var chosen by remember { mutableStateOf<Who?>(null) }
     val moves = moves(model, item)
+    val log = page.shelf != Shelf.Trash && shotInLog(model, item)
+    var opening by remember(item.id) { mutableStateOf(false) }
     val motion = remember(item.id) { MotionState() }
     val turning by model.editor.turning.collectAsStateWithLifecycle()
 
@@ -134,10 +136,11 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
             motion.clip?.let { MotionPlayer(it) { failed -> motion.clip = null; if (failed) model.say(R.string.motion_failed) } }
             val found = people == item.id && page.shelf != Shelf.Trash
             if (bars) Bars(model, page.shelf, item, info, { info = !info; model.home.info = info }, who, marks?.takeIf { it.first == item.id }?.second, { chosen = it }, { who = !who }.takeIf { found },
-                { if (moves && item.id !in turning) MotionButton(model, item, motion) }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
+                { if (log) LogButton { opening = true } else if (moves && item.id !in turning) MotionButton(model, item, motion) }, ::gone) { items = items.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it } }
         }
     }
     chosen?.let { FaceSheet(model, item, it) { chosen = null } }
+    if (opening) LogDialog(model, item) { opening = false }
 }
 
 @Composable
@@ -153,8 +156,10 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
         if (shelf != Shelf.Trash && item.local == null) MoreEdits(model, shelf, listOf(item)) {}
         Action(R.drawable.ic_info, if (info) R.string.details_hide else R.string.details, tint = if (info) MaterialTheme.colorScheme.primary else Color.Unspecified, onClick = onInfo)
     }
+    val more = @Composable { Box(Modifier.align(Alignment.CenterHorizontally).padding(8.dp)) { motion() } }
+    if (item.video) more()      // the controls of a video are at the bottom
     Box(Modifier.weight(1f))
-    Box(Modifier.align(Alignment.CenterHorizontally).padding(8.dp)) { motion() }
+    if (!item.video) more()
     // faces whose place in an edited photo is not known
     faces?.faces?.filter { it.box == null }?.takeIf { it.isNotEmpty() }?.let { list ->
         Row(Modifier.fillMaxWidth().background(Color(0x99000000)).horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp)) {

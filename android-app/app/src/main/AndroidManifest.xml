@@ -19,6 +19,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Videos shot in Log get their colors there. -->
+    <queries>
+        <package android:name="com.sec.android.gallery3d" />
+    </queries>
+
     <!-- allowBackup is off: the key to the device must not travel to a cloud backup of the phone. -->
     <application
         android:name=".HomeApp"

@@ -290,20 +290,28 @@ fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: 
         confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
     var logs by remember { mutableStateOf<LogVideos?>(null) }
     LaunchedEffect(Unit) { logs = model.shrinking.logs(videos) }
+    var opening by remember { mutableStateOf<Item?>(null) }
     val found = logs?.found.orEmpty()
+    val shot = picked.filter { it.id in found }
     val rest = videos.filter { it !in found }
+    opening?.let { return LogDialog(model, it) { opening = null } }
     val warning = if (found.isEmpty()) null else {
-        val names = picked.filter { it.id in found }.map { it.name.substringAfterLast('/') }
+        val names = shot.map { it.name.substringAfterLast('/') }
         stringResource(R.string.shrink_log_found, names.take(NAMED).joinToString() + if (names.size > NAMED) " " + stringResource(R.string.shrink_log_more, names.size - NAMED) else "") + "\n\n" + stringResource(R.string.shrink_log)
     }
-    if (rest.isEmpty()) return AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink)) }, text = { Text(warning.orEmpty(), Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
+    if (rest.isEmpty()) return AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink)) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(warning.orEmpty())
+            LogLinks(shot) { opening = it }
+        }
+    }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
     val before = rest.singleOrNull()?.let { past[it] }?.tried.orEmpty()
     var quality by rememberSaveable { mutableStateOf("normal") }
     AlertDialog(onDismiss, title = { Text(stringResource(R.string.shrink_title, rest.size)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.shrink_text))
             warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            LogLinks(shot) { opening = it }
             if (videos.size < picked.size) Text(stringResource(R.string.shrink_skipped, picked.size - videos.size))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QUALITIES.forEach { (key, name) -> FilterChip(key == quality, { quality = key }, { Text(stringResource(name)) }) }
@@ -323,6 +331,11 @@ fun ShrinkDialog(model: Model, picked: List<Item>, onDismiss: () -> Unit, done: 
             done()
         }, enabled = logs != null) { Text(stringResource(R.string.shrink_go)) }
     }, dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+@Composable
+private fun LogLinks(videos: List<Item>, open: (Item) -> Unit) = videos.take(NAMED).forEach { v ->
+    TextButton({ open(v) }) { Text(if (videos.size == 1) stringResource(R.string.log_open) else stringResource(R.string.log_open_one, v.name.substringAfterLast('/'))) }
 }
 
 /** What Studio has made smaller, what it is doing and what waits for the user. */

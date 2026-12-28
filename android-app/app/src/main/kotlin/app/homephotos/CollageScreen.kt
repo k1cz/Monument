@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import androidx.compose.foundation.background
@@ -135,8 +136,8 @@ fun Bitmap.part(b: app.homephotos.core.Box): Rect {
 /** Name of a file made here just now. */
 fun madeName(what: String, type: String) = "${what}_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.$type"
 
-/** Adds a new picture or film to the phone's gallery. This is the only thing the app ever writes there. */
-fun saveToGallery(context: Application, name: String, type: String, write: (OutputStream) -> Unit) {
+/** Adds a new picture or video to the phone's gallery and tells where it is. This is the only thing the app ever writes there. */
+fun saveToGallery(context: Application, name: String, type: String, write: (OutputStream) -> Unit): Uri {
     val video = type.startsWith("video/")
     val place = MediaStore.VOLUME_EXTERNAL_PRIMARY
     val collection = if (video) MediaStore.Video.Media.getContentUri(place) else MediaStore.Images.Media.getContentUri(place)
@@ -150,7 +151,8 @@ fun saveToGallery(context: Application, name: String, type: String, write: (Outp
     try {
         (context.contentResolver.openOutputStream(uri) ?: throw IOException("No file")).use(write)
         context.contentResolver.update(uri, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)
-    } catch (e: IOException) {
+        return uri
+    } catch (e: Exception) {
         context.contentResolver.delete(uri, null, null)     // the unfinished file made here a moment ago
         throw e
     }

@@ -9,10 +9,12 @@ import tempfile
 import time
 import types
 import unittest
+import zlib
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import depth_photo                      # noqa: E402
 import exif_write                       # noqa: E402
 import fake_monument                    # noqa: E402
 import monument_studio as ms            # noqa: E402
@@ -75,6 +77,52 @@ def camera(order="<", turn=6):
     return (b"Exif\0\0" + (b"II" if order == "<" else b"MM") + p("HI", 42, 8) +
             p("H", 3) + p("HHII", 0x010F, 2, 8, sub) + p("HHIHH", 0x0112, 3, 1, turn, 0) + p("HHII", 0x8769, 4, 1, main) + p("I", 1234) +
             p("H", 3) + p("HHII", 0x9003, 2, 20, sub + 8) + p("HHII", 0xA002, 4, 1, 4000) + p("HHII", 0xA003, 4, 1, 3000) + p("I", 0) + text)
+
+
+def rgba(w, h):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+
+
+def portrait(w=64, h=36, turn=1, mw=64, mh=36, plain=None):
+    """(fotka, snimek bez rozmazani, hloubka) jako z Galaxy S25 Ultra: dole blizko, nahore daleko, vpravo o kousek dal."""
+    exif = (0xE1, camera(turn=turn))
+    plain = plain or jpeg(w, h, exif, (0xFE, b"ostry"))
+    depth = bytes(200 - 2 * y + x // 16 for y in range(mh) for x in range(mw))
+    body, table = b"", b""
+    items = [(0x0ab1, b"DualShot_DepthMap_1", depth), (0x0001, b"DualShot_2", jpeg(w, h)), (0x0001, b"DualShot_1", plain), (0x0a01, b"Image_UTC_Data", b"1")]
+    records = [(k, struct.pack("<HHI", 0, k, len(n)) + n + d) for k, n, d in items]
+    left = sum(len(r) for _, r in records)
+    for k, r in records:
+        table += struct.pack("<HHII", 0, k, left, len(r))
+        left -= len(r)
+        body += r
+    head = b"SEFH" + struct.pack("<II", 107, len(records)) + table
+    return jpeg(w, h, exif) + body + head + struct.pack("<I", len(head)) + b"SEFT", plain, depth
+
+
+class DepthTest(unittest.TestCase):
+    def pixels(self, png):
+        w, h = struct.unpack_from(">II", png, 16)
+        at = png.index(b"IDAT")
+        rows = zlib.decompress(png[at + 4:at + 4 + struct.unpack_from(">I", png, at - 4)[0]])
+        return w, h, b"".join(rows[y * (w + 1) + 1:(y + 1) * (w + 1)] for y in range(h))
+
+    def test_sharp_picture_and_depth_are_found(self):
+        raw, plain, depth = portrait()
+        got, png = depth_photo.find(raw)
+        self.assertEqual((got, self.pixels(png)), (plain, (64, 36, depth)))
+
+    def test_depth_turns_with_the_photo(self):
+        depth = portrait()[2]
+        for turn, size, first in ((6, (36, 64), depth[35 * 64]), (3, (64, 36), depth[-1]), (8, (36, 64), depth[63])):
+            w, h, data = self.pixels(depth_photo.find(portrait(turn=turn)[0])[1])
+            self.assertEqual(((w, h), data[0]), (size, first), turn)
+
+    def test_what_does_not_fit_is_an_ordinary_photo(self):
+        raw = portrait()[0]
+        for bad in (b"", jpeg(64, 36), raw[:-1], raw[:-300], portrait(mw=36, mh=64)[0], portrait(mw=50, mh=50)[0],
+                    portrait(plain=jpeg(32, 18))[0], portrait(plain=jpeg(64, 36, (0xE1, camera(turn=6))))[0]):
+            self.assertIsNone(depth_photo.find(bad))
 
 
 class EditTest(unittest.TestCase):
@@ -293,6 +341,29 @@ class EditTest(unittest.TestCase):
         for cid in (2, 3, 99):
             with self.assertRaises(ValueError):
                 photo_edit.start(ms, {"id": cid})
+
+    def test_portrait_from_the_phone_brings_the_sharp_picture_and_depth(self):
+        self.photo, plain, _ = portrait()
+        jid = self.open()
+        self.assertTrue(photo_edit.get(ms, "/api/edit_status", {"job": jid})[1]["depth"])
+        self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "plain"}), ("image/jpeg", plain))
+        self.assertEqual(photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "depth"})[1][:4], b"\x89PNG")
+        # preostrena fotka je zaplata, ze ktere AI vyjde
+        got = photo_edit.layer(jid, rgba(64, 36))
+        self.assertEqual(got, {"id": 1, "x": 0, "y": 0, "w": 64, "h": 36, "W": 64, "H": 36})
+        photo_edit.post(ms, "/api/edit", {"do": "cut", "job": jid, "after": [got["id"]]})
+        self.assertEqual(self.wait(jid, "cut", ("done", "error"))["phase"], "done")
+        for bad in (b"", b"\x89PNG", jpeg(64, 36)):
+            with self.assertRaises(ValueError):
+                photo_edit.layer(jid, bad)
+
+    def test_ordinary_photo_has_no_depth(self):
+        jid = self.open()
+        self.assertFalse(photo_edit.get(ms, "/api/edit_status", {"job": jid})[1]["depth"])
+        with self.assertRaises(ValueError):
+            photo_edit.get(ms, "/api/edit_image", {"job": jid, "kind": "plain"})
+        with self.assertRaises(ValueError):
+            photo_edit.layer(jid, rgba(40, 30))
 
     def test_page_gets_the_editor_and_then_the_portraits(self):
         kind, text = photo_edit.get(ms, "/edit.js", {})

@@ -25,7 +25,7 @@ def reader(raw):
     return lambda at, size: raw[at:at + size]
 
 
-def _sef(size, read, tail):
+def records(size, read, tail, kinds=(DATA, AUTOPLAY)):
     """[(druh, zacatek dat, delka dat)] ze seznamu na konci souboru, nebo None, kdyz tam zadny neni."""
     if tail[-4:] != b"SEFT" or len(tail) < 20:
         return None
@@ -38,7 +38,7 @@ def _sef(size, read, tail):
         return None
     for n in range(count):
         kind, back, long = struct.unpack_from("<2xHII", tail, top + 12 + 12 * n)
-        if kind not in (DATA, AUTOPLAY):
+        if kind not in kinds:
             continue
         at = first + top - back
         if not 0 <= at <= size - 8 or long > back:
@@ -108,7 +108,7 @@ def find(size, read):
     if size < 64:
         return None
     tail = read(max(0, size - TAIL), min(size, TAIL))
-    sef = _sef(size, read, tail)
+    sef = records(size, read, tail)
     for kind, at, long in sef or ():
         if kind != DATA:
             continue
@@ -132,13 +132,13 @@ def find(size, read):
 # ======================= prepsana hlavicka fotky =======================
 def _links(raw):
     """Mista osmi bajtu (zacatek, delka videa) za znackou mpv2."""
-    return [at + 4 for kind, at, long in _sef(len(raw), reader(raw), raw[-TAIL:]) or () if kind == DATA and long == 12 and
+    return [at + 4 for kind, at, long in records(len(raw), reader(raw), raw[-TAIL:]) or () if kind == DATA and long == 12 and
             raw[at:at + 4] == b"mpv2"]
 
 
 def _videos(raw):
     """[(zacatek, delka)] vsech videi v souboru, tedy i kratkeho vyrezu."""
-    out = [(at, long) for kind, at, long in _sef(len(raw), reader(raw), raw[-TAIL:]) or () if long >= SHORTEST and raw[at + 4:at + 8] == b"ftyp"]
+    out = [(at, long) for kind, at, long in records(len(raw), reader(raw), raw[-TAIL:]) or () if long >= SHORTEST and raw[at + 4:at + 8] == b"ftyp"]
     main = find(len(raw), reader(raw))
     return out + [main] if main and main not in out else out
 

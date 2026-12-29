@@ -122,6 +122,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   install; *Edit* in the selection bar applies one look to many photos, and *Auto* judges each of them by itself.
   **Portrait**: tap a style (natural, fresh, soft light, day make-up, evening) and set its strength, or fine-tune skin, spots, shine, dark circles, eyes, teeth, light, lipstick,
   blush and eye shadow. Each face in a group photo has its own settings, and the shape of the face never changes. It works without the AI install.
+  **Focus** (only on portraits from Samsung phones that keep the needed data): tap what should be sharp, set the background blur or make everything sharp. No AI install.
   **Background** (needs the local AI install): blur it like a portrait
   lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
   foreground is and a brush corrects it; the people themselves are never redrawn.
@@ -289,7 +290,7 @@ app through firewall* tick Python for private networks, or for public ones if Wi
 ## Build a standalone .exe (optional)
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --add-data "ai_search.js;." --add-data "photo_edit.js;." --add-data "portrait.js;." --name MonumentStudio monument_studio.py
+pyinstaller --onefile --add-data "ai_search.js;." --add-data "photo_edit.js;." --add-data "portrait.js;." --add-data "refocus.js;." --name MonumentStudio monument_studio.py
 ```
 Output: `dist/MonumentStudio.exe` — double‑click, no Python needed.
 
@@ -368,6 +369,10 @@ Portraits (`portrait.js`) use Google's MediaPipe Face Landmarker (Apache 2.0, 10
 drawn from them and the original pixels are adjusted on the graphics card: nothing is generated, pores stay, and outside the face the photo is untouched. Beards, glasses and moles are kept.
 Sizes are in multiples of the face width, so a preview and a full-size copy match. Studio cannot tell children from adults: no style is applied by itself, the first three have no
 make-up, and **Use on the other faces too** leaves make-up out. Faces seen from the side or lying sideways may not be found.
+
+Refocusing (`refocus.js`) uses what the phone stores behind the photo: the complete picture before blurring and a depth map (`depth_photo.py` reads them). Sharp places are therefore real
+pixels and only the blur is computed, from the depth. The **Focus** tab is hidden when either is missing or they do not match the photo. The format was checked on one landscape JPEG from a
+Galaxy S25 Ultra; HEIC portraits are not supported.
 The eraser fills the brushed area in with [LaMa](https://github.com/advimman/lama) (Apache 2.0, 195 MB, downloaded from huggingface.co on first
 use, SHA-256 checked; the weights were compared with the authors' own release). LaMa works on a shrunken copy, where it is at its best, and
 the fine texture and grain are then copied from similar places of the same photo at full resolution (`erase_fill.py`). Only the brushed pixels
@@ -401,7 +406,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

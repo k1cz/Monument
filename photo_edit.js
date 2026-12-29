@@ -1,5 +1,5 @@
 'use strict';
-/* Okno Upravit: filtry, ladeni, orez, pozadi, guma, malovani, uprava textem a kolorovani; portrety jsou v portrait.js. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
+/* Okno Upravit: filtry, ladeni, orez, pozadi, guma, malovani, uprava textem a kolorovani; portrety jsou v portrait.js, preostreni portretu z telefonu v refocus.js. Nacte se za hlavnim skriptem a pouziva jeho pomocne funkce ($, t, tf, api, button...).
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
@@ -307,7 +307,7 @@ function edShrink(E,from,to){ // co nejbliz k to, ale porad uvnitr; from uvnitr 
 }
 const edWhole=E=>{const s=Math.abs(Math.sin(rad(E))),c=Math.cos(rad(E));return {cx:0,cy:0,w:E.W*c+E.H*s,h:E.W*s+E.H*c};};
 const edCropped=E=>E.angle!==0||Math.abs(E.crop.w-E.W)>.5||Math.abs(E.crop.h-E.H)>.5;
-const edChanged=E=>E.erased.length>0||E.paint.some(q=>q.c)||!!E.faces?.some(f=>ptOn(f.v))||tuned(E.tune)||!!(E.many&&E.auto)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
+const edChanged=E=>E.erased.length>0||!!E.focus||E.paint.some(q=>q.c)||!!E.faces?.some(f=>ptOn(f.v))||tuned(E.tune)||!!(E.many&&E.auto)||edCropped(E)||!!(E.mask&&E.back.mode&&(E.back.mode!=='photo'||E.back.photo));
 const edScene=(E,more)=>({tune:E.tune,back:E.back.mode==='photo'&&!E.back.photo?{...E.back,mode:''}:E.back,mask:E.mask,ver:E.ver,frame:E.crop,angle:E.angle,W:E.W,H:E.H,show:false,tint:edTinted(E)?E.tint:100,ink:E.paint.length>0||!!E.inking,faces:E.faces,...more});
 const edTinted=E=>E.erased.some(p=>p.color); // fotku obarvila AI, sila barev jde menit
 
@@ -321,9 +321,10 @@ async function edDecode(blob,turn=0,wide=false){
 }
 /* vymeni fotku pod upravami; vyrez a maska zustavaji na stejnem miste */
 function edBase(E,src,wide){
-  const P=painter(),k=src.width/(E.W||src.width),same=E.W&&Math.abs(src.width/src.height-E.W/E.H)<.01*E.W/E.H;
+  const P=painter(),whole=!E.crop||!edCropped(E),k=src.width/(E.W||src.width),same=E.W&&Math.abs(src.width/src.height-E.W/E.H)<.01*E.W/E.H;
   P.space(wide);P.load('img',src,true);E.wide=wide;E.ver++;E.W=src.width;E.H=src.height;
-  if(same&&E.crop){for(const n of ['cx','cy','w','h'])E.crop[n]*=k;if(!edInside(E,E.crop))E.crop=edShrink(E,edBiggest(E,E.crop.w/E.crop.h),E.crop);}else{E.angle=0;E.aspect=null;E.crop=edBiggest(E);}
+  if(same&&whole)E.crop=edBiggest(E); // nahled ma jine zaokrouhleni, cela fotka musi zustat cela
+  else if(same){for(const n of ['cx','cy','w','h'])E.crop[n]*=k;if(!edInside(E,E.crop))E.crop=edShrink(E,edBiggest(E,E.crop.w/E.crop.h),E.crop);}else{E.angle=0;E.aspect=null;E.crop=edBiggest(E);}
   src.close?.();
 }
 async function edFs(it){const r=await fetch(img(it.id,'fs'));if(!r.ok)throw new Error('Velký náhled se nepodařilo načíst.');return edDecode(await r.blob());}
@@ -336,7 +337,7 @@ async function edOriginal(id,alive,opened=()=>{}){
     if(s.load.phase==='error')throw new Error(s.load.error);
     if(s.load.phase==='done'){
       const r=await fetch(`/api/edit_image?job=${o.job}&kind=source`);if(!r.ok)throw new Error((await r.json()).error);
-      const src=await edDecode(await r.blob(),s.rotate,s.wide);return alive()?{job:o.job,src,wide:s.wide,edited:s.edited}:null;
+      const src=await edDecode(await r.blob(),s.rotate,s.wide);return alive()?{job:o.job,src,wide:s.wide,edited:s.edited,depth:s.depth}:null;
     }
     await edWait(300);
   }
@@ -349,7 +350,7 @@ async function edLoad(E,it){
   if(E.many){await quick;if(alive()&&!E.W)edSay(t('Velký náhled se nepodařilo načíst.'),'bad');return;}
   edSay(t('Stahuji originál ze zařízení, zatím vidíš menší náhled.'));
   E.ready=edOriginal(it.id,alive,o=>{if(!alive())return edRelease(o.job);E.job=o.job;E.ai=o.ai;E.installer=o.installer;E.qwen=o.qwen;if(E.tab==='back')edPanel();}).then(o=>{
-    if(!o)return false;E.full=true;edBase(E,o.src,o.wide);edDraw();edLooks();
+    if(!o)return false;E.full=true;E.depth=o.depth;edBase(E,o.src,o.wide);edDraw();edLooks();
     edSay(t(o.edited?'Fotka je upravená v mobilu (ořez, filtr). Tady se upravuje původní originál bez těch změn.':''));if(Math.max(E.W,E.H)===painter().max)edSay(tf('Fotka je na tenhle počítač moc velká, kopie bude mít delší stranu {0} bodů.',num(painter().max)));
     edPanel();edFoot();return true;
   },e=>{if(alive()){E.broken=true;edSay(t(e.message),'bad');edFoot();}return false;});
@@ -363,7 +364,7 @@ function edOpen(E){
   if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
   $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
 }
-function edPick(E,it){E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
+function edPick(E,it){rfForget(E);E.depth=false;E.rf=null;E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
 iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
 window.editMany=ids=>{const l=ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);if(l.length===1)edOpen(edNew({it:l[0]}));else if(l.length)edOpen(edNew({many:l}));};
 function edLeave(){
@@ -372,11 +373,11 @@ function edLeave(){
   $('#ed').close();
 }
 const edOk=E=>!!E.W&&edChanged(E);
-const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id),E.tint,E.paint.length,(E.faces||[]).map(f=>f.v)]);
+const edMark=E=>JSON.stringify([E.auto?{look:E.tune.look,k:E.tune.k,vig:E.tune.vig,...E.auto.shift,auto:1}:E.tune,{...E.back,photo:!!E.back.photo},E.angle,E.many?0:E.crop,E.strokes.length,E.erased.map(p=>p.id),E.focus,E.tint,E.paint.length,(E.faces||[]).map(f=>f.v)]);
 $('#eClose').onclick=edLeave;
 $('#ed').addEventListener('cancel',e=>{if(e.target===$('#ed')){e.preventDefault();edLeave();}});
 $('#ed').addEventListener('close',()=>{const E=ED;ED=null;if(E?.job)edRelease(E.job);PAINT?.free();$('#ePanel').innerHTML='';if(!$('#viewer').hidden)$('#vEdit').focus();});
-$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;Object.assign(E,{tint:80,rubs:[],erased:[],paint:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;for(const f of E.faces||[])f.v=ptPlain();E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edInkPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
+$('#eReset').onclick=()=>{const E=ED;if(!E||E.saving||E.cutting||!E.W)return;const erased=E.erased.length;if(E.focus&&!erased){rfBack();E.ver++;}rfForget(E);Object.assign(E,{tint:80,rubs:[],erased:[],paint:[],tune:plainTune(),auto:null,angle:0,aspect:null,z:1,vx:.5,vy:.5,strokes:[]});E.back.mode='';E.brush=null;for(const f of E.faces||[])f.v=ptPlain();E.crop=edBiggest(E);if(E.mask)edMaskPaint(E);edRubPaint(E);edInkPaint(E);edPanel();edFoot();edDraw();edLooks();if(erased)edPatch(E).catch(e=>ED===E&&edSay(t(e.message),'bad'));};
 {const b=$('#eOld'),set=on=>{if(ED&&ED.old!==on){ED.old=on;edDraw();}};b.onpointerdown=()=>set(true);b.onpointerup=b.onpointerleave=b.onpointercancel=b.onblur=()=>set(false);
 b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();set(true);}};b.onkeyup=()=>set(false);}
 
@@ -411,10 +412,10 @@ function edPaint(){
   const x=(s.clientWidth-w)/2,y=(s.clientHeight-h)/2;Object.assign(cv.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
   E.view={x,y,w,h,f,tile};
   const S=edScene(E,{frame:f,show:!!E.brush&&E.brush!=='ink'&&!E.old});if(E.tab==='erase'&&E.rub){S.rub=S.show=E.rubs.length>0||!!E.rubbing;}
-  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=E.erased.length>0;S.tint=100;S.faces=null;S.rub=S.show=S.ink=false;}
+  if(E.old||S.rub)S.back={...E.back,mode:''};if(E.old){S.tune=plainTune();S.first=!!painter().tex.first;S.tint=100;S.faces=null;S.rub=S.show=S.ink=false;}
   painter().draw(edCtx(cv,E.wide),f.w*k*z*q,f.h*k*z*q,S,tile);
   s.classList.toggle('clear',!E.old&&S.back.mode==='cut'&&!!E.mask&&!E.brush);s.classList.toggle('brush',!!E.brush);
-  edCropBox();ptMark(E);
+  edCropBox();ptMark(E);rfMark(E);
 }
 function edCtx(cv,wide){ // barevny prostor platna jde zvolit jen jednou, pri zmene se platno vymeni
   if(cv.wide===undefined||cv.wide===wide){cv.wide=wide;return cv.getContext('2d',{colorSpace:wide?'display-p3':'srgb'});}
@@ -463,7 +464,7 @@ $('#eStage').onpointerdown=e=>{
     q.p.push(Object.values(edSource(E,edAt(E,e))));edStroke(m0,q,0,rub||ink);up(E);s.onpointermove=m=>{edDot(m);put(m);};s.onpointerup=s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;E.rubbing=E.inking=false;if(ED!==E)return;list.push(q);if(rub||ink)edPanel();else if($('#eUndo'))$('#eUndo').disabled=false;edFoot();};return;
   }
   let x=e.clientX,y=e.clientY;s.onpointermove=m=>{const V=E.view;E.vx-=(m.clientX-x)/V.w*V.tile[2];E.vy-=(m.clientY-y)/V.h*V.tile[3];x=m.clientX;y=m.clientY;edDraw();};
-  s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};s.onpointerup=u=>{s.onpointercancel();if(Math.hypot(u.clientX-e.clientX,u.clientY-e.clientY)<5&&ED===E)ptTap(E,u);};
+  s.onpointercancel=()=>{s.onpointermove=edDot;s.onpointerup=s.onpointercancel=null;};s.onpointerup=u=>{s.onpointercancel();if(Math.hypot(u.clientX-e.clientX,u.clientY-e.clientY)<5&&ED===E){ptTap(E,u);rfTap(E,u);}};
 };
 function edDot(e){
   let d=$('#eDot');const E=ED,s=$('#eStage');if(!E?.brush||!E.view){d?.remove();return;}
@@ -495,9 +496,9 @@ const edAfter=E=>E.erased.map(p=>p.id);
 /* slozi fotku znovu z originalu a zaplat; mimo zaplaty jsou body originalu */
 async function edPatch(E){
   const s=await api('/api/edit_status?job='+E.job),get=async q=>{const r=await fetch(`/api/edit_image?job=${E.job}&kind=${q}`);if(!r.ok)throw new Error((await r.json()).error);return r.blob();};
-  const src=await edDecode(await get('source'),s.rotate,s.wide),list=[];for(const p of E.erased)list.push([p,await createImageBitmap(await get('patch&n='+p.id))]);
+  const src=await edDecode(await get('source'),s.rotate,s.wide),list=[];if(E.erased.length)for(const p of [...(E.focus?[E.layer]:[]),...E.erased])list.push([p,await createImageBitmap(await get('patch&n='+p.id))]);
   if(ED!==E)return;const P=painter();
-  if(!list.length){P.drop('first');edBase(E,src,E.wide);}
+  if(!list.length){P.drop('first');edBase(E,src,E.wide);if(E.focus){E.sharp=false;rfFull(E);}}
   else{
     if(!P.tex.first)P.load('first',src,true);
     const [cv,g]=edCanvas(src.width,src.height,E.wide),k=src.width/list[0][0].W;g.drawImage(src,0,0);src.close?.();
@@ -541,7 +542,8 @@ async function edCompute(E,kind,body,label,done){
   E.cutting=true;edPanel();paint('load');$('#eRun').hidden=false;edSay('');$('#eStop').onclick=()=>{E.halt=true;if(E.job)api('/api/edit',{do:'stop',job:E.job}).catch(quiet);};E.halt=false;
   try{
     if(!await E.ready||!alive()||E.halt)return false;
-    await api('/api/edit',{do:kind,job:E.job,...body});
+    const under=await rfKeep(E);if(!alive()||E.halt)return false;
+    await api('/api/edit',{do:kind,job:E.job,...body,after:[...under,...body.after]});
     for(;;){
       const s=await api('/api/edit_status?job='+E.job),c=s[kind];if(!alive())return false;
       if(c.phase==='error')throw new Error(c.error);if(c.phase==='stopped')return false;
@@ -670,7 +672,7 @@ function edLibrary(E){
   $('#eFrom').onchange=fill;$('#eMore').onclick=more;fill();
 }
 function edPanel(){
-  const E=ED;if(!E)return;const tabs=EDIT_TOOLS.filter(x=>!E.many||x.many),box=$('#eTabs');box.innerHTML='';box.hidden=tabs.length<2;
+  const E=ED;if(!E)return;const tabs=EDIT_TOOLS.filter(x=>(!E.many||x.many)&&(!x.when||x.when(E))),box=$('#eTabs');box.innerHTML='';box.hidden=tabs.length<2;
   for(const x of tabs){const b=button(t(x.name),()=>{if(E.saving)return;E.tab=x.id;E.brush=null;$('#eDot')?.remove();edPanel();edDraw();});b.classList.toggle('on',E.tab===x.id);b.setAttribute('aria-pressed',E.tab===x.id);box.append(b);}
   if(!E.W&&E.tab==='crop'){$('#ePanel').innerHTML='';return;}
   EDIT_TOOLS.find(x=>x.id===E.tab).panel(E,$('#ePanel'));$('#ePanel').inert=!!E.saving;
@@ -704,7 +706,7 @@ async function edGo(E,to){
   try{
     if(E.many)await edGoMany(E,to);
     else{
-      edSay(t('Stahuji fotku ze zařízení'));if(!await E.ready||ED!==E)return;edSay(t('Ukládám'));await edWait(30);if(E.paint.length)edInkPaint(E,4096); // ostrejsi nez v nahledu
+      edSay(t('Stahuji fotku ze zařízení'));if(!await E.ready||ED!==E)return;edSay(t('Ukládám'));await edWait(30);rfFull(E);if(E.paint.length)edInkPaint(E,4096); // ostrejsi nez v nahledu
       const mark=edMark(E),r=await edSend(E.job,await edRender(edScene(E),E.wide,E.mask&&E.back.mode==='cut'?'image/png':'image/jpeg'),to);if(ED!==E)return;E.saved=mark;
       edSay(r.path?tf('Uloženo: {0}',r.path):t(r.new?'Kopie je nahraná. V knihovně se objeví, až ji Monument zpracuje, může to trvat několik minut.':'Úplně stejná kopie už v Monumentu je.'),'ok');
     }

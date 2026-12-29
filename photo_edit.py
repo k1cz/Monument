@@ -8,13 +8,15 @@ cut()     necha v ai-env najit popredi (edit_worker.py), vysledkem je maska mask
 erase()   necha v ai-env domalovat zacmarana mista; vysledkem je zaplata patch_<cislo>.png, kterou na fotku polozi stranka
 redraw()  necha v ai-env fotku prekreslit podle zadani slovy; vysledkem je taky zaplata, jen pres celou fotku
 color()   necha v ai-env obarvit cernobilou fotku; zaplata pres celou fotku, kresba zustava z originalu
+layer()   prevezme od stranky preostrenou fotku, aby AI pocitala z ni; je to zaplata pres celou fotku
 paint()   necha v ai-env z hrube malby udelat skutecnou vec; vysledkem je zaplata kolem malby
 save()    k hotovemu obrazku prida datum, misto a fotoaparat originalu a ulozi ho do slozky nebo do Monumentu
 Fotka pocitac neopusti. Filtry a orez zadnou AI nepotrebuji.
 """
-import json, os, random, re, shutil, subprocess, threading, time, secrets
+import json, os, random, re, shutil, struct, subprocess, threading, time, secrets
 
 import ai_env
+import depth_photo
 import exif_write
 import pc_backup
 import qwen_edit
@@ -22,7 +24,7 @@ from photo_repair import free_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(HERE, "edit_worker.py")
-PAGES = [os.path.join(HERE, n) for n in ("photo_edit.js", "portrait.js")]
+PAGES = [os.path.join(HERE, n) for n in ("photo_edit.js", "portrait.js", "refocus.js")]
 KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, dalsi okno, telefon)
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
@@ -143,6 +145,11 @@ def adopt(job, raw):
             raw = f.read()
     job["mime"] = "image/" + kind
     job["wide"] = kind == "jpeg" and exif_write.wide_gamut(raw)
+    portrait = depth_photo.find(raw)            # portret z telefonu: snimek bez rozmazani a hloubka
+    for name, data in zip(("plain.jpg", "depth.png"), portrait or ()):
+        with open(os.path.join(job["dir"], name), "wb") as f:
+            f.write(data)
+    job["depth"] = portrait is not None
     job["load"] = {"phase": "done"}
 
 
@@ -207,7 +214,7 @@ def place(app, c, phone):
         jid = secrets.token_hex(8)     # cizi telefon ho nema jak uhodnout
         job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None, "paint": None,
                            "patches": {}, "cut_after": [], "stop": False,
-                           "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "mime": ""}
+                           "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "depth": False, "mime": ""}
         os.makedirs(job["dir"])
     for j in old:
         drop(j)
@@ -332,6 +339,22 @@ def paint(job, raw, text="", after=None):
     return patch("paint", job, after, strokes=strokes(raw, paint=True), text=text, seed=random.randrange(1 << 31))
 
 
+def layer(jid, raw):
+    """Preostrena fotka ze stranky jako zaplata pres celou fotku. Vraci jeji cislo a polohu."""
+    job = find(jid)
+    if job["load"]["phase"] != "done" or not job["depth"] or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR" or raw[25] != 6:
+        raise EditError("Neplatný obrázek")
+    w, h = struct.unpack_from(">II", raw, 16)
+    with LOCK:
+        if working(job):
+            raise EditError("Počkej, až doběhne předchozí výpočet")
+        n = len(job["patches"]) + 1
+        with open(os.path.join(job["dir"], "patch_{}.png".format(n)), "wb") as f:
+            f.write(raw)
+        job["patches"][n] = {"x": 0, "y": 0, "w": w, "h": h, "W": w, "H": h, "id": n}
+    return job["patches"][n]
+
+
 def stop(job):
     job["stop"] = True
     proc = job["proc"]
@@ -350,6 +373,8 @@ def picture(job, kind, n=None):
         name, mime = "source.jpg", job["mime"]
     elif kind == "mask" and job["cut"] and job["cut"]["phase"] == "done":
         name, mime = "mask.png", "image/png"
+    elif kind in ("plain", "depth") and job["depth"] and job["load"]["phase"] == "done":
+        name, mime = ("plain.jpg", "image/jpeg") if kind == "plain" else ("depth.png", "image/png")
     elif kind == "patch" and str(n).isdigit() and int(n) in job["patches"]:
         name, mime = "patch_{}.png".format(int(n)), "image/png"
     else:
@@ -425,7 +450,7 @@ def get(app, path, q):
         return "text/javascript; charset=utf-8", "\n".join(parts)
     if path == "/api/edit_status":
         job = find(q.get("job"))
-        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "paint", "edited", "rotate", "wide")}
+        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "paint", "edited", "rotate", "wide", "depth")}
     if path == "/api/edit_image":
         return picture(find(q.get("job")), q.get("kind"), q.get("n"))
     return None

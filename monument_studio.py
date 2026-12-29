@@ -3337,6 +3337,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/edit_save":      # telo je primo upravena fotka
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             return self._send(200, photo_edit.save(sys.modules[__name__], q, body))
+        if u.path == "/api/edit_layer":     # telo je primo preostrena fotka
+            return self._send(200, photo_edit.layer(urllib.parse.parse_qs(u.query).get("job", [""])[0], body))
         self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
 
     def _post(self, p, payload):

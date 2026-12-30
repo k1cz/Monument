@@ -1619,6 +1619,7 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=
     broken = sorted((i for i, v in bad.items() if not v[1]), key=lambda i: (-(times[i] or 0), -i))
     used = {i for g in copies + series for i in g["ids"]}.union(shots, blurry, videos, broken)
     return {"rev": key[0], "copies": copies, "series": series, "blurry": blurry, "shots": shots, "videos": videos,
+            "lean": [i for i in videos if video_compress.is_lean(dict(own[i], filesize=size(i)))],
             "bad": broken, "why": {i: bad[i][0] for i in broken},
             "info": {i: [size(i), own[i].get("width") or 0, own[i].get("height") or 0] for i in used},
             "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()) - len(bad),
@@ -4021,7 +4022,7 @@ const EN={
 'Monument k ní nemá náhled':'the Monument has no thumbnail for it','náhled nejde přečíst':'the thumbnail cannot be read',
 'Porovnání je hotové. Nešlo porovnat: {0}.':'Comparison finished. Could not compare: {0}.','Zařízení neodpovědělo, příště se to zkusí znovu.':'The device did not answer, they will be tried again next time.',
 'Pozor, z některých skupin nezůstane žádná fotka (počet skupin: {0}).':'Careful: some groups will have no photo left (groups: {0}).',
-'Hledám, co by šlo uklidit':'Looking for things to clean up','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Nic k uklizení.':'Nothing to clean up.',
+'Hledám, co by šlo uklidit':'Looking for things to clean up','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Žádné další video, které by se vyplatilo zmenšit.':'No other video worth compressing.','Nic k uklizení.':'Nothing to clean up.',
 'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'The photos have to be compared first. Start it with the Compare photos button.',
 'Porovnáno {0} z {1}':'Compared {0} of {1}','zbývá asi {0} min':'about {0} min left','Pozastavit':'Pause','Porovnat fotky':'Compare photos','Pokračovat':'Continue',
 'Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.':'The device stopped sending thumbnails. Try comparing again later.',
@@ -4187,6 +4188,8 @@ const EN={
 'Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny.':'The original file is cut off and part of the video is missing in it. It stays as it is.','Program ffmpeg na tomhle videu skončil chybou, originál zůstává':'ffmpeg ended with an error on this video, the original stays',
 'V převedeném videu chybí snímky':'The converted video lacks some frames','Kopírování na síťový disk Monumentu se nepovedlo':'Copying to the network drive of the Monument failed','Monument video ze složky QuickImport nezařadil do knihovny':'The Monument did not add the video from the QuickImport folder to the library',
 'Video už je zkomprimované':'The video is already compressed','Zkomprimováno':'Compressed','kvalita neznámá':'quality unknown','zkoušeno':'tried','Komprese':'Compression','obraz {0}':'picture {0}',
+'Zobrazit i ta, kde se zmenšení nevyplatí ({0})':'Show those not worth compressing too ({0})','Skrýt ta, kde se zmenšení nevyplatí ({0})':'Hide those not worth compressing ({0})','už úsporné':'already efficient',
+'Vybraná videa už jsou ve frontě nebo čekají na potvrzení':'The selected videos are already in the queue or waiting for confirmation','Videa ve frontě nebo čekající na potvrzení vynechám: {0}.':'Videos in the queue or waiting for confirmation are left out: {0}.','Videa, kde se zmenšení nevyplatí, vynechám: {0}.':'Videos not worth compressing are left out: {0}.',
 'Už zkomprimovaná videa vynechám: {0}.':'Videos that are already compressed are left out: {0}.','Zobrazit i zkomprimovaná ({0})':'Show compressed ones too ({0})','Skrýt zkomprimovaná ({0})':'Hide compressed ones ({0})',
 'Zařízení nové video ani po hodině nezařadilo do knihovny':'The device did not add the new video to the library within an hour',
 'Video v Monumentu se liší od převedeného, originál zůstal na místě':'The video on the Monument differs from the converted one, the original stayed in place',
@@ -4792,7 +4795,7 @@ function cleanList(){
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
-  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||PREF.cmpAll||!BYID.has(i)||!cmpDone(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||!BYID.has(i)||cmpShown(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
   const out=CUNITS.filter(u=>inPeriod(u)&&inSource(u)&&(!g||CKINDS[CF.kind][1](u.g)));
   if(inKinds()&&out.length>KMONTHS)out.forEach(u=>CGROUP.set(u.list[0].id,u.m)); // dlouhy seznam po mesicich, at ma "Vybrat vse" rozumny rozsah
@@ -4853,8 +4856,10 @@ function cleanFilt(list){
   if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
   if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
-  const small=cleanTab()==='videos'?CLEAN.videos.filter(i=>BYID.has(i)&&cmpDone(BYID.get(i))).length:0;
-  if(small)box.append(button(tf(PREF.cmpAll?'Skrýt zkomprimovaná ({0})':'Zobrazit i zkomprimovaná ({0})',num(small)),()=>{PREF.cmpAll=!PREF.cmpAll;savePref();buildList();}));
+  if(cleanTab()==='videos')for(const [pref,is,show,hide] of [['cmpAll',cmpDone,'Zobrazit i zkomprimovaná ({0})','Skrýt zkomprimovaná ({0})'],['cmpPoor',cmpPoor,'Zobrazit i ta, kde se zmenšení nevyplatí ({0})','Skrýt ta, kde se zmenšení nevyplatí ({0})']]){
+    const n=CLEAN.videos.filter(i=>BYID.has(i)&&is(BYID.get(i))).length;
+    if(n)box.append(button(tf(PREF[pref]?hide:show,num(n)),()=>{PREF[pref]=!PREF[pref];savePref();buildList();}));
+  }
   if(!list.length)return;
   if(cleanTab()==='bad'){ // nabizi se jen znovu, nebo vynechat; o smazani rozhoduje clovek sam
     const run=(d,msg)=>()=>api('/api/looks',{do:d,ids:list.map(i=>i.id)}).then(cleanLoad).then(()=>d==='again'?cleanScan():toast(msg)).catch(fail);
@@ -4919,7 +4924,7 @@ function cleanEmpty(){
   if(inKinds())return window.kindsEmpty?.()||'';
   if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
-  if(cleanTab()==='videos')return 'Žádná videa.';
+  if(cleanTab()==='videos')return CLEAN.videos.length?'Žádné další video, které by se vyplatilo zmenšit.':'Žádná videa.';
   if(cleanTab()==='bad')return 'Všechny fotky jde porovnat.';
   return CLEAN.seen<CLEAN.photos?'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'Nic k uklizení.';
 }
@@ -5603,10 +5608,15 @@ const SAFE=90,cmpSafe=j=>(j.score==null||j.score>=SAFE)&&!(j.losses||[]).include
 /* co uz se s videem zkusilo, aby se nenabizelo znovu */
 const saving=([a,b])=>`−${Math.max(0,Math.round(100*(1-b/a)))} %`,cmpName=q=>t(CQ.find(x=>x[0]===q)?.[1]||q);
 const cmpDone=it=>!!it.v&&(!!CMP?.past?.[it.id]?.replaced||/_komprese\.\w+$/i.test(it.n||''));
+/* zkouska usetrila malo ve vsech zkousenych kvalitach, nebo je video uz podle katalogu uspornejsi, nez by vyslo zmensene */
+const MINGAIN=.15,cmpLean=it=>!!CLEAN?.lean&&(CLEAN.leans??=new Set(CLEAN.lean)).has(it.id);
+const cmpPoor=it=>{if(!it.v||cmpDone(it))return false;const p=Object.values(CMP?.past?.[it.id]?.tried||{});return p.length?p.every(([a,b])=>b>a*(1-MINGAIN)):cmpLean(it);};
+const cmpShown=it=>cmpDone(it)?!!PREF.cmpAll:!!PREF.cmpPoor||!cmpPoor(it);
+const cmpBusy=it=>!!CMP?.jobs.some(j=>j.id===it.id&&['queued','ready','send','review'].includes(j.state));
 function cmpPast(it,long){
   const p=CMP?.past?.[it.id],one=q=>cmpName(q)+' '+saving(p.tried[q])+(long&&p.tried[q][2]!=null?', '+tf('obraz {0}',num(Math.round(p.tried[q][2]))):'');
   if(cmpDone(it))return t('Zkomprimováno')+': '+(p?.replaced?one(p.replaced):t('kvalita neznámá'));
-  return p?.tried?t('zkoušeno')+': '+CQ.filter(x=>p.tried[x[0]]).map(x=>one(x[0])).join('; '):'';
+  return p?.tried?t('zkoušeno')+': '+CQ.filter(x=>p.tried[x[0]]).map(x=>one(x[0])).join('; '):cmpLean(it)?t('už úsporné'):'';
 }
 function cmpBadge(it){
   if(!it.v)return '';
@@ -5624,9 +5634,12 @@ const likeness=j=>j.score==null?' · '+t(j.unscored?'podobnost obrazu se neměř
 const gain=(a,b)=>`${bytes(a)} → ${bytes(b)} (−${Math.round(100*(1-b/a))} %)`;
 async function cmp(body){try{cmpSet(await api('/api/compress',body));compressDraw();compressPoll();return true;}catch(e){fail(e);return false;}}
 function compressDlg(ids){
-  const all=ids.map(i=>BYID.get(i)),list=all.filter(i=>!cmpDone(i)),q=PREF.cq||'normal',past=list.length===1&&CMP?.past?.[list[0].id]?.tried||{};
-  if(!list.length)return toast('Video už je zkomprimované');
-  openDlg(`<h2>${tf('Zkomprimovat {0}',unit(list.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>${all.length>list.length?`<p>${tf('Už zkomprimovaná videa vynechám: {0}.',num(all.length-list.length))}</p>`:''}
+  const all=ids.map(i=>BYID.get(i)),fresh=all.filter(i=>!cmpDone(i)),idle=fresh.length>1?fresh.filter(i=>!cmpBusy(i)):fresh;
+  const good=idle.filter(i=>!cmpPoor(i)),list=good.length?good:idle;      // samotna nevyhodna videa si clovek vybral schvalne
+  const q=PREF.cq||'normal',past=list.length===1&&CMP?.past?.[list[0].id]?.tried||{};
+  if(!list.length)return toast(fresh.length?'Vybraná videa už jsou ve frontě nebo čekají na potvrzení':'Video už je zkomprimované');
+  const left=(n,text)=>n?`<p>${tf(text,num(n))}</p>`:'';
+  openDlg(`<h2>${tf('Zkomprimovat {0}',unit(list.length,'videos'))}</h2><p>Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.</p>${left(all.length-fresh.length,'Už zkomprimovaná videa vynechám: {0}.')+left(fresh.length-idle.length,'Videa ve frontě nebo čekající na potvrzení vynechám: {0}.')+left(idle.length-list.length,'Videa, kde se zmenšení nevyplatí, vynechám: {0}.')}
     <div id="cLog" class="muted" role="status" style="margin-bottom:12px">${t('Zjišťuji, jestli není něco natočené v Logu.')}</div>
     <label for="cQ">Kvalita</label><select id="cQ" style="margin-top:4px">${CQ.map(([k,n])=>`<option value="${k}" ${k===q?'selected':''}>${t(n)}${past[k]?` (${t('zkoušeno')}, ${saving(past[k])})`:''}</option>`).join('')}</select>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="cGo">Zkomprimovat</button></div>`);

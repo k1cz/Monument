@@ -5,14 +5,18 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.net.Uri
 import app.homephotos.core.Beauty
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
 import app.homephotos.core.Dates
+import app.homephotos.core.Deep
+import app.homephotos.core.Depth
 import app.homephotos.core.DeviceException
 import app.homephotos.core.EditFailed
 import app.homephotos.core.EditingFailed
+import app.homephotos.core.Focus
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
@@ -29,22 +33,31 @@ import app.homephotos.core.Tint
 import app.homephotos.core.Tune
 import app.homephotos.core.Style
 import app.homephotos.core.autoTune
+import app.homephotos.core.deep
+import app.homephotos.core.focused
+import app.homephotos.core.plain
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** [picture] is the changed photo, or all of it before cutting. [phase] is what is being done right now, null when nothing is. */
@@ -53,7 +66,11 @@ data class Retouched(/** As it was opened, and with what Studio painted on it. *
                      val mask: Bitmap? = null, val other: Bitmap? = null, val phase: Int? = null, val part: Float = 0f, /** The phase can be stopped. */ val stops: Boolean = false,
                      val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null,
                      /** From left to right, null until they are looked for. */ val faces: List<Portrait>? = null, /** The one that is being changed. */ val face: Int = 0, val searching: Boolean = false,
-                     val heads: List<Bitmap> = emptyList(), /** How each style would look on it. */ val styles: Map<Style, Bitmap> = emptyMap())
+                     val heads: List<Bitmap> = emptyList(), /** How each style would look on it. */ val styles: Map<Style, Bitmap> = emptyMap(),
+                     /** The phone kept the depth, so another place can be sharp. */ val deep: Boolean = false, val sharp: Sharp? = null, /** It could not be read. */ val blind: Boolean = false)
+
+/** The picture before the phone blurred it, how far things in it are and on which depth the phone [focused]. */
+class Sharp(val plain: Bitmap, val depth: Depth, val focused: Int)
 
 /** How saving more photos at once goes: [done] of [all], those that needed no change and those that failed. */
 data class Report(val done: Int, val all: Int, val same: Int = 0, val failed: Int = 0, val over: Boolean = false)
@@ -122,6 +139,14 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 _state.update { it.copy(trouble = if (e is EditFailed) R.string.retouch_edited else R.string.retouch_no_photo) }
                 return@launch
             }
+            launch { look() }
+            launch {
+                _edit.map { it.focus }.distinctUntilChanged().drop(1).conflate().collect {
+                    relay(faces = false)
+                    // a face may have become sharp enough to be found
+                    if (_edit.value.beauty.isEmpty()) _state.update { it.copy(faces = null, face = 0, heads = emptyList(), styles = emptyMap()) }
+                }
+            }
             combine(_edit, framing, masking, _state) { e, whole, red, s -> Wanted(e, whole, red, s.photo, s.mask, s.other) }.distinctUntilChanged().conflate().collect { now ->
                 val whole = now.whole
                 val photo = now.photo ?: return@collect      // another one is being opened
@@ -141,6 +166,82 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val photo = preview(item)
         base(photo, photo)
         _edit.update { e -> if (e.auto == null) e else e.follow(photo) }
+    }
+
+    // ---- what is sharp ----
+    /** What the phone kept in the file, and by how many degrees the device turned the photo since. */
+    private var deep: Pair<Deep, Int>? = null
+    private var sharpening = false
+
+    /** Whether it is a portrait that can be focused again. Without an answer the editor just does not offer it. */
+    private suspend fun look() {
+        if (many) return
+        repeat(3) { n ->
+            try {
+                deep = ask {
+                    item.local?.let { l -> l.file.deep()?.let { it to 0 } } ?: if (item.local != null) null
+                    else home.link.value?.let { l -> l.motions.deep(item.id)?.let { d -> l.turner.turned(item.id)?.let { d to it } } }
+                }
+                return _state.update { it.copy(deep = deep != null) }
+            } catch (e: IOException) {
+                home.journal.add("Focus, looking for the depth: ${Journal.brief(e)}")
+                delay(2000L * (n + 1))
+            }
+        }
+    }
+
+    /** Reads the picture without blur, which is needed only when somebody wants to focus again. */
+    fun sharpen() {
+        val (found, turn) = deep ?: return
+        val first = _state.value.first ?: return
+        if (sharpening || _state.value.sharp != null) return
+        sharpening = true
+        _state.update { it.copy(blind = false) }
+        scope.launch {
+            try {
+                val sharp = ask {
+                    val bytes = item.local?.file?.plain(found) ?: (home.link.value ?: throw IOException("No device")).motions.plain(item.id, found) { closed }
+                    val b = decode(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), SHOWN.toLong() * SHOWN).fit(SHOWN)
+                    val plain = if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
+                    val depth = found.depth.turned(turn)
+                    Sharp(plain, depth, focused(plain.small(), first.small(), depth))
+                }
+                _state.update { it.copy(sharp = sharp) }
+            } catch (e: IOException) {
+                home.journal.add("Focus, reading the picture: ${Journal.brief(e)}")
+                _state.update { it.copy(blind = true) }
+            } catch (_: Stopped) {
+                // the page is gone
+            } finally {
+                sharpening = false
+            }
+        }
+    }
+
+    /** What Studio painted lies on the photo as it was focused then, so the focus has to wait until that is taken back. */
+    fun focusable(e: Retouch = _edit.value, s: Retouched = _state.value) = s.sharp != null && s.phase == null && e.patches.isEmpty()
+
+    private fun focus(what: (Sharp, Focus?) -> Focus?) {
+        val sharp = _state.value.sharp ?: return
+        if (!focusable()) return
+        val before = _edit.value.focus
+        _edit.update { it.copy(focus = what(sharp, it.focus)) }
+        if (_edit.value.focus != before) leave()        // Studio has the photo focused another way
+    }
+
+    /** Makes the place sharp, given by shares of the photo. */
+    fun focus(x: Float, y: Float) = focus { s, f -> Focus(s.depth.at(x, y), f?.blur?.takeIf { it > 0 } ?: Focus.BLUR, x, y) }
+    fun around(blur: Int) = focus { s, f -> (f ?: Focus(s.focused, blur)).copy(blur = blur) }
+    fun unfocus() = focus { _, _ -> null }
+
+    private var focused: Triple<Sharp, Focus, Bitmap>? = null
+
+    /** The photo that everything else is done with. */
+    private suspend fun under(first: Bitmap): Bitmap {
+        val f = _edit.value.focus ?: return first
+        val sharp = _state.value.sharp ?: return first
+        focused?.takeIf { it.first === sharp && it.second == f }?.let { return it.third }
+        return withContext(Dispatchers.Default) { sharp.plain.copy(Bitmap.Config.ARGB_8888, true).also { refocus(it, sharp.depth, f) { closed } } }.also { focused = Triple(sharp, f, it) }
     }
 
     private suspend fun base(first: Bitmap, photo: Bitmap) {
@@ -240,13 +341,11 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
 
     fun startOver() {
         val s = _state.value
+        if (_edit.value.focus != null) leave()
         _edit.value = Retouch()
         _lines.value = emptyList()
         masking.value = false
-        if (s.photo !== s.first) scope.launch {
-            base(s.first!!, s.first)
-            if (s.faces != null) faces()
-        }
+        if (s.photo !== s.first) scope.launch { relay() }
         _state.update { it.copy(mask = masks[emptyList()], note = null, trouble = null) }
     }
 
@@ -360,6 +459,9 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
             } catch (e: IOException) {
                 home.journal.add("Editing: ${Journal.brief(e)}")
                 why = R.string.editing_failed
+            } catch (_: OutOfMemoryError) {
+                home.journal.add("Editing: no memory")
+                why = R.string.retouch_memory
             }
             _state.update { it.copy(phase = null, stops = false, trouble = why, note = said) }
         }
@@ -368,7 +470,9 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     /** The mark of the photo in Studio, where it gets opened first. */
     private suspend fun ready(studio: Studio): String {
         job?.let { return it }
-        masks.clear()
+        masks.keys.retainAll { it.isEmpty() }       // the marks of patches start anew, the foreground of the photo is still where it was
+        val focus = _edit.value.focus
+        if (focus != null) return send(studio, focus)
         val local = item.local
         if (local != null) _state.update { it.copy(phase = R.string.retouch_studio_send) }
         // the mark has to be known even when the page is left meanwhile, otherwise the photo would stay open in Studio
@@ -379,6 +483,29 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
             if (closed) leave()
             mark
         }.also { wait(studio, it, Step.OPEN, R.string.retouch_studio_load) }
+    }
+
+    /** Studio cannot focus by itself what it gets from the device, so it is sent the photo as it is now. */
+    private suspend fun send(studio: Studio, focus: Focus): String {
+        val dir = File(home.context.cacheDir, "focused")
+        _state.update { it.copy(phase = R.string.retouch_load) }
+        return try {
+            ask {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                val (source, turn) = bring(item, dir)
+                _state.update { it.copy(phase = R.string.retouch_draw) }
+                val made = make(item, Retouch(focus = focus), null, null, source, turn, dir).first
+                if (halted || closed) throw Halted()
+                _state.update { it.copy(phase = R.string.retouch_studio_send) }
+                val mark = studio.editSend(Made(made, made.mime), { halted || closed }) { p -> _state.update { it.copy(part = p) } }
+                job = mark
+                if (closed) leave()
+                mark
+            }.also { wait(studio, it, Step.OPEN, R.string.retouch_studio_load) }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
+        }
     }
 
     /** Waits until the [step] is done. */
@@ -459,12 +586,17 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
 
     private fun file(p: Patch) = patches.resolve("${p.id}.png")
 
-    /** Puts the patches on the photo again. */
-    private suspend fun relay() {
-        val first = _state.value.first ?: return
-        val on = _edit.value.patches
-        base(first, if (on.isEmpty()) first else ask { first.copy(Bitmap.Config.ARGB_8888, true).also { lay(it, 0, on, ::read) } })
-        if (_state.value.faces != null) faces()
+    private val laying = Mutex()
+
+    /** Focuses the photo and puts the patches on it again. */
+    private suspend fun relay(faces: Boolean = true) {
+        laying.withLock {
+            val first = _state.value.first ?: return
+            val photo = under(first)
+            val on = _edit.value.patches
+            base(first, if (on.isEmpty()) photo else ask { photo.copy(Bitmap.Config.ARGB_8888, true).also { lay(it, 0, on, ::read) } })
+        }
+        if (faces && _state.value.faces != null) faces()
     }
 
     private fun read(p: Patch, most: Long) = decode(ImageDecoder.createSource(file(p)), most)
@@ -607,9 +739,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
             withContext(Dispatchers.IO) {
                 dir.deleteRecursively()
                 dir.mkdirs()
-                val source = dir.resolve("original")
-                val turn = one.local?.let { l -> l.file.open().use { from -> source.outputStream().use { from.copyTo(it) } }; 0 }
-                    ?: link!!.turner.original(one.id, source) { false }
+                val (source, turn) = bring(one, dir)
                 phase(R.string.retouch_draw)
                 val (made, smaller) = make(one, e, mask, other, source, turn, dir)
                 phase(R.string.retouch_send)
@@ -635,6 +765,13 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         }
     }
 
+    /** The original in a file, and by how many degrees it is to be turned. */
+    private fun bring(one: Item, dir: File): Pair<File, Int> {
+        val source = dir.resolve("original")
+        return source to (one.local?.let { l -> l.file.open().use { from -> source.outputStream().use { from.copyTo(it) } }; 0 }
+            ?: (home.link.value ?: throw IOException("No device")).turner.original(one.id, source) { false })
+    }
+
     private val File.mime get() = if (extension == "png") "image/png" else "image/jpeg"
 
     /** Makes the file, and says whether it had to be smaller than the original because of the memory. */
@@ -643,7 +780,14 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         // the photo and the result or a patch, with something left for the rest
         val most = ((memory.availMem - memory.threshold) / 12).coerceIn(LEAST, MOST)
         var full = 0L
-        val photo = decode(ImageDecoder.createSource(source), most) { full = it }
+        val photo = if (e.focus == null) decode(ImageDecoder.createSource(source), most) { full = it } else {
+            val file = Made(source, "image/jpeg")
+            val deep = file.deep() ?: throw IOException("The original has no depth")
+            // besides the picture there are 10 bytes for each of its points while it is being blurred
+            val heap = Runtime.getRuntime().run { maxMemory() - totalMemory() + freeMemory() } / 14
+            decode(ImageDecoder.createSource(ByteBuffer.wrap(file.plain(deep))), minOf(most, maxOf(heap, LEAST))) { full = it }.also { refocus(it, deep.depth, e.focus) }
+        }
+        val smaller = photo.width.toLong() * photo.height < full * .98
         if (e.patches.isNotEmpty()) lay(photo, turn, e.patches, ::read)
         val side = turn % 180 != 0
         val width = if (side) photo.height else photo.width
@@ -662,7 +806,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val name = one.name.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').replace(Regex("_(upraveno|edited)$"), "").ifBlank { "${one.id}" }
         val file = dir.resolve(name + "_" + home.context.getString(R.string.retouch_file) + if (png) ".png" else ".jpg")
         file.outputStream().use { if (!out.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 94, it)) throw IOException("Not saved") }
-        return file to (full > most)
+        return file to smaller
     }
 
     private companion object {
@@ -690,7 +834,7 @@ private class Made(private val file: File, override val mime: String) : LocalFil
 }
 
 /** Nothing would be different. A frame around the whole photo counts as a change, it is hardly ever set by chance. */
-val Retouch.same get() = paint.none { !it.ink.isNullOrEmpty() } && beauty.all { it.look.plain } && tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
+val Retouch.same get() = paint.none { !it.ink.isNullOrEmpty() } && beauty.all { it.look.plain } && focus == null && tune.plain && angle == 0f && cut == null && behind == Behind.NOTHING && patches.isEmpty() && (shape == Shape.FREE || shape == Shape.ORIGINAL)
 
 private fun Bitmap.fit(size: Int): Bitmap {
     val k = size / maxOf(width, height).toFloat()

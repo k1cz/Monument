@@ -353,6 +353,8 @@ class StudioTest {
         assertEquals(listOf("place"), studio.shrinks("serial").videos[1].run { check(state == ShrinkState.REVIEW); lost })
         studio.shrinkUndo(6, "serial")
         studio.shrinkDiscard(7, "serial")
+        val done = five.copy(state = ShrinkState.DONE)
+        assertEquals(listOf(listOf(5L), listOf(5L), listOf(9L, 5L)), listOf(done, five.copy(newId = 9), done.copy(newId = 9)).map { it.shown })
         assertEquals(listOf(5L to ShrinkState.DONE), studio.shrinks("serial").videos.map { it.id to it.state })
         assertEquals("""[["add", 5, "normal"], ["add", 6, "normal"], ["add", 7, "normal"], ["replace", 5], ["replace", 5], ["replace", 6], ["undo", 6], ["discard", 7]]""",
             fake.call("shrunk"))

@@ -664,6 +664,15 @@
     <string name="portrait_makeup">Make-up</string>
     <string name="portrait_text">It is all done in the phone, also without Studio. The shape of the face does not change.</string>
     <string name="portrait_strength">Strength</string>
+    <string name="focus">Focus</string>
+    <string name="focus_text">Tap the place in the photo that should be sharp</string>
+    <string name="focus_blur">Background blur</string>
+    <string name="focus_all">Everything sharp</string>
+    <string name="focus_phone">As from the phone</string>
+    <string name="focus_load">Loading the depth of the photo</string>
+    <string name="focus_failed">The depth of the photo could not be loaded.</string>
+    <string name="focus_locked">Focus can only be changed on a photo without AI edits. Undo them first.</string>
+    <string name="focus_note">The phone saved an unblurred picture and the depth with this portrait, so nothing is made up. All of it is worked out in the phone, without AI.</string>
     <string name="style_none">No changes</string>
     <string name="style_natural">Natural</string>
     <string name="style_fresh">Fresh</string>

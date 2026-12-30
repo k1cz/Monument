@@ -28,6 +28,8 @@ DROPS = 1                   # po kolika zahozenich se nahravani vzda; velke vide
 LOG = "Video je natočené v Logu, zůstává v původní podobě"
 CUT = "Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny."
 BROKEN = "Program ffmpeg na tomhle videu skončil chybou, originál zůstává"
+RUIN = "Obraz se převodem pokazil, originál zůstává beze změny"
+RUINED = 70                 # s nizsi podobnosti (VMAF) uz to neni horsi kvalita, ale rozbity obraz; k potvrzeni se nenabidne
 REFUSED_ROW = 2             # po kolika nezarazenych videich za sebou se fronta zastavi; jedno vadne nema zdrzet ostatni
 LOG_MARK, LOG_TAIL = b"Log_Video_Version_Info", 4096      # Samsung to pise uplne na konec souboru, staci tedy maly kousek
 LOG_TIME = 20               # sekund smi trvat zjistovani pred prevodem; na co nezbude cas, to se pozna pri prevodu
@@ -85,18 +87,38 @@ def is_log(info):
         v.get("color_primaries") == "bt2020" and v.get("color_transfer") in (None, "unknown", "unspecified")
 
 
-def encode_args(info, src, out, cq):
+def slowing(info):
+    """Kolikrat se ma video pro prevod zpomalit, aby karta dostala rozumnou frekvenci snimku; 1 = netreba.
+
+    U nepravidelne snimaneho videa ffmpeg nekdy misto frekvence hlasi jednotku casu (90000). Pod 70 snimku za sekundu si vezme prumer sam,
+    u 90 ne: karta pak rozdeli datovy tok na 90000 snimku za sekundu a obraz se rozpadne na kostky.
+    """
+    v = video_stream(info)
+    told, mean = (int(a) / int(b) if int(b) else 0 for a, b in ((v.get(k) or "0/1").split("/") for k in ("r_frame_rate", "avg_frame_rate")))
+    return int(mean // 70) + 1 if told > 250 and told > 2 * mean else 1
+
+
+def slow_args(info, src, slow):
+    """Stejne snimky beze zmeny, jen s delsimi casy."""
+    return ["-itsscale", str(slowing(info)), "-i", src, "-map", "0:{}".format(video_stream(info)["index"]), "-c", "copy", "-y", slow]
+
+
+def encode_args(info, src, out, cq, slow=None):
+    """slow = kopie obrazu ze slow_args; filtr vrati snimkum puvodni casy."""
     v = video_stream(info)
     if is_log(info):
         raise CompressError(LOG)
     if v.get("field_order") in ("tt", "bb", "tb", "bt"):
         raise CompressError("Prokládané video ze starší kamery neumím zmenšit bez ztráty kvality")
     deep = re.search(r"1[0-6]", re.sub(r"^yuvj?4\d\d|^nv\d\d", "", v.get("pix_fmt") or ""))
-    args = ["-hwaccel", "auto", "-i", src, "-map", "0:{}".format(v["index"]), "-map", "0:a?", "-map_metadata", "0", "-map_chapters", "-1", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+    picture = ["-hwaccel", "auto", "-i", slow, "-map", "1:0"] if slow else ["-map", "0:{}".format(v["index"])]
+    args = ["-hwaccel", "auto", "-i", src] + picture + ["-map", "0:a?", "-map_metadata", "0", "-map_chapters", "-1", "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
             "-cq", str(cq), "-b:v", "0", "-maxrate", "200M", "-bufsize", "400M", "-spatial-aq", "1", "-temporal-aq", "1", "-tag:v", "hvc1"]
     args += ["-profile:v", "main10", "-pix_fmt", "p010le"] if deep else ["-pix_fmt", "yuv420p"]
     # mobil snima nepravidelne; v case zaokrouhlenem na 1/59 s by dva snimky pripadly na stejne misto a ffmpeg by jeden zahodil
     args += ["-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
+    if slow:
+        args += ["-vf", "setpts=PTS/{}".format(slowing(info))]
     if any(k.startswith("com.apple.quicktime.") for k in tags(info)):
         args += ["-movflags", "use_metadata_tags"]      # jinak by zdvojil creation_time
     # bez techto udaju by HDR video vypadalo vybledle
@@ -285,7 +307,14 @@ def convert(tool, src, out, quality, phase, stop, what, play=True, score=True):
     """
     before = tool.probe(src)
     size, length = os.path.getsize(src), duration(before)
-    tool.run(encode_args(before, src, out, QUALITY[quality]), phase("encode", length), stop)
+    slow = os.path.join(os.path.dirname(out), "slow.mp4") if slowing(before) > 1 else None
+    try:
+        if slow:
+            tool.run(slow_args(before, src, slow), None, stop)
+        tool.run(encode_args(before, src, out, QUALITY[quality], slow), phase("encode", length), stop)
+    finally:
+        if slow and os.path.exists(slow):
+            os.remove(slow)
     try:
         video_tracks.carry(src, out)
     except video_tracks.TrackError as e:        # video je i bez nich v poradku, chybejici stopu ohlasi losses
@@ -331,6 +360,10 @@ class Compressor:
         for j in self.jobs.values():
             if j["state"] == READY and j.get("score") is None and not j.get("frames"):
                 j.update(state=QUEUED, pictures=None)
+            # do 30. 12. 2026 se rozbity obraz nabidl k potvrzeni; prevede se znovu, i kdyz uz ho nekdo potvrdil
+            elif j["state"] in (READY, SEND) and not j.get("new_id") and (j.get("score") or 100) < RUINED:
+                studio_log.note("compress", "{}: score {}, converting again".format(j["id"], j["score"]))
+                j.update(state=QUEUED, pictures=None, halted=False, confirmed_upload=False)
         # co uz se s videi zkusilo; na rozdil od fronty se nemaze: {id: {"tried": {kvalita: [pred, po, obraz]}, "replaced": kvalita}}
         self.past_file, self.past = os.path.join(folder, "history.json"), {}
         try:
@@ -673,7 +706,7 @@ class Compressor:
             raise CompressError(LOG)
         home, size = self.home(cid), row["filesize"]
         os.makedirs(home, exist_ok=True)
-        if shutil.disk_usage(home).free < 2 * size + (1 << 30):
+        if shutil.disk_usage(home).free < 3 * size + (1 << 30):
             raise CompressError("Na disku není dost místa")
         name, checks = output_name(self.dev.safe_name(row)), self.dev.checks()
         src, out = os.path.join(home, "source" + os.path.splitext(row.get("filename") or "")[1]), os.path.join(home, name)
@@ -688,6 +721,9 @@ class Compressor:
                 self.clean(cid)
                 self.update(job, state=NOGAIN, new_size=new)
                 return self.remember(job)
+            if score is not None and score < RUINED:
+                studio_log.note("compress", "{}: score {}, refused".format(cid, score))
+                raise CompressError(RUIN)
             pictures = self.pictures(before, after, src, out, duration(before))
             source = checksum(src, stop)
         except BaseException:

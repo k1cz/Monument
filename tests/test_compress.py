@@ -290,6 +290,20 @@ class CompressTest(unittest.TestCase):
             self.c.save()
             self.assertEqual(vc.Compressor(self.c.folder, self.c.dev, self.c.tool).jobs[1]["state"], state)
 
+    def test_ruined_picture_is_never_offered(self):
+        self.make()
+        for state, score, want in ((vc.READY, 16.4, vc.QUEUED), (vc.SEND, 43.2, vc.QUEUED), (vc.SEND, 77.4, vc.SEND), (vc.DONE, 16.4, vc.DONE)):
+            self.c.jobs[1].update(state=state, score=score, frames=True, confirmed_upload=True)
+            self.c.save()
+            job = vc.Compressor(self.c.folder, self.c.dev, self.c.tool).jobs[1]
+            self.assertEqual(job["state"], want)
+            if want == vc.QUEUED:
+                self.assertFalse(job["confirmed_upload"])
+        self.c.discard(1)
+        with mock.patch.object(vc, "read_score", lambda path: 43.2):
+            self.make()
+        self.assertEqual((self.state(), self.c.jobs[1]["error"], self.c.output(1)), (vc.ERROR, vc.RUIN, None))
+
     def test_log_video_is_left_alone(self):
         self.tool.source["streams"][0].update(color_primaries="bt2020", color_transfer="unknown")
         self.make()
@@ -679,6 +693,35 @@ class TestRealFfmpeg(unittest.TestCase):
             os.truncate(src, os.path.getsize(src) // 3)
             with self.assertRaisesRegex(vc.CompressError, "useknutý"):
                 self.whole(src)
+
+    def test_uneven_video_above_70_frames_a_second(self):
+        """ffmpeg u nej hlasi 90000 snimku za sekundu; karta by z toho udelala kostky."""
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "source.mp4")
+            ffmpeg_tool.run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=90:d=3", "-f", "lavfi", "-i", "sine=d=3", "-vf", "settb=1/90000,setpts=N*1000+40*mod(N*37\\,11)",
+                             "-fps_mode", "passthrough", "-enc_time_base:v", "demux", "-video_track_timescale", "90000", "-c:v", "libx264", "-bf", "0", "-c:a", "aac", src])
+
+            class Tool(SoftTool):
+                asked = []
+
+                def probe(self, path):
+                    """Starsi ffmpeg frekvenci odhadne rozumne, ten na PC s kartou u videi z mobilu ne."""
+                    info = ffmpeg_tool.probe(path)
+                    if path == src:
+                        vc.video_stream(info).update(r_frame_rate="90000/1", avg_frame_rate="27720000/307997")
+                    return info
+
+                def run(self, args, *a, **kw):
+                    self.asked.append(args)
+                    super().run(args, *a, **kw)
+            before, after, *_ = self.whole(src, Tool())
+            self.assertEqual((vc.slowing(before), Tool.asked[0][:2], "setpts=PTS/2" in Tool.asked[1]), (2, ["-itsscale", "2"], True))
+            self.assertLess(vc.duration(after) - vc.duration(before), 0.05)
+            times = [[t for t, _ in ffmpeg_tool.packets(os.path.join(d, f), 0)] for f in ("source.mp4", "a.mp4")]
+            self.assertEqual(sorted(times[0]), sorted(times[1]))
+            self.assertEqual(sorted(os.listdir(d)), ["a.mp4", "source.mp4"])
+        for rate, mean, want in (("120/1", "119/1", 1), ("90000/1", "60/1", 1), ("90000/1", "240/1", 4), ("0/0", "0/0", 1)):
+            self.assertEqual(vc.slowing(FakeTool.info(r_frame_rate=rate, avg_frame_rate=mean)), want)
 
     def test_really_missing_frames_are_found(self):
         with tempfile.TemporaryDirectory() as d:

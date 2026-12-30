@@ -107,6 +107,7 @@ import app.homephotos.core.Behind
 import app.homephotos.core.Care
 import app.homephotos.core.Cut
 import app.homephotos.core.DeviceException
+import app.homephotos.core.Focus
 import app.homephotos.core.Item
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
@@ -120,7 +121,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Part(val title: Int) { LOOK(R.string.retouch_look), FACE(R.string.portrait), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
+private enum class Part(val title: Int) { LOOK(R.string.retouch_look), FACE(R.string.portrait), FOCUS(R.string.focus), TUNE(R.string.retouch_tune), CUT(R.string.retouch_cut), BACK(R.string.retouch_back), PAINT(R.string.paint), ERASE(R.string.eraser), WORDS(R.string.words), COLORS(R.string.colors) }
 
 /** Prepared words: a button, what it writes and whether the foreground stays. */
 private val IDEAS = listOf(Triple(R.string.idea_winter, R.string.idea_winter_text, true), Triple(R.string.idea_autumn, R.string.idea_autumn_text, true), Triple(R.string.idea_night, R.string.idea_night_text, true),
@@ -207,7 +208,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
                 part == Part.PAINT -> if (rub) Brush(brush, Color(0x99FFFFFF), ink = "") else Brush(brush, Color(ink.toColorInt()), ink = ink)
                 masking -> Brush(brush, if (add == true) GREEN else RED, add == true)
                 else -> null
-            }, if (part == Part.ERASE) lines else emptyList(), part == Part.FACE)
+            }, if (part == Part.ERASE) lines else emptyList(), part == Part.FACE, part == Part.FOCUS && work.focusable(edit, s))
             s.trouble == null -> CircularProgressIndicator()
         }
         if (picture != null && (part == Part.LOOK || part == Part.TUNE)) {
@@ -239,7 +240,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
         return@Column
     }
     if (work.many) Others(model, work, item, s.phase == null)
-    val parts = if (work.many) listOf(Part.LOOK, Part.TUNE) else Part.entries
+    val parts = if (work.many) listOf(Part.LOOK, Part.TUNE) else Part.entries.filter { it != Part.FOCUS || s.deep || part == it }
     PrimaryScrollableTabRow(parts.indexOf(part), edgePadding = 8.dp, minTabWidth = 72.dp) {
         parts.forEach { Tab(it == part, { part = it }, text = { Text(stringResource(it.title), maxLines = 1) }) }
     }
@@ -248,6 +249,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
         when (part) {
             Part.LOOK -> Looks(work, s, edit.tune)
             Part.FACE -> Faces(work, s, edit)
+            Part.FOCUS -> Focusing(work, s, edit)
             Part.TUNE -> Tuning(work, edit.tune)
             Part.CUT -> Cutting(work, edit)
             Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
@@ -295,7 +297,7 @@ private class Spread(val at: Rect, val c: Cut, val level: Leveled) {
  * one finger paints, two always zoom and move.
  */
 @Composable
-private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean, brush: Brush?, lines: List<Line>, faces: Boolean) {
+private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch, cutting: Boolean, brush: Brush?, lines: List<Line>, faces: Boolean, aiming: Boolean) {
     var held by remember { mutableStateOf(false) }
     var zoom by remember(cutting, work.item.id) { mutableFloatStateOf(1f) }
     var shift by remember(cutting, work.item.id) { mutableStateOf(Offset.Zero) }
@@ -303,10 +305,12 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
     val about = stringResource(when {
         cutting -> R.string.retouch_cut_text
         brush != null -> R.string.retouch_paint
+        aiming -> R.string.focus_text
         else -> R.string.retouch_hold
     })
     val framed = cutting && s.whole
     val choosing by rememberUpdatedState(faces)
+    val aims by rememberUpdatedState(aiming)
     val ratio by rememberUpdatedState(picture.width / picture.height.toFloat())
     fun place(size: Size, of: Float = ratio, z: Float = zoom, by: Offset = shift) = fit(size, of).let { r -> Rect(r.center + by - Offset(r.width, r.height) * (z / 2), r.size * z) }
     fun spread(size: Size) = work.edit.value.let { Spread(place(size), work.cut(it), Leveled(work.ratio, it.angle)) }
@@ -326,6 +330,7 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
                 if (choosing) spread(size.toSize()).place(tap).let { (x, y) ->
                     work.state.value.faces.orEmpty().withIndex().filter { (_, f) -> hypot(x - f.x, (y - f.y) / work.ratio) < .6f * f.size }.minByOrNull { (_, f) -> hypot(x - f.x, (y - f.y) / work.ratio) }?.let { work.face(it.index) }
                 }
+                if (aims) spread(size.toSize()).place(tap).let { (x, y) -> if (x in 0f..1f && y in 0f..1f) work.focus(x, y) }
             }, onDoubleTap = { move(size.toSize(), it, if (zoom > 1f) 0f else 3f, Offset.Zero) }, onLongPress = { held = true }, onPress = { tryAwaitRelease(); held = false })
         }.pointerInput(brush, work.item.id) {
             awaitEachGesture {
@@ -377,6 +382,12 @@ private fun Shown(work: PhotoWork, picture: Bitmap, s: Retouched, edit: Retouch,
             val r = .6f * chosen.size * minOf(1f, work.ratio) * on.scale
             drawCircle(Color(0x80000000), r, on.point(chosen.x to chosen.y), style = Stroke(4.dp.toPx()))
             drawCircle(Color.White, r, on.point(chosen.x to chosen.y), style = Stroke(2.dp.toPx()))
+        }
+        val sharp = edit.focus?.takeIf { aiming && !held && it.blur > 0 }
+        if (sharp?.x != null && sharp.y != null) Canvas(Modifier.fillMaxSize()) {
+            val at = spread(size).point(sharp.x!! to sharp.y!!)
+            drawCircle(Color(0x80000000), 18.dp.toPx(), at, style = Stroke(4.dp.toPx()))
+            drawCircle(Color.White, 18.dp.toPx(), at, style = Stroke(2.dp.toPx()))
         }
         // painted lines that the picture does not have yet
         val fresh = edit.paint.takeIf { it.size > s.inked.size && it.subList(0, s.inked.size) == s.inked }?.drop(s.inked.size).orEmpty() + listOfNotNull(live?.takeIf { it.ink != null })
@@ -532,6 +543,30 @@ private fun Faces(work: PhotoWork, s: Retouched, edit: Retouch) {
         }
     }
     Hint(R.string.portrait_text)
+}
+
+/** Only for portraits where the phone kept the depth and the picture without blur. Done by the phone alone. */
+@Composable
+private fun Focusing(work: PhotoWork, s: Retouched, edit: Retouch) {
+    LaunchedEffect(s.deep) { work.sharpen() }
+    if (s.sharp == null) {
+        Hint(if (s.blind) R.string.focus_failed else R.string.focus_load)
+        if (s.blind) OutlinedButton(work::sharpen, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.try_again)) }
+        else LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        return
+    }
+    if (edit.patches.isNotEmpty()) {
+        Hint(R.string.focus_locked)
+        return Buttons { Unpatch(work, s, edit) }
+    }
+    val f = edit.focus
+    Hint(R.string.focus_text)
+    Slide(R.string.focus_blur, f?.blur ?: Focus.BLUR, 0, 100, Focus.BLUR, work::around)
+    Buttons {
+        FilterChip(f?.blur == 0, { work.around(0) }, { Text(stringResource(R.string.focus_all)) }, enabled = s.phase == null)
+        FilterChip(f == null, work::unfocus, { Text(stringResource(R.string.focus_phone)) }, enabled = s.phase == null)
+    }
+    Hint(R.string.focus_note)
 }
 
 /** Tapping the name puts it back. */

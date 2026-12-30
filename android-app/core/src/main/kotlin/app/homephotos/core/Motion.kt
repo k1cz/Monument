@@ -1,5 +1,6 @@
 package app.homephotos.core
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -9,14 +10,14 @@ import java.nio.ByteOrder
 /** Where in the file of a motion photo its short video lies. */
 data class Clip(val at: Long, val size: Long)
 
-private const val TAIL = 65_536          // the list of Samsung is always at the very end
-private const val HEAD = 131_072         // the description follows EXIF, which has at most 64 kB
+internal const val LIST_ROOM = 65_536          // the list of Samsung is always at the very end
+internal const val HEAD_ROOM = 131_072         // the description follows EXIF, which has at most 64 kB
 private const val WHOLE_VIDEO = 0x0a30
 private const val SHORTEST = 1024        // a shorter record is not a video, only a pointer to it
 private const val XMP = "http://ns.adobe.com/xap/1.0/"
 
-private fun ByteArray.word(at: Int) = String(this, at, 4, Charsets.ISO_8859_1)
-private fun ByteArray.little(at: Int) = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).getInt(at).toLong() and 0xFFFFFFFF
+internal fun ByteArray.word(at: Int) = String(this, at, 4, Charsets.ISO_8859_1)
+internal fun ByteArray.little(at: Int) = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).getInt(at).toLong() and 0xFFFFFFFF
 private fun ByteArray.big(at: Int) = ByteBuffer.wrap(this).getInt(at).toLong() and 0xFFFFFFFF
 
 /**
@@ -25,10 +26,11 @@ private fun ByteArray.big(at: Int) = ByteBuffer.wrap(this).getInt(at).toLong() a
  */
 fun findClip(size: Long, read: (Long, Int) -> ByteArray): Clip? {
     if (size < 64) return null
-    val first = maxOf(0, size - TAIL)
+    val first = maxOf(0, size - LIST_ROOM)
     val tail = read(first, (size - first).toInt())
     fun video(c: Clip) = c.takeIf { it.at >= 0 && it.size > 12 && it.at + it.size <= size && read(it.at, 12).run { this.size == 12 && word(4) == "ftyp" } }
-    val records = records(first, tail)?.mapNotNull { (at, long) ->
+    val records = records(first, tail, WHOLE_VIDEO)?.mapNotNull { (_, place) ->
+        val (at, long) = place
         val head = if (at >= first) tail.copyOfRange((at - first).toInt(), (at - first).toInt() + 8) else read(at, 8)
         val skip = if (head.size == 8) 8 + head.little(4) else long      // before the data there is the kind and the name of the record
         if (skip < long) Clip(at + skip, long - skip) else null
@@ -45,14 +47,14 @@ fun findClip(size: Long, read: (Long, Int) -> ByteArray): Clip? {
     if (records == null && end > 0 && tail[end - 1] == 0xff.toByte() && tail[end] == 0xd9.toByte()) return null
     val head = read(0, 12)
     return when {
-        head[0] == 0xff.toByte() && head[1] == 0xd8.toByte() -> described(size, read(0, minOf(size, HEAD.toLong()).toInt()))
+        head[0] == 0xff.toByte() && head[1] == 0xd8.toByte() -> described(size, read(0, minOf(size, HEAD_ROOM.toLong()).toInt()))
         head.word(4) == "ftyp" -> boxed(size, read)
         else -> null
     }?.let(::video)
 }
 
-/** Records with whole videos, or with pointers to them, in the list of Samsung; null when the file has no such list. */
-private fun records(first: Long, tail: ByteArray): List<Clip>? {
+/** Records of these [kinds] in the list of Samsung, with their kind; null when the file has no such list. The [tail] begins at [first]. */
+internal fun records(first: Long, tail: ByteArray, vararg kinds: Int): List<Pair<Int, Clip>>? {
     if (tail.size < 20 || tail.word(tail.size - 4) != "SEFT") return null
     val length = tail.little(tail.size - 8)
     if (length < 12 || length > tail.size - 8) return null
@@ -64,8 +66,8 @@ private fun records(first: Long, tail: ByteArray): List<Clip>? {
         val row = top + 12 + 12 * n
         val back = tail.little(row + 4)
         val long = tail.little(row + 8)
-        if ((tail.little(row) ushr 16).toInt() != WHOLE_VIDEO || back > first + top || long > back || long < 8) null
-        else Clip(first + top - back, long)
+        val kind = (tail.little(row) ushr 16).toInt()
+        if (kind !in kinds || back > first + top || long > back || long < 8) null else kind to Clip(first + top - back, long)
     }
 }
 
@@ -145,11 +147,17 @@ class Motions(private val device: Device, private val catalog: Catalog, private 
     fun load(id: Long, clip: Clip, to: File, stop: () -> Boolean = { false }, pause: (Long) -> Unit = Thread::sleep) =
         to.outputStream().use { device.download(id, it, stop = stop, pause = pause, only = clip) }
 
+    /** What a portrait from a Samsung phone has besides the picture. Other photos cost one look at the end of the file, or nothing. */
+    fun deep(id: Long): Deep? = row(id)?.takeIf { !it.video && it.name.substringAfterLast('.').lowercase() in JPEGS && SAMSUNG.containsMatchIn(it.camera) }?.let { findDeep(it.size, reader(id, it.size)) }
+
+    /** The picture before the phone blurred it. */
+    fun plain(id: Long, deep: Deep, stop: () -> Boolean = { false }): ByteArray = ByteArrayOutputStream(deep.plain.size.toInt()).also { device.download(id, it, stop = stop, only = deep.plain) }.toByteArray()
+
     /** How many degrees clockwise the photo was turned on the device, where its video stays as it was; null when it was not edited. */
     fun turn(id: Long): Int? = if (db.long("SELECT 1 FROM c_content WHERE id=? AND COALESCE(edited,0)<>0", id) == null) null else device.rotation(id) ?: 0
 
     /** The beginning of the original with the settings of the camera. */
-    fun head(id: Long): ByteArray = row(id)?.let { reader(id, it.size)(0, minOf(it.size, TAIL.toLong()).toInt()) } ?: ByteArray(0)
+    fun head(id: Long): ByteArray = row(id)?.let { reader(id, it.size)(0, minOf(it.size, LIST_ROOM.toLong()).toInt()) } ?: ByteArray(0)
 
     private fun reader(id: Long, size: Long) = { from: Long, length: Int ->
         device.piece(id, from, length) { input, start, total ->
@@ -162,6 +170,8 @@ class Motions(private val device: Device, private val catalog: Catalog, private 
         private const val SMALLEST = 500_000L       // a smaller file has no room for a video
         private const val SINCE = 1_420_070_400L    // 2015, older phones did not make them
         private val KINDS = setOf("jpg", "jpeg", "heic", "heif")
+        private val JPEGS = setOf("jpg", "jpeg")
+        private val SAMSUNG = Regex("samsung|galaxy|sm-", RegexOption.IGNORE_CASE)
         private val PHONES = Regex("samsung.*(galaxy|sm-)|google|pixel|xiaomi|redmi|poco|oneplus|oppo|realme|honor|huawei|vivo|motorola|moto|nothing", RegexOption.IGNORE_CASE)
     }
 }

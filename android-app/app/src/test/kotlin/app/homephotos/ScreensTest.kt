@@ -59,8 +59,10 @@ import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import app.homephotos.core.Care
 import app.homephotos.core.Dates
+import app.homephotos.core.Depth
 import app.homephotos.core.End
 import app.homephotos.core.Filter
+import app.homephotos.core.Focus
 import app.homephotos.core.Item
 import app.homephotos.core.Journal
 import app.homephotos.core.Leveled
@@ -91,6 +93,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1763,6 +1766,114 @@ class RetouchPortraitTest : Screens() {
             tap("Začít znovu")
             until { work.edit.value == Retouch() && red(work.state.value.picture!!, mouths[0].first, mouths[0].second) == before[0] }
             assertTrue(bytes.contentEquals(media.entries.first().bytes))
+        }
+    }
+}
+
+class RetouchFocusTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    private fun jpeg(b: Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+    private fun numbers(vararg n: Int) = java.nio.ByteBuffer.allocate(4 * n.size).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply { n.forEach(::putInt) }.array()
+
+    /** As from a Samsung phone: the left half is near and sharp, the right one far and blurred, both have the same stripes. */
+    private fun portrait(): ByteArray {
+        val (w, h) = 1600 to 1200
+        val plain = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(plain).apply { drawColor(Color.rgb(220, 220, 220)); for (x in 0 until w step 40) drawRect(x.toFloat(), 0f, x + 20f, h.toFloat(), Paint().apply { color = Color.rgb(40, 60, 90) }) }
+        val depth = ByteArray(400 * 300) { if (it % 400 < 200) 100 else 200.toByte() }
+        val photo = plain.copy(Bitmap.Config.ARGB_8888, true).also { refocus(it, Depth(400, 300, depth), Focus(100, 80)) }
+        val records = listOf(Triple(0x0ab1, "DualShot_DepthMap_1", depth), Triple(1, "DualShot_1", jpeg(plain))).map { (kind, name, data) -> kind to numbers(kind shl 16, name.length) + name.toByteArray() + data }
+        var left = records.sumOf { it.second.size }
+        var list = "SEFH".toByteArray() + numbers(107, records.size)
+        records.forEach { (kind, b) -> list += numbers(kind shl 16, left, b.size); left -= b.size }
+        return jpeg(photo) + records.map { it.second }.reduce { a, b -> a + b } + list + numbers(list.size) + "SEFT".toByteArray()
+    }
+
+    /** How strong the stripes are in a part of the picture. */
+    private fun Bitmap.stripes(from: Float, to: Float) = ((width * from).toInt() until (width * to).toInt()).map { Color.green(getPixel(it, height / 2)) }.let { l -> l.zipWithNext { a, b -> kotlin.math.abs(a - b) }.sum() }
+
+    @Test
+    fun `another place of a portrait becomes sharp`() = FakeStudio().use { studio ->
+        val bytes = portrait()
+        val media = FakeMedia.install(FakeMedia.Entry(1, "20261221_144642.jpg", bytes, real = true))
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Galaxy", "serial"))
+        val patch = File.createTempFile("patch", ".png").apply {
+            val b = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+            outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        studio.call("""{"patch": "$patch", "at": [300, 400, 200, 200, 800, 600]}""")
+        val file = app.home.phone.files(setOf(Phone.CAMERA)).single()
+        val item = Item(-1, 1_700_000_000, false, 0, file.name, 1, false, true, 4f / 3, Local(file, null))
+        fun until(what: () -> Boolean) = rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.retouch(item) }
+            val work = (model.pages.last() as Page.Retouching).work
+            until { work.state.value.run { picture != null && deep || trouble != null } }
+            fun near() = work.state.value.picture!!.stripes(.05f, .4f)
+            fun far() = work.state.value.picture!!.stripes(.6f, .95f)
+            val (near, far) = near() to far()
+            assertTrue(far < .6 * near)
+            rule.mainClock.autoAdvance = false      // the progress never comes to rest
+            tab("Ostrost")
+            until { work.state.value.run { sharp != null || blind } }
+            rule.mainClock.autoAdvance = true
+            // nothing is done by itself, and it is known what the phone focused on
+            assertEquals(100f, work.state.value.sharp!!.focused.toFloat(), 4f)
+            assertEquals(null, work.edit.value.focus)
+            rule.onNode(hasText("Do telefonu")).assertIsNotEnabled()
+            shot("ul-ostrost", 20)
+            rule.onNode(hasContentDescription("Klepni", substring = true)).performTouchInput { click(Offset(width * .75f, height * .5f)) }
+            until { far() > 1.5 * far && near() < .7 * near }
+            work.edit.value.focus!!.let { f -> assertEquals(200 to Focus.BLUR, f.depth to f.blur); assertEquals(.5f, f.y!!, .02f) }
+            shot("um-ostrost-pozadi", 20)
+
+            // Studio gets the photo as it is focused now, and then the focus stays
+            work.paint(Line(.05f, listOf(.5f to .8f)))
+            work.erase()
+            until { work.state.value.run { phase == null && (trouble != null || photo!!.getPixel(photo.width / 2, (photo.height * .83f).toInt()) == Color.GREEN) } }
+            assertEquals(null, work.state.value.trouble)
+            val sum = java.security.MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { b -> "%02x".format(b) }
+            studio.call("edits").let { e -> assertTrue(""""sent"""" in e); assertFalse(sum in e) }
+            until { far() > 1.5 * far }
+            wait("Nejdřív je vrať")
+            work.focus(.1f, .5f)
+            assertEquals(200, work.edit.value.focus!!.depth)
+            rule.onNode(hasText("Vrátit poslední úpravu")).performScrollTo().performClick()
+            until { work.edit.value.patches.isEmpty() && work.state.value.run { photo!!.getPixel(photo.width / 2, (photo.height * .83f).toInt()) != Color.GREEN } }
+
+            tap("Do telefonu")
+            wait("v galerii telefonu")
+            val saved = BitmapFactory.decodeFile(media.made.single().second.path)
+            assertEquals(1600 to 1200, saved.width to saved.height)
+            assertTrue(saved.stripes(.6f, .95f) > 1.5 * saved.stripes(.05f, .4f))
+
+            tap("Všechno ostré")
+            until { near() > .9 * near && far() > 1.5 * far }
+            shot("un-vse-ostre", 20)
+            tap("Jako z telefonu")
+            until { work.edit.value == Retouch() && far() == far && near() == near }
+            assertTrue(bytes.contentEquals(media.entries.first().bytes))
+        }
+    }
+
+    @Test
+    fun `other photos do not offer it`() {
+        val b = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", jpeg(b), real = true))
+        start()
+        val file = app.home.phone.files(setOf(Phone.CAMERA)).single()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.retouch(Item(-1, 1_700_000_000, false, 0, file.name, 1, false, true, 4f / 3, Local(file, null))) }
+            wait("Portrét")
+            rule.waitForIdle()
+            assertFalse((model.pages.last() as Page.Retouching).work.state.value.deep)
+            rule.onAllNodesWithText("Ostrost").assertCountEquals(0)
         }
     }
 }

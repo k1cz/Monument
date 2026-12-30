@@ -19,6 +19,8 @@ import androidx.core.graphics.toColorInt
 import androidx.core.graphics.withClip
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
+import app.homephotos.core.Depth
+import app.homephotos.core.Focus
 import app.homephotos.core.Layers
 import app.homephotos.core.Leveled
 import app.homephotos.core.Line
@@ -29,6 +31,7 @@ import app.homephotos.core.Toner
 import app.homephotos.core.Tune
 import app.homephotos.core.compose
 import app.homephotos.core.layers
+import app.homephotos.core.refocus
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -48,7 +51,8 @@ data class Retouch(val tune: Tune = Tune(), val angle: Float = 0f, val shape: Sh
                    /** What Studio painted, from the first; the colors it gave to a gray photo are used at the [tint] of 0 to 100. */ val patches: List<Patch> = emptyList(), val tint: Int = 80,
                    /** Corrections of the foreground by a finger. */ val strokes: List<Line> = emptyList(),
                    /** Painted over the photo and all its changes, so the colors stay exact. */ val paint: List<Line> = emptyList(),
-                   /** Faces that are changed, right in the photo and before everything else. */ val beauty: List<Worn> = emptyList())
+                   /** Faces that are changed, right in the photo and before everything else. */ val beauty: List<Worn> = emptyList(),
+                   /** What is sharp in a portrait; null when it stays as the phone made it. */ val focus: Focus? = null)
 
 enum class Shape(val ratio: Float?, val title: String?) {
     FREE(null, null), ORIGINAL(null, null), SQUARE(1f, "1:1"), WIDE(4f / 3, "4:3"), PHOTO(3f / 2, "3:2"), FILM(16f / 9, "16:9"), TALL(3f / 4, "3:4"), PORTRAIT(2f / 3, "2:3"), STORY(9f / 16, "9:16");
@@ -60,7 +64,7 @@ enum class Shape(val ratio: Float?, val title: String?) {
 class Backdrop(val mask: Bitmap, val front: Bitmap, val back: Bitmap, val wide: Bitmap?, val photo: Bitmap?)
 
 private fun Small.bitmap() = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-private fun Bitmap.small() = Small(IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }, width, height)
+fun Bitmap.small() = Small(IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }, width, height)
 
 /** [size] is the longer side of the blurred layers. */
 fun backdrop(photo: Bitmap, mask: Bitmap, blur: Int?, other: Bitmap?, size: Int): Backdrop {
@@ -70,6 +74,14 @@ fun backdrop(photo: Bitmap, mask: Bitmap, blur: Int?, other: Bitmap?, size: Int)
     val m = mask.scale(w, h).small().pixels.also { for (i in it.indices) it[i] = it[i] and 255 }
     val l: Layers = layers(photo.scale(w, h).small(), m, blur)
     return Backdrop(mask, l.foreground.bitmap(), l.background.bitmap(), l.wide?.bitmap(), other)
+}
+
+/** Blurs a [plain] picture by its [depth], right in it. */
+fun refocus(plain: Bitmap, depth: Depth, focus: Focus, stop: () -> Boolean = { false }) {
+    if (focus.blur <= 0) return
+    val s = plain.small()
+    refocus(s, depth, focus, stop)
+    plain.setPixels(s.pixels, 0, s.width, 0, 0, s.width, s.height)
 }
 
 private const val BAND = 128

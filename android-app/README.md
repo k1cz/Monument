@@ -86,6 +86,11 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   They run in the app's own code (`Net.kt`): Google's library for Android contains classes that log its use, and this app has to stay silent. The formulas are those
   of Studio's `portrait.js` (`Portrait.kt`, masks in `Portraits.kt`), so a style looks the same in both; a change there has to be made here too. The app cannot
   tell children from adults, so nothing is put on by itself and make-up is never carried over to other faces
+- **Focus** in the photo editor, for portraits from Samsung phones: another place can be made sharp, the background blurred more or less, or everything
+  left sharp. The phone saves the picture before blurring and the depth at the end of such a JPEG, so nothing is made up and neither AI nor Studio is needed; other
+  photos do not show the tab (`Focus.kt`). For a photo on the device only the end of its original is read when the editor opens, the rest when the tab does. The formulas are those of Studio's
+  `refocus.js` and the format is that of `depth_photo.py`; a change there has to be made here too. When Studio is to erase or paint something afterwards, it is
+  sent the refocused photo, and the focus can be changed again once that is taken back
 - **Emptying the trash** of the device: everything, a selection or one photo, always after a question that says how much room it frees and names
   original videos whose smaller version is not in the library. Only the items that were confirmed and still are in the trash are sent
 - **Free up space**: backed up photos and videos older than a chosen age can leave the phone. Nothing is selected in advance. What the app

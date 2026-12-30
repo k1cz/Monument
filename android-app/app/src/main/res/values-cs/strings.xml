@@ -664,6 +664,15 @@
     <string name="portrait_makeup">Líčení</string>
     <string name="portrait_text">Všechno se počítá v telefonu, i bez Studia. Tvar obličeje se nemění.</string>
     <string name="portrait_strength">Síla</string>
+    <string name="focus">Ostrost</string>
+    <string name="focus_text">Klepni na fotce na místo, které má být ostré</string>
+    <string name="focus_blur">Rozmazání okolí</string>
+    <string name="focus_all">Všechno ostré</string>
+    <string name="focus_phone">Jako z telefonu</string>
+    <string name="focus_load">Načítám hloubku fotky</string>
+    <string name="focus_failed">Hloubku fotky se nepodařilo načíst.</string>
+    <string name="focus_locked">Ostrost jde měnit jen na fotce bez úprav AI. Nejdřív je vrať.</string>
+    <string name="focus_note">Telefon k tomuhle portrétu uložil i snímek bez rozmazání a hloubku, nic se proto nedomýšlí. Všechno se počítá v telefonu a bez AI.</string>
     <string name="style_none">Bez úprav</string>
     <string name="style_natural">Přirozený</string>
     <string name="style_fresh">Svěží</string>

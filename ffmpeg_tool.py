@@ -20,6 +20,10 @@ class FfmpegError(Exception):
     pass
 
 
+class FfmpegOutput(FfmpegError):
+    """Text chyby je surovy vypis programu; patri do zaznamu, ne cloveku na obrazovku."""
+
+
 def _places():
     yield DIR
     yield from os.environ.get("PATH", "").split(os.pathsep)
@@ -87,8 +91,20 @@ def probe(path, timeout=60):
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         raise FfmpegError("Soubor nejde přečíst: {}".format(e)) from e
     if r.returncode or not data.get("streams"):
-        raise FfmpegError(r.stderr.decode("utf-8", "replace").strip()[-500:] or "Soubor nejde přečíst")
+        raise FfmpegOutput(r.stderr.decode("utf-8", "replace").strip()[-500:] or "Soubor nejde přečíst")
     return data
+
+
+def packets(path, index, timeout=600):
+    """Snimky stopy tak, jak jsou v souboru, bez dekodovani: [(cas nebo None, zahodi se pred zacatkem videa?)]."""
+    try:
+        r = subprocess.run([_need()[1], "-v", "error", "-select_streams", str(int(index)), "-show_entries", "packet=pts_time,dts_time,flags",
+                            "-of", "json", path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, **_quiet())
+        found = json.loads(r.stdout.decode("utf-8", "replace") or "{}").get("packets", [])
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        raise FfmpegError("Soubor nejde přečíst: {}".format(e)) from e
+    times = [p.get("pts_time", p.get("dts_time")) for p in found]
+    return [(None if t in (None, "N/A") else float(t), "D" in p.get("flags", "")) for t, p in zip(times, found)]
 
 
 def run(args, on_progress=None, cancelled=None, cwd=None):
@@ -146,7 +162,7 @@ def run(args, on_progress=None, cancelled=None, cwd=None):
     if stopped:
         raise InterruptedError("Zastaveno")
     if p.returncode:
-        raise FfmpegError("\n".join(said) or "ffmpeg skončil s chybou {}".format(p.returncode))
+        raise FfmpegOutput("\n".join(said) or "ffmpeg skončil s chybou {}".format(p.returncode))
 
 
 HDR = {"arib-std-b67", "smpte2084"}

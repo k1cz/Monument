@@ -4128,7 +4128,7 @@ const EN={
 'Nahradit i ostatní ({0})':'Replace the others too ({0})','{0} z {1}:':'{0} of {1}:','podobnost obrazu se neměřila':'the picture was not scored','Podobnost obrazu se neměřila.':'The picture was not scored.','podobnost obrazu se nepodařilo změřit':'the picture could not be scored',
 'Podobnost obrazu se nepodařilo změřit.':'The picture could not be scored.','Rozdíl v obraze může být vidět.':'The picture may look different.',
 'Jedna výměna se nepovedla, další videa jsem proto nenahradil. Podívej se na chybu níž a pak můžeš pokračovat.':'One replacement failed, so the other videos were not replaced. Check the error below, then you can continue.',
-'Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.':'They go one at a time, and the next one starts when the previous one is verified. If one fails, the rest waits for you. Where albums or people are not carried over, both versions stay.',
+'Půjde to po jednom a další začne, až bude předchozí ověřené. Když Monument jedno video nezařadí, pokračuje se dalším, při jiné chybě zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.':'They go one at a time, and the next one starts when the previous one is verified. If the Monument does not add one video, the next one follows, after any other error the rest waits for you. Where albums or people are not carried over, both versions stay.',
 'Nepřeneslo se všechno':'Not everything was carried over',
 'Na novém videu chybí: {0}.':'Missing on the new video: {0}.',
 'V Monumentu jsou teď obě verze.':'Both versions are on the Monument now.',
@@ -4184,6 +4184,7 @@ const EN={
 'Stejné video už leží v koši Monumentu, nejdřív ho tam obnov nebo smaž':'The same video is already in the Monument trash, restore or delete it there first',
 'Monument nové video po nahrání zahodil, originál zůstal':'The Monument dropped the new video after the upload, the original stayed',
 'Monument velké video po nahrání zahodil, originál zůstal. V Nastavení zapni síťovou složku, přes ni projde.':'The Monument dropped the large video after the upload, the original stayed. Turn on the network folder in Settings, large videos get through that way.',
+'Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny.':'The original file is cut off and part of the video is missing in it. It stays as it is.','Program ffmpeg na tomhle videu skončil chybou, originál zůstává':'ffmpeg ended with an error on this video, the original stays',
 'V převedeném videu chybí snímky':'The converted video lacks some frames','Kopírování na síťový disk Monumentu se nepovedlo':'Copying to the network drive of the Monument failed','Monument video ze složky QuickImport nezařadil do knihovny':'The Monument did not add the video from the QuickImport folder to the library',
 'Video už je zkomprimované':'The video is already compressed','Zkomprimováno':'Compressed','kvalita neznámá':'quality unknown','zkoušeno':'tried','Komprese':'Compression','obraz {0}':'picture {0}',
 'Už zkomprimovaná videa vynechám: {0}.':'Videos that are already compressed are left out: {0}.','Zobrazit i zkomprimovaná ({0})':'Show compressed ones too ({0})','Skrýt zkomprimovaná ({0})':'Hide compressed ones ({0})',
@@ -5723,7 +5724,7 @@ function compressDraw(){
 function compressReplace(js){
   const count=(f,text)=>{const n=js.filter(f).length;return n?' '+(js.length>1?tf('{0} z {1}:',num(n),num(js.length))+' ':'')+t(text):'';},lacks=k=>j=>(j.losses||[]).includes(k);
   const notes=count(j=>j.score==null&&!j.unscored,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.unscored,'Podobnost obrazu se neměřila.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
-  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když se jedno nepovede, zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):'')+notes,'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
+  ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když Monument jedno video nezařadí, pokračuje se dalším, při jiné chybě zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):'')+notes,'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
 }
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
 function compressCompare(id){

@@ -19,16 +19,16 @@ private fun jpeg(w: Int, h: Int, held: Int = 1, more: Int = 0): ByteArray {
     return byteArrayOf(-1, -40) + part(0xe1, exif) + part(0xc0, byteArrayOf(8, (h shr 8).toByte(), h.toByte(), (w shr 8).toByte(), w.toByte(), 1, 1, 17, 0)) + ByteArray(more) { 5 } + byteArrayOf(-1, -39)
 }
 
-private class Made(val raw: ByteArray, val plain: ByteArray, val depth: ByteArray)
+internal class Portrayed(val raw: ByteArray, val plain: ByteArray, val depth: ByteArray)
 
-private fun portrait(w: Int = 64, h: Int = 36, held: Int = 1, mw: Int = 64, mh: Int = 36, plain: ByteArray = jpeg(w, h, held, 200)): Made {
+internal fun portrait(w: Int = 64, h: Int = 36, held: Int = 1, mw: Int = 64, mh: Int = 36, plain: ByteArray = jpeg(w, h, held, 200)): Portrayed {
     val depth = ByteArray(mw * mh) { (200 - 2 * (it / mw) + it % mw / 16).toByte() }
     val items = listOf(Triple(0x0ab1, "DualShot_DepthMap_1", depth), Triple(1, "DualShot_2", jpeg(w, h)), Triple(1, "DualShot_1", plain), Triple(0x0a01, "Image_UTC_Data", byteArrayOf(49)))
     val blocks = items.map { (kind, name, data) -> little(kind shl 16, name.length) + name.toByteArray() + data }
     var left = blocks.sumOf { it.size }
     var list = "SEFH".toByteArray() + little(107, items.size)
     blocks.forEachIndexed { n, b -> list += little(items[n].first shl 16, left, b.size); left -= b.size }
-    return Made(jpeg(w, h, held) + blocks.reduce { a, b -> a + b } + list + little(list.size) + "SEFT".toByteArray(), plain, depth)
+    return Portrayed(jpeg(w, h, held) + blocks.reduce { a, b -> a + b } + list + little(list.size) + "SEFT".toByteArray(), plain, depth)
 }
 
 private fun find(raw: ByteArray) = findDeep(raw.size.toLong()) { at, size -> raw.copyOfRange(at.toInt(), minOf(raw.size, at.toInt() + size)) }

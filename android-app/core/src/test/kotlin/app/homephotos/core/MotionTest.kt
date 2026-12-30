@@ -116,6 +116,26 @@ class MotionTest {
     }
 
     @Test
+    fun `portrait on the device gives its depth and the picture without blur`() {
+        fake.call("add", "Camera", listOf(mapOf("id" to 1, "display_name" to "Samsung Galaxy S25 Ultra"), mapOf("id" to 2, "display_name" to "Canon EOS 80D")))
+        val p = portrait(held = 6)
+        photo(1, p.raw)
+        photo(2, p.raw, "camera_id" to 2)
+        photo(3, samsung(mp4()))
+        photo(4, p.raw, "filesize" to 700_000)
+        catalog.sync(device)
+        val deep = motions.deep(1)!!
+        assertEquals(36 to 64, deep.depth.width to deep.depth.height)
+        assertContentEquals(p.plain, motions.plain(1, deep))
+        val asked = reading
+        assertEquals(null, motions.deep(2))
+        assertEquals(asked, reading)
+        assertEquals(null, motions.deep(3))
+        assertEquals(asked + 1, reading)        // an ordinary photo costs one look
+        assertFailsWith<DeviceException> { motions.deep(4) }
+    }
+
+    @Test
     fun `video follows a photo turned on the device`() {
         photo(1, PLAIN)
         photo(2, PLAIN)

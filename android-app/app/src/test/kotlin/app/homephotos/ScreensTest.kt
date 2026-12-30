@@ -1834,8 +1834,10 @@ class RetouchFocusTest : Screens() {
 
             // Studio gets the photo as it is focused now, and then the focus stays
             work.paint(Line(.05f, listOf(.5f to .8f)))
+            rule.mainClock.autoAdvance = false
             work.erase()
             until { work.state.value.run { phase == null && (trouble != null || photo!!.getPixel(photo.width / 2, (photo.height * .83f).toInt()) == Color.GREEN) } }
+            rule.mainClock.autoAdvance = true
             assertEquals(null, work.state.value.trouble)
             val sum = java.security.MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { b -> "%02x".format(b) }
             studio.call("edits").let { e -> assertTrue(""""sent"""" in e); assertFalse(sum in e) }

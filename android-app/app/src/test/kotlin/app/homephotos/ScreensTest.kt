@@ -1863,10 +1863,13 @@ class RetouchFocusTest : Screens() {
         }
     }
 
+}
+
+class RetouchNoFocusTest : Screens() {
     @Test
     fun `other photos do not offer it`() {
         val b = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
-        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", jpeg(b), real = true))
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray(), real = true))
         start()
         val file = app.home.phone.files(setOf(Phone.CAMERA)).single()
         ActivityScenario.launch(MainActivity::class.java).use {

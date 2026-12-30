@@ -13,7 +13,7 @@ import hashlib, http.client, json, os, re, shutil, struct, threading, time
 import safe_file, studio_log
 import updates
 import video_tracks
-from ffmpeg_tool import FfmpegError, plain_colors
+from ffmpeg_tool import FfmpegError, FfmpegOutput, plain_colors
 from pc_backup import WHOLE, BackupError, checksum, upload
 from quick_import import NotFiled
 
@@ -26,6 +26,9 @@ REST = 300                  # po vypadku se zarizeni nechava tak dlouho (s) byt
 TRIES = 3                   # kolikrat se stahovani po vypadku zopakuje
 DROPS = 1                   # po kolika zahozenich se nahravani vzda; velke video se samo znovu neposila, rozhodne clovek
 LOG = "Video je natočené v Logu, zůstává v původní podobě"
+CUT = "Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny."
+BROKEN = "Program ffmpeg na tomhle videu skončil chybou, originál zůstává"
+REFUSED_ROW = 2             # po kolika nezarazenych videich za sebou se fronta zastavi; jedno vadne nema zdrzet ostatni
 LOG_MARK, LOG_TAIL = b"Log_Video_Version_Info", 4096      # Samsung to pise uplne na konec souboru, staci tedy maly kousek
 LOG_TIME = 20               # sekund smi trvat zjistovani pred prevodem; na co nezbude cas, to se pozna pri prevodu
 PLACES, PLACE = 12, 256 << 10       # rychla kontrola nahraneho videa: kolik mist a kolik bajtu na kazdem
@@ -141,7 +144,7 @@ def compare_args(before, after, src, out):
     order = "settb=AVTB,setpts=N/30/TB"
     return ["-xerror", "-hwaccel", "auto", "-i", out, "-hwaccel", "auto", "-i", src, "-lavfi",
             "[0:{}]{}[a];[1:{}]{}[b];[a][b]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=10:n_threads=4".format(
-                video_stream(after)["index"], order, video_stream(before)["index"], order), "-f", "null", "-"]
+                video_stream(after)["index"], order, video_stream(before)["index"], order), "-an", "-sn", "-dn", "-f", "null", "-"]
 
 
 def read_score(path):
@@ -192,16 +195,43 @@ def add_location(path, place):
         f.write(struct.pack(">I", len(moov)) + moov[4:])
 
 
-def check(before, after):
-    """Vyhodi CompressError, kdyz vysledek neodpovida originalu."""
+def sound_length(info):
+    return max((float(s.get("duration") or 0) for s in info["streams"] if s.get("codec_type") == "audio"), default=0)
+
+
+def same_pictures(tool, before, after, src, out):
+    """Ma vysledek vsechny snimky, ktere original opravdu ukaze, a ve stejnych casech?
+
+    Pocet snimku a delka z hlavicky neplati vzdy: stare fotaky pocitaji i prazdne snimky (obraz se jen o chvili zdrzi), GoPro i snimky
+    pred zacatkem sestrihaneho videa a nektera videa maji v hlavicce kratsi delku, nez kolik se prehraje.
+    """
+    a = video_stream(before)
+    was, now = tool.packets(src, a["index"]), tool.packets(out, video_stream(after)["index"])
+    told, times = int(a.get("nb_frames") or 0), [sorted(t for t, skipped in p if t is not None and not skipped) for p in (was, now)]
+    up, down = (int(x) for x in (a.get("r_frame_rate") or "0/1").split("/"))
+    if len(was) < told - max(2, told // 1000) and up and down:
+        length = told * down / up       # prazdne snimky na delce nic nemeni, u useknuteho souboru konec chybi
+        if not times[0] or times[0][-1] + down / up < length - max(0.5, length * 0.005):
+            raise CompressError(CUT)
+    return bool(times[0]) and all(None not in (t for t, _ in p) for p in (was, now)) and len(times[0]) == len(times[1]) and \
+        all(abs(x - y) < 0.02 for x, y in zip(*times))
+
+
+def check(before, after, same=lambda: False):
+    """Vyhodi CompressError, kdyz vysledek neodpovida originalu. same() je podrobne srovnani snimku; pta se na ne, jen kdyz nesedi hlavicky.
+
+    Vrati True, kdyz podrobne srovnani probehlo a snimky sedi.
+    """
     a, b = video_stream(before), video_stream(after)
-    length = duration(before)
-    if abs(length - duration(after)) > max(0.5, length * 0.005):
+    length, limit = duration(before), max(0.5, duration(before) * 0.005)
+    frames = [int(s.get("nb_frames") or 0) for s in (a, b)]
+    longer, fewer = abs(length - duration(after)) > limit, all(frames) and frames[0] - frames[1] > max(2, frames[0] // 1000)
+    proven = (longer or fewer) and same()
+    if longer and not (proven and abs(sound_length(before) - sound_length(after)) <= limit):
         raise CompressError("Převedené video má jinou délku než originál")
     if sorted((a["width"], a["height"])) != sorted((b["width"], b["height"])):
         raise CompressError("Převedené video má jiné rozlišení než originál")
-    frames = [int(s.get("nb_frames") or 0) for s in (a, b)]
-    if all(frames) and frames[0] - frames[1] > max(2, frames[0] // 1000):
+    if fewer and not proven:
         raise CompressError("V převedeném videu chybí snímky")
     sound = [sum(s.get("codec_type") == "audio" for s in i["streams"]) for i in (before, after)]
     if sound[0] != sound[1]:
@@ -211,12 +241,30 @@ def check(before, after):
         raise CompressError("Převedené video ztratilo HDR")
     if location(before) and not location(after):
         raise CompressError("Převedené video ztratilo polohu")
+    return proven
 
 
-def compare(tool, before, after, src, out, progress, stop):
-    """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat."""
+def play_through(tool, src, out, progress, stop):
+    """Prehraje cely vysledek. Vadny kousek zvuku, ktery je beze zmeny prevzaty z originalu, chyba prevodu neni."""
+    play = ["-xerror", "-hwaccel", "auto", "-i", out]
+    try:
+        return tool.run(play + ["-f", "null", "-"], progress, stop)
+    except FfmpegOutput:
+        sums, home = [], os.path.dirname(out)
+        for path in (src, out):
+            tool.run(["-i", path, "-map", "0:a", "-c", "copy", "-f", "streamhash", "-y", "sound.txt"], None, stop, cwd=home)
+            with open(os.path.join(home, "sound.txt"), encoding="ascii") as f:
+                sums.append(f.read())
+        os.remove(os.path.join(home, "sound.txt"))
+        if not sums[0] or sums[0] != sums[1]:
+            raise
+    tool.run(play + ["-map", "0:v", "-f", "null", "-"], progress, stop)
+
+
+def compare(tool, before, after, src, out, progress, stop, paired=False):
+    """Podobnost s originalem, nebo None, kdyz ji ffmpeg neumi spocitat. paired: snimky k sobe sedi, i kdyz je hlavicky pocitaji jinak."""
     frames = [video_stream(i).get("nb_frames") for i in (before, after)]
-    if not frames[0] or frames[0] != frames[1]:
+    if not paired and (not frames[0] or frames[0] != frames[1]):
         return None
     home = os.path.dirname(out)
     try:
@@ -250,11 +298,11 @@ def convert(tool, src, out, quality, phase, stop, what, play=True, score=True):
     if new > size * (1 - MIN_GAIN):
         return before, None, new, None
     after = tool.probe(out)
-    check(before, after)
+    paired = check(before, after, lambda: same_pictures(tool, before, after, src, out))
     # cele prehrani odhali i poskozeni uprostred souboru
     if play:
-        tool.run(["-xerror", "-hwaccel", "auto", "-i", out, "-f", "null", "-"], phase("check", length), stop)
-    return before, after, new, compare(tool, before, after, src, out, phase("compare", length), stop) if score else None
+        play_through(tool, src, out, phase("check", length), stop)
+    return before, after, new, compare(tool, before, after, src, out, phase("compare", length), stop, paired) if score else None
 
 
 # ======================= fronta =======================
@@ -270,6 +318,7 @@ class Compressor:
         self.stopped = set()    # id, ktera uzivatel zastavil uprostred prace
         self.asked = set()      # id, ktera uzivatel zadal od spusteni Studia; ostatni jen pokracuji sama
         self.jobs, self.resting = {}, 0
+        self.refused = 0        # kolik videi za sebou Monument nezaradil
         self.logs = {}          # id -> je video v Logu? jen co uz se zjistilo
         try:
             with open(self.file, encoding="utf-8") as f:
@@ -539,6 +588,8 @@ class Compressor:
             self.now[state] = {"id": cid, "phase": "start", "part": 0}
         try:
             step(job)
+            if state == SEND:
+                self.refused = 0
         except InterruptedError:
             if state == QUEUED:
                 if cid in self.stopped:
@@ -554,6 +605,16 @@ class Compressor:
                 self.update(job, tries=tries)
                 studio_log.note("queue", "Compression {}: {}. The queue rests for {} s".format(job["id"], e, REST))
                 self.resting = time.time() + REST       # odpocine si cela fronta, ne jen tohle video
+        except NotFiled as e:
+            self.update(job, state=ERROR, error=str(e))
+            self.refused += 1
+            if self.refused >= REFUSED_ROW:
+                self.refused = 0
+                self.halt(state)
+        except FfmpegOutput as e:
+            studio_log.note("compress", "{}: ffmpeg: {}".format(cid, e))
+            self.update(job, state=ERROR, error=BROKEN)
+            self.halt(state)
         except Exception as e:
             self.update(job, state=ERROR, error=str(e) or type(e).__name__)
             self.halt(state)

@@ -1,5 +1,6 @@
 """Komprese videi proti falesnemu zarizeni. Prevod dela nahradni nastroj, skutecny ffmpeg jen v TestRealFfmpeg."""
 import hashlib
+import json
 import os
 import struct
 import subprocess
@@ -56,6 +57,9 @@ class FakeTool:
 
     def probe(self, path):
         return self.source if os.path.basename(path).startswith("source") else self.result
+
+    def packets(self, path, index):
+        return []
 
     def run(self, args, on_progress=None, cancelled=None, cwd=None):
         self.runs.append(args)
@@ -339,6 +343,31 @@ class CompressTest(unittest.TestCase):
         self.send()
         self.assertEqual((self.c.jobs[3]["state"], self.c.jobs[3]["halted"]), (vc.DONE, False))
 
+    def test_one_video_the_monument_does_not_file_does_not_stop_the_others(self):
+        for i in (2, 3, 4, 5, 6):
+            self.video(i, 9000 + i)
+        ms.sync()
+        self.make(1, 2, 3, 4, 5, 6)
+        self.c.replace([1, 2, 3, 4, 5, 6])
+        real = self.c.upload
+
+        def upload(path, job, *a):
+            if job["id"] in (1, 3, 4):
+                raise vc.NotFiled("nezařadil")
+            return real(path, job, *a)
+        with mock.patch.object(self.c, "upload", upload):
+            while self.c.work(vc.SEND, self.c.send):
+                pass
+        self.assertEqual([self.state(i) for i in range(1, 7)], [vc.ERROR, vc.DONE, vc.ERROR, vc.ERROR, vc.READY, vc.READY])   # az dve za sebou
+        self.assertEqual(self.trashed(), [2])
+
+    def test_output_of_ffmpeg_is_not_shown(self):
+        self.tool.during = mock.Mock(side_effect=ffmpeg_tool.FfmpegOutput("[aac @ 0001] Input buffer exhausted"))
+        with mock.patch.object(vc.studio_log, "note") as note:
+            self.make()
+        self.assertEqual(self.c.jobs[1]["error"], vc.BROKEN)
+        self.assertIn("Input buffer", str(note.call_args_list))
+
     def test_phone_learns_which_originals_are_replaced(self):
         """Podle SHA-1 obsahu i podle otisku z katalogu, i kdyz uz original v kosi neni."""
         self.make()
@@ -581,7 +610,7 @@ class CompressTest(unittest.TestCase):
 
 class SoftTool:
     """Skutecny ffmpeg, jen misto graficke karty koduje procesor."""
-    find, probe = staticmethod(ffmpeg_tool.find), staticmethod(ffmpeg_tool.probe)
+    find, probe, packets = staticmethod(ffmpeg_tool.find), staticmethod(ffmpeg_tool.probe), staticmethod(ffmpeg_tool.packets)
 
     def has_encoder(self, name):
         return True
@@ -611,6 +640,88 @@ class TestRealFfmpeg(unittest.TestCase):
             SoftTool().run(["-xerror", "-i", out, "-f", "null", "-"])
             with open(out, "rb") as f:
                 return info, after, f.read()
+
+    def whole(self, src, tool=None):
+        """Cely prevod vcetne kontrol, jen bez srovnani obrazu."""
+        out = os.path.join(os.path.dirname(src), "a.mp4")
+        with mock.patch.object(vc, "MIN_GAIN", -9):
+            return vc.convert(tool or SoftTool(), src, out, "small", lambda *a: None, lambda: False, 1, True, False)
+
+    def camera(self, folder):
+        """AVI ze stareho fotaku: kazdy desaty snimek je prazdny."""
+        src = os.path.join(folder, "source.avi")
+        ffmpeg_tool.run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-c:v", "mjpeg", "-q:v", "5", src])
+        with open(src, "rb") as f:
+            raw = bytearray(f.read())
+        begin, end, chunks, places = raw.index(b"movi") + 4, raw.rindex(b"idx1"), bytearray(), []
+        at = begin
+        while at < end:
+            size = struct.unpack_from("<I", raw, at + 4)[0]
+            body = b"" if len(places) % 10 == 5 else bytes(raw[at + 8:at + 8 + size + size % 2])
+            places.append(struct.pack("<4sIII", b"00dc", 16, len(chunks) + 4, len(body)))
+            chunks += b"00dc" + struct.pack("<I", len(body)) + body
+            at += 8 + size + size % 2
+        struct.pack_into("<I", raw, begin - 8, len(chunks) + 4)
+        new = raw[:begin] + chunks + b"idx1" + struct.pack("<I", 16 * len(places)) + b"".join(places)
+        struct.pack_into("<I", new, 4, len(new) - 8)
+        with open(src, "wb") as f:
+            f.write(new)
+        return src
+
+    def test_empty_frames_of_an_old_camera_are_not_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            before, after, *_ = self.whole(self.camera(d))
+            self.assertEqual([vc.video_stream(i)["nb_frames"] for i in (before, after)], ["120", "108"])
+
+    def test_cut_off_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = self.camera(d)
+            os.truncate(src, os.path.getsize(src) // 3)
+            with self.assertRaisesRegex(vc.CompressError, "useknutý"):
+                self.whole(src)
+
+    def test_really_missing_frames_are_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, real = self.camera(d), vc.encode_args
+            with mock.patch.object(vc, "encode_args", lambda *a: real(*a)[:-1] + ["-vf", "select=not(eq(mod(n\\,9)\\,4))", real(*a)[-1]]):
+                with self.assertRaisesRegex(vc.CompressError, "chybí snímky"):
+                    self.whole(src)
+
+    def test_frames_before_the_start_of_a_trimmed_video(self):
+        with tempfile.TemporaryDirectory() as d:
+            full, src = os.path.join(d, "full.mp4"), os.path.join(d, "source.mp4")
+            ffmpeg_tool.run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-g", "60", "-bf", "0", "-c:a", "aac", full])
+            ffmpeg_tool.run(["-ss", "2.5", "-i", full, "-c", "copy", src])
+            before, after, *_ = self.whole(src)
+            self.assertEqual([int(vc.video_stream(i)["nb_frames"]) for i in (before, after)], [60, 45])
+
+    def test_damaged_sound_of_the_original(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "source.mp4")
+            ffmpeg_tool.run(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2", "-f", "lavfi", "-i", "anoisesrc=d=2", "-c:v", "libx264", "-c:a", "aac", src])
+            found = json.loads(subprocess.run([ffmpeg_tool.find()[1], "-v", "error", "-select_streams", "a", "-show_entries", "packet=pos,size", "-of", "json", src],
+                                              stdout=subprocess.PIPE, check=True).stdout)["packets"][-2]
+            with open(src, "r+b") as f:
+                f.seek(int(found["pos"]))
+                f.write(b"\xff" * int(found["size"]))
+
+            class Strict(SoftTool):
+                def run(self, args, *a, **kw):
+                    """ffmpeg 9 s -xerror kvuli vadnemu zvuku skonci chybou, starsi ji jen vypise."""
+                    if "-xerror" in args:
+                        said = subprocess.run([ffmpeg_tool.find()[0], "-v", "error", *(x for x in args if x not in ("-hwaccel", "auto"))], stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.PIPE).stderr
+                        if said:
+                            raise ffmpeg_tool.FfmpegOutput(said.decode())
+                    else:
+                        super().run(args, *a, **kw)
+            with self.assertRaises(ffmpeg_tool.FfmpegOutput):
+                Strict().run(["-xerror", "-i", src, "-f", "null", "-"])
+            self.whole(src, Strict())
+            other = os.path.join(d, "other.mp4")
+            ffmpeg_tool.run(["-f", "lavfi", "-i", "sine=d=2", "-c:a", "aac", other])
+            with self.assertRaises(ffmpeg_tool.FfmpegOutput):       # jiny zvuk nez v originalu uz chyba prevodu je
+                vc.play_through(Strict(), other, os.path.join(d, "a.mp4"), None, None)
 
     def test_pictures_for_comparison(self):
         with tempfile.TemporaryDirectory() as d:

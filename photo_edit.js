@@ -3,6 +3,7 @@
    Obrazek pocita graficka karta pres WebGL a nahled i ulozena kopie jdou stejnou cestou, takze vypadaji stejne.
    Dalsi nastroje se pridavaji do EDIT_TOOLS; vysledek AI, ktery meni samotnou fotku, staci predat do edBase(). */
 Object.assign(EN,{
+'Spojení se Studiem se přerušilo. Než to zkusíš znovu, podívej se, jestli se kopie neuložila.':'The connection to Studio was lost. Before trying again, check whether the copy was saved.',
 'Upravit':'Edit','Úprava fotky':'Edit photo','Vzhled':'Look','Ořez':'Crop','Podržet a vidět původní':'Hold to see the original','Začít znovu':'Start over',
 'Světlo':'Light','Kontrast':'Contrast','Světlá místa':'Highlights','Tmavá místa':'Shadows','Teplota barev':'Warmth','Sytost barev':'Saturation','Tmavé rohy':'Dark corners','Síla filtru':'Filter strength',
 'Automaticky':'Auto','Nastaví světlo, kontrast a barvy podle fotky. Posuvníky pak můžeš doladit, dalším klepnutím se vrátí zpátky.':'Sets light, contrast and colors to suit the photo. You can fine-tune the sliders, another press puts them back.',
@@ -327,6 +328,20 @@ function edBase(E,src,wide){
   else if(same){for(const n of ['cx','cy','w','h'])E.crop[n]*=k;if(!edInside(E,E.crop))E.crop=edShrink(E,edBiggest(E,E.crop.w/E.crop.h),E.crop);}else{E.angle=0;E.aspect=null;E.crop=edBiggest(E);}
   src.close?.();
 }
+/* Obrazek ze Studia nebo do nej. Kratky vypadek spojeni (mobil na Wi-Fi nebo VPN) se zkusi prekonat a zapise se do logu, jinak by po nem nezustala stopa. */
+async function edFetch(path,body,tries=3){
+  for(let n=1;;n++){
+    let r,out;
+    try{r=await fetch(path,body?{method:'POST',body}:undefined);out=r.ok&&!body?await r.blob():await r.json();}
+    catch(e){
+      pageLog(`${path.split('?')[0]} ${/kind=(\w+)/.exec(path)?.[1]||''} failed, try ${n} of ${tries}: ${e}`);if(n<tries){await edWait(700*n);continue;}
+      throw new Error(tries>1?'Monument Studio neodpovídá. Běží ještě jeho okno?':'Spojení se Studiem se přerušilo. Než to zkusíš znovu, podívej se, jestli se kopie neuložila.');
+    }
+    if(REMOTE&&r.status===401)location.replace('/pair');
+    if(!r.ok)throw new Error(out.error||tf('Chyba {0}',r.status));return out;
+  }
+}
+const edImage=(job,kind)=>edFetch(`/api/edit_image?job=${job}&kind=${kind}`);
 async function edFs(it){const r=await fetch(img(it.id,'fs'));if(!r.ok)throw new Error('Velký náhled se nepodařilo načíst.');return edDecode(await r.blob());}
 /* otevre fotku na serveru a pocka na original; alive() = jeste o ni nekdo stoji */
 async function edOriginal(id,alive,opened=()=>{}){
@@ -336,8 +351,7 @@ async function edOriginal(id,alive,opened=()=>{}){
     const s=await api('/api/edit_status?job='+o.job);
     if(s.load.phase==='error')throw new Error(s.load.error);
     if(s.load.phase==='done'){
-      const r=await fetch(`/api/edit_image?job=${o.job}&kind=source`);if(!r.ok)throw new Error((await r.json()).error);
-      const src=await edDecode(await r.blob(),s.rotate,s.wide);return alive()?{job:o.job,src,wide:s.wide,edited:s.edited,depth:s.depth}:null;
+      const src=await edDecode(await edImage(o.job,'source'),s.rotate,s.wide);return alive()?{job:o.job,src,wide:s.wide,edited:s.edited,depth:s.depth}:null;
     }
     await edWait(300);
   }
@@ -364,7 +378,7 @@ function edOpen(E){
   if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
   $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
 }
-function edPick(E,it){rfForget(E);E.depth=false;E.rf=null;E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
+function edPick(E,it){rfForget(E);E.depth=false;E.rf=null;E.rfFailed=false;E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
 iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
 window.editMany=ids=>{const l=ids.map(i=>BYID.get(i)).filter(i=>i&&!i.v);if(l.length===1)edOpen(edNew({it:l[0]}));else if(l.length)edOpen(edNew({many:l}));};
 function edLeave(){
@@ -495,7 +509,7 @@ function edInkUp(E){painter().load('ink',E.inks.cv,false,true);edDraw();}
 const edAfter=E=>E.erased.map(p=>p.id);
 /* slozi fotku znovu z originalu a zaplat; mimo zaplaty jsou body originalu */
 async function edPatch(E){
-  const s=await api('/api/edit_status?job='+E.job),get=async q=>{const r=await fetch(`/api/edit_image?job=${E.job}&kind=${q}`);if(!r.ok)throw new Error((await r.json()).error);return r.blob();};
+  const s=await api('/api/edit_status?job='+E.job),get=q=>edImage(E.job,q);
   const src=await edDecode(await get('source'),s.rotate,s.wide),list=[];if(E.erased.length)for(const p of [...(E.focus?[E.layer]:[]),...E.erased])list.push([p,await createImageBitmap(await get('patch&n='+p.id))]);
   if(ED!==E)return;const P=painter();
   if(!list.length){P.drop('first');edBase(E,src,E.wide);if(E.focus){E.sharp=false;rfFull(E);}}
@@ -554,8 +568,7 @@ async function edCompute(E,kind,body,label,done){
 }
 /* najde popredi; again = fotka se pod maskou zmenila, tahy stetcem i zvolene pozadi zustanou */
 const edCut=(E,again)=>edCompute(E,'cut',{after:edAfter(E)},'Hledám popředí',async()=>{
-  const r=await fetch(`/api/edit_image?job=${E.job}&kind=mask`);if(!r.ok)throw new Error((await r.json()).error);
-  const ai=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none'});if(ED!==E)return;
+  const ai=await createImageBitmap(await edImage(E.job,'mask'),{colorSpaceConversion:'none'});if(ED!==E)return;
   const [cv,g]=edCanvas(ai.width,ai.height);E.mask={cv,g,ai};if(!again){E.strokes=[];if(!E.back.mode)E.back.mode='blur';}edMaskPaint(E);
 });
 
@@ -699,7 +712,7 @@ async function edRender(S,wide,type){
   const b=await new Promise(ok=>cv.toBlob(ok,type,.94));cv.width=cv.height=1;if(!b)throw new Error('Obrázek se nepodařilo vytvořit');return b;
 }
 async function edSend(job,blob,to){
-  const r=await fetch('/api/edit_save?'+new URLSearchParams({job,lang:LANG,...to}),{method:'POST',body:blob}),d=await r.json();if(!r.ok)throw new Error(d.error);return d;
+  return edFetch('/api/edit_save?'+new URLSearchParams({job,lang:LANG,...to}),blob,1); // podruhe by mohla vzniknout druha kopie
 }
 async function edGo(E,to){
   const busy=on=>{E.saving=on;$('#eClose').disabled=$('#eReset').disabled=on;edPanel();edFoot();};busy(true);E.brush=null;edDraw();

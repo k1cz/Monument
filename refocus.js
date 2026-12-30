@@ -4,7 +4,7 @@
 Object.assign(EN,{
 'Ostrost':'Focus','Klepni na fotce na místo, které má být ostré.':'Tap the place in the photo that should be sharp.','Rozmazání okolí':'Background blur','Všechno ostré':'Everything sharp','Jako z telefonu':'As from the phone',
 'Telefon k tomuhle portrétu uložil i snímek bez rozmazání a hloubku, nic se proto nedomýšlí. Nepoužívá AI.':'The phone saved an unblurred picture and the depth with this portrait, so nothing is made up. No AI is used.',
-'Ostrost jde měnit jen na fotce bez úprav AI. Nejdřív je vrať.':'Focus can only be changed on a photo without AI edits. Undo them first.','Načítám hloubku fotky':'Loading the depth of the photo',
+'Ostrost jde měnit jen na fotce bez úprav AI. Nejdřív je vrať.':'Focus can only be changed on a photo without AI edits. Undo them first.','Načítám hloubku fotky':'Loading the depth of the photo','Hloubku fotky se nepodařilo načíst.':'The depth of the photo could not be loaded.',
 });
 document.head.insertAdjacentHTML('beforeend',`<style>#eStage.aim{cursor:crosshair}
 .eAim{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a,inset 0 0 0 1px #000a;pointer-events:none}</style>`);
@@ -77,7 +77,7 @@ async function rfKeep(E){
   if(!E.layer){
     const F=E.focus,mark=JSON.stringify(F);rfFull(E);
     const blob=await edRender(edScene(E,{tune:plainTune(),back:plainBack(),mask:null,frame:{cx:0,cy:0,w:E.W,h:E.H},angle:0,tint:100,ink:false,faces:null}),E.wide,'image/png');
-    const r=await fetch('/api/edit_layer?job='+E.job,{method:'POST',body:blob}),d=await r.json();if(!r.ok)throw new Error(d.error);
+    const d=await edFetch('/api/edit_layer?job='+E.job,blob);
     if(ED===E&&E.focus===F&&JSON.stringify(F)===mark)E.layer=d;
   }
   return E.layer?[E.layer.id]:[];
@@ -88,7 +88,7 @@ async function rfLoad(E){
   if(E.rfBusy||E.rf)return;E.rfBusy=true;const turn=E.turn,alive=()=>ED===E&&E.turn===turn;
   try{
     if(!await E.ready||!alive())return;
-    const s=await api('/api/edit_status?job='+E.job),get=async k=>{const r=await fetch(`/api/edit_image?job=${E.job}&kind=${k}`);if(!r.ok)throw new Error((await r.json()).error);return r.blob();};
+    const s=await api('/api/edit_status?job='+E.job),get=k=>edImage(E.job,k);
     const plain=await edDecode(await get('plain'),s.rotate,s.wide),depth=await edDecode(await get('depth'),s.rotate);if(!alive())return;
     const w=depth.width,h=depth.height,[cv,g]=edCanvas(w,h);g.drawImage(depth,0,0);const px=g.getImageData(0,0,w,h).data,d=new Uint8Array(w*h);let min=255,max=0;for(let i=0;i<d.length;i++){d[i]=px[4*i];min=Math.min(min,d[i]);max=Math.max(max,d[i]);}
     const P=painter();P.load('plain',plain,true);P.load('depth',depth);
@@ -119,7 +119,8 @@ function rfMark(E){
 EDIT_TOOLS.splice(2,0,{id:'focus',name:'Ostrost',when:E=>!!E.depth,panel(E,box){
   if(!E.W||!E.full){box.innerHTML='';return;}
   if(E.erased.length){box.innerHTML=`<p>${t('Ostrost jde měnit jen na fotce bez úprav AI. Nejdřív je vrať.')}</p><button id="eBack" ${E.cutting||E.saving?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button>`;$('#eBack').onclick=()=>edUnerase(E);return;}
-  if(!E.rf){box.innerHTML=E.rfFailed?'':`<p role="status">${t('Načítám hloubku fotky')}…</p>`;if(!E.rfFailed)rfLoad(E);return;}
+  if(!E.rf){box.innerHTML=E.rfFailed?`<p>${t('Hloubku fotky se nepodařilo načíst.')}</p><button class="acc" id="eAgain">${t('Zkusit znovu')}</button>`:`<p role="status">${t('Načítám hloubku fotky')}…</p>`;
+    if(E.rfFailed)$('#eAgain').onclick=()=>{E.rfFailed=false;edSay('');edPanel();};else rfLoad(E);return;}
   const F=E.focus,all=F?.blur===0,off=E.cutting?'disabled':'';
   box.innerHTML=`<p>${t('Klepni na fotce na místo, které má být ostré.')}</p>`+edSlider('blur','Rozmazání okolí',F?F.blur:RF_BLUR,0)+
     `<div class="opts"><button id="eSharp" class="${all?'on':''}" aria-pressed="${all}" ${off}>${t('Všechno ostré')}</button><button id="ePhone" class="${F?'':'on'}" aria-pressed="${!F}" ${off}>${t('Jako z telefonu')}</button></div>`+

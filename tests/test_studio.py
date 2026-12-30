@@ -435,12 +435,16 @@ class StudioTest(unittest.TestCase):
         self.dev.photo(1, "2020-05-01 10:00:00", filename="Screenshot_20200501.jpg")
         self.dev.photo(2, "2020-06-01 10:00:00", filename="IMG_1.PNG", width=1170, height=2532)
         self.dev.photo(3, "2020-07-01 10:00:00", type=2, filesize=5)
-        self.dev.photo(4, "2020-08-01 10:00:00", type=2, filesize=9)
+        self.dev.photo(4, "2020-08-01 10:00:00", type=2, filesize=9 * 10 ** 6, width=1920, height=1080, duration=8.0)
         self.dev.photo(5, "2020-09-01 10:00:00")
         self.dev.photo(6, "2020-10-01 10:00:00")
         out = self.cleanup({1: self.look(1, sharp=0.01), 5: self.look(2 ** 90 - 1, sharp=0.03),
                             6: self.look(2 ** 40 - 1, sharp=0.01)})
         self.assertEqual((out["shots"], out["videos"], out["blurry"]), ([2, 1], [4, 3], [6, 5]))
+        self.assertEqual(out["lean"], [])
+        self.dev.photo(4, "2020-08-01 10:00:00", type=2, filesize=4 * 10 ** 6, width=1920, height=1080, duration=8.0)      # 2 Mbit/s na milion bodu
+        ms.sync()
+        self.assertEqual(self.cleanup({})["lean"], [4])
 
     def test_looks_are_saved_checked_and_forgotten(self):
         self.dev.photo(1, "2020-05-01 10:00:00")

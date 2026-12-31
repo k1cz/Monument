@@ -94,8 +94,8 @@ class Uploader(
     internal val whole: Long = WHOLE,
     private val pause: (Long) -> Unit = Thread::sleep,
 ) {
-    /** Gives the device time to breathe after work that began at [began]. */
-    fun breathe(began: Long) = pause(((System.nanoTime() - began) / 1_000_000).coerceIn(1000, 10_000))
+    /** Gives the device time to breathe after work that began at [began]. A large photo is quickly sent, but the device has to make its pictures. */
+    fun breathe(began: Long, size: Long = 0) = pause(maxOf((System.nanoTime() - began) / 1_000_000, size / DIGEST).coerceIn(1000, 10_000))
 
     /** A picture on the screen may have made the device rest. Nothing was sent then, so a short rest is waited out. */
     private fun <T> patiently(ask: () -> T): T {
@@ -291,5 +291,7 @@ class Uploader(
         internal const val UNSUPPORTED = 6L
         internal const val PROBE = 256 * 1024
         internal const val SLICE = 64 * 1024
+        /** How many bytes of a new file the device is given a millisecond for. */
+        private const val DIGEST = 4000L
     }
 }

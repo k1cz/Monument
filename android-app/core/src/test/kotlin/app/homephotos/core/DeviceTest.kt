@@ -1,5 +1,8 @@
 package app.homephotos.core
 
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -46,6 +49,20 @@ class DeviceTest {
         val asked = real.takeRequest()
         assertNull(asked.headers["Authorization"])
         assertNull(asked.headers["clid"])
+    }
+
+    @Test
+    fun `a device that takes the connection and says nothing is given up soon`() {
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { silent ->
+            val client = pinnedClient(PinnedKey(null), 10, helloSeconds = 1).newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
+            val began = System.nanoTime()
+            assertFailsWith<IOException> { client.newCall(Request.Builder().url("https://127.0.0.1:${silent.localPort}/").build()).execute() }
+            assertTrue(System.nanoTime() - began < 20_000_000_000)
+        }
+        // the limit is for the first word only, an answer may take longer
+        real.enqueue(MockResponse.Builder().body("late").headersDelay(3, TimeUnit.SECONDS).build())
+        val client = pinnedClient(PinnedKey(null), 10, helloSeconds = 1).newBuilder().readTimeout(1, TimeUnit.MINUTES).build()
+        assertEquals("late", client.newCall(Request.Builder().url(real.url("/")).build()).execute().use { it.body.string() })
     }
 
     @Test

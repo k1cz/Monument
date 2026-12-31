@@ -3,6 +3,7 @@ package app.homephotos.core
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -82,10 +84,29 @@ internal class PinnedKey(private val pin: String?) : X509TrustManager {
     override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
 }
 
-internal fun pinnedClient(trust: PinnedKey, connectSeconds: Long): OkHttpClient {
+/**
+ * A device that hangs still takes connections, it only never says a word. Without this the first answer would be awaited as long as the
+ * answer to a whole sent file. Once the connection stands, the client sets its own limit.
+ */
+private class QuickHello(private val real: SSLSocketFactory, private val limit: Int) : SSLSocketFactory() {
+    override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+        s.soTimeout = limit
+        return real.createSocket(s, host, port, autoClose)
+    }
+
+    override fun createSocket(): Socket = real.createSocket()
+    override fun createSocket(host: String, port: Int): Socket = real.createSocket(host, port)
+    override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket = real.createSocket(host, port, local, localPort)
+    override fun createSocket(host: InetAddress, port: Int): Socket = real.createSocket(host, port)
+    override fun createSocket(address: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket = real.createSocket(address, port, local, localPort)
+    override fun getDefaultCipherSuites(): Array<String> = real.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = real.supportedCipherSuites
+}
+
+internal fun pinnedClient(trust: PinnedKey, connectSeconds: Long, helloSeconds: Long = HELLO): OkHttpClient {
     val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     return OkHttpClient.Builder()
-        .sslSocketFactory(ssl.socketFactory, trust)
+        .sslSocketFactory(QuickHello(ssl.socketFactory, (helloSeconds * 1000).toInt()), trust)
         .hostnameVerifier { _, _ -> true }      // identity is the pinned key, the name in the certificate is not used
         // The device expects a new connection for every request, as its own app makes them. Connections kept open stay
         // open on its side too, and it may have only a few to give.
@@ -101,6 +122,9 @@ internal fun pinnedClient(trust: PinnedKey, connectSeconds: Long): OkHttpClient 
 internal fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 data class FoundDevice(val fingerprint: String, val version: String?)
+
+/** How long the device may take before it answers a new connection. */
+private const val HELLO = 30L
 
 private const val VERSION = "v2/device/version"
 

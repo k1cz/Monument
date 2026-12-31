@@ -39,6 +39,22 @@ class BackupTest {
     private fun only() = catalog.items(Shelf.Library).single()
 
     @Test
+    fun `progress tells waiting for the device from work in the phone`() {
+        val seen = mutableListOf<Progress>()
+        val (f, other) = listOf(photo(1, size = 20_000_000), photo(2))
+        Backup(db, catalog, device, Uploader(device) { pauses += it }, now = { clock }, pause = { pauses += it }).run(listOf(f)) { seen += it }
+        assertEquals(listOf(null, 0L), seen.take(2).map { p -> p.waits?.let { p.sent } })       // read first, then waiting for the connection
+        val sending = seen.drop(2).filter { it.file != null }
+        assertTrue(sending.size > 1 && sending.dropLast(1).all { it.waits == null })
+        assertTrue(sending.last().run { sent == f.size && waits != null })                       // all of it is out, the answer is not here
+        // a large file is followed by a longer pause, however fast it went
+        pauses.clear()
+        val big = photo(3, size = 24_000_000)
+        Backup(db, catalog, device, Uploader(device) { pauses += it }, now = { clock }, pause = {}).run(listOf(big, other))
+        assertTrue(pauses.single() in 6000L..10_000L)
+    }
+
+    @Test
     fun `sends photos and videos once and byte for byte`() {
         val files = listOf(photo(1), photo(2, size = 4500), video(3))
         assertEquals(End.FINISHED, backup.run(files))

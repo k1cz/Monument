@@ -51,8 +51,11 @@ data class Mark(val state: State?, val certain: Boolean)
 
 data class BackupRow(val key: String, val name: String, val size: Long, val state: State, val why: Why?, val detail: String?)
 
-/** [queue] is everything this run sends, in order; the file at [done] is on its way and [sent] of its bytes have gone out. */
-data class Progress(val done: Int, val queue: List<LocalFile>, val sent: Long = 0) {
+/**
+ * [queue] is everything this run sends, in order; the file at [done] is on its way and [sent] of its bytes have gone out.
+ * [waits] is since when, in milliseconds, there is nothing to do but wait for the device: for its connection or its answer.
+ */
+data class Progress(val done: Int, val queue: List<LocalFile>, val sent: Long = 0, val waits: Long? = null) {
     val total get() = queue.size
     val file get() = queue.getOrNull(done)
 }
@@ -377,7 +380,10 @@ class Backup(
             }
             sent = true
             try {
-                sendOne(f, stop) { progress(Progress(n, todo, it)) }
+                sendOne(f, stop) {
+                    val waits = if (viaStudio(f) || it in 1 until f.size) null else System.currentTimeMillis()
+                    progress(Progress(n, todo, it, waits))
+                }
             } catch (_: Refused) {
                 set(f.key, State.REFUSED)
             } catch (e: StudioTrouble) {
@@ -402,7 +408,7 @@ class Backup(
                 device.log("Backup: a file of ${f.size} B was not sent, ${reason(e)}")
                 fail(f.key, reason(e), e.message)
             }
-            if (n < todo.lastIndex) uploader.breathe(began)
+            if (n < todo.lastIndex) uploader.breathe(began, f.size)
         }
         progress(Progress(todo.size, todo))
         return sent
@@ -419,6 +425,7 @@ class Backup(
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
         val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
+        progress(0)     // from here on it is up to the device
         val r = carrier?.carry(f, sum, catalog.me!!, stop, progress) ?: uploader.upload(f, taken, stop, progress)
         if (!f.unchanged()) throw FileChanged()
         db.tx {

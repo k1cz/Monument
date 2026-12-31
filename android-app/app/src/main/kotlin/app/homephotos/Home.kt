@@ -290,7 +290,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             val end = l.backup.run(files, send, { leaving || stop() }, picked.takeIf { chosen }) { p ->
                 val percent = maxOf(1, (p.file?.size ?: 0) / 100)
                 val before = last
-                if (before == null || before.done != p.done || p.sent / percent != before.sent / percent) {
+                if (before == null || before.done != p.done || p.sent / percent != before.sent / percent || (p.waits == null) != (before.waits == null)) {
                     if (before?.done != p.done && p.done % 20 == 0) changed()
                     last = p
                     _backup.update { it.copy(progress = p) }

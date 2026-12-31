@@ -29,6 +29,7 @@
     <string name="sent_files">Sent: %1$d</string>
     <string name="failed_list">Failed: %1$d</string>
     <string name="preparing">Getting ready</string>
+    <string name="awaiting">Waiting for the Monument</string>
     <string name="of_bytes">%1$s of %2$s</string>
     <string name="overall">%1$d of %2$d files, %3$s of %4$s</string>
     <string name="no_uploads">Nothing has been uploaded since the app was started</string>

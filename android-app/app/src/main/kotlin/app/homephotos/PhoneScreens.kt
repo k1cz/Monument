@@ -3,6 +3,7 @@ package app.homephotos
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.Size
 import androidx.compose.foundation.background
@@ -75,6 +76,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.request.Options
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -109,7 +111,18 @@ fun Sending(p: Progress) {
         PhonePicture(f.key, Modifier.size(64.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
             Text(f.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (p.sent > 0) {
+            val since = p.waits
+            if (since != null) {
+                val waited by produceState(0L, since) {
+                    while (true) {
+                        value = (System.currentTimeMillis() - since) / 1000
+                        delay(1000)
+                    }
+                }
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(stringResource(R.string.awaiting) + if (waited < 10) "" else " " + DateUtils.formatElapsedTime(waited), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            } else if (p.sent > 0) {
                 LinearProgressIndicator({ p.sent.toFloat() / f.size }, Modifier.fillMaxWidth())
                 Text(stringResource(R.string.of_bytes, size(p.sent), size(f.size)), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)

@@ -26,6 +26,7 @@ function filmAction(){
   });
   $('#actions').append(b);
 }
+/* q.exact = polozky vybral clovek; nabidne se film ze vsech */
 async function filmDlg(q,title='',subtitle){
   if(q.ids&&!q.ids.length)return toast('Na sestřih je tu málo fotek');
   if(FILM?.job&&!FILM.job.finished)return filmRun();
@@ -33,14 +34,14 @@ async function filmDlg(q,title='',subtitle){
   if(FILM.job&&!FILM.job.finished)return filmWatch(FILM),filmRun();
   if(subtitle===undefined)subtitle=q.ids?spanOf(q.ids.map(i=>BYID.get(i))):'';
   const others=CAT.items.some(i=>i.u!==CAT.me);
-  filmForm({q,title,subtitle,skip:[],secs:PREF.filmSecs||120,clips:PREF.filmClips!==false,texts:PREF.filmTexts!==false,others:q.year?!!PREF.filmOthers:true,hasOthers:others,music:!!FILM.music,dir:PREF.filmDir||FILM.dir,picks:[]});
+  filmForm({q,title,subtitle,skip:[],secs:q.exact?0:PREF.filmSecs||120,clips:PREF.filmClips!==false,texts:PREF.filmTexts!==false,others:q.year?!!PREF.filmOthers:true,hasOthers:others,music:!!FILM.music,dir:PREF.filmDir||FILM.dir,picks:[]});
 }
 function filmForm(S){
   const seq=++filmSeq,alive=()=>seq===filmSeq&&dlg.open&&$('#flGrid');
   openDlg(`<h2>Sestřih</h2><div class="flForm">
     <label><span>Název na začátku</span><input id="flTitle" maxlength="80" value="${esc(S.title)}"></label>
     <label><span>Podtitul</span><input id="flSub" maxlength="80" value="${esc(S.subtitle)}"></label>
-    <label><span>Délka</span><select id="flSecs">${[30,60,120,180,300,600].map(s=>`<option value="${s}"${s===S.secs?' selected':''}>${s<60?s+' s':s/60+' min'}</option>`).join('')}</select></label>
+    <label><span>Délka</span><select id="flSecs">${[...(S.q.exact?[0]:[]),30,60,120,180,300,600].map(s=>`<option value="${s}"${s===S.secs?' selected':''}>${!s?t('Celý výběr'):s<60?s+' s':s/60+' min'}</option>`).join('')}</select></label>
     <label><span>Hudba</span><span class="row" style="flex-wrap:nowrap;margin-top:2px"><button id="flSong" style="flex:1;overflow:hidden;text-overflow:ellipsis"></button><button id="flMute" aria-label="Bez hudby" title="Bez hudby">✕</button></span></label></div>
     <div class="row" style="margin-top:12px"><label class="check"><input type="checkbox" id="flClips"${S.clips?' checked':''}> <span>Kousky videí</span></label><label class="check"><input type="checkbox" id="flTexts"${S.texts?' checked':''}> <span>Popisky míst a měsíců</span></label>${S.hasOthers?`<label class="check"><input type="checkbox" id="flOthers"${S.others?' checked':''}> <span>I fotky ostatních</span></label>`:''}</div>
     <div id="flGrid"></div>
@@ -49,7 +50,7 @@ function filmForm(S){
     <div id="flNeed" class="row" style="margin-top:12px" hidden></div>
     <div class="btns"><button data-close>Zrušit</button><button class="acc" id="flGo" disabled>Vytvořit video</button></div><input type="file" id="flFile" accept="audio/*" hidden>`);
   const read=()=>{S.title=$('#flTitle').value.trim();S.subtitle=$('#flSub').value.trim();S.dir=$('#flDir').value.trim();S.secs=+$('#flSecs').value;S.clips=$('#flClips').checked;S.texts=$('#flTexts').checked;if(S.hasOthers)S.others=$('#flOthers').checked;
-    Object.assign(PREF,{filmSecs:S.secs,filmClips:S.clips,filmTexts:S.texts,filmDir:S.dir});if(S.q.year)PREF.filmOthers=S.others;savePref();};
+    Object.assign(PREF,{filmSecs:S.secs||PREF.filmSecs,filmClips:S.clips,filmTexts:S.texts,filmDir:S.dir});if(S.q.year)PREF.filmOthers=S.others;savePref();};
   const ready=()=>{$('#flGo').disabled=!FILM.ffmpeg||S.picks.length<2;};
   const song=()=>{$('#flSong').textContent=S.music?'♪ '+FILM.music:t('Vybrat skladbu');$('#flMute').hidden=!S.music;};
   let turn=0;
@@ -81,7 +82,7 @@ function filmForm(S){
   $('#flPick').onclick=()=>{read();filmSeq++;pickFolder(S.dir,p=>{if(p)S.dir=p;filmForm(S);});};
   $('#flGo').onclick=async()=>{
     read();$('#flGo').disabled=true;
-    try{await api('/api/film',{ids:S.picks.map(k=>k.id),title:S.title,subtitle:S.subtitle,texts:S.texts,music:S.music,dir:S.dir,lang:LANG});await filmWatch();filmRun();}
+    try{await api('/api/film',{ids:S.picks.map(k=>k.id),exact:S.q.exact,title:S.title,subtitle:S.subtitle,texts:S.texts,music:S.music,dir:S.dir,lang:LANG});await filmWatch();filmRun();}
     catch(e){fail(e);if(alive())ready();}
   };
   const need=async()=>{
@@ -150,7 +151,7 @@ async function filmsPage(){
   }catch(e){fail(e);}
 }
 Object.assign(EN,{
-'Sestřih':'Highlights','Sestřihy':'Highlights','Název na začátku':'Opening title','Podtitul':'Subtitle','Délka':'Length','Hudba':'Music',
+'Celý výběr':'Whole selection','Sestřih':'Highlights','Sestřihy':'Highlights','Název na začátku':'Opening title','Podtitul':'Subtitle','Délka':'Length','Hudba':'Music',
 'Bez hudby':'No music','Vybrat skladbu':'Choose a song','Kousky videí':'Short video clips','Popisky míst a měsíců':'Captions with places and months',
 'I fotky ostatních':'Include other people\'s photos','Vrátit vyřazené':'Bring back removed','Uložit do složky':'Save to folder',
 'Vytvořit video':'Create video','Vybírám':'Choosing','Vyřadit a nahradit jinou':'Remove and replace with another',

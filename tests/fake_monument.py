@@ -475,6 +475,7 @@ if __name__ == "__main__":
     ms.people_hidden.FILE = os.path.join(tmp, "hidden.json")
     ms.phone_link.FILE, ms.phone_link.CERT = os.path.join(tmp, "phones.json"), os.path.join(tmp, "phone_link.pem")
     ms.web_access.FILE = os.path.join(tmp, "web_access.json")
+    ms.best_year.FILE = os.path.join(tmp, "best.json")
     ms.watchdog.FILE = os.path.join(tmp, "guard.json")
     ms.BACKUP_FILE, ms.COVERS_FILE = os.path.join(tmp, "backup.json"), os.path.join(tmp, "covers.json")
     ms.CATALOG_FILE, ms.CONFIG_FILE = os.path.join(tmp, "catalog.json"), os.path.join(tmp, "config.json")

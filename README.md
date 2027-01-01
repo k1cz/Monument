@@ -18,7 +18,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 *Library timeline, the offline map, albums, and the full‑screen viewer. (Screenshots use made‑up demo data — your real photos never leave your device.)*
 
 ## Features
-The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, highlights),
+The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, best of the year, highlights),
 **Clean-up** (what to clean up, to approve, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
 (PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
 
@@ -153,6 +153,11 @@ The left menu has ten items. Pages that belong together share one and switch by 
   (key M). The Monument does not mark them, so Studio recognizes them by the last 64 KB of the original: each phone photo when it is
   opened, or all of them after Settings → Find motion photos, one at a time and pausable. Writing dates and rotation into files keeps
   the video, and Clean-up does not preselect a motion photo when the copy to keep is a still.
+- **Best of the year** – *Memories > Best of the year* suggests 30 to 300 photos and videos of any year: favorites, named people and
+  sharp photos first, spread over months, trips and people, without near-identical shots. Drawings, screenshots, documents, WhatsApp
+  pictures and files whose name says another year are left out (favorites stay). Replace or remove what you do not like, add photos
+  from anywhere with *To best of the year*, then make an album, a collage or a highlight video from it. Nothing is written to the
+  Monument until you create the album; your changes are kept on this PC in the git‑ignored `best.json`
 - **Highlights** – one click on a trip, album, person or a whole year makes a video: the app picks good photos and short
   video clips (favorites, people, sharpness, every day represented, no near-identical shots), you can swap any of them,
   add a title and your own music, and get a 1080p MP4 in a folder on the PC. Needs [ffmpeg](https://ffmpeg.org); on Windows
@@ -268,7 +273,7 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `marks.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `best.json`, `marks.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
 - **Restart Studio** in the same place does the same without changing the version.
@@ -434,7 +439,7 @@ device and needs no graphics card.
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
 (photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
-`highlights_page.py` (highlight videos), `motion.py` (the file formats) +
+`highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.

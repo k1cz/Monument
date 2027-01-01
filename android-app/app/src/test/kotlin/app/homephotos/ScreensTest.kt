@@ -266,7 +266,7 @@ class PhoneFoldersTest : Screens() {
             server.call("""["photo", [9001, "2025-07-12 18:30:00"], {"filename": "vid_wa0.mp4", "filesize": 9000, "checksum": "${nameSum("vid_wa0.mp4.9000")}"}]""")
             app.home.link.value!!.run { catalog.sync(device) }
             rule.onNode(hasContentDescription("Zpět")).performClick()
-            wait("Videa v telefonu")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Videa v telefonu"))
             rule.onNode(hasText("Videa v telefonu")).performScrollTo().performClick()
             wait("V Monumentu je 1 z 5")
             wait("Chybí: 3")

@@ -38,7 +38,7 @@ async function copiesPage(){
 }
 function cpPoll(){
   clearTimeout(cpT);const busy=CP&&(CP.now||CP.n.queued||CP.n.waiting);
-  $('#nCopy').textContent=CP&&CP.n.error?num(CP.n.error):'';
+  setCount('copies',CP?CP.n.error:0);
   if(!busy)return;
   cpT=setTimeout(async()=>{try{CP=await api('/api/copy');}catch(e){return cpHere()&&fail(e);}cpDraw();cpPoll();},cpHere()?1500:10000);
 }

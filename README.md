@@ -18,6 +18,10 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 *Library timeline, the offline map, albums, and the full‑screen viewer. (Screenshots use made‑up demo data — your real photos never leave your device.)*
 
 ## Features
+The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, highlights),
+**Clean-up** (what to clean up, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
+(PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
+
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
   year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date
   from the file name; the rest go to a "no date" group at the end

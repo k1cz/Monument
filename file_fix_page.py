@@ -73,7 +73,7 @@ async function fileFixPage(){
 }
 function ffPoll(){
   clearTimeout(ffT);if(!FF)return;
-  const n=FF.n,k=n.review+n.error+n.edited;$('#nFix').textContent=k?num(k):'';
+  const n=FF.n;setCount('filefix',n.review+n.error+n.edited);
   const busy=FF.now||n.queued||n.waiting;if(!(busy||FF.looking))return;
   ffT=setTimeout(async()=>{
     const was=JSON.stringify(FF);

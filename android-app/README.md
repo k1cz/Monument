@@ -136,8 +136,8 @@ the pictures still come from the device.
   backed up and wait for the next run. The app compares the start and the end of the stored video with its own before it says it is safe.
 - In Backup → Settings everything can be sent through Studio and `QuickImport` instead. Nothing then goes to the device directly: without the
   computer files wait and say why. What the device calls such a photo in its catalog is not known, so its content is compared before it counts as
-  backed up, and the result is remembered. After two files in a row that the device does not file the rest waits for the next run. Untested on a
-  real device; photos without a date inside may get the date of the import there.
+  backed up, and the result is remembered. After two files in a row that the device does not file the rest waits for the next run. Photos
+  without a date inside get it from the phone afterwards, also when the device gave them the time of the import. Untested on a real device.
 - A file the device accepted and lost is sent again. After three losses, or when anything else keeps failing, a
   notification says so and the file is tried again less and less often.
 - Nothing is sent before the first comparison, which shows how much is missing and asks what to do.

@@ -1132,7 +1132,7 @@
     <string name="route_direct">Straight to the Monument</string>
     <string name="route_direct_text">The usual way, the computer is not needed. Only videos over 50 MB go through it.</string>
     <string name="route_computer">Through the computer and the network folder</string>
-    <string name="route_computer_text">Photos and videos. Studio must be running with the network folder of the Monument turned on, otherwise files wait and are not sent another way. Photos without a date inside, such as those from WhatsApp, may get a wrong date.</string>
+    <string name="route_computer_text">Photos and videos. Studio must be running with the network folder of the Monument turned on, otherwise files wait and are not sent another way. Photos without a date inside, such as those from WhatsApp, get it from the phone afterwards.</string>
     <string name="route_computer_first">Connect Studio on the computer first</string>
     <string name="route_waits">Files wait to go through the computer: %1$s</string>
     <string name="studio_unfiled">The Monument did not file the previous files from its network folder, the rest waits for the next try</string>

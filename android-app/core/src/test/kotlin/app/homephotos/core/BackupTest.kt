@@ -316,6 +316,25 @@ class BackupTest {
     }
 
     @Test
+    fun `files without a date inside get it from the phone`() {
+        for ((n, there) in listOf(0L, clock + 7200).withIndex()) {       // the device has none, or the time it got the file
+            var id = 0L
+            val drive = Carrier { f, _, _, _, _ ->
+                id = 80L + n
+                fake.call("photo", id, kw = mapOf("filename" to f.name, "filesize" to f.size, "checksum" to f.sha1(), "taken_at" to there, "stored_at" to clock))
+                Sent(id, true)
+            }
+            val backup = Backup(db, catalog, device, uploader, { drive }, { clock }, {}, { true })
+            backup.run(listOf(photo(50 + n)))
+            assertEquals(mapOf(State.SAFE to 1), backup.counts())
+            assertEquals(Dates.toWall(1_700_000_000), db.long("SELECT taken_at FROM c_content WHERE id=?", id))
+        }
+        // one taken a while ago has the right date
+        val stored = Catalog.Stored(1, false, true, "", false, false, 1, taken = clock - 3000, stored = clock)
+        assertEquals(listOf(false, true), listOf(stored.misses(clock - 10_000), stored.misses(clock - 400_000)))
+    }
+
+    @Test
     fun `a damaged copy from the computer is not a backup and files that are not filed stop the queue`() {
         val drive = Drive { nameKey(it.name, it.size) }
         val backup = Backup(db, catalog, device, uploader, { drive }, { clock }, {}, { true })

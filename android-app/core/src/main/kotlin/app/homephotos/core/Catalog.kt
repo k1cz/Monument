@@ -456,7 +456,14 @@ class Catalog(internal val db: Db, private val clid: String) {
     }
 
     // ---- questions of the backup; only own photos count, a copy at somebody else is not a backup ----
-    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean, val edited: Boolean, val size: Long)
+    internal data class Stored(val id: Long, val trashed: Boolean, val dated: Boolean, val checksum: String, val video: Boolean, val edited: Boolean, val size: Long,
+                               private val taken: Long = 0, private val stored: Long = 0) {
+        /**
+         * Whether the device lacks the date the phone knows. To a file without a date inside, when nobody told it, it may also give the time
+         * it got the file; times may differ by a time zone.
+         */
+        fun misses(known: Long) = !dated || stored > 0 && taken > stored - DAY && known < stored - 2 * DAY
+    }
 
     /** Turned from here, though the device may not have said so in its log yet. */
     internal val turned: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -477,9 +484,9 @@ class Catalog(internal val db: Db, private val clid: String) {
     internal fun named(name: String) = db.long("SELECT 1 FROM c_content WHERE filename=? AND type>0 AND deleted_at IS NULL AND user_id=?", name, me) != null
 
     private fun stored(where: String, arg: Any) = db.query(
-        "SELECT id, deleted_at, taken_at, checksum, type, edited, filesize FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
+        "SELECT id, deleted_at, taken_at, checksum, type, edited, filesize, stored_at FROM c_content WHERE type>0 AND user_id=? AND $where", me, arg) {
         Stored(it.long(0)!!, it.long(1) != null, (it.long(2) ?: 0) > 0, it.text(3).orEmpty(), it.long(4) == 2L,
-            (it.long(5) ?: 0) != 0L || it.long(0) in turned, it.long(6) ?: 0)
+            (it.long(5) ?: 0) != 0L || it.long(0) in turned, it.long(6) ?: 0, it.long(2) ?: 0, it.long(7) ?: 0)
     }
 
     private companion object {
@@ -502,6 +509,7 @@ class Catalog(internal val db: Db, private val clid: String) {
             Loose.UNKNOWN to "(g.status=100 OR g.status=0 AND NOT ($GROUPED AND $OFFERED)) AND $ASIDE AND NOT $AWAY",
             Loose.THROWN to "(g.status IN (0,100) OR g.status=1 AND $GROUPED) AND $AWAY")
         const val OF_PERSON = "SELECT photo FROM $WHO WHERE person=?"
+        const val DAY = 86_400L
         val DATED = setOf("taken_at", "taken", "tzo", "filename")
         const val LAYOUT = 2L
         val MORE_CONTENT = listOf("location_id", "geo_lat", "geo_lon", "aperture", "exposure_time", "focal_length", "iso", "status", "edited")

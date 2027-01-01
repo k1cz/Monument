@@ -113,6 +113,18 @@ def view(app):
                 noface=sorted(nobody - faces), size={i: size[i] for i in nobody.union(*kinds.values())})
 
 
+def junk(app, ids):
+    """Z techto polozek: ({id malovanek, obrazku s textem, obrazovek, dokladu, prazdnych a z WhatsAppu}, kolik fotek jeste neni zarazenych)"""
+    with app.LOCK:
+        content = app.CAT.tables["content"]
+        items = {i: ver for i, video, ver in app.ai_items()[0] if not video and i in ids}
+        found = {i for i in ids if video_source.WHATSAPP.search(content[i].get("filename") or "")}
+    kinds, todo, unread = _sorted(items)
+    if todo and not _job["error"]:       # priste uz budou zarazene; ze zarizeni se pritom nic necte
+        start()
+    return found.union(*kinds.values()), todo + unread
+
+
 def status():
     return {"ready": ai_env.ai_ready("numpy"), "busy": bool(_job["proc"]), "error": _job["error"]}
 

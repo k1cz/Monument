@@ -45,7 +45,26 @@ class Shot:
                 and bin(self.bits ^ o.bits).count("1") <= 26)
 
 
-def _rate(shots, blur):
+def timeline(shots):
+    """Seradi polozky podle casu a doplni jim den, mesic a chvili (mezera pres pul hodiny zacina dalsi)."""
+    shots = sorted(shots, key=lambda k: (k.s, k.id))
+    moment, last = 0, None
+    for k in shots:
+        if last is not None and k.s - last > 1800:
+            moment += 1
+        last = k.s
+        t = time.gmtime(k.s)
+        k.day, k.month, k.moment = k.s // 86400, (t.tm_year, t.tm_mon), moment
+    return shots
+
+
+def repeats(k, o):
+    """Je to skoro totez, co uz vybrane o?"""
+    return abs(k.s - o.s) <= (15 if k.video == o.video else 5) or (k.day == o.day and k.like(o))
+
+
+def rate(shots, blur):
+    """Ohodnoti polozky, ktere prosly timeline()."""
     sharp = sorted(k.look[4] for k in shots if k.look)
     rank = {v: n / max(1, len(sharp) - 1) for n, v in enumerate(sharp)}
     per_day = {}
@@ -68,18 +87,12 @@ def _rate(shots, blur):
 def pick(shots, seconds, clips=True, skip=(), blur=0.2):
     """Vybere polozky na zhruba tolik sekund a vrati je podle casu."""
     skip = set(skip)
-    shots = sorted((k for k in shots if k.s is not None and k.id not in skip and
-                    (not k.video or (clips and k.dur * FPS >= CLIP_MIN))), key=lambda k: (k.s, k.id))
+    shots = timeline(k for k in shots if k.s is not None and k.id not in skip and
+                     (not k.video or (clips and k.dur * FPS >= CLIP_MIN)))
     if not shots:
         return []
-    long, moment, last = shots[-1].s - shots[0].s > LONG, 0, None
-    for k in shots:
-        if last is not None and k.s - last > 1800:
-            moment += 1
-        last = k.s
-        t = time.gmtime(k.s)
-        k.day, k.month, k.moment = k.s // 86400, (t.tm_year, t.tm_mon), moment
-    _rate(shots, blur)
+    long = shots[-1].s - shots[0].s > LONG
+    rate(shots, blur)
     used, chosen = {}, []
 
     def gain(k):
@@ -96,7 +109,7 @@ def pick(shots, seconds, clips=True, skip=(), blur=0.2):
             if now > old + 1e-9:        # prinos mezitim klesl, zaradit znovu
                 heapq.heappush(heap, (now, k.id, k))
                 continue
-            if any(abs(k.s - o.s) <= (15 if k.video == o.video else 5) or (k.day == o.day and k.like(o)) for o in chosen):
+            if any(repeats(k, o) for o in chosen):
                 continue
             chosen.append(k)
             for key in (k.month, k.day, ("m", k.moment), ("s", k.s // 240)):

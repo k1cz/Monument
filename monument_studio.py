@@ -31,6 +31,7 @@ import highlights
 import motion_store
 import night
 import backup_check
+import best_year
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
@@ -2741,12 +2742,17 @@ def film_plan(p):
     """Navrh vyberu. check = fotky, u kterych prohlizec jeste ma zjistit ostrost, nez je vyber konecny."""
     shots, seconds = film_shots(p), min(1200, max(20, int(p.get("seconds") or 120)))
     args = dict(clips=bool(p.get("clips", True)), skip=p.get("skip") or (), blur=BLUR_LIMIT)
-    chosen = highlights.pick(shots, seconds, **args)
-    wide = highlights.pick(shots, min(3 * seconds, 1800), **args)
+    if p.get("exact") and not p.get("seconds"):       # cely vyber, ktery si clovek sestavil sam
+        skip = set(args["skip"])
+        chosen = wide = [k for k in highlights.timeline(k for k in shots if k.s is not None and k.id not in skip) if not k.video or
+                         args["clips"] and k.dur * highlights.FPS >= highlights.CLIP_MIN]
+    else:
+        chosen = highlights.pick(shots, seconds, **args)
+        wide = highlights.pick(shots, min(3 * seconds, 1800), **args)
     texts = highlights.captions(chosen, p.get("lang"))
     return {"picks": [{"id": k.id, "v": int(k.video), "text": texts.get(k.id, "")} for k in chosen], "of": len(shots),
             "seconds": round(highlights.film_seconds(chosen)),
-            "check": [k.id for k in {k.id: k for k in chosen + wide}.values() if not k.video and k.look is None]}
+            "check": [] if chosen is wide else [k.id for k in {k.id: k for k in chosen + wide}.values() if not k.video and k.look is None]}
 
 
 def film_faces(cid):
@@ -3364,6 +3370,8 @@ class Handler(BaseHTTPRequestHandler):
                                     if "photos" in q else guessed_faces(pid)})
         if p == "/api/share":
             return self._send(200, share_read.view(CONFIG))
+        if p == "/best.js":
+            return self._send(200, best_year.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/kinds.js":
             return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
@@ -3554,7 +3562,7 @@ class Handler(BaseHTTPRequestHandler):
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
-                or backup_check.post(app, p, payload))
+                or backup_check.post(app, p, payload) or best_year.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -4372,7 +4380,7 @@ const PREF=Object.assign({fSort:'new',fType:'',tiles:false,panel:false,saved:[],
 const savePref=()=>localStorage.setItem('studio',JSON.stringify(PREF));
 const album=id=>CAT&&CAT.albums.find(a=>a.id===id);
 const deletedAlbum=id=>CAT&&CAT.deleted_albums.find(a=>a.id===id);
-const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','map','cleanup'].includes(ROUTE.v);
+const isPhotos=()=>['library','album','deletedalbum','person','favorites','trash','trip','memories','best','map','cleanup'].includes(ROUTE.v);
 /* Prepinac uzivatele: CAT zustava cely (akce s albem ci osobou se tykaji vsech fotek), zuzuje se jen to, co je videt. */
 const shown=i=>!PREF.user||i.u===+PREF.user;
 const scoped=ids=>PREF.user?ids.filter(i=>{const x=BYID.get(i);return x&&shown(x);}):ids;
@@ -4387,12 +4395,13 @@ function route(){
   if(!both){HITS=FOUND=null;$('#q').value='';qSeq++;}
   KEEPF=false;cvClose();ROUTE={v,id:id?+id:null};clearSel();PICKP=null;
   if(v==='cleanup'&&CLEAN&&CLEAN.rev!==REV)cleanLoad();
+  if(v==='best')window.bestStale?.();
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
 addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();});
 $('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
-const SECTIONS={memories:[['memories','V tento den'],['films','Sestřihy']],
+const SECTIONS={memories:[['memories','V tento den'],['best','Nejlepší roku'],['films','Sestřihy']],
   cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
   backup:[['backup','Záloha z PC'],['copies','Kopie ke mně'],['copycheck','Kontrola záloh']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
@@ -4418,7 +4427,7 @@ function render(){
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+nav));sectionTabs(v);
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
-  $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
+  $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';if(v==='best')$('#fGroup').hidden=true;$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
   $('#fSize').value=PREF[sizeKey()];$('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
@@ -4433,9 +4442,10 @@ function render(){
     if(v==='trip'&&!TRIPS){loadTrips();return;}
     if(v==='trip'){const t=TRIPS.find(t=>t.id===ROUTE.id);if(!t){location.hash='trips';return;}$('#title').textContent=tripName(t);tripActions(t);}
     if(v==='memories')memoryActions();
+    if(v==='best')window.bestPage?.();
     if(v==='trash')trashActions();
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
-    if(isPhotos()&&!['trash','map','cleanup','library'].includes(v)){filmAction();collageAction();}
+    if(isPhotos()&&!['trash','map','cleanup','library','best'].includes(v)){filmAction();collageAction();}
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
@@ -4462,6 +4472,7 @@ function buildList(){
   else if(v==='person')a=who(ROUTE.id).ids.map(i=>BYID.get(i));
   else if(v==='trip')a=TRIPS.find(t=>t.id===ROUTE.id).ids.map(i=>BYID.get(i)).filter(Boolean);
   else if(v==='memories')a=memories();
+  else if(v==='best')a=window.bestList?.()||[];
   else if(v==='cleanup')a=cleanList();
   else if(v==='favorites')a=CAT.items.filter(i=>i.fav);
   else a=CAT.items;
@@ -4476,7 +4487,7 @@ function buildList(){
   if(PREF.fSort==='old'&&v!=='cleanup'&&!SECS){ // fotky bez data zustavaji vzdy na konci
     const known=a.filter(i=>i.s!=null).reverse();a=known.concat(a.filter(i=>i.s==null));
   }
-  LIST=a;$('#sub').textContent=items(a.length)+(ai&&FOUND.wait?t(' · hledám podle obrazu…'):'');
+  LIST=a;$('#sub').textContent=items(a.length)+(ai&&FOUND.wait?t(' · hledám podle obrazu…'):'');if(v==='best')window.bestSub?.();
   layout();
   if(allMine)$('#canvas .empty').textContent=t('Všechno, co tu je, už máš zkopírované.');
 }
@@ -4499,7 +4510,7 @@ function layout(){
   const cv=$('#canvas');cv.querySelectorAll('.empty').forEach(e=>e.remove());
   const w=cv.clientWidth||800,gap=6;COLS=Math.max(2,Math.floor((w+gap)/(+PREF[sizeKey()]+gap)));
   const size=(w-gap*(COLS-1))/COLS;let y=0,i=0;
-  const clean=ROUTE.v==='cleanup',key=clean?it=>CGROUP.get(it.id)??0:PREF.fGroup==='m'?it=>it.s==null?null:new Date(it.s*1000).toISOString().slice(0,7):it=>it.s==null?null:Math.floor(it.s/86400);
+  const clean=ROUTE.v==='cleanup',months=PREF.fGroup==='m'||ROUTE.v==='best',key=clean?it=>CGROUP.get(it.id)??0:months?it=>it.s==null?null:new Date(it.s*1000).toISOString().slice(0,7):it=>it.s==null?null:Math.floor(it.s/86400);
   for(const x of SECS||[]){
     const j=i+x.list.length;ROWS.push({y,h:44,head:x.title,a:i,b:j,year:null});y+=44;
     for(;i<j;i+=COLS){ROWS.push({y,h:size,a:i,b:Math.min(j,i+COLS)});y+=size+gap;}
@@ -4508,12 +4519,12 @@ function layout(){
   while(i<LIST.length){
     const k=key(LIST[i]);let j=i+1;while(j<LIST.length&&key(LIST[j])===k)j++;
     const s=LIST[i].s;
-    ROWS.push({y,h:44,head:clean?cleanHead(k,i,j):s==null?t('Bez data'):fmt(s,PREF.fGroup==='m'?MON:DAY),a:i,b:j,year:s==null||clean?null:new Date(s*1000).getUTCFullYear()});y+=44;
+    ROWS.push({y,h:44,head:clean?cleanHead(k,i,j):s==null?t('Bez data'):fmt(s,months?MON:DAY),a:i,b:j,year:s==null||clean?null:new Date(s*1000).getUTCFullYear()});y+=44;
     for(let a=i;a<j;a+=COLS){ROWS.push({y,h:size,a,b:Math.min(j,a+COLS)});y+=size+gap;}
     i=j;
   }
   cv.style.height=y+90+'px';
-  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.'}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));cv.append(d);}
+  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.',best:window.bestEmpty?.()}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));cv.append(d);}
   yearsBar();draw();
 }
 function rowAt(y){let lo=0,hi=ROWS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ROWS[m].y<=y)lo=m;else hi=m-1;}return lo;}
@@ -4864,7 +4875,8 @@ function selChanged(){
   const ids=[...SEL];
   if(ROUTE.v==='trash')bar.append(button('Obnovit',()=>op({op:'recover',ids},'Obnoveno').then(clearSel,()=>{}),'acc'),button('Smazat natrvalo',()=>purgeAsk(ids),'bad'));
   else{
-    bar.append(button('Do alba',()=>pickAlbum(ids),'acc'));
+    if(ROUTE.v==='best')window.bestBar?.(bar,ids);
+    bar.append(button('Do alba',()=>pickAlbum(ids),ROUTE.v==='best'?'':'acc'));
     if(ROUTE.v==='album'){
       bar.append(button('Odebrat z alba',()=>removeFromAlbum(ids)));
       if(ids.length===1&&ids[0]!==album(ROUTE.id).cover)bar.append(button('Nastavit jako obal',()=>op({op:'album_cover',album:ROUTE.id,id:ids[0]},'Obal alba je nastavený').then(clearSel,()=>{})));
@@ -4882,6 +4894,7 @@ function selChanged(){
     const allFav=ids.every(i=>BYID.get(i)?.fav);
     bar.append(button(allFav?'Zrušit oblíbené':'Oblíbené',()=>op({op:allFav?'fav_remove':'fav_add',ids},allFav?'Odebráno z oblíbených':'Přidáno do oblíbených').then(clearSel,()=>{})));
     if(window.seriesDlg&&ids.some(i=>BYID.has(i)&&(CAT.me==null||BYID.get(i).u===CAT.me)))bar.append(button('Opravit datum',()=>seriesDlg(ids)));
+    if(!['best','cleanup'].includes(ROUTE.v))window.bestBar?.(bar,ids);
     bar.append(button('Export',()=>exportDlg(ids)));
     if(ids.length>1)bar.append(button('Koláž / GIF',()=>collageDlg({ids,exact:true})));
     const pics=ids.filter(i=>BYID.has(i)&&!BYID.get(i).v);
@@ -6178,6 +6191,7 @@ if(LANG==='en'){
 <script src="/compress_checks.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
+<script src="/best.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
 </html>"""

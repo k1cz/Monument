@@ -190,6 +190,14 @@ class Model(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The same: what Studio knows about the device. It asks the computer only, so it may go on while the device is silent. */
+    suspend fun keepWatch() {
+        while (true) {
+            if (home.link.value != null && home.studio.value != null && !home.isBusy && withContext(Dispatchers.IO) { home.askStudio() }) BackupWorker.again(home.context, 0)
+            delay(if (home.watched.value != null) 20_000 else 60_000)
+        }
+    }
+
     fun refresh() = viewModelScope.launch(Dispatchers.IO) { if (home.link.value == null) home.changed() else home.refresh(byUser = true) }
 
     fun back() {

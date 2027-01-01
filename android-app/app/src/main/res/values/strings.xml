@@ -1126,4 +1126,6 @@
     <string name="medium_photos">Only photos</string>
     <string name="medium_videos">Only videos</string>
     <string name="other_time">from different times, check them</string>
+    <string name="watched_silent">Studio says that the Monument does not answer. The backup waits and goes on by itself when it is well.</string>
+    <string name="watched_storage">Studio says that the Monument does not see its disk, so nothing is being sent to it. The backup goes on by itself when it is well.</string>
 </resources>

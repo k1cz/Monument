@@ -19,7 +19,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 
 ## Features
 The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, highlights),
-**Clean-up** (what to clean up, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
+**Clean-up** (what to clean up, to approve, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
 (PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
 
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
@@ -68,6 +68,12 @@ The left menu has ten items. Pages that belong together share one and switch by 
   combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
   "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by
   **Select all**
+- **To approve** (a tab of Clean-up, also on a phone) – everything that waits for your yes in one list: compressed videos, fixed and
+  turned files, suggested faces, dates and turns. **Go through** shows one thing at a time over the whole screen with yes, no and
+  skip (`Y`, `N`, right arrow); photos can be zoomed together, and an original can be sent to the trash only once both large photos have
+  loaded. There is no single button that approves everything: bulk replacing stays limited to videos without a visible
+  difference. Uncertain suggestions are only linked, not counted. During an outage of the Monument videos and turns can still
+  be approved and wait in their queue, the rest is offered again once it is well
 - **Videos that are there twice** – smaller or re-sent copies of a video are found by length, shape and thumbnail and listed among the near-identical ones,
   with a filter for photos or videos. Copies from different dates are never preselected
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital

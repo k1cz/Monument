@@ -312,6 +312,9 @@ class QueueTest : Screens() {
             window("qd-zrusit")
             rule.onAllNodes(hasText("Zrušit frontu")).onLast().performClick()
             wait("Ve frontě nic není")
+            app.home.watched.value = Trouble.WATCHED_STORAGE
+            wait("Studio hlásí")
+            shot("qe-hlidac")
             assertEquals(mapOf(State.SKIPPED to 5), app.home.link.value!!.backup.counts())
         }
     }

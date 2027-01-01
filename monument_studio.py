@@ -30,6 +30,7 @@ import file_fix
 import highlights
 import motion_store
 import night
+import backup_check
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
@@ -3413,7 +3414,8 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
-            or night.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q)
+            or night.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q) \
+            or backup_check.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -3551,7 +3553,8 @@ class Handler(BaseHTTPRequestHandler):
         done = (photo_repair.post(app, p, payload) or photo_edit.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
-                or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
+                or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
+                or backup_check.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -4184,7 +4187,7 @@ const EN={
 'Synchronizace se nepovedla, později to zkusím znovu. {0}':'Sync failed, I will try again later. {0}',
 'Studio je aktualizované, tahle stránka je ze starší verze.':'Studio has been updated, this page is from the older version.','Načíst znovu':'Reload','Stahuji celý katalog: {0} %.':'Downloading the whole catalog: {0} %.',' Do té doby vidíš starší stav a alba nejde měnit.':' Until then you see an older state and albums cannot be changed.',
 'Oprava data':'Fix dates','Kopie ke mně':'Copies to me','Opravy do souborů':'Fixes into files','Otočené fotky':'Rotated photos',
-'Záloha z PC':'PC backup','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
+'Záloha z PC':'PC backup','Kontrola záloh':'Backup check','Složky z tohoto počítače':'Folders on this computer','Přidat složku':'Add folder',
 'Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.':'Add a folder with photos. Studio finds what is missing on the Monument and uploads it. It only reads the files on this computer.',
 'Zkontrolovat':'Check','Zálohovat':'Back up','Zálohovat {0} ({1})':'Back up {0} ({1})','Zálohovat nové soubory automaticky, dokud Studio běží':'Back up new files automatically while Studio is running',
 'V Monumentu je {0} z {1}':'{0} of {1} are on the Monument','chybí {0} ({1})':'{0} missing ({1})',
@@ -4391,7 +4394,7 @@ $('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
 const SECTIONS={memories:[['memories','V tento den'],['films','Sestřihy']],
   cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
-  backup:[['backup','Záloha z PC'],['copies','Kopie ke mně']],
+  backup:[['backup','Záloha z PC'],['copies','Kopie ke mně'],['copycheck','Kontrola záloh']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
 const sectionOf=v=>Object.keys(SECTIONS).find(g=>SECTIONS[g].some(([p])=>p===v));
 const COUNTS={};      // stranka -> kolik veci na ni ceka; v kosi jen kolik toho je
@@ -4436,7 +4439,7 @@ function render(){
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -6175,6 +6178,7 @@ if(LANG==='en'){
 <script src="/compress_checks.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
+<script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
 </html>"""
 
@@ -6276,6 +6280,7 @@ def main():
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
     motion_store.store(sys.modules[__name__]).start()
+    backup_check.checker(sys.modules[__name__]).start()
     if not restarted:       # stranka uz otevrena je a sama se nacte znovu
         try:
             webbrowser.open(url)

@@ -168,6 +168,13 @@ The left menu has ten items. Pages that belong together share one and switch by 
   Monument and uploads them, once or automatically every 15 minutes while it runs. Files are matched by content,
   so a photo that is already there under another name is not uploaded again, and one you deleted on the Monument
   does not come back by itself. Files on the computer are only read, never changed
+- **Backup check** – *Backup and copies > Backup check* compares your part of the library with another copy of the photos, a folder or a
+  disk this computer can see, and lists what is missing there, what is probably damaged and what is there only as another version,
+  such as the original from before a date fix, a rotation or video compression. It only reads the copy, never changes it, and asks the Monument
+  for nothing but thumbnails of the listed items. Photos are matched by content (SHA-1). For most videos the device keeps no fingerprint of the content, so only the
+  name and size can be confirmed, and the page says so. Damage is reported only when the file itself shows it: empty, cut off, zeros, or content that changed since the last check
+  while the file date did not. Reading a large disk takes hours; it has low priority, continues after a restart or when the disk comes back,
+  files already read are not read again, and with night mode on it reads only at night unless you say otherwise. Results are in `cache/copies/`
 - **Video compression** – shrinks large videos to HEVC on an NVIDIA graphics card (needs [ffmpeg](https://ffmpeg.org);
   on Windows Studio can download it). You compare both versions and confirm; only then is the new one uploaded and
   the original moved to the trash

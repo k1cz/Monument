@@ -103,6 +103,39 @@ class CleanupTest {
     }
 
     @Test
+    fun `copies of a video are found by length and picture, whenever they are from`() {
+        fake.call("jpegs")
+        fun video(id: Int, taken: String?, length: Double, scene: Int?, moved: Int = 0, vararg more: Pair<String, Any?>) {
+            scene?.let { scenes[id] = Triple(it, moved, false) }
+            fake.call("photo", id, taken, kw = mapOf("type" to 2, "duration" to length, "width" to 1920, "height" to 1080, "filesize" to 9000 - id, "checksum" to "c$id",
+                "filename" to "v$id.mp4") + more)
+        }
+        video(1, "2024-05-01 10:00:00", 30.0, 1)
+        video(2, "2024-05-01 10:00:01", 30.1, 1, 1)                                                     // made smaller, of the same moment
+        video(3, "2025-07-01 08:00:00", 30.2, 1, 0, "width" to 480, "height" to 848)                    // sent by WhatsApp, upright in the catalog
+        video(4, "2024-05-01 10:00:00", 31.0, 1)                                                        // of another length, nobody has to look
+        video(5, "2022-05-01 10:00:00", 30.05, 6, 40)                                                    // as long, another picture
+        video(6, "2023-01-01 10:00:00", 8.0, null, 0, "filename" to "a.mp4", "filesize" to 5)           // the same file with another checksum
+        video(7, "2023-01-01 10:00:00", 8.0, null, 0, "filename" to "a.mp4", "filesize" to 5)
+        catalog.sync(device)
+        assertEquals(listOf(listOf(6L, 7L)), cleanup.suggestions(null).copies.ids())
+        compare(2025)
+        assertEquals(setOf(1, 2, 3, 5), asked.toSet())
+        assertEquals(4, asked.size)
+        val s = cleanup.suggestions(null)
+        assertEquals(4 to 4, s.compared to s.comparable)
+        val (far, same) = s.copies.sortedBy { it.items[0].id }
+        assertEquals(listOf(1L, 2L, 3L), far.items.map { it.id })
+        assertEquals(Triple(false, false, setOf(2L, 3L)), Triple(far.same, far.sure, far.extra))
+        assertEquals(Triple(true, true, setOf(7L)), Triple(same.same, same.sure, same.extra))
+        // a group belongs to the year of the one to keep
+        assertEquals(listOf(listOf(1L, 2L, 3L)), cleanup.suggestions(2024).copies.ids())
+        assertEquals(emptyList(), cleanup.suggestions(2025).copies)
+        Actions(device, catalog).trash(listOf(3))
+        assertTrue(cleanup.suggestions(2024).copies.single().run { sure && extra == setOf(2L) })
+    }
+
+    @Test
     fun `what took a video is told by its name and the photos around it`() {
         fun shot(id: Long, name: String, at: Long?, camera: String? = null) = Makers.Shot(id, name.endsWith("mp4"), name, camera, at)
         val photos = (0 until 6).map { shot(100L + it, "IMG_20240501_10000$it.jpg", 1000L + it, "Pixel 8") } +

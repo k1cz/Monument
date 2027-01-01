@@ -64,6 +64,8 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   combines with who is in it: no one you have named, no face at all, or a face without a name. The groups are a guess and
   "no one named" also holds landscapes and food, so nothing is preselected; favorites and album photos are skipped by
   **Select all**
+- **Videos that are there twice** – smaller or re-sent copies of a video are found by length, shape and thumbnail and listed among the near-identical ones,
+  with a filter for photos or videos. Copies from different dates are never preselected
 - **Fix dates** – finds your photos with no date or an impossible one (reset camera clock, future, too old for a digital
   camera) and offers similar photos that do have a date: near-identical and similar ones by the Clean-up fingerprints,
   neighboring file numbers and, if the content search index exists, similar content. The date is filled in from the file

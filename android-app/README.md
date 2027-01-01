@@ -27,6 +27,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   without anyone you have named (what is in a photo is told by Monument Studio, the rest the app knows by itself). Filters by year, month, kind of groups
   and the device that took a video. Photos taken within 10 seconds of each
   other are compared by their thumbnails when asked for. Nothing is chosen without the user and everything goes to the trash only
+- **Videos that are there twice**, under *Same* in Clean-up with a filter for photos or videos: identical files, and copies made smaller or sent by a
+  messenger, told by their length and thumbnail. Copies from different times are marked and never selected in bulk
 - **Faces**, on top of the People tab: groups of similar faces without a name, one after another, to be named, joined to somebody or put aside
   ("I don't know them", which can be taken back and is shared with Studio both ways; "Throw away" does the same and only the app keeps those apart); suggestions to confirm or refuse; and single faces nobody
   has, also the refused ones. A page of a person offers their suggestions and **Add more faces**. Another photo can be chosen for a person.
@@ -106,7 +108,7 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   After you confirm, Android asks once more and keeps the files in its trash for 30 days; needs Android 11 (`ClutterScreen.kt`)
 - Czech and English
 
-Copies from different times and everything else that needs the PC stay in Monument Studio for now.
+Copies of photos from different times and everything else that needs the PC stay in Monument Studio for now.
 Search, memories, trips and the map are worked out in the phone from its copy of the catalog and ask the device nothing. A copy made by a version
 before 0.5 lacks places and things in photos, so the device's log is read once more after the update, in the background, one page at a time.
 

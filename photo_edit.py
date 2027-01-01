@@ -6,6 +6,7 @@ Obrazek pocita stranka (photo_edit.js), nahled i ulozeny soubor tedy vznikaji st
 open()    stahne original do pracovni slozky, HEIC prevede pomocny proces
 cut()     necha v ai-env najit popredi (edit_worker.py), vysledkem je maska mask.png
 erase()   necha v ai-env domalovat zacmarana mista; vysledkem je zaplata patch_<cislo>.png, kterou na fotku polozi stranka
+stamps()  necha najit razitko telefonu nebo vypalene datum; vysledkem jsou tahy pro gumu (stamp_find.py)
 redraw()  necha v ai-env fotku prekreslit podle zadani slovy; vysledkem je taky zaplata, jen pres celou fotku
 color()   necha v ai-env obarvit cernobilou fotku; zaplata pres celou fotku, kresba zustava z originalu
 layer()   prevezme od stranky preostrenou fotku, aby AI pocitala z ni; je to zaplata pres celou fotku
@@ -19,12 +20,13 @@ import ai_env
 import depth_photo
 import exif_write
 import pc_backup
+import photo_dates
 import qwen_edit
 from photo_repair import free_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(HERE, "edit_worker.py")
-PAGES = [os.path.join(HERE, n) for n in ("photo_edit.js", "portrait.js", "refocus.js")]
+PAGES = [os.path.join(HERE, n) for n in ("photo_edit.js", "portrait.js", "refocus.js", "stamps.js")]
 KEEP = 4                # tolik rozdelanych fotek muze byt otevrenych (stranka, dalsi okno, telefon)
 RAW = (".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf")
 AI = ("torch", "torchvision", "safetensors", "spandrel")
@@ -212,7 +214,7 @@ def place(app, c, phone):
         old = [JOBS.pop(k) for k in [k for k, j in JOBS.items() if phone and j["phone"]]]
         old += [JOBS.pop(k) for k in list(JOBS)[:max(0, len(JOBS) - KEEP + 1)]]
         jid = secrets.token_hex(8)     # cizi telefon ho nema jak uhodnout
-        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "redraw": None, "color": None, "paint": None,
+        job = JOBS[jid] = {"id": jid, "row": c, "dir": os.path.join(root, jid), "load": {"phase": "load"}, "cut": None, "erase": None, "stamps": None, "redraw": None, "color": None, "paint": None,
                            "patches": {}, "cut_after": [], "stop": False,
                            "busy": 0, "closed": False, "proc": None, "phone": phone, "edited": False, "rotate": 0, "wide": False, "depth": False, "mime": ""}
         os.makedirs(job["dir"])
@@ -237,7 +239,7 @@ def close(jid):
 
 
 def working(job):
-    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "redraw", "color", "paint"))
+    return any((job[k] or {}).get("phase") not in OVER for k in ("cut", "erase", "stamps", "redraw", "color", "paint"))
 
 
 def ready(job, after):
@@ -315,6 +317,35 @@ def erase(job, raw, after=None):
     return patch("erase", job, after, strokes=strokes(raw))
 
 
+def stamps(app, job, after=None):
+    """Necha na fotce najit razitko. K vypalenemu datu prida, jestli ho fotka v Monumentu potrebuje (chybi ji, nebo je podezrele)."""
+    after = ready(job, after)
+    if not ai_env.ai_ready("rapidocr"):
+        raise EditError("Lokální AI není nainstalovaná")
+    with LOCK:
+        if working(job):
+            raise EditError("Počkej, až doběhne předchozí výpočet")
+        job["stamps"], job["stop"] = {"phase": "wait", "part": 0}, False
+
+    def work():
+        got = {}
+        for msg in spawn("stamps", job, rotate=job["rotate"], after=after):
+            if msg.get("phase") == "done":
+                got = msg
+            elif msg.get("phase"):
+                job["stamps"] = {"phase": msg["phase"], "part": msg.get("part", 0)}
+        undated = False
+        if got.get("dates") and job["row"]:
+            try:
+                rows, bad, *_ = photo_dates.view(app)
+                undated = job["row"]["id"] in bad and not photo_dates.held(rows[job["row"]["id"]])
+            except photo_dates.DateError:
+                pass
+        job["stamps"] = dict(got, undated=undated)
+    background(job, work, "stamps")
+    return {"ok": True}
+
+
 def redraw(job, text, keep=True, after=None, model=None):
     """Necha fotku prekreslit podle zadani. keep = popredi zustane z puvodni fotky; kazdy pokus vyjde trochu jinak."""
     text = re.sub(r"\s+", " ", text).strip() if isinstance(text, str) else ""
@@ -384,13 +415,24 @@ def picture(job, kind, n=None):
 
 
 # ======================= ulozeni kopie =======================
+def taken(app, c):
+    """Kdy fotka vznikla. Datum mohl clovek opravit, az kdyz byla otevrena, nebo ceka jen ve Studiu."""
+    with app.LOCK:
+        now = app.CAT.tables["content"].get(c.get("id")) if app.CAT else None
+        c = dict(now) if now and now.get("checksum") == c.get("checksum") else c
+    try:
+        return photo_dates.true_time(app, c)
+    except photo_dates.DateError:       # dates.json je poskozeny
+        return app.shot_time(c)
+
+
 def dress(app, job, raw):
     """Hotovy JPEG s EXIF originalu; datum a misto doplni nebo opravi katalog Monumentu."""
     c = job["row"]
     if job["mime"] == "image/jpeg":
         with open(os.path.join(job["dir"], "source.jpg"), "rb") as f:
             raw = exif_write.carry(raw, f.read())
-    when, pos = app.shot_time(c), (c["geo_lat"], c["geo_lon"]) if c.get("geo_lat") and c.get("geo_lon") else None
+    when, pos = taken(app, c), (c["geo_lat"], c["geo_lon"]) if c.get("geo_lat") and c.get("geo_lon") else None
     if when is not None and exif_write.taken(raw) == time.strftime("%Y:%m:%d %H:%M:%S", time.gmtime(when)):
         when = None         # datum uz sedi, at zustanou i zlomky sekund a pasmo
     return raw if when is None and pos is None else exif_write.stamp(raw, when, pos)
@@ -409,8 +451,8 @@ def save(app, q, raw):
         raw = dress(app, job, raw)
     base = re.sub(r"_(upraveno|edited)$", "", os.path.splitext(app.safe_name(c.get("filename"), c["id"]))[0])
     name = base + ("_edited" if q.get("lang") == "en" else "_upraveno") + ext
-    taken = app.shot_time(c)
-    wall = None if taken is None else time.mktime(time.gmtime(taken)[:8] + (-1,))
+    shot = taken(app, c)
+    wall = None if shot is None else time.mktime(time.gmtime(shot)[:8] + (-1,))
     if to == "folder":
         path = free_path(folder, name)
         try:
@@ -450,7 +492,7 @@ def get(app, path, q):
         return "text/javascript; charset=utf-8", "\n".join(parts)
     if path == "/api/edit_status":
         job = find(q.get("job"))
-        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "redraw", "color", "paint", "edited", "rotate", "wide", "depth")}
+        return "application/json", {k: job[k] for k in ("load", "cut", "erase", "stamps", "redraw", "color", "paint", "edited", "rotate", "wide", "depth")}
     if path == "/api/edit_image":
         return picture(find(q.get("job")), q.get("kind"), q.get("n"))
     return None
@@ -468,6 +510,8 @@ def post(app, path, p):
         return cut(find(p.get("job")), p.get("after"))
     if act == "erase":
         return erase(find(p.get("job")), p.get("strokes"), p.get("after"))
+    if act == "stamps":
+        return stamps(app, find(p.get("job")), p.get("after"))
     if act == "redraw":
         return redraw(find(p.get("job")), p.get("text"), p.get("keep"), p.get("after"), p.get("model"))
     if act == "color":

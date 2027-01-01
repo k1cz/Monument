@@ -139,6 +139,11 @@ The left menu has ten items. Pages that belong together share one and switch by 
   lens, make it black and white, replace it with a color or another photo, or save the cut-out as a PNG. AI only finds where the
   foreground is and a brush corrects it; the people themselves are never redrawn.
   **Eraser** (same install): brush over a stranger, a wire or a date stamp and AI fills the place in from its surroundings; everything else stays as it was.
+  **Find the stamp** in the eraser brushes over a phone name, a burned-in date or an app label by itself; check it and press Erase. If the
+  Monument does not know the right date, the date in the picture is offered first. **Clean-up > Stamps in photos** lists such photos
+  from your library and goes through them one by one; each copy is saved only when you press the button and the original stays.
+  Watermarks that protect someone else's work (previews, photo banks, signatures, web addresses) and labels saying a picture was made
+  with AI are left out.
   **Paint**: a brush with any color and size, undo and an eraser for the paint, no AI needed. With the local AI, a rough painting (a boat on a lake, a hat) can be turned into
   a real thing that fits the photo, best with a few words about what it is; only the painted place changes.
   **Text** (same install): write what should change, in Czech or English (*make it winter*, *turn it into a watercolor*), and AI redraws the photo on your
@@ -273,7 +278,7 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `best.json`, `marks.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `best.json`, `marks.json`, `stamps.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
 - **Restart Studio** in the same place does the same without changing the version.
@@ -408,6 +413,8 @@ The eraser fills the brushed area in with [LaMa](https://github.com/advimman/lam
 use, SHA-256 checked; the weights were compared with the authors' own release). LaMa works on a shrunken copy, where it is at its best, and
 the fine texture and grain are then copied from similar places of the same photo at full resolution (`erase_fill.py`). Only the brushed pixels
 are replaced. With too little free memory on the graphics card it runs on the processor.
+Stamps in the library are found from the text that content search has already read (`stamps.py`), so the device is not asked for anything.
+Their exact place is read from the opened photo with the same text recognition (`stamp_find.py`). What you decided is kept in the git-ignored `stamps.json`.
 Editing by text uses [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0, 16 GB with its language model,
 downloaded from huggingface.co on first use, SHA-256 checked, an interrupted download continues). The weights stay in RAM and go to the card one block at
 a time, so the card does not need room for the whole model. Large intermediate results are computed in strips that wait in RAM, so about 3 GB free on the card is enough. With less, a smaller picture is drawn (1 or 0.6 megapixels) and Studio says so. It takes about 14 GB of RAM and one to two minutes per edit on an RTX 5060. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer
@@ -437,7 +444,7 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 device and needs no graphics card.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

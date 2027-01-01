@@ -6,6 +6,7 @@ stahnou vahy modelu.
     python edit_worker.py decode zadani.json     source.heic -> source.jpg
     python edit_worker.py cut    zadani.json     source.jpg -> mask.png (bila = popredi, cerna = pozadi)
     python edit_worker.py erase  zadani.json     source.jpg a tahy stetcem -> patch_<cislo>.png (domalovana mista, jinak pruhledno)
+    python edit_worker.py stamps zadani.json     source.jpg -> tahy gumy pres razitko telefonu nebo vypalene datum
     python edit_worker.py redraw zadani.json     source.jpg a zadani slovy -> patch_<cislo>.png (cela fotka, pripadne bez popredi)
     python edit_worker.py color  zadani.json     cernobila source.jpg -> patch_<cislo>.png (cela fotka v barvach)
     python edit_worker.py paint  zadani.json     source.jpg a hruba malba -> patch_<cislo>.png (skutecna vec misto malby)
@@ -111,6 +112,14 @@ def erase(job):
     patch = np.dstack((out, hole * np.uint8(255)))[y:y1, x:x1] * hole[y:y1, x:x1, None]
     Image.fromarray(patch).save(os.path.join(job["dir"], "patch_{}.png".format(job["id"])), compress_level=1, icc_profile=icc)
     base.say(phase="done", x=x, y=y, w=x1 - x, h=y1 - y, W=im.width, H=im.height)
+
+
+def stamps(job):
+    """Cte procesor, na kartu se neceka."""
+    import stamp_find
+    im, _ = patched(job)
+    base.say(phase="run", part=0)
+    base.say(phase="done", **stamp_find.find(im))
 
 
 def foreground(im, path):
@@ -255,4 +264,4 @@ def paint(job):
 
 
 if __name__ == "__main__":
-    base.main({"decode": decode, "cut": cut, "erase": erase, "redraw": redraw, "color": color, "paint": paint}, "Výpočet se nepovedl: {}")
+    base.main({"decode": decode, "cut": cut, "erase": erase, "stamps": stamps, "redraw": redraw, "color": color, "paint": paint}, "Výpočet se nepovedl: {}")

@@ -151,7 +151,8 @@ def names(path):
 class Share:
     """settings() vrati {"path", "user", "secret"} z nastaveni Studia."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, gate=lambda: None):
+        self.gate = gate        # vyhodi chybu, kdyz ma mit zarizeni klid
         self.settings, self.signed, self.lock = settings, None, threading.Lock()
 
     def connect(self):
@@ -202,6 +203,7 @@ class Share:
         """Slozka, ze ktere si Monument sam zarazuje nove soubory."""
         if not self.settings().get("on"):
             raise ShareError("Síťová složka je vypnutá")
+        self.gate()
 
         def work():
             self.connect()
@@ -216,6 +218,7 @@ class Share:
             sent = 0
             try:
                 while sent < size:
+                    self.gate()
                     if stop():
                         raise InterruptedError
                     part = memoryview(src.read(min(WRITE, size - sent)))
@@ -285,6 +288,7 @@ class Share:
         muzou mit i dva ruzne soubory a podle prectene kopie se pak original vyhazuje do kose."""
         if not name or name != ntpath.basename(name) or name in (".", ".."):
             raise ShareError("Soubor v síťové složce není")
+        self.gate()
         gone = threading.Event()
 
         def work():
@@ -304,6 +308,7 @@ class Share:
 
     def open(self, path, start=0, stop=lambda: False, failed=lambda: None):
         def part(headers, timeout):
+            self.gate()
             a, b = map(int, re.fullmatch(r"bytes=(\d+)-(\d+)", headers["Range"]).groups())
             raw, total = limited(lambda: read_range(path, a, b - a + 1), timeout, stop)
             if not raw:

@@ -43,6 +43,7 @@ import fresh_video
 import compress_checks
 import video_compress
 import video_source
+import watchdog
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, FileBody, name_key
 from tag_names import TAG_CS
@@ -133,10 +134,18 @@ class DeviceHealth:
 
     def __init__(self):
         self.lock, self.up, self.failing, self.outage = threading.Lock(), None, None, False
-        self.outages = 0
+        self.outages, self.held = 0, False
+
+    def hold(self, on):
+        """Hlidac (watchdog.py) potvrdil vypadek, nebo jeho konec; mezi tim ojedinela odpoved nic neznamena."""
+        self.held = False
+        self.note(not on)
+        self.held = on
 
     def note(self, ok):
         with self.lock:
+            if self.held:
+                return
             now = time.monotonic()
             if not ok:
                 self.failing = self.failing or now
@@ -155,7 +164,8 @@ class DeviceHealth:
     def forget(self):
         """Pocitac spal, takze o poslednich minutach zarizeni nikdo nic nevi."""
         with self.lock:
-            self.up = self.failing = None
+            if not self.held:
+                self.up = self.failing = None
 
     def had_outage(self):
         """Neodpovida, nebo mela vypadek od spusteni Studia?"""
@@ -164,6 +174,13 @@ class DeviceHealth:
 
 
 HEALTH = DeviceHealth()
+WATCH = watchdog.Watchdog(sys.modules[__name__])
+
+
+def dev_silent(why=""):
+    """Zarizeni neodpovedelo, nebo odpoved nedosla cela."""
+    HEALTH.note(False)
+    WATCH.note(False, why)
 
 
 class InTurn:
@@ -191,11 +208,13 @@ def may_start(asked):
     """Smi dlouha prace zatizit zarizeni? Stejne cekani jako u hledani podle obsahu: samo se pokracuje, az kdyz je
     zarizeni chvili v poradku. Co clovek prave zadal (asked), zacne hned, pokud zarizeni nemelo vypadek.
     Pred restartem kvuli aktualizaci uz se nic noveho nezacina."""
-    return not updates.held() and ( ai_search.settled() or (asked and not HEALTH.had_outage()))
+    return not updates.held() and not WATCH.holds() and (ai_search.settled() or (asked and not HEALTH.had_outage()))
 
 
 def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
-    """Otevre spojeni a vrati response; HTTP chyby vyhazuje jako HTTPError."""
+    """Otevre spojeni a vrati response; HTTP chyby vyhazuje jako HTTPError a kdyz zarizeni
+    odpociva po vypadku, DevicePaused."""
+    WATCH.gate()
     h = dev_headers()
     h.update(extra_headers or {})
     data = None
@@ -211,24 +230,36 @@ def dev_open(path, method="GET", body=None, extra_headers=None, timeout=30):
         data = b""
     req = urllib.request.Request(dev_url(path), data=data, headers=h, method=method)
     what, start = "Monument {} {}".format(method, path), time.monotonic()
+    call = WATCH.begin("{} {}{}".format(method, studio_log.shape(re.sub(r"^/?v2/", "", path)), "".join(re.findall(r"[?&](size=\w+)", path)).replace("size=", " ")), method, body.length if isinstance(body, FileBody) else len(data or b""))
     try:
         with studio_log.watch(what, studio_log.SLOW_DEVICE):
             r = urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX)
     except urllib.error.HTTPError as e:
         studio_log.note("device", "{}: HTTP {}".format(what, e.code), (studio_log.shape(what), e.code))
-        HEALTH.note(e.code not in (502, 503, 504))
-        raise
+        WATCH.end(call, e.code)
+        if e.code in (502, 503, 504):
+            dev_silent("HTTP {}".format(e.code))
+            raise
+        HEALTH.note(True)
+        WATCH.note(True)
+        if e.code == 401 or WATCH.mine():
+            raise
+        raise WATCH.http_error(e) from None
     except Exception as e:
+        WATCH.end(call, 0)
         studio_log.note("device", "{}: no answer after {:.1f} s, {}".format(what, time.monotonic() - start, e),
                         studio_log.shape(what))
-        HEALTH.note(False)
+        dev_silent(e)
         raise
+    WATCH.end(call, r.status, int(r.headers.get("Content-Length") or 0))
     HEALTH.note(True)
+    WATCH.note(True)
     return r
 
 
 def dev_request(path, method="GET", body=None, timeout=30, extra_headers=None):
     """Vrati (status, headers_dict, bytes). Status 0 = zarizeni neodpovedelo."""
+    r = None
     try:
         try:
             r = dev_open(path, method, body, extra_headers, timeout)
@@ -240,9 +271,13 @@ def dev_request(path, method="GET", body=None, timeout=30, extra_headers=None):
             if hdrs.get("content-encoding", "").lower() == "gzip":
                 raw = gzip.decompress(raw)
             return r.status if hasattr(r, "status") else r.code, hdrs, raw
+    except watchdog.DevicePaused as e:
+        return 0, {}, json.dumps({"message": str(e)}).encode()
     except Exception as e:
         if not isinstance(e, urllib.error.URLError):    # odpoved zacala a nedosla cela; ostatni uz zapsal dev_open
             studio_log.note("device", "Monument {} {}: {!r}".format(method, path, e), (studio_log.shape(path), type(e)))
+            if r is not None:
+                WATCH.note(False, repr(e), True)
         return 0, {}, json.dumps({"message": "Zařízení neodpovídá: {}".format(e)}).encode()
 
 
@@ -524,7 +559,7 @@ def dev_retry(path, attempts=5):
         st, data = dev_json(path, timeout=60)
         if st == 200:
             return data
-        if 400 <= st < 500:
+        if 400 <= st < 500 or WATCH.holds():
             break
         if i < attempts - 1:
             time.sleep(min(2 ** i, 10))
@@ -2257,7 +2292,7 @@ def fetch_thumb(cid, kind, scan, gone):
     with SCAN_SLOTS if scan else contextlib.nullcontext(), THUMB_SLOTS:
         if gone and gone():         # prohlizec mezitim odroloval jinam
             return 0, {}, b""
-        if REST.resting():
+        if REST.resting() or WATCH.holds():
             raise DeviceDown()
         st, hd, raw = dev_request(image_path(cid, "tn") if kind == "tn" else "v2/{}/{}/thumbnail".format(kind, cid),
                                   timeout=15)       # bezne odpovi do 0,2 s, zahlcene vubec
@@ -2271,10 +2306,10 @@ def open_original(cid, start=0, end=None, stop=lambda: False):
     """Original po malych kouscich; velky soubor v jednom kuse zarizeni zahlti."""
     return original_read.OriginalReader(lambda headers, timeout: dev_open(
         image_path(cid, "orig"), extra_headers=headers, timeout=timeout), start, end, stop,
-        lambda: HEALTH.note(False))
+        dev_silent)
 
 
-SHARE = share_read.Share(lambda: CONFIG.get("share") or {})
+SHARE = share_read.Share(lambda: CONFIG.get("share") or {}, WATCH.gate)
 
 
 def open_from_share(cid, start=0, stop=lambda: False):
@@ -2290,7 +2325,7 @@ def open_from_share(cid, start=0, stop=lambda: False):
     when = shot_time(c)
     path = SHARE.find(c.get("filename"), c.get("filesize") or 0, user, camera and camera_name(camera),
                       when is not None and time.gmtime(when).tm_year, piece, stop)
-    return SHARE.open(path, start, stop, lambda: HEALTH.note(False))
+    return SHARE.open(path, start, stop, dev_silent)
 
 
 def own_rows(fresh):
@@ -2308,6 +2343,7 @@ def original_piece(cid, start, size):
 QUICK = quick_import.QuickImport(os.path.join(CACHE_DIR, "quick_import.json"), SHARE, own_rows, original_piece,
                                  lambda cid: run_op({"op": "trash", "ids": [cid]}))
 pc_backup.LARGE = QUICK.send
+pc_backup.HOLD = WATCH.wait
 
 
 def share_save(p):
@@ -2539,14 +2575,18 @@ def export_save(r, part, job):
 
 
 def export_retry(cid, job, by_month, used):
-    for n in range(1, EXPORT_TRIES + 1):
+    n = outages = 0
+    while True:
+        n += 1
         try:
+            if WATCH.wait(lambda: job["cancel"]) and n > 1:
+                n, outages = 1, outages + 1
             return export_one(cid, job, by_month, used)
         except InterruptedError as e:
             raise ExportStop() from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             gone = isinstance(e, urllib.error.HTTPError) and e.code < 500
-            if gone or n == EXPORT_TRIES or job["cancel"]:
+            if gone or n >= EXPORT_TRIES and (outages or not WATCH.holds()) or job["cancel"]:
                 raise
             time.sleep(2 * n)
 
@@ -2786,8 +2826,12 @@ def backup_send(path, headers, body, method=None):
             st = r.code
         if path == "v2/content/chunk":
             time.sleep(1)       # velke soubory jdou po 10 MB, at si zarizeni mezi nimi odpocine
+    except watchdog.DevicePaused as e:
+        raise BackupError(str(e)) from e
     except (OSError, http.client.HTTPException) as e:
         raise BackupError("Zařízení neodpovídá: {}".format(e))
+    if st < 400:
+        WATCH.heard(raw[:4096].decode("utf-8", "replace"))
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
@@ -3121,7 +3165,7 @@ class Handler(BaseHTTPRequestHandler):
     def _stream(self, cid, size, download, bulk=False):
         """Preposle soubor po castech; Range kvuli pretaceni videa. bulk = hromadne cteni na pozadi: deli se
         o omezeni s porovnavanim nahledu a kdyz zarizeni mlci, dostane 503."""
-        if bulk and REST.resting():
+        if bulk and (REST.resting() or WATCH.holds()):
             return self._send(503, b"", "text/plain")
         rng = self.headers.get("Range")
         if size == "orig":
@@ -3232,7 +3276,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/device":
             return self._send(200, device_info())
         if p == "/api/status":
-            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief(), night=night.brief()))
+            return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief(), night=night.brief(),
+                                         guard=WATCH.brief()))
         if p == "/api/catalog":
             if CAT is None:
                 return self._send(200, {"ready": False})
@@ -3367,7 +3412,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
-            or night.get(p) or motion_store.get(app, p, q)
+            or night.get(p) or watchdog.get(app, p) or motion_store.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -3410,10 +3455,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, p, payload):
         if p == "/api/config":
+            was = CONFIG["host"], CONFIG["port"]
             for k in ("host", "port", "clid", "auth", "serial", "lang"):
                 if payload.get(k):
                     CONFIG[k] = payload[k].strip() if isinstance(payload[k], str) else payload[k]
             write_atomic(CONFIG_FILE, json.dumps(CONFIG))
+            if was != (CONFIG["host"], CONFIG["port"]):
+                WATCH.reset()
             return self._send(200, {"ok": True})
         if p == "/api/share":
             return self._send(200, share_save(payload))
@@ -3502,7 +3550,7 @@ class Handler(BaseHTTPRequestHandler):
         done = (photo_repair.post(app, p, payload) or photo_edit.post(app, p, payload) or photo_dates.post(app, p, payload) or collage.post(app, p, payload)
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
-                or night.post(p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
+                or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3862,6 +3910,7 @@ input::placeholder{color:#7f8798}
       <button id="syncBtn">Synchronizovat</button>
     </header>
     <div class="note" id="note" hidden></div>
+    <div class="note" id="guardNote" hidden></div>
     <div class="note" id="nightNote" hidden></div>
     <nav class="tabs" id="tabs" hidden></nav>
     <div class="tools" id="tools">
@@ -6040,7 +6089,8 @@ async function poll(){
   try{
     const s=await api('/api/status'),n=$('#note');
     if(s.build!==BUILD)STALE=true;
-    window.updateSeen?.(s.update);window.nightSeen?.(s.night);
+    window.updateSeen?.(s.update);window.nightSeen?.(s.night);window.guardSeen?.(s.guard);
+    if(s.guard&&s.guard.state!=='ok')s.error=null;
     if(STALE&&freshen()||window.LOST&&mend())return;
     if(DOWN){DOWN=false;if(!$('#page').hidden&&!$('#page').innerText.trim())render();}
     const pct=s.target?Math.floor(100*s.tid/s.target):0;
@@ -6111,6 +6161,7 @@ if(LANG==='en'){
 <script src="/file_fix.js" onerror="LOST=true"></script>
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
+<script src="/guard.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
 <script src="/fresh.js" onerror="LOST=true"></script>
 <script src="/compress_checks.js" onerror="LOST=true"></script>
@@ -6143,6 +6194,10 @@ def auto_sync():
     """Prubezne dotahuje zmeny (nove fotky z telefonu apod.). Kdyz zarizeni neodpovida, zkousi to cim dal rideji."""
     wait = SYNC_EVERY
     while True:
+        if WATCH.holds():       # hlidac se pta sam; jak zarizeni pusti, zmeny se dotahnou hned
+            wait = SYNC_EVERY
+            time.sleep(5)
+            continue
         if CONFIG["clid"] and CONFIG["auth"] and not SYNC_LOCK.locked():
             try:
                 sync(patient=False)
@@ -6201,6 +6256,7 @@ def main():
         print("Access from other devices does not answer in this version.")
         return 1            # spoustec vrati predchozi verzi; pri dalsim startu uz want neni a Studio nabehne i tak
     ai_search.start(url, CACHE_DIR, ai_items, HEALTH)
+    WATCH.start()
     threading.Thread(target=auto_sync, daemon=True).start()
     threading.Thread(target=auto_backup, daemon=True).start()
     get_compress().start()

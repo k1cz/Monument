@@ -243,7 +243,7 @@ class Link:
 def _status(link, p):
     st = ai_search.status()
     # podle qwen telefon pozna, ze si pro upravy textem smi vybrat i druhy model; je to pocet GB, ktere se k nemu jeste stahnou
-    return {"version": 1, "device": link.serial(), "search": {"describe": st["installed"], "done": st["done"]}, "qwen": qwen_edit.size()}
+    return {"version": 1, "device": link.serial(), "monument": link.app.WATCH.phone(), "search": {"describe": st["installed"], "done": st["done"]}, "qwen": qwen_edit.size()}
 
 
 def _find(link, p):
@@ -881,7 +881,7 @@ class Handler(BaseHTTPRequestHandler):
             with updates.working():
                 answer = POSTS[self.path](link, p)
             if few and self.path == "/link/status":     # otisk zarizeni ani pocet fotek mu nic nejsou
-                answer = dict(answer, device="", search=dict(answer["search"], done=0), edits=True)
+                answer = dict(answer, device="", monument={}, search=dict(answer["search"], done=0), edits=True)
             if link.server is self.server and link.knows(key):      # hledani trva, telefon mohl byt mezitim odpojeny
                 self._send_file(answer) if isinstance(answer, File) else self._send(200, answer)
             else:

@@ -3,6 +3,7 @@ backup.json
 dates.json
 turns.json
 night.json
+guard.json
 phones.json
 phone_link.pem
 web_access.json

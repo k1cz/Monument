@@ -15,7 +15,7 @@ class PhoneLinkTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         for name in ("FILE", "CERT"):
             self.patch(pl, name, os.path.join(tmp.name, name))
-        self.app = types.SimpleNamespace(write_atomic=ms.write_atomic, CONFIG={"serial": "S1", "auth": "tajny-klic"},
+        self.app = types.SimpleNamespace(write_atomic=ms.write_atomic, WATCH=ms.WATCH, CONFIG={"serial": "S1", "auth": "tajny-klic"},
                                          local_ips=lambda: ["10.0.0.7", "192.168.1.5"])
         self.link = self.make()
         self.texts = []
@@ -652,7 +652,8 @@ class PhoneLinkTest(unittest.TestCase):
         key = self.pair()
         self.patch(pl.ai_search, "status", lambda: {"installed": True, "done": {"look": [3, 5]}, "error": "C:\\x"})
         self.assertEqual(self.ask("/link/status", {}, key)[1],
-                         {"version": 1, "device": hashlib.sha256(b"S1").hexdigest(), "search": {"describe": True, "done": {"look": [3, 5]}}, "qwen": pl.qwen_edit.size()})
+                         {"version": 1, "device": hashlib.sha256(b"S1").hexdigest(), "search": {"describe": True, "done": {"look": [3, 5]}}, "qwen": pl.qwen_edit.size(),
+                          "monument": {"state": "ok"}})
         for bad in (None, "x", "á", key[:-1]):
             self.assertEqual(self.ask("/link/status", {}, bad.encode().decode("latin-1") if bad else None)[0], 401)
         for path in ("/", "/api/config", "/api/phone_code", "/api/img?id=1", "/link/../api/config"):

@@ -163,6 +163,18 @@ class Watchdog:
             return True
         return False
 
+    def told(self):
+        """Telefon poslal fotku primo do Monumentu a ten mu odpovedel, ze nema disk. Studio by o tom samo nevedelo."""
+        if not self.on:
+            return
+        with self.cond:
+            if self.state in ("ok", "suspect"):
+                self._trip("storage", "storage", "A phone was refused: no volume available")
+            elif self.state == "check":
+                self._down("storage")
+            else:
+                self.event["kind"] = "storage"
+
     def http_error(self, e):
         """Precte telo chyby a vrati stejnou chybu, ze ktere si ho volajici precte znovu."""
         raw = e.read()

@@ -22,6 +22,7 @@ import app.homephotos.core.Line
 import app.homephotos.core.Patch
 import app.homephotos.core.Shelf
 import app.homephotos.core.State
+import app.homephotos.core.Studio
 import app.homephotos.core.Style
 import app.homephotos.core.Tint
 import app.homephotos.core.TripChoice
@@ -248,6 +249,96 @@ class HomeTest {
         assertNull(home.backup.value.trouble)
         work()
         assertEquals(mapOf(State.SAFE to 1), counts)
+    }
+
+    private fun join(studio: FakeStudio) {
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+    }
+
+    @Test
+    fun `backup waits while Studio says that the device is down and goes on by itself`() = FakeStudio().use { studio ->
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        join(studio)
+        studio.call("""{"monument": {"state": "check", "kind": "silent", "since": 1}}""")
+        work()
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        assertEquals(Trouble.WATCHED to Home.OWED_ALL, home.watched.value to home.owed)
+        assertEquals(1, androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork("again").get().size)     // it asks again later
+        // what the user paused is not let go by Studio
+        home.pause()
+        studio.call("""{"monument": {"state": "ok"}}""")
+        assertEquals(true, home.askStudio())
+        assertNull(home.watched.value)
+        work()
+        assertEquals(true, home.paused)
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        home.resume()
+        // the phone learns of missing storage first, tells Studio and waits for its word
+        server.call("""["set", [], {"no_volume": true}]""")
+        work()
+        assertEquals(Trouble.WATCHED_STORAGE, home.watched.value)
+        assertEquals(true, home.halted)
+        server.call("""["set", [], {"no_volume": false}]""")
+        work()
+        assertEquals(mapOf(State.MISSING to 1), counts)
+        studio.call("""{"monument": {"state": "ok"}}""")
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+        assertEquals(0, home.owed)
+        assertEquals(false, home.halted)
+        studio.call("""{"monument": {}}""")     // it does not say
+        assertEquals(true, home.mayGo())
+    }
+
+    @Test
+    fun `Studio that is off does not hold the backup, but does not lift a stop of the phone either`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        FakeStudio().use {
+            join(it)
+            it.call("""{"monument": {"state": "down", "kind": "silent", "since": 1}}""")
+            work()
+            assertEquals(Trouble.WATCHED, home.watched.value)
+        }
+        server.call("""["set", [], {"no_volume": true}]""")
+        work()
+        assertNull(home.watched.value)
+        assertEquals(Trouble.NO_STORAGE, home.backup.value.trouble)
+        server.call("""["set", [], {"no_volume": false}]""")
+        work()
+        assertEquals(mapOf(State.MISSING to 1), counts)
+        home.resume()
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+    }
+
+    @Test
+    fun `a running backup is cut short when Studio finds the device down`() = FakeStudio().use { studio ->
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1, 20_000_000)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        join(studio)
+        Home.ASK_STUDIO = 200
+        try {
+            server.call("""["set", [], {"slow": 0.3}]""")
+            val run = kotlin.concurrent.thread { home.backUp() }
+            while ((home.backup.value.progress?.sent ?: 0) < 1_000_000) Thread.sleep(20)
+            studio.call("""{"monument": {"state": "down", "kind": "storage", "since": 1}}""")
+            run.join(10_000)
+            assertEquals(false, run.isAlive)
+            assertEquals(Trouble.WATCHED_STORAGE to Home.OWED_ALL, home.watched.value to home.owed)
+            assertEquals(false, home.halted)
+            assertEquals(mapOf(State.MISSING to 1), counts)
+        } finally {
+            Home.ASK_STUDIO = 20_000
+        }
     }
 
     @Test

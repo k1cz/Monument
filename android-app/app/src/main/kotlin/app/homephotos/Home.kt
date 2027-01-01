@@ -17,6 +17,7 @@ import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
 import app.homephotos.core.Faces
 import app.homephotos.core.Freeing
+import app.homephotos.core.Health
 import app.homephotos.core.Journal
 import app.homephotos.core.Library
 import app.homephotos.core.LogShots
@@ -90,7 +91,8 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String,
     val redate = Redate(device, catalog, db)
 }
 
-enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED, NO_STORAGE }
+/** The last two come from Studio, which watches the device all the time. */
+enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED, NO_STORAGE, WATCHED, WATCHED_STORAGE }
 
 data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null,
                       /** Places and other details are being added to a copy made by an older version, in percent. */
@@ -121,6 +123,50 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     fun setStudio(p: StudioPairing?) {
         vault.saveStudio(p)
         studio.value = p?.let(::Studio)
+        hold(null)
+    }
+
+    /** What Studio says is wrong with the device. The backup waits and goes on by itself when Studio says that it is over. */
+    val watched = MutableStateFlow(Trouble.entries.find { it.name == prefs.getString("held", "") })
+
+    private fun hold(h: Trouble?) {
+        if (h != watched.value) journal.add("Studio: the Monument is ${when (h) { null -> "no longer held"; Trouble.WATCHED_STORAGE -> "without storage"; else -> "silent" }}")
+        held = h?.name.orEmpty()
+        watched.value = h
+    }
+
+    private fun heard(h: Health): Boolean {
+        val before = watched.value
+        hold(if (h.well) null else if (h.storage) Trouble.WATCHED_STORAGE else Trouble.WATCHED)
+        if (before == null || !h.well) return false
+        if (halted) {       // it was the same trouble, only the phone met it first
+            halted = false
+            link.value?.device?.wake()
+            _backup.update { it.copy(trouble = null) }
+        }
+        return true
+    }
+
+    /** True when Studio has just said that the trouble is over. What the user paused stays paused. Blocks. */
+    @Synchronized
+    fun askStudio() = studio.value?.health(pairing?.who?.serial.orEmpty())?.let(::heard) == true
+
+    /** Nothing stands in the way of sending. A Studio that does not answer is no reason to wait. Blocks. */
+    @Synchronized
+    fun mayGo(): Boolean {
+        val serial = pairing?.who?.serial.orEmpty()
+        val s = studio.value
+        val health = s?.health(serial) ?: if (watched.value != null) s?.health(serial) else null
+        if (health != null) heard(health) else if (!halted) hold(null)
+        return !halted && watched.value == null
+    }
+
+    /** What could not be sent because of the device: nothing, all, or only what was chosen by hand. */
+    var owed by Setting("owed", 0)
+        private set
+
+    private fun owe(chosen: Boolean) {
+        owed = if (chosen && owed != OWED_ALL) OWED_CHOSEN else OWED_ALL
     }
 
     /** Names and photos of trips and people added to photos are the same here and in Studio, the newer choice wins. False when Studio is too old for that. Blocks. */
@@ -168,6 +214,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         private set
     /** It was halted because the device said that it has no storage. */
     private var noStorage by Setting("no_storage", false)
+    /** The name of [watched], for the next start of the app. */
+    private var held by Setting("held", "")
     /** The user wants nothing to be sent for now, not even automatically. */
     var paused by Setting("paused", false)
         private set
@@ -185,9 +233,16 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             putInt("look_before", v.before.ordinal)
         }
 
-    private inner class Setting(private val name: String, private val default: Boolean) {
-        operator fun getValue(self: Any?, p: Any?) = prefs.getBoolean(name, default)
-        operator fun setValue(self: Any?, p: Any?, v: Boolean) = prefs.edit { putBoolean(name, v) }
+    private inner class Setting<T : Any>(private val name: String, private val default: T) {
+        @Suppress("UNCHECKED_CAST")
+        operator fun getValue(self: Any?, p: Any?): T = (prefs.all[name] ?: default) as T
+        operator fun setValue(self: Any?, p: Any?, v: T) = prefs.edit {
+            when (v) {
+                is Boolean -> putBoolean(name, v)
+                is Int -> putInt(name, v)
+                else -> putString(name, "$v")
+            }
+        }
     }
 
     val pairing get() = vault.load()
@@ -229,6 +284,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         context.noBackupFilesDir.resolve(Memories.DIR).deleteRecursively()
         if (MemoriesWidget.ids(context).isNotEmpty()) MemoriesWidget.draw(context, null, java.time.LocalDate.now())
         _backup.value = BackupStatus()
+        watched.value = null
     }
 
     // ---- work with the device; everything here blocks and belongs to a background thread ----
@@ -301,6 +357,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         l.backup.drop()
         cutShort()
         _backup.update { it.copy(progress = null) }
+        owed = 0
         journal.add("Backup: the queue was cancelled by the user")
         changed()
     }
@@ -315,8 +372,13 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     /** Returns null when a backup is already running or waits for the user. With [chosen] it sends only what was picked by hand. */
     fun backUp(send: Boolean = true, chosen: Boolean = false, stop: () -> Boolean = { false }): End? {
         val l = link.value ?: return null
-        if (send && halted) return null
+        if (busy.get() || send && paused && !chosen) return null
+        if (send && !mayGo()) {
+            owe(chosen)
+            return null
+        }
         if (!busy.compareAndSet(false, true)) return null
+        var guard: Guard? = null
         cut = false
         try {
             if (send && paused && !chosen) return null      // asked only now, so that a pause is never missed
@@ -326,6 +388,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             }
             _backup.update { it.copy(running = true, trouble = null, progress = null) }
             journal.add("Backup: " + if (send) "started" else "comparing")
+            if (send && (!chosen || owed == OWED_CHOSEN)) owed = 0
+            if (send && studio.value != null) guard = Guard()
             val picked = l.backup.chosen()
             val files: List<LocalFile> = phone.files(folders, picked)
             var last: Progress? = null
@@ -350,16 +414,43 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
                 noStorage = l.backup.error is NoStorage
                 halted = true
                 _backup.update { it.copy(trouble = if (noStorage) Trouble.NO_STORAGE else Trouble.HALTED) }
+                if (noStorage) studio.value?.refused(pairing?.who?.serial.orEmpty())?.let(::heard)
             } else if (end == End.UNREACHABLE || end == End.BROKE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
+            if (send && end != End.FINISHED && !leaving && (halted || watched.value != null)) owe(chosen)
             return end
         } catch (e: DeviceException) {
             journal.add("Backup: ended as ${trouble(e)}, HTTP ${e.status}")
             _backup.update { it.copy(trouble = trouble(e)) }
             return End.UNREACHABLE
         } finally {
+            guard?.end()
             _backup.update { it.copy(running = false) }
             busy.set(false)
             changed()
+        }
+    }
+
+    /** While files are being sent, Studio may find out that the device needs peace. */
+    private inner class Guard {
+        @Volatile private var over = false
+        private val thread = thread(isDaemon = true) {
+            while (!over) {
+                try {
+                    Thread.sleep(ASK_STUDIO)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                askStudio()
+                if (watched.value != null && !over) {
+                    cutShort()
+                    break
+                }
+            }
+        }
+
+        fun end() {
+            over = true
+            thread.interrupt()
         }
     }
 
@@ -417,5 +508,12 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             } == true
         }.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.map { it.address }
             .filter { it is Inet4Address && it.isSiteLocalAddress }.map { it.hostAddress!!.substringBeforeLast('.') }.distinct()
+    }
+
+    companion object {
+        const val OWED_CHOSEN = 1
+        const val OWED_ALL = 2
+        /** How often a running backup asks Studio about the device, in ms. */
+        var ASK_STUDIO = 20_000L
     }
 }

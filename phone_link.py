@@ -246,6 +246,15 @@ def _status(link, p):
     return {"version": 1, "device": link.serial(), "monument": link.app.WATCH.phone(), "search": {"describe": st["installed"], "done": st["done"]}, "qwen": qwen_edit.size()}
 
 
+def _monument(link, p):
+    """Telefon hlasi, ze Monument odmitl jeho fotku, protoze nevidi disk."""
+    _same_device(link, p)
+    if p.get("refused") is not True:
+        raise LinkError("Neznámá zpráva")
+    link.app.WATCH.told()
+    return {"monument": link.app.WATCH.phone()}
+
+
 def _find(link, p):
     text, years = ai_search.split_years(_query(p))
     found = ai_search.find_text(text)       # telefonu staci cisla fotek, precteny text zustava v pocitaci
@@ -701,7 +710,7 @@ def _kinds(link, p):
             "kinds": {k: v["kinds"][k] for k in photo_kinds.KINDS}}
 
 
-POSTS = {"/link/status": _status, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
 # kusy souboru jako hola data: co s nimi

@@ -1235,6 +1235,18 @@ class PageTest(unittest.TestCase):
         self.assertGreater(len(names), 100)
         self.assertEqual([n for n in sorted(set(names)) if names.count(n) > 1], [])
 
+    def test_every_page_is_in_the_menu_or_in_a_tab(self):
+        page = ms.INDEX_HTML
+        menu = re.findall(r'<a href="#(\w+)"', page[page.index('id="nav"'):page.index("</nav>")])
+        groups = re.findall(r"^(?:const SECTIONS=\{)? *(\w+):(\[\[.*?\]\])", page[page.index("const SECTIONS="):page.index("const sectionOf=")], re.M)
+        tabs = {g: re.findall(r"\['(\w+)'", pages) for g, pages in groups}
+        for group, pages in tabs.items():
+            self.assertIn(group, menu)
+            self.assertEqual(group, pages[0])       # the menu opens the first tab
+        self.assertEqual(sorted(set(menu) | set(sum(tabs.values(), []))), sorted([
+            "albums", "backup", "cleanup", "compress", "copies", "dates", "device", "explorer", "favorites", "filefix",
+            "films", "library", "map", "memories", "people", "settings", "trash", "trips", "turns"]))
+
 
 class ScanTest(unittest.TestCase):
     def test_subnets_keep_only_private(self):

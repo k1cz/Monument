@@ -3562,7 +3562,7 @@ input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px;margin:0}
 label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);cursor:pointer;white-space:nowrap}
 .muted{color:var(--dim)}
 .app{display:flex;height:100%}
-.remote .nav a[href="#explorer"]{display:none}
+.remote .tabs a[href="#explorer"]{display:none}
 .side{width:210px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .brand{padding:17px 16px 11px;font-weight:700;font-size:16px;display:flex;align-items:center;gap:9px}
 .brand i{width:11px;height:11px;border-radius:3px;background:var(--acc)}
@@ -3573,6 +3573,11 @@ label.check{display:inline-flex;gap:7px;align-items:center;color:var(--dim);curs
 .nav a:hover,.nav a.on{background:var(--panel2);color:var(--txt)}
 .nav a.on svg{color:var(--acc)}
 .nav .badge{margin-left:auto;font-style:normal;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.badge.wait:not(:empty){background:var(--acc);color:#1a1300;border-radius:99px;padding:0 7px;font-weight:600}
+.tabs{flex:none;display:flex;flex-wrap:wrap;gap:0 4px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.tabs a{display:flex;align-items:center;gap:7px;padding:10px 9px 8px;color:var(--dim);font-weight:500;text-decoration:none;white-space:nowrap;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--txt)}.tabs a[aria-current]{color:var(--txt);border-color:var(--acc)}
+.tabs .badge{font-style:normal;font-size:12px;font-variant-numeric:tabular-nums}
 .foot{padding:11px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:6px}
 .dot.on{background:var(--ok)}
@@ -3780,8 +3785,8 @@ select:hover{border-color:#3d4354}
 input::placeholder{color:#7f8798}
 .nav a{transition:background .15s,color .15s;margin-bottom:1px}
 .nav a.on{font-weight:600}
-.nav a[href="#device"]{margin-top:17px;position:relative}
-.nav a[href="#device"]::before{content:"";position:absolute;left:11px;right:11px;top:-9px;border-top:1px solid var(--line)}
+.nav a{position:relative}.nav a[href="#cleanup"]{margin-top:17px}
+.nav a[href="#cleanup"]::before{content:"";position:absolute;left:11px;right:11px;top:-9px;border-top:1px solid var(--line)}
 .cell img{transition:opacity .2s,transform .35s}
 .cell:hover img.ld{transform:scale(1.035)}
 .cell::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .2s;background:linear-gradient(#0007,transparent 38%)}
@@ -3802,6 +3807,8 @@ input::placeholder{color:#7f8798}
   .brand{justify-content:center;padding-inline:0}
   #vInfo{height:42vh;flex-direction:column;gap:12px}.vfacts,.vmore{flex:none;overflow:visible}.vfacts dl{grid-template-columns:repeat(2,minmax(0,1fr))}
   .nav{padding-inline:4px}.foot{padding:9px 4px;text-align:center}
+  .nav .badge.wait:not(:empty){display:block;position:absolute;right:1px;top:2px;padding:0 5px;font-size:10px}
+  .tabs{padding:0 6px;gap:0}.tabs a{padding:9px 5px 7px;font-size:12.5px;gap:4px}.tabs .badge{font-size:11px}.tabs .badge.wait:not(:empty){padding:0 5px}
   /* tlacitka a filtry v jednom radku, ktery jde posouvat prstem, at na fotky zbyde misto */
   .top{flex-wrap:wrap;gap:6px 10px;padding:8px 12px}#title{flex:0 1 auto;max-width:none;min-width:0}#sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}.top .sp{display:none}
   #syncBtn,#updBtn{padding:5px 9px;font-size:13px;margin-left:auto}#q{order:-2}#fBtn{order:-1}
@@ -3836,20 +3843,11 @@ input::placeholder{color:#7f8798}
       <a href="#map" title="Mapa"><svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500A7 7 0 005 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg><span>Mapa</span><em class="badge" id="nMap"></em></a>
       <a href="#trips" title="Výlety"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V4h6v3M4 13h16"/></svg><span>Výlety</span></a>
       <a href="#memories" title="Vzpomínky"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></svg><span>Vzpomínky</span></a>
-      <a href="#films" title="Sestřihy"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg><span>Sestřihy</span></a>
       <a href="#albums" title="Alba"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M6 3.5h12"/></svg><span>Alba</span><em class="badge" id="nAlb"></em></a>
       <a href="#people" title="Lidé"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg><span>Lidé</span><em class="badge" id="nPpl"></em></a>
       <a href="#favorites" title="Oblíbené"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.500 4.400 1 6.300L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/></svg><span>Oblíbené</span><em class="badge" id="nFav"></em></a>
-      <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span></a>
-      <a href="#compress" title="Komprese videí"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M17 9l-3 3 3 3"/></svg><span>Komprese videí</span><em class="badge" id="nCmp"></em></a>
-      <a href="#dates" title="Oprava data"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15.500l2.200 2.200L15.500 13.500"/></svg><span>Oprava data</span></a>
-      <a href="#turns" title="Otočené fotky"><svg class="i" viewBox="0 0 24 24"><path d="M20 4v5h-5M19.400 9A8 8 0 1 0 20 13"/><rect x="9" y="10" width="6" height="5" rx="1"/></svg><span>Otočené fotky</span></a>
-      <a href="#filefix" title="Opravy do souborů"><svg class="i" viewBox="0 0 24 24"><path d="M13 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V9z"/><path d="M13 3v6h6M9 15l2.200 2.200L15 13"/></svg><span>Opravy do souborů</span><em class="badge" id="nFix"></em></a>
-      <a href="#copies" title="Kopie ke mně"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.500"/><path d="M2 20a6 6 0 0112 0M22 9h-6M18.500 5.500L15 9l3.500 3.500"/></svg><span>Kopie ke mně</span><em class="badge" id="nCopy"></em></a>
-      <a href="#trash" title="Koš"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg><span>Koš</span><em class="badge" id="nTrash"></em></a>
-      <a href="#backup" title="Záloha z PC"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha z PC</span><em class="badge" id="nBak"></em></a>
-      <a href="#device" title="Zařízení"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Zařízení</span></a>
-      <a href="#explorer" title="API Explorer"><svg class="i" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span>API Explorer</span></a>
+      <a href="#cleanup" title="Úklid"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 01-1-1V5a2 2 0 012-2h10a1 1 0 011 1"/></svg><span>Úklid</span><em class="badge wait" id="nClean"></em></a>
+      <a href="#backup" title="Záloha a kopie"><svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.500 4.500 0 01-.5-9A6 6 0 0118 9.500 4.300 4.300 0 0117.500 18"/><path d="M12 20v-8M9 14.500l3-3 3 3"/></svg><span>Záloha a kopie</span><em class="badge wait" id="nBack"></em></a>
       <a href="#settings" title="Nastavení"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Nastavení</span></a>
     </nav>
     <div class="foot"><span class="dot" id="dot"></span><span id="conn">Připojuji</span><button class="ghost" id="langBtn" style="margin-left:auto;padding:2px 8px;font-size:12px"></button></div>
@@ -3865,6 +3863,7 @@ input::placeholder{color:#7f8798}
     </header>
     <div class="note" id="note" hidden></div>
     <div class="note" id="nightNote" hidden></div>
+    <nav class="tabs" id="tabs" hidden></nav>
     <div class="tools" id="tools">
       <input type="search" id="q" placeholder="Hledat: místo, 10/2021, osoba, název" aria-label="Hledat">
       <select id="fSort" aria-label="Řazení"><option value="new">Nejnovější první</option><option value="old">Nejstarší první</option></select>
@@ -4071,7 +4070,7 @@ const EN={
 'Nejdřív ulož připojení k zařízení':'Save the connection to the device first',
 'Authorization je klíč k zařízení. Zůstává jen v souboru config.json na tomto počítači.':'Authorization is the key to the device. It stays only in config.json on this computer.',
 'Uloženo, vyplň jen při změně':'Saved, fill only to change','Uloženo, zařízení odpovídá.':'Saved, the device responds.','Uloženo, ale zařízení na této adrese neodpovídá.':'Saved, but the device does not respond at this address.',
-'Úklid':'Clean-up','Téměř stejné':'Near-identical','Série':'Bursts','Rozmazané':'Blurry','Snímky obrazovky':'Screenshots','Největší videa':'Largest videos',
+'Úklid':'Clean-up','Záloha a kopie':'Backup and copies','V tento den':'On this day','Obecné':'General','Téměř stejné':'Near-identical','Série':'Bursts','Rozmazané':'Blurry','Snímky obrazovky':'Screenshots','Největší videa':'Largest videos',
 'Nejrozmazanější první':'Blurriest first','Největší první':'Largest first','shodný soubor':'identical file','z různé doby':'different dates','nechat':'keep',
 'Vybrat horší':'Select the worse ones','Předvybrat návrhy':'Preselect suggestions',
 'Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.':'Preselected: {0}. Nothing is deleted yet, you can adjust the selection.','Z výběru zmizelo, co teď není vidět: {0}.':'Dropped from the selection, because it is now hidden: {0}.',
@@ -4339,9 +4338,30 @@ function route(){
 }
 addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();});
 $('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
+/* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
+const SECTIONS={memories:[['memories','V tento den'],['films','Sestřihy']],
+  cleanup:[['cleanup','Co uklidit'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
+  backup:[['backup','Záloha z PC'],['copies','Kopie ke mně']],
+  settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
+const sectionOf=v=>Object.keys(SECTIONS).find(g=>SECTIONS[g].some(([p])=>p===v));
+const COUNTS={};      // stranka -> kolik veci na ni ceka; v kosi jen kolik toho je
+function setCount(page,n){COUNTS[page]=n;drawCounts();}
+function drawCounts(){
+  const show=(e,n)=>{const x=n?num(n):'';if(e&&e.textContent!==x)e.textContent=x;};
+  document.querySelectorAll('#tabs em').forEach(e=>show(e,COUNTS[e.dataset.page]));
+  for(const [id,g] of [['#nClean','cleanup'],['#nBack','backup']])show($(id),SECTIONS[g].reduce((n,[p])=>n+(p==='trash'?0:COUNTS[p]||0),0));
+}
+function sectionTabs(v){
+  const g=sectionOf(v),box=$('#tabs');box.hidden=!g;
+  if(g&&box.dataset.group!==g){       // jinak by prepnuti klavesnici ztratilo misto
+    box.dataset.group=g;box.setAttribute('aria-label',t($(`#nav a[href="#${g}"]`).title));
+    box.innerHTML=SECTIONS[g].map(([p,name])=>`<a href="#${p}"><span>${t(name)}</span><em class="badge${p==='trash'?'':' wait'}" data-page="${p}"></em></a>`).join('');drawCounts();
+  }
+  box.querySelectorAll('a').forEach(a=>a.hash==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+}
 function render(){
-  const v=ROUTE.v,nav={album:'albums',deletedalbum:'albums',deletedalbums:'albums',person:'people',trip:'trips'}[v]||v,map=v==='map';
-  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+nav));
+  const v=ROUTE.v,nav={album:'albums',deletedalbum:'albums',deletedalbums:'albums',person:'people',trip:'trips'}[v]||sectionOf(v)||v,map=v==='map';
+  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+nav));sectionTabs(v);
   const ph=isPhotos()&&CAT;
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
@@ -4349,8 +4369,8 @@ function render(){
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
-  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',films:'Sestřihy',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',dates:'Oprava data',turns:'Otočené fotky',copies:'Kopie ke mně',filefix:'Opravy do souborů',trash:'Koš',backup:'Záloha z PC',compress:'Komprese videí',device:'Zařízení',explorer:'API Explorer',settings:'Nastavení'};
-  $('#title').textContent=T[v]||'';
+  const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',backup:'Záloha a kopie',settings:'Nastavení'};
+  $('#title').textContent=T[v]||T[nav]||'';
   if(isPhotos()||['albums','deletedalbums','people','trips','films'].includes(v)){
     if(!CAT){firstRun();return;}
     if(v==='album'){const a=album(ROUTE.id);if(!a){location.hash='albums';return;}$('#title').textContent=a.name;albumActions(a);}
@@ -5630,7 +5650,7 @@ function backupPoll(){
 function backupDraw(){
   if(ROUTE.v!=='backup'||!$('#bTop'))return;
   const b=BAK,j=b.job,miss=bsum('missing'),size=b.folders.reduce((s,f)=>s+f.missing_bytes,0);
-  $('#nBak').textContent=miss?num(miss):'';
+  setCount('backup',miss);
   let h='<div class="card"><h2>Složky z tohoto počítače</h2>';
   h+=b.folders.length?'':'<p class="muted" style="margin:0 0 12px">Přidej složku s fotkami. Studio najde, co z ní v Monumentu chybí, a nahraje to. Soubory v počítači jen čte.</p>';
   for(const [i,f] of b.folders.entries()){
@@ -5754,7 +5774,7 @@ function compressPoll(){
 }
 function compressDraw(){
   const by=s=>CMP.jobs.filter(j=>j.state===s),ready=by('ready'),safe=ready.filter(cmpSafe),review=by('review');
-  $('#nCmp').textContent=ready.length+review.length?num(ready.length+review.length):'';
+  setCount('compress',ready.length+review.length);
   if(ROUTE.v!=='compress'||!$('#cTop'))return;
   const act=(id,a,label,cls)=>`<button data-act="${a}" data-id="${id}" class="${cls||''}">${t(label)}</button>`;
   const shot=j=>j.state==='done'&&j.new_id||j.id;       // po vysypani kose uz original nahled nema
@@ -5977,7 +5997,7 @@ function userSwitch(){
   s.value=PREF.user;
   const its=CAT.items.filter(shown),n=(id,x)=>{$(id).textContent=num(x);};
   n('#nLib',its.length);n('#nMap',its.filter(i=>i.la!=null).length);n('#nFav',its.filter(i=>i.fav).length);
-  n('#nAlb',CAT.albums.filter(albumShown).length);n('#nPpl',CAT.people.filter(p=>scoped(p.ids).length).length);n('#nTrash',foreignView()?0:CAT.trash);
+  n('#nAlb',CAT.albums.filter(albumShown).length);n('#nPpl',CAT.people.filter(p=>scoped(p.ids).length).length);setCount('trash',foreignView()?0:CAT.trash);
 }
 $('#user').onchange=e=>{
   PREF.user=e.target.value;savePref();

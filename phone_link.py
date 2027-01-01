@@ -627,7 +627,8 @@ def _video(link, p):
         return {"failed": "catalog"}
     if p.get("user") != me:
         return {"failed": "user"}
-    return phone_videos.videos(app).offer(name, p["size"], p["sha1"], me if p.get("small") is True else None)
+    return phone_videos.videos(app).offer(name, p["size"], p["sha1"], me if p.get("small") is True else None,
+                                          p["taken"] if type(p.get("taken")) is int and 0 < p["taken"] < 1 << 33 else 0)
 
 
 def _small(link, p):

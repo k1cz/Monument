@@ -456,7 +456,7 @@ class Backup(
         val sum = f.sha1(stop)
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
-        val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
+        val taken = f.taken
         progress(0)     // from here on it is up to the device
         val r = carrier?.carry(f, sum, catalog.me!!, stop, progress) ?: uploader.upload(f, taken, stop, progress)
         if (!f.unchanged()) throw FileChanged()
@@ -517,7 +517,7 @@ class Backup(
         db.exec("DELETE FROM b_drop WHERE sum=?", p.sum)
         db.exec("UPDATE b_file SET state=?, error=NULL, fails=0, force=0 WHERE sum=?",
             (if (row.trashed) State.TRASHED else State.SAFE).name, p.sum)
-        if (p.fresh && !row.dated && !row.trashed) db.exec("INSERT OR IGNORE INTO b_undated(id, taken_at) VALUES(?,?)", row.id, p.taken)
+        if (p.fresh && row.misses(p.taken) && !row.trashed) db.exec("INSERT OR IGNORE INTO b_undated(id, taken_at) VALUES(?,?)", row.id, p.taken)
     }
 
     private fun lost(p: Pending, why: Why) = db.tx {
@@ -538,12 +538,12 @@ class Backup(
     /** A file in processing answers 400 "Please wait", one that was thrown away 404. */
     private fun gone(id: Long) = device.send("GET", "content/$id?size=tn&format=jpeg").status == 404
 
-    /** After an upload in parts the device ignores the date it was given, so files without their own get it now. */
+    /** After an upload in parts the device ignores the date it was given, and over the network drive it is given none, so files without their own get it now. */
     private fun fixDates(): Boolean {
         var any = false
         for ((id, taken) in db.query("SELECT id, taken_at FROM b_undated WHERE tries<5") { it.long(0)!! to it.long(1)!! }) {
             val row = catalog.byId(id)
-            if (row == null || row.dated || row.trashed || row.edited) {
+            if (row == null || !row.misses(taken) || row.trashed || row.edited) {
                 db.exec("DELETE FROM b_undated WHERE id=?", id)
                 continue
             }

@@ -577,7 +577,7 @@ class Studio(val pairing: StudioPairing) {
             Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
     }
 
-    // ---- files that do not go to the device from the phone; Studio copies them to its network drive ----
+    // ---- files that do not go to the device from the phone; Studio sends them the way that is set there ----
     /**
      * Sends the file to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
      * the computer has.
@@ -589,6 +589,7 @@ class Studio(val pairing: StudioPairing) {
             put("name", f.name)
             put("size", f.size)
             put("sha1", sum)
+            put("taken", f.taken)    // for Studio that sends it over the web service
             put("small", f.isVideo)  // the app knows what to do with a smaller version; whether one is made is chosen in Studio
         }
         var told = post("video", offer)

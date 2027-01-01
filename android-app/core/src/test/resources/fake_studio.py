@@ -200,6 +200,7 @@ pl.photo_edit.row = lambda app, cid: {"id": cid, "filename": "a.jpg"}
 pl.photo_edit.fetch = lambda app, job, c: job.update(load={"phase": "done"})
 pl.photo_edit.adopt = lambda job, raw: (edits.append(["sent", hashlib.sha1(raw).hexdigest()]), job.update(load={"phase": "done"}))
 pl.phone_videos.WAIT = 0.05
+pl.phone_videos.pc_backup.ALL = lambda: True
 
 
 def share():

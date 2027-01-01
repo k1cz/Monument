@@ -13,6 +13,7 @@ import hashlib, os, re, shutil, threading, time
 
 import studio_log
 import updates
+import pc_backup
 from pc_backup import IMAGES, VIDEOS, BackupError
 from quick_import import NotFiled
 
@@ -31,7 +32,11 @@ class Videos:
     def __init__(self, app, folder):
         self.app, self.folder, self.lock, self.jobs = app, folder, threading.Lock(), {}
 
-    def offer(self, name, size, sha1, small=None):
+    def direct(self, kind, size):
+        """Pujde primo do Monumentu? Cestu urcuje Nastaveni Studia, jen vetsi videa vede vzdy pres sitovou slozku."""
+        return not pc_backup.ALL() and (kind in IMAGES or size < pc_backup.WHOLE)
+
+    def offer(self, name, size, sha1, small=None, taken=0):
         """Telefon nabizi video; stejnym dotazem se pak pta, jak je na tom. small = uzivatel, kteremu se smi ulozit zmensene."""
         kind = name.rpartition(".")[2].lower()
         if BAD_NAME.search(name) or len(name) > 200 or kind not in VIDEOS and kind not in IMAGES:
@@ -49,11 +54,12 @@ class Videos:
         link = self.small(sha1, size, small) if small is not None else None
         if link:
             return {"id": link["id"], "new": False, "small": {k: link[k] for k in ("size", "sha1")}}
-        try:
-            self.app.SHARE.import_dir()         # nez telefon posle stovky megabajtu
-        except OSError as e:
-            studio_log.note("phone", "file from the phone not taken, network folder: {}".format(e))
-            return {"failed": "share"}
+        if not self.direct(kind, size):
+            try:
+                self.app.SHARE.import_dir()         # nez telefon posle stovky megabajtu
+            except OSError as e:
+                studio_log.note("phone", "file from the phone not taken, network folder: {}".format(e))
+                return {"failed": "share"}
         with self.lock:
             if key not in self.jobs:
                 self._tidy()
@@ -62,7 +68,7 @@ class Videos:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 if shutil.disk_usage(self.folder).free < size - have + RESERVE:
                     return {"failed": "space"}
-                self.jobs[key] = {"path": path, "size": size, "sha1": sha1, "have": have, "shrink": small is not None}
+                self.jobs[key] = {"path": path, "size": size, "sha1": sha1, "have": have, "shrink": small is not None, "taken": taken}
                 self._go_on(key)
             return self._tell(key, self.jobs[key])
 
@@ -146,7 +152,7 @@ class Videos:
                 if self.app.may_start(True):
                     try:
                         with updates.working():
-                            got = self.app.QUICK.send(path, size, lambda sent: job.update(sent=sent), sha1=None if small else job["sha1"])
+                            got = self._send(path, size, job, None if small else job["sha1"])
                             if not got:
                                 return {"failed": "share"}
                             out = {"id": got[0], "new": got[1]}
@@ -160,6 +166,16 @@ class Videos:
         finally:
             if small:
                 small.drop()
+
+    def _send(self, path, size, job, sha1):
+        def progress(sent):
+            job.update(sent=sent)
+        if self.direct(path.rpartition(".")[2].lower(), size):
+            try:
+                return pc_backup.upload(path, size, job["taken"], self.app.backup_send, progress, whole=True)
+            except pc_backup.Refused as e:
+                raise NotFiled(str(e)) from e
+        return self.app.QUICK.send(path, size, progress, sha1=sha1)
 
     def _shrink(self, job):
         """Prevod jde pred restartem Studia prerusit; telefon pak video nabidne znovu a zacne se od zacatku."""

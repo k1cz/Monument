@@ -1320,13 +1320,13 @@ class RouteTest : Screens() {
             wait("Záloha")
             tap("Záloha")
             show("Jak soubory posílat")
-            tap("Přes počítač a síťovou složku")
+            tap("Přes počítač")
             assertEquals(false, app.home.viaComputer)       // there is no computer
             val (computer, code) = fromStudioCode(studio.call("code"))!!
             app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
             studio.call("""{"share": false}""")
-            wait("Musí běžet Studio")
-            tap("Přes počítač a síťovou složku")
+            wait("Fotky i videa jdou do Studia")
+            tap("Přes počítač")
             rule.waitUntil(10_000) { app.home.viaComputer }
             shot("zz-cesta", 20)
             app.home.backUp()

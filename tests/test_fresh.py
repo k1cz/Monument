@@ -177,7 +177,7 @@ class FreshTest(unittest.TestCase):
             ms.sync()
             return cid, True
         for where, name, value in ((ms, "QUICK", types.SimpleNamespace(send=quick)), (ms, "may_start", lambda asked: True),
-                                   (ms, "SHARE", types.SimpleNamespace(import_dir=lambda: None)), (pv, "WAIT", 0.01)):
+                                   (ms, "SHARE", types.SimpleNamespace(import_dir=lambda: None)), (pv, "WAIT", 0.01), (pv.pc_backup, "ALL", lambda: True)):
             p = mock.patch.object(where, name, value)
             p.start()
             self.addCleanup(p.stop)

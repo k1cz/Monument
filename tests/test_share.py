@@ -1,5 +1,5 @@
 """Cteni ze sitove slozky: misto Samby je mistni slozka, prihlaseni do Windows je nahrazene."""
-import hashlib, json
+import calendar, hashlib, json
 import os
 import sys
 import tempfile
@@ -165,6 +165,32 @@ class ShareVideoTest(unittest.TestCase):
         self.assertEqual(seen[-1], 6000)
         ms.CONFIG["share"]["path"] = os.path.join(self.root, "Users")
         self.assertEqual(ms.SHARE.import_dir(), quick)
+
+    def test_everything_goes_through_the_folder_when_it_is_set(self):
+        src, _ = self.big(size=800, name="IMG_2.jpg")
+        self.assertFalse(pc_backup.ALL())
+        self.upload(src)
+        self.assertEqual(len(self.uploads()), 1)
+        src, _ = self.big(size=900, name="IMG_3.jpg")
+        ms.CONFIG["share"]["all"] = True
+        cid, fresh = pc_backup.upload(src, 900, 1700000000, ms.backup_send)
+        self.assertEqual((fresh, self.uploads()), (True, []))
+        # zarizeni datum nedostalo, doplni se
+        wall = calendar.timegm(time.localtime(1700000000))
+        self.assertEqual(ms.CAT.tables["content"][cid]["taken_at"], wall)
+        ms.CAT.tables["content"][cid].update(taken_at=1800000000, stored_at=1800000000)     # cas zarazeni misto data
+        ms.share_date(cid, 1700000000)
+        self.assertEqual(ms.CAT.tables["content"][cid]["taken_at"], wall)
+        # bez slozky se jinudy neposila, opravene soubory pres ni nejdou
+        with open(src, "ab") as f:
+            f.write(b"x")
+        with mock.patch.object(ms.SHARE, "import_dir", side_effect=OSError("off")), self.assertRaises(pc_backup.BackupError):
+            self.upload(src)
+        self.assertEqual(self.uploads(), [])
+        self.upload(src, share=False)
+        self.assertEqual(len(self.uploads()), 1)
+        ms.CONFIG["share"]["on"] = False
+        self.assertFalse(pc_backup.ALL())
 
     def test_photo_the_library_has_is_not_copied_again(self):
         src, quick = self.big(name="IMG_1.jpg")

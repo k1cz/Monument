@@ -160,12 +160,21 @@ private enum class Whom(val title: Int, vararg val signs: Sign) {
     ANYONE(R.string.whom_any), NOBODY(R.string.whom_nobody, Sign.NO_FACE, Sign.STRANGER), NO_FACE(R.string.whom_no_face, Sign.NO_FACE), STRANGER(R.string.whom_stranger, Sign.STRANGER)
 }
 
-private enum class Likeness(val title: Int) { ALL(R.string.groups_all), SAME(R.string.groups_same), ALIKE(R.string.groups_alike) }
+private enum class Likeness(val title: Int) { ALL(R.string.groups_all), SAME(R.string.groups_same), ALIKE(R.string.groups_alike);
 
-private class Group(val items: List<Item>, val worse: Set<Long>, val same: Boolean)
+    fun has(same: Boolean) = this == ALL || same == (this == SAME)
+}
+
+private enum class Medium(val title: Int) {
+    ANY(R.string.medium_any), PHOTOS(R.string.medium_photos), VIDEOS(R.string.medium_videos);
+
+    fun has(item: Item) = this == ANY || item.video == (this == VIDEOS)
+}
+
+private class Group(val items: List<Item>, val worse: Set<Long>, val same: Boolean, val sure: Boolean = true)
 
 private fun Suggestions.of(kind: Sort): List<Group> = when (kind) {
-    Sort.COPIES -> copies.map { Group(it.items, it.extra, it.same) }
+    Sort.COPIES -> copies.map { Group(it.items, it.extra, it.same, it.sure) }
     Sort.SERIES -> series.map { Group(it.items, it.extra, false) }
     Sort.BLURRY -> listOf(Group(blurry, emptySet(), false))
     Sort.SHOTS -> listOf(Group(screenshots, emptySet(), false))
@@ -187,6 +196,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     var month by rememberSaveable { mutableStateOf<Int?>(null) }
     var maker by rememberSaveable { mutableStateOf<String?>(null) }
     var likeness by rememberSaveable { mutableStateOf(Likeness.ALL) }
+    var medium by rememberSaveable { mutableStateOf(Medium.ANY) }
     var what by rememberSaveable { mutableStateOf<What?>(null) }
     var whom by rememberSaveable { mutableStateOf(Whom.ANYONE) }
     var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
@@ -206,11 +216,11 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     if (kind == Sort.KINDS && studio != null) LaunchedEffect(studio) { model.sorting.load() }
     val sought = what ?: if (studio != null) What.DRAWN else What.WHATSAPP
     /** Everything but the month. */
-    val offered = remember(found, kind, past, small, sought, whom, seen, likeness) {
+    val offered = remember(found, kind, past, small, sought, whom, seen, likeness, medium) {
         val all = found?.of(kind).orEmpty()
         when (kind) {
             Sort.VIDEOS -> all.only(kind) { small || !done(it) }
-            Sort.COPIES -> all.filter { likeness == Likeness.ALL || it.same == (likeness == Likeness.SAME) }
+            Sort.COPIES -> all.filter { likeness.has(it.same) && medium.has(it.items[0]) }
             Sort.KINDS -> if (sought == What.ANY && whom == Whom.ANYONE) emptyList() else all.only(kind) { found!!.shows(it, sought, seen.kinds) && found!!.shows(it, whom) }
             else -> all.only(kind) { true }
         }
@@ -253,9 +263,15 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                     .sortedByDescending { m -> by[m].orEmpty().sumOf { found?.sizes?.get(it.id) ?: 0 } }.map { Option(it, called(it), count(by[it].orEmpty())) }
             }) { maker = it; picked = emptyList() }
         }
-        if (kind == Sort.COPIES) Choice(R.string.groups, stringResource(likeness.title), likeness != Likeness.ALL, {
-            Likeness.entries.map { l -> Option(l, stringResource(l.title), "${found?.copies.orEmpty().count { l == Likeness.ALL || it.same == (l == Likeness.SAME) }}") }
-        }) { likeness = it; picked = emptyList() }
+        if (kind == Sort.COPIES) {
+            fun count(medium: Medium, likeness: Likeness) = "${found?.copies.orEmpty().count { medium.has(it.items[0]) && likeness.has(it.same) }}"
+            Choice(R.string.medium, stringResource(medium.title), medium != Medium.ANY, {
+                Medium.entries.map { Option(it, stringResource(it.title), count(it, likeness)) }
+            }) { medium = it; picked = emptyList() }
+            Choice(R.string.groups, stringResource(likeness.title), likeness != Likeness.ALL, {
+                Likeness.entries.map { Option(it, stringResource(it.title), count(medium, it)) }
+            }) { likeness = it; picked = emptyList() }
+        }
         if (kind == Sort.KINDS) {
             fun count(what: What, whom: Whom) = "${found?.run { all.count { shows(it, what, seen.kinds) && shows(it, whom) } } ?: 0}"
             Choice(R.string.what, stringResource(sought.title), sought != What.ANY, {
@@ -279,21 +295,22 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             TextButton({ small = !small }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (small) R.string.shrink_hide else R.string.shrink_show, smaller)) }
         }
         if (kind == Sort.KINDS) item { KindNotes(sought, whom, seen) }
-        val filtered = month != null || kind == Sort.VIDEOS && maker != null || kind == Sort.COPIES && likeness != Likeness.ALL
+        val filtered = month != null || kind == Sort.VIDEOS && maker != null || kind == Sort.COPIES && (likeness != Likeness.ALL || medium != Medium.ANY)
         if (groups.isEmpty()) item {
             Text(stringResource(if (kind == Sort.KINDS && sought == What.ANY && whom == Whom.ANYONE) R.string.kinds_choose
                 else if (kind == Sort.KINDS || filtered && f.of(kind).any { it.items.isNotEmpty() }) R.string.kinds_none
                 else if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
                 Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (groups.any { it.worse.isNotEmpty() }) item {
-            TextButton({ picked = groups.flatMap { it.worse }.distinct() }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.pick_worse_all)) }
+        if (groups.any { it.sure && it.worse.isNotEmpty() }) item {
+            TextButton({ picked = groups.filter { it.sure }.flatMap { it.worse }.distinct() }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.pick_worse_all)) }
         }
         groups.forEach { g ->
             val id = g.items[0].id
             if (kind == Sort.COPIES || kind == Sort.SERIES) item("t$id") {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(listOfNotNull(g.items[0].shot?.let { day(it) }, stringResource(R.string.same_files).takeIf { g.same }).joinToString(" · "), Modifier.weight(1f),
+                    Text(listOfNotNull(g.items[0].shot?.let { day(it) }, stringResource(R.string.same_files).takeIf { g.same },
+                        stringResource(R.string.other_time).takeIf { !g.sure }).joinToString(" · "), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge)
                     if (g.worse.isNotEmpty()) TextButton({ picked = if (picked.containsAll(g.worse)) picked - g.worse else (picked + g.worse).distinct() }) {
                         Text(stringResource(R.string.pick_worse))
@@ -323,7 +340,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     }
     if (shrink) ShrinkDialog(model, groups.flatMap { it.items }.filter { it.id in shown }, { shrink = false }) { picked = emptyList() }
     // Photos that would leave behind only others, which may not have the video of a motion photo.
-    val leaving = if (kind != Sort.COPIES && kind != Sort.SERIES) emptyList() else groups.filter { !it.same }.flatMap { g ->
+    val leaving = if (kind != Sort.COPIES && kind != Sort.SERIES) emptyList() else groups.filter { !it.same && !it.items[0].video }.flatMap { g ->
         val (away, stay) = g.items.partition { it.id in shown }
         if (stay.isEmpty() || stay.any { it.moving }) emptyList() else away
     }.distinctBy { it.id }

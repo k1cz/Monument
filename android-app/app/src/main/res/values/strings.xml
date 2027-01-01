@@ -142,9 +142,9 @@
     <string name="clean_shots">Screenshots</string>
     <string name="clean_videos">Large videos</string>
     <string name="all_years">All years</string>
-    <string name="compare_text">Similar photos are found by their thumbnails. Only photos taken within 10 seconds of another one are compared, one at a time, so that the device is not overloaded. Copies from different times are found by Studio.</string>
+    <string name="compare_text">Similar photos and videos are found by their thumbnails. Only photos taken within 10 seconds of another one are compared; copies from different times are found by Studio. Of videos, those that are equally long are compared. Thumbnails are taken one at a time, so that the device is not overloaded.</string>
     <string name="compared">Compared: %1$d of %2$d</string>
-    <string name="compare">Compare photos</string>
+    <string name="compare">Compare photos and videos</string>
     <string name="compare_on">Continue</string>
     <string name="pause">Pause</string>
     <string name="compare_silent">The device stopped sending thumbnails. Continue comparing later.</string>
@@ -153,7 +153,7 @@
     <string name="pick_worse_all">Select worse everywhere</string>
     <string name="same_files">identical files</string>
     <string name="nothing_to_clean">Nothing to clean up here</string>
-    <string name="not_compared">First the photos have to be compared</string>
+    <string name="not_compared">Photos and videos have to be compared first</string>
     <string name="clean_all_gone">Careful, nothing will be left of some of the groups.</string>
     <string name="to_trash_size">Move to trash (%1$s)</string>
     <string name="select">Select</string>
@@ -600,7 +600,7 @@
     <string name="groups">Kind of groups</string>
     <string name="groups_all">All groups</string>
     <string name="groups_same">Only identical files</string>
-    <string name="groups_alike">Only similar photos</string>
+    <string name="groups_alike">Only similar</string>
     <string name="what">What it is</string>
     <string name="what_any">Anything</string>
     <string name="what_draw">Drawings and paintings</string>
@@ -1121,4 +1121,9 @@
         <item quantity="one">%d file will not be sent. It stays in the phone, and you find it in Backup under Left out, where you can send it later. New photos are backed up as before.</item>
         <item quantity="other">%d files will not be sent. They stay in the phone, and you find them in Backup under Left out, where you can send them later. New photos are backed up as before.</item>
     </plurals>
+    <string name="medium">Photos or videos</string>
+    <string name="medium_any">Photos and videos</string>
+    <string name="medium_photos">Only photos</string>
+    <string name="medium_videos">Only videos</string>
+    <string name="other_time">from different times, check them</string>
 </resources>

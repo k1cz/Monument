@@ -413,6 +413,36 @@ class StudioTest(unittest.TestCase):
         ms.sync()
         self.assertEqual(ms.view_cleanup()["copies"][0]["small"], {2: 1})
 
+    def video(self, cid, taken, length, **kw):
+        self.dev.photo(cid, taken, **dict(dict(type=2, duration=length, width=1920, height=1080, filesize=1000 * cid,
+                                               filename="v{}.mp4".format(cid)), **kw))
+
+    def test_cleanup_copies_of_a_video(self):
+        self.video(1, "2020-05-01 10:00:00", 30.0, filesize=90000)
+        self.video(2, "2020-05-01 10:00:01", 30.1)                                      # zmenseny soubor z teze chvile
+        self.video(3, "2021-07-01 08:00:00", 30.2, width=480, height=848)               # preposlany, v katalogu na vysku
+        self.video(4, "2020-05-01 10:00:00", 31.0)                                      # jinak dlouhe, nahled nepotrebuje
+        self.video(5, "2022-05-01 10:00:00", 29.9)                                      # stejne dlouhe, jiny obraz
+        self.video(6, "2023-01-01 10:00:00", 8, filename="a.mp4", filesize=5)           # shodny soubor s jinym souctem
+        self.video(7, "2023-01-01 10:00:00", 8, filename="a.mp4", filesize=5)
+        self.video(8, "2024-01-01 10:00:00", 5)                                         # dve zabery z jednoho mista po sobe
+        self.video(9, "2024-01-01 10:00:06", 5)
+        out = self.cleanup({1: self.look(0), 2: self.look(0b1111111), 3: self.look(0b11), 5: self.look(1 << 40 | 0xfff),
+                            8: self.look(7 << 60), 9: self.look(7 << 60 | 0x3f)})
+        self.assertEqual({tuple(g["ids"]): (g["same"], g["sure"], g["extra"]) for g in out["copies"]},
+                         {(1, 2, 3): (False, False, [2, 3]), (6, 7): (True, True, [7])})
+        self.assertEqual((out["seen"], out["photos"], ms.looks_todo()), (6, 6, []))
+        self.assertEqual(out["copies"][0]["small"], {})
+        ms.run_op({"op": "trash", "ids": [3]})
+        g, = [g for g in ms.view_cleanup()["copies"] if 1 in g["ids"]]
+        self.assertEqual((g["ids"], g["sure"], g["extra"]), ([1, 2], True, [2]))
+
+    def test_cleanup_video_copy_with_the_only_place(self):
+        self.video(1, "2020-05-01 10:00:00", 30)
+        self.video(2, "2020-05-01 10:00:00", 30, width=640, height=360, location_id=5)
+        g, = self.cleanup({1: self.look(0), 2: self.look(0)})["copies"]
+        self.assertEqual((g["ids"], g["extra"], g["only"]), ([1, 2], [], {2: ["place"]}))
+
     def test_cleanup_never_gives_up_the_larger_original(self):
         for sec in ("00", "09"):                                # ze stejne chvile i z jineho data
             when = "2020-05-01 10:00:00", ("2020-05-01 10:00:" if sec == "00" else "2021-05-01 10:00:") + sec

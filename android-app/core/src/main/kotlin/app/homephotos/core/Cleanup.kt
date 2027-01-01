@@ -88,9 +88,10 @@ class Look(val across: Long, val down: Long, val color: Int, val ratio: Double, 
 
 /**
  * Photos that belong together. The first one is the suggestion what to keep; [extra] are the worse ones that nobody put in an album or favorites.
- * A motion photo is among them only when the kept one has a video as well.
+ * A motion photo is among them only when the kept one has a video as well. Unless it is [sure], copies of a video are from different times and
+ * somebody has to see them before choosing.
  */
-class Alike(val items: List<Item>, val same: Boolean, val extra: Set<Long>)
+class Alike(val items: List<Item>, val same: Boolean, val extra: Set<Long>, val sure: Boolean = true)
 
 /**
  * What could be thrown away. [compared] of [comparable] photos have been looked at so far; the rest is known from the catalog. [all] are own photos
@@ -108,7 +109,8 @@ enum class Sign { WHATSAPP, PLAIN, NO_FACE, STRANGER }
 
 /**
  * Finds own photos that are the same, alike, blurred or just screenshots. Only photos taken a few seconds from each other are compared, because
- * looking at all of them would keep the device busy for hours; copies from different times are found by Monument Studio.
+ * looking at all of them would keep the device busy for hours; copies from different times are found by Monument Studio. Videos are compared
+ * whenever they are from, but only those of the same length and shape. The rules for them are the same as in Studio.
  */
 class Cleanup(private val device: Device, private val catalog: Catalog, private val db: Db, private val pause: (Long) -> Unit = Thread::sleep) {
     init {
@@ -117,7 +119,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
     }
 
     private class Photo(val id: Long, val at: Long?, val video: Boolean, val pixels: Long, val size: Long, val sum: String, val version: Long,
-                        val screenshot: Boolean, val look: Look?, val seen: Boolean, val moving: Boolean, val name: String, val camera: Long, val maker: String?)
+                        val screenshot: Boolean, val look: Look?, val seen: Boolean, val moving: Boolean, val name: String, val camera: Long, val maker: String?,
+                        val length: Double, val shape: Double, val placed: Boolean)
 
     /** Years with something to look at, from the newest; [UNDATED] comes last. */
     fun years(): List<Int> = own(null).map { p -> p.at?.let { time(it).year } ?: UNDATED }.distinct().sortedDescending()
@@ -136,7 +139,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
 
     private fun everything(): List<Photo> {
         return db.query("SELECT c.id, c.shot, c.type, c.width, c.height, c.filesize, c.checksum, c.rv, c.filename, c.camera_id, l.id, l.across, l.down, l.color, " +
-            "l.ratio, l.contrast, l.sharp, m.moving, COALESCE(NULLIF(k.display_name,''), k.model) FROM c_content c LEFT JOIN c_camera k ON k.id=c.camera_id LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
+            "l.ratio, l.contrast, l.sharp, m.moving, COALESCE(NULLIF(k.display_name,''), k.model), c.duration, " +
+            "(c.location_id>0 OR c.geo_lat<>0 OR c.geo_lon<>0) FROM c_content c LEFT JOIN c_camera k ON k.id=c.camera_id LEFT JOIN b_look l ON l.id=c.id AND l.rv=c.rv AND l.sum=COALESCE(c.checksum,'') " +
             "LEFT JOIN b_motion m ON m.id=c.id AND m.sum=COALESCE(c.checksum,'') " +
             "WHERE c.type>0 AND c.deleted_at IS NULL AND c.user_id=? ORDER BY c.shot, c.id", catalog.me ?: -1) {
             val width = it.long(3) ?: 0
@@ -146,7 +150,8 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
             }
             Photo(it.long(0)!!, it.long(1), it.long(2) == 2L, width * height, it.long(5) ?: 0, it.text(6).orEmpty(), it.long(7) ?: 0,
                 screenshot(it.text(8).orEmpty(), it.long(9) ?: 0, width, height), look, it.long(10) != null, it.long(17) == 1L,
-                it.text(8).orEmpty(), it.long(9) ?: 0, it.text(18)?.ifEmpty { null })
+                it.text(8).orEmpty(), it.long(9) ?: 0, it.text(18)?.ifEmpty { null },
+                it.double(19) ?: 0.0, if (min(width, height) > 0) max(width, height).toDouble() / min(width, height) else 0.0, it.long(20) == 1L)
         }
     }
 
@@ -155,13 +160,44 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
         return list.filterIndexed { i, p -> i > 0 && p.at!! - list[i - 1].at!! <= GAP || i < list.lastIndex && list[i + 1].at!! - p.at!! <= GAP }
     }
 
+    /** Pairs of videos that may be one: as long and of the same shape. A turned one may have its sides swapped in the catalog. */
+    private fun twins(photos: List<Photo>): List<Pair<Photo, Photo>> {
+        val list = photos.filter { it.video && it.length > 0 }.sortedWith(compareBy({ it.length }, { it.id }))
+        return list.flatMapIndexed { i, a ->
+            list.subList(i + 1, list.size).takeWhile { it.length - a.length <= TWIN_LENGTH }
+                .filter { a.shape == 0.0 || it.shape == 0.0 || abs(a.shape - it.shape) <= 0.03 * a.shape }.map { a to it }
+        }
+    }
+
+    /** The checksum of a video is sometimes made of its name and size only, so these decide as well. */
+    private fun same(a: Photo, b: Photo) = a.sum.isNotEmpty() && a.sum == b.sum || a.name.isNotEmpty() && a.size > 0 && a.name == b.name && a.size == b.size
+
+    /** Two videos of one length from one place can't begin while the other one is still being taken, so those that do are one. */
+    private fun together(a: Photo, b: Photo) = a.at != null && b.at != null && abs(a.at - b.at) <= min(GAP.toDouble(), min(a.length, b.length) / 2)
+
+    private fun oneClip(a: Photo, b: Photo): Boolean {
+        val x = a.look ?: return false
+        val y = b.look ?: return false
+        if (together(a, b)) return x.differs(y, 16) <= COPY_BITS
+        val named = a.name.substringBeforeLast('.').trim().lowercase().let { it.isNotEmpty() && it == b.name.substringBeforeLast('.').trim().lowercase() }
+        return min(x.contrast, y.contrast) >= (if (named) NAME_CONTRAST else FAR_CONTRAST) && x.differs(y, 16) <= FAR_BITS
+    }
+
+    /** What has to be looked at: videos that may be there twice, which are few, come first. */
+    private fun comparable(year: Int?): List<Photo> = everything().let { all -> watched(twins(all), all.of(year)) + near(all.of(year)).asReversed() }
+
+    private fun watched(twins: List<Pair<Photo, Photo>>, here: List<Photo>): List<Photo> {
+        val ids = here.map { it.id }.toHashSet()
+        return twins.filter { (a, b) -> !same(a, b) && (a.id in ids || b.id in ids) }.flatMap { it.toList() }.distinctBy { it.id }
+    }
+
     /**
      * Looks at the photos that were not compared yet, from the newest, one at a time and resting as long as each of them took.
      * [cached] gives a thumbnail that is already in the phone, [open] its pixels. What is done stays done. A failure ends it.
      */
     fun compare(year: Int?, cached: (Long, Long) -> ByteArray?, stop: () -> Boolean, progress: (Int, Int) -> Unit, open: (ByteArray) -> Pixels?) {
-        val near = near(own(year))
-        val todo = near.filter { !it.seen }.asReversed()
+        val near = comparable(year)
+        val todo = near.filter { !it.seen }
         for ((n, p) in todo.withIndex()) {
             if (stop()) return
             progress(near.size - todo.size + n, near.size)
@@ -198,6 +234,17 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
                 sorted.drop(1).filter { !kept(it) && (it.sum !in videos || sorted[0].sum in videos) }.map { it.id }.toSet())
         }
 
+        /** The one with the best picture stays. What would take the only date or place with it is not offered. */
+        fun clips(group: List<Photo>): Alike {
+            val big = group.maxOf { it.pixels }
+            val sorted = group.sortedWith(compareBy<Photo>({ !kept(it) }, { it.pixels < big / 2 }, { -it.pixels }, { -it.size }, { it.at == null }, { it.id }))
+            val best = sorted[0]
+            val same = sorted.all { same(best, it) }
+            return Alike(sorted.mapNotNull { items[it.id] }, same,
+                sorted.drop(1).filter { !kept(it) && (best.at != null || it.at == null) && (best.placed || !it.placed) }.map { it.id }.toSet(),
+                same || sorted.all { a -> sorted.all { together(a, it) } })
+        }
+
         val photos = all.filter { !it.video && it.look != null && it.at != null }
         val groupOf = HashMap<Long, MutableList<Photo>>()
         for (g in groups(photos, COPY_BITS, 16)) g.forEach { groupOf[it.id] = g }
@@ -207,14 +254,22 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
             val whole = same.flatMap { groupOf[it.id] ?: listOf(it) }.distinct().toMutableList()
             whole.forEach { groupOf[it.id] = whole }
         }
+        val twins = twins(every)
+        for ((a, b) in twins) {
+            val one = groupOf[a.id] ?: listOf(a)
+            if (one.any { it.id == b.id } || !same(a, b) && !oneClip(a, b)) continue
+            val whole = (one + (groupOf[b.id] ?: listOf(b))).toMutableList()
+            whole.forEach { groupOf[it.id] = whole }
+        }
         val copies = groupOf.values.distinctBy { System.identityHashCode(it) }.filter { it.size > 1 }
         val inside = HashMap<Long, Int>()
         copies.forEachIndexed { n, g -> g.forEach { inside[it.id] = n } }
         // a series that is whole among the copies would only repeat them
         val series = groups(photos, SERIES_BITS, 40).filter { g -> g.size > 1 && g.map { inside[it.id]?.toLong() ?: -it.id - 1 }.distinct().size > 1 }
-        fun List<List<Photo>>.shown() = map { g -> g to alike(g) }.filter { it.second.items.size > 1 }
+        val here = all.map { it.id }.toHashSet()
+        fun List<List<Photo>>.shown() = map { g -> g to if (g[0].video) clips(g) else alike(g) }.filter { (_, a) -> a.items.size > 1 && a.items[0].id in here }
             .sortedByDescending { (g, a) -> g.sumOf { it.size } - (g.find { it.id == a.items[0].id }?.size ?: 0) }.map { it.second }
-        val near = near(all)
+        val near = near(all) + watched(twins, all)
         return Suggestions(copies.shown(), series.shown(),
             photos.filter { it.look!!.sharp < BLUR && !it.screenshot }.sortedBy { it.look!!.sharp }.mapNotNull { items[it.id] },
             all.filter { it.screenshot && !it.video }.asReversed().mapNotNull { items[it.id] },
@@ -250,6 +305,10 @@ class Cleanup(private val device: Device, private val catalog: Catalog, private 
         private const val GAP = 10
         private const val COPY_BITS = 8
         private const val SERIES_BITS = 26
+        private const val TWIN_LENGTH = 0.3     // seconds
+        private const val FAR_BITS = 4
+        private const val FAR_CONTRAST = 18
+        private const val NAME_CONTRAST = 8
         private const val BLUR = 0.2
         private val SHOT = Regex("screen[ _-]?(shot|record|cap)|sn[ií]mek[ _-]obrazovky|z[aá]znam[ _-]obrazovky", RegexOption.IGNORE_CASE)
 

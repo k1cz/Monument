@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -824,6 +825,8 @@ class CleanupTest : Screens() {
         repeat(4) { add(711 + it, 20 + it * 2, 30, it * 6, 5_200_000 + it * 90_000) }
         repeat(2) { add(721 + it, 50, 40 + it, 0, 900_000, "Screenshot_$it.jpg") }
         repeat(2) { add(731 + it, 55, 45 + it, 0, 310_000_000 * (it + 1), "VID_$it.mp4", true) }
+        server.call("""["alike", [741, 45, 0], {}]""")
+        server.call("""["photo", [741, "2024-03-01 08:00:00"], {"type": 2, "duration": 75.1, "width": 800, "height": 600, "filesize": 9000000, "filename": "VID_2.mp4"}]""")
         fun choose(filter: String, text: String) {
             rule.onNode(hasContentDescription(filter)).performClick()
             rule.waitUntilAtLeastOneExists(hasText(text) and !isSelectable() and hasClickAction(), 10_000)
@@ -836,9 +839,9 @@ class CleanupTest : Screens() {
             tap("Alba")
             wait("Úklid")
             tap("Úklid")
-            wait("Porovnat fotky")
+            wait("Porovnat fotky a videa")
             shot("ua-uklid", 10)
-            tap("Porovnat fotky")
+            tap("Porovnat fotky a videa")
             rule.waitUntil(30_000) { app.home.link.value!!.cleanup.suggestions(null).run { compared == comparable } }
             wait("12. 7. 2025")
             tap("Vybrat horší všude")
@@ -870,13 +873,22 @@ class CleanupTest : Screens() {
             shot("uf-bez-lidi")
             choose("Rok", "Všechny roky")
             tab("Stejné")
+            choose("Fotky, nebo videa", "Jen videa")
+            rule.waitUntilAtLeastOneExists(hasContentDescription("VID_2.mp4"), 10_000)
+            wait("z různé doby")
+            rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("IMG_701.jpg").fetchSemanticsNodes().isEmpty() }
+            shot("uh-stejna-videa")
+            tap("Vybrat horší všude")       // takes only what is surely the same
+            wait("Přesunout do koše")
+            rule.onNode(hasContentDescription("Vybrat VID_2.mp4")).assertIsNotSelected()
+            choose("Fotky, nebo videa", "Fotky i videa")
             wait("Vybrat horší všude")
             tap("Vybrat horší všude")
             rule.onNode(hasContentDescription("Vybrat IMG_701.jpg")).performClick()
             val button = hasText("Přesunout do koše", substring = true)
             rule.waitUntilAtLeastOneExists(button, 10_000)
             rule.onNode(button).performClick()
-            wait("nezůstane žádná fotka")
+            wait("skupin nezůstane nic")
             window("ue-varovani")
             tap("Zrušit")
             rule.onNode(hasContentDescription("Vybrat IMG_701.jpg")).performClick()
@@ -932,8 +944,8 @@ class MotionTest : Screens() {
             tap("Alba")
             wait("Úklid")
             tap("Úklid")
-            wait("Porovnat fotky")
-            tap("Porovnat fotky")
+            wait("Porovnat fotky a videa")
+            tap("Porovnat fotky a videa")
             rule.waitUntil(30_000) { link.cleanup.suggestions(null).run { compared == comparable } }
             val worse = hasContentDescription("Vybrat IMG_702.jpg")
             rule.waitUntilAtLeastOneExists(worse, 10_000)

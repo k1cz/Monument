@@ -1162,6 +1162,7 @@ COPY_BITS, SERIES_BITS = 8, 26      # kolik bitu se smi lisit u temer stejnych f
 FAR_BITS, FAR_CONTRAST = 4, 18      # prisneji pro fotky z ruzne doby; jednobarevne plochy si jsou podobne vsechny
 NAME_CONTRAST = 8                   # pri stejnem nazvu staci mensi kontrast (tmave fotky z koncertu)
 SERIES_GAP = 10                     # sekund mezi snimky jedne serie
+TWIN_LENGTH = 0.3                   # o kolik sekund se smi lisit delka videa a jeho kopie
 BLUR_LIMIT = 0.2                    # ostrost, pod kterou se fotka nabidne jako rozmazana
 CLEANUP = {"key": None, "data": None, "faces": {}}
 CLEANUP_LOCK = threading.Lock()
@@ -1279,14 +1280,42 @@ def own_items(cat):
             if c.get("type") and not c.get("deleted_at") and (me is None or c.get("user_id") == me)]
 
 
+def twin_videos(rows):
+    """Dvojice videi, ktere mohou byt totez: stejne dlouha a stejneho tvaru. Jestli opravdu jsou, rekne az nahled."""
+    def shape(c):       # otocene video ma v katalogu nekdy strany prohozene
+        a, b = sorted((c.get("width") or 0, c.get("height") or 0))
+        return b / a if a else 0
+    rows = sorted((c["duration"], c["id"], shape(c)) for c in rows if c["type"] == 2 and (c.get("duration") or 0) > 0)
+    out = []
+    for n, (length, i, ratio) in enumerate(rows):
+        for longer, j, other in rows[n + 1:]:
+            if longer - length > TWIN_LENGTH:
+                break
+            if not ratio or not other or abs(ratio - other) <= 0.03 * ratio:
+                out.append((i, j))
+    return out
+
+
+def same_file(a, b):
+    """Shodny soubor. Kontrolni soucet videa je nekdy jen z nazvu a velikosti, rozhodne tedy i ta dvojice sama."""
+    def sign(c):
+        return c.get("filename"), c.get("filesize")
+    return bool(a.get("checksum") and a.get("checksum") == b.get("checksum") or all(sign(a)) and sign(a) == sign(b))
+
+
 def looks_todo():
-    """Fotky bez otisku. Napred ty, co vznikly par sekund po sobe: u nich je podobnost nejpravdepodobnejsi."""
+    """Fotky a videa bez otisku. Napred videa, ktera mohou byt dvakrat (je jich malo), pak fotky, co vznikly par sekund
+    po sobe: u nich je podobnost nejpravdepodobnejsi."""
     with LOCK:
-        rows = sorted(((shot_time(c) or 0, c["id"]) for c in own_items(CAT) if c["type"] == 1), reverse=True)
+        own = own_items(CAT)
+        row = {c["id"]: c for c in own}
+        twins = {i for pair in twin_videos(own) if not same_file(*map(row.get, pair)) for i in pair}
+        videos = sorted((i for i in twins if i not in LOOKS and i not in NO_LOOKS), reverse=True)
+        rows = sorted(((shot_time(c) or 0, c["id"]) for c in own if c["type"] == 1), reverse=True)
         near = {i for (a, i), (b, j) in zip(rows, rows[1:]) if a and a - b <= SERIES_GAP}
         near |= {j for (a, i), (b, j) in zip(rows, rows[1:]) if a and a - b <= SERIES_GAP}
         todo = [i for _, i in rows if i not in LOOKS and i not in NO_LOOKS]
-    return sorted(todo, key=lambda i: i not in near)
+    return videos + sorted(todo, key=lambda i: i not in near)
 
 
 class _Look:
@@ -1342,6 +1371,17 @@ def join_far_copies(looks, groups, names):
                     g.extend(h)
                     of.update((k.id, g) for k in h)
     return list({id(g): g for g in of.values()}.values())
+
+
+def same_clip(x, y, a, b):
+    """Jsou dve stejne dlouha videa kopie jednoho? x, y = radky katalogu, a, b = jejich _Look (nebo None).
+    Videa natocena ve stejnou chvili se smi lisit vic, jinak plati totez co pro fotky z ruzne doby."""
+    if not a or not b:
+        return False
+    if a.s is not None and b.s is not None and abs(a.s - b.s) <= min(SERIES_GAP, min(x["duration"], y["duration"]) / 2):
+        return a.differs(b, 16) <= COPY_BITS
+    named = stem(x) != "" and stem(x) == stem(y)
+    return min(a.contrast, b.contrast) >= (NAME_CONTRAST if named else FAR_CONTRAST) and a.differs(b, 16) <= FAR_BITS
 
 
 # Jista zmensena kopie: tentyz obrazek beze zmeny barev i orezu, nejvys polovina bodu a mensi soubor. Pri stejnem nazvu
@@ -1593,6 +1633,22 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=
             out["faces"] = bool(judged)
         return out
 
+    def video_group(ids):
+        """Kopie jednoho videa. Nechat se navrhuje nejlepsi obraz, pri stejnem rozliseni vetsi soubor."""
+        best = max(map(pixels, ids))
+        ids = sorted(ids, key=lambda i: (i not in kept, pixels(i) < best / 2, -pixels(i), -size(i), not dated(i), i))
+        first, when = ids[0], [times[i] for i in ids]
+        same = all(same_file(own[first], own[i]) for i in ids)
+        # jista kopie zacina ve stejnou chvili; dve ruzna videa z jednoho mista se casem prekryvat nemohou
+        sure = same or (None not in when and max(when) - min(when) <= min(SERIES_GAP, min(own[i].get("duration") or 0 for i in ids) / 2))
+        only = {i: lost for i, lost in ((i, only_small(first, i)) for i in ids[1:]) if lost}
+        out = {"ids": ids, "same": same, "sure": sure, "extra": [i for i in ids[1:] if i not in kept and i not in only]}
+        if only:
+            out["only"] = only
+        if not sure:
+            out["small"] = {}       # co z ruzne doby smazat, vybere u videi vzdycky clovek
+        return out
+
     exact = {}
     for i, c in own.items():
         if c.get("checksum"):
@@ -1604,7 +1660,16 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=
     for ids in exact:           # shodne soubory patri k sobe, i kdyz jeste nemaji otisk
         whole = list(dict.fromkeys(i for j in ids for i in of.get(j, [j])))
         of.update((i, whole) for i in whole)
-    copies = [group(g) for g in {id(g): g for g in of.values()}.values() if len(g) > 1]
+    twins, clips = twin_videos(own.values()), {}
+    for i, j in twins:
+        for k in (i, j):
+            if k in looks and k not in clips:
+                clips[k] = _Look(k, times[k], looks[k])
+        if of.get(i, i) is not of.get(j, j) and (same_file(own[i], own[j]) or same_clip(own[i], own[j], clips.get(i), clips.get(j))):
+            whole = list(dict.fromkeys(of.get(i, [i]) + of.get(j, [j])))
+            of.update((k, whole) for k in whole)
+    watched = {i for i, j in twins if not same_file(own[i], own[j])}.union(j for i, j in twins if not same_file(own[i], own[j]))
+    copies = [(video_group if own[g[0]]["type"] == 2 else group)(g) for g in {id(g): g for g in of.values()}.values() if len(g) > 1]
     inside = {i: n for n, g in enumerate(copies) for i in g["ids"]}
     series = [group([k.id for k in g], False) for g in similar_groups(photos, SERIES_BITS, 40) if len(g) > 1]
     # serie, ktera je cela mezi temer stejnymi, by se jen opakovala
@@ -1622,7 +1687,8 @@ def build_cleanup(own, looks, lib, key, faces, boxes, fine, people, bad, moving=
             "lean": [i for i in videos if video_compress.is_lean(dict(own[i], filesize=size(i)))],
             "bad": broken, "why": {i: bad[i][0] for i in broken},
             "info": {i: [size(i), own[i].get("width") or 0, own[i].get("height") or 0] for i in used},
-            "seen": len(photos), "photos": sum(c["type"] == 1 for c in own.values()) - len(bad),
+            "seen": len(photos) + sum(i in looks for i in watched),
+            "photos": sum(i not in bad and (c["type"] == 1 or i in watched) for i, c in own.items()),
             "faces": [sum(i in faces for i in look_at), len(look_at)]}, look_at
 
 
@@ -2624,7 +2690,7 @@ def film_shots(p):
             if p.get("exact") or not is_screenshot(c):    # exact = clovek vybral fotky sam
                 out.append(highlights.Shot(
                     i["id"], i["s"], bool(i.get("v")), c.get("duration"), c.get("width"), c.get("height"), "fav" in i,
-                    i["id"] in albums, faces[i["id"]], len(known.get(i["id"], ())), LOOKS.get(i["id"]),
+                    i["id"] in albums, faces[i["id"]], len(known.get(i["id"], ())), None if i.get("v") else LOOKS.get(i["id"]),
                     lib["places"][i["p"]]["n"] if "p" in i else None))
         return out
 
@@ -4005,7 +4071,7 @@ const EN={
 'Nejrozmazanější první':'Blurriest first','Největší první':'Largest first','shodný soubor':'identical file','z různé doby':'different dates','nechat':'keep',
 'Vybrat horší':'Select the worse ones','Předvybrat návrhy':'Preselect suggestions',
 'Předvybráno: {0}. Zatím se nic nesmazalo, výběr můžeš upravit.':'Preselected: {0}. Nothing is deleted yet, you can adjust the selection.','Z výběru zmizelo, co teď není vidět: {0}.':'Dropped from the selection, because it is now hidden: {0}.',
-'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Všechny roky':'All years','Všechny měsíce':'All months','Co uklidit':'What to clean up','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
+'Rok':'Year','Měsíc':'Month','Druh skupin':'Kind of groups','Fotky i videa':'Photos and videos','Fotky, nebo videa':'Photos or videos','Všechny roky':'All years','Všechny měsíce':'All months','Co uklidit':'What to clean up','Všechny skupiny':'All groups','Jen se štítkem':'Labelled only','Obličeje posouzené':'Faces judged','Obličeje neposouzené':'Faces not judged',
 'podle obličejů':'by faces','obličeje neposouzené':'faces not judged','Skupin: {0}':'Groups: {0}','návrh podle obličejů: {0}':'suggested by faces: {0}',
 'obličeje neposouzené, návrh jen podle velikosti a ostrosti: {0}':'faces not judged, suggested only by size and sharpness: {0}','z různé doby, vyber ručně: {0}':'different dates, select by hand: {0}',
 'Všechna zařízení':'All devices','Neznámé zařízení':'Unknown device','U většiny videí Monument zařízení nezná. Studio ho pozná podle názvu souboru a podle fotek ze stejné doby.':'The Monument does not know the device for most videos. Studio tells it from the file name and from photos taken around the same time.',
@@ -4803,12 +4869,13 @@ function cleanList(){
 }
 /* Obdobi a druh skupin. Drzi se pri prepinani prehledu, aby slo mesic uklidit cely. */
 const CKINDS={all:['Všechny skupiny',()=>true],marks:['Jen se štítkem',g=>!!g.marks],faces:['Obličeje posouzené',g=>g.faces===true],wait:['Obličeje neposouzené',g=>g.faces===false]};
-let CF={y:'',m:'',kind:'all',src:null},CUNITS=[];
+const CTYPES={'':['Fotky i videa',()=>true],p:['Jen fotky',u=>!u.list[0].v],v:['Jen videa',u=>!!u.list[0].v]};
+let CF={y:'',m:'',kind:'all',src:null,type:''},CUNITS=[];
 const inPeriod=u=>!CF.y||(CF.m?u.m===CF.y+'-'+CF.m:u.m.startsWith(CF.y));
 const KMONTHS=300;
-/* Zarizeni, ktere video natocilo; prazdny nazev = nezname. */
-const inSource=u=>cleanTab()!=='videos'||CF.src===null||CLEAN.from[u.list[0].id]===CF.src;
-const cleanFiltered=()=>!!CF.y||(cleanTab()==='videos'&&CF.src!==null)||(!!cleanGroups()&&CF.kind!=='all');
+/* Zarizeni, ktere video natocilo (prazdny nazev = nezname), u kopii fotky nebo videa. */
+const inSource=u=>cleanTab()==='copies'?CTYPES[CF.type][1](u):cleanTab()!=='videos'||CF.src===null||CLEAN.from[u.list[0].id]===CF.src;
+const cleanFiltered=()=>!!CF.y||(cleanTab()==='videos'&&CF.src!==null)||(cleanTab()==='copies'&&!!CF.type)||(!!cleanGroups()&&CF.kind!=='all');
 /* Navrh se tyka jen toho, co je videt. Kdyz filtr skryl fotku, ktera ma zustat, skupina se vynecha. */
 function cleanSuggest(g,seen){const keep=g.ids.find(i=>BYID.has(i));return seen.has(keep)?cleanExtra(g).filter(i=>seen.has(i)):[];}
 const cleanFar=g=>new Set(Object.keys(g.small||{}).filter(i=>BYID.has(g.small[i])).map(Number)); // predloha musi v knihovne porad byt
@@ -4853,7 +4920,9 @@ function cleanFilt(list){
     pick('Zařízení',CF.src===null?'all':'='+CF.src,[['all',t('Všechna zařízení')+sum(all)],...[...by].sort((a,b)=>cleanBytes(b[1])-cleanBytes(a[1])).map(([k,ids])=>['='+k,(k||t('Neznámé zařízení'))+sum(ids)])],v=>{CF.src=v==='all'?null:v.slice(1);});
     box.lastChild.title=t('U většiny videí Monument zařízení nezná. Studio ho pozná podle názvu souboru a podle fotek ze stejné doby.');
   }
-  if(g){const now=CUNITS.filter(inPeriod);pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
+  if(cleanTab()==='copies'){const now=CUNITS.filter(u=>inPeriod(u)&&CKINDS[CF.kind][1](u.g));
+    pick('Fotky, nebo videa',CF.type,Object.entries(CTYPES).map(([k,[n,f]])=>[k,t(n),now.filter(f).length]),v=>{CF.type=v;});}
+  if(g){const now=CUNITS.filter(u=>inPeriod(u)&&inSource(u));pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
   if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(cleanTab()==='videos')for(const [pref,is,show,hide] of [['cmpAll',cmpDone,'Zobrazit i zkomprimovaná ({0})','Skrýt zkomprimovaná ({0})'],['cmpPoor',cmpPoor,'Zobrazit i ta, kde se zmenšení nevyplatí ({0})','Skrýt ta, kde se zmenšení nevyplatí ({0})']]){

@@ -142,9 +142,9 @@
     <string name="clean_shots">Snímky obrazovky</string>
     <string name="clean_videos">Velká videa</string>
     <string name="all_years">Všechny roky</string>
-    <string name="compare_text">Podobné fotky se hledají podle náhledů. Porovnají se jen ty, které vznikly do 10 sekund po jiné, a po jedné, aby to Monument nezahltilo. Kopie z různé doby najde Studio.</string>
+    <string name="compare_text">Podobné fotky a videa se hledají podle náhledů. Z fotek se porovnají jen ty, které vznikly do 10 sekund po jiné, kopie z různé doby najde Studio. Z videí ta, která jsou stejně dlouhá. Náhledy se berou po jednom, aby to Monument nezahltilo.</string>
     <string name="compared">Porovnáno: %1$d z %2$d</string>
-    <string name="compare">Porovnat fotky</string>
+    <string name="compare">Porovnat fotky a videa</string>
     <string name="compare_on">Pokračovat</string>
     <string name="pause">Pozastavit</string>
     <string name="compare_silent">Monument přestal posílat náhledy. V porovnávání pokračuj později.</string>
@@ -153,8 +153,8 @@
     <string name="pick_worse_all">Vybrat horší všude</string>
     <string name="same_files">totožné soubory</string>
     <string name="nothing_to_clean">Tady není co uklízet</string>
-    <string name="not_compared">Nejdřív je potřeba fotky porovnat</string>
-    <string name="clean_all_gone">Pozor, z některých skupin nezůstane žádná fotka.</string>
+    <string name="not_compared">Nejdřív je potřeba fotky a videa porovnat</string>
+    <string name="clean_all_gone">Pozor, z některých skupin nezůstane nic.</string>
     <string name="to_trash_size">Přesunout do koše (%1$s)</string>
     <string name="select">Vybrat</string>
     <string name="guessed_faces">Navržené obličeje (%1$d)</string>
@@ -600,7 +600,7 @@
     <string name="groups">Druh skupin</string>
     <string name="groups_all">Všechny skupiny</string>
     <string name="groups_same">Jen totožné soubory</string>
-    <string name="groups_alike">Jen podobné fotky</string>
+    <string name="groups_alike">Jen podobné</string>
     <string name="what">Co to je</string>
     <string name="what_any">Cokoli</string>
     <string name="what_draw">Malůvky a kresby</string>
@@ -1201,4 +1201,9 @@
         <item quantity="many">%d souboru se nebude nahrávat. V telefonu zůstanou a najdeš je v Záloze pod Vynecháno, odkud je můžeš poslat později. Nové fotky se zálohují dál.</item>
         <item quantity="other">%d souborů se nebude nahrávat. V telefonu zůstanou a najdeš je v Záloze pod Vynecháno, odkud je můžeš poslat později. Nové fotky se zálohují dál.</item>
     </plurals>
+    <string name="medium">Fotky, nebo videa</string>
+    <string name="medium_any">Fotky i videa</string>
+    <string name="medium_photos">Jen fotky</string>
+    <string name="medium_videos">Jen videa</string>
+    <string name="other_time">z různé doby, zkontroluj</string>
 </resources>

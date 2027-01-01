@@ -127,7 +127,7 @@ function draw(){
     const safe=K.k==='video'?K.xs.map(x=>x.v).filter(j=>j.state==='ready'&&cmpSafe(j)):[];
     row(c,b,safe.length>1&&button(tf('Nahradit ta bez viditelného rozdílu ({0})',num(safe.length)),()=>compressReplace(safe)),button(t('Otevřít přehled'),()=>{location.hash=K.page;},'ghost'));
   });
-  const more=[['turns','Nejisté otočení',AP.data?.turns.other],['dates','Datum k ručnímu doplnění',AP.data?.dates.other],['people','Nepojmenované skupiny obličejů',CAT.groups.length],['filefix','Fotky upravené v mobilu',FF?.n.edited]].filter(m=>m[2]);
+  const more=[['turns','Nejisté otočení',AP.data?.turns.other],['dates','Datum k ručnímu doplnění',AP.data?.dates.other],['people','Nepojmenované skupiny obličejů',CAT.groups.length],['filefix','Fotky upravené v mobilu',FF?.n.edited],['cleanup/'+CTABS.findIndex(x=>x[0]==='stamps'),'Razítka ve fotkách',AP.data?.stamps]].filter(m=>m[2]);
   if(more.length)card(`<h2>${t('Bez jasného návrhu')}</h2><p class="muted" style="margin:0 0 10px">${t('Tady musíš rozhodnout víc než ano nebo ne, proto to nahoře nepočítám.')}</p><div class="apmore">${more.map(([p,name,n])=>`<a href="#${p}"><b>${t(name)}</b><span class="muted">${num(n)}</span></a>`).join('')}</div>`);
 }
 

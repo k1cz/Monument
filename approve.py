@@ -10,6 +10,7 @@ import json
 
 import photo_dates
 import photo_turns
+import stamps
 from approve_page import JS
 
 
@@ -33,6 +34,7 @@ def overview(app):
             out[name] = read(app)
         except (photo_dates.DateError, photo_turns.TurnError) as e:
             out[name] = {"clear": [], "other": 0, "error": str(e)}
+    out["stamps"] = len(stamps.lists(app)["stamps"]) if app.CAT else 0
     return out
 
 

@@ -59,6 +59,7 @@ import photo_repair
 import phone_link
 import photo_kinds
 import photo_turns
+import stamps
 import qr_code
 import safe_file
 import studio_launcher
@@ -3311,7 +3312,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/trash":
             return self._send(200, view_trash() if CAT else {"items": []})
         if p == "/api/cleanup":
-            return self._send(200, view_cleanup() if CAT else {})
+            if not CAT:
+                return self._send(200, {})
+            data, marked = view_cleanup(), stamps.lists(sys.modules[__name__])
+            return self._send(200, dict(data, **dict(marked, info=dict(marked["info"], **data["info"]))))
         if p == "/api/looks_todo":
             return self._send(200, {"ids": looks_todo() if CAT else []})
         if p == "/api/faces_todo":
@@ -3580,7 +3584,7 @@ class Handler(BaseHTTPRequestHandler):
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
-                or backup_check.post(app, p, payload) or best_year.post(app, p, payload))
+                or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -4994,7 +4998,7 @@ function pickAlbum(ids){
 
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
-const CTABS=[['copies','Téměř stejné'],['kinds','Malůvky, WhatsApp, bez lidí'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['bad','Nešlo porovnat']];
+const CTABS=[['copies','Téměř stejné'],['kinds','Malůvky, WhatsApp, bez lidí'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['stamps','Razítka ve fotkách'],['bad','Nešlo porovnat']];
 let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke
@@ -5011,7 +5015,7 @@ function cleanList(){
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli
-  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||!BYID.has(i)||cmpShown(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
+  CUNITS=(g||(inKinds()?window.kindsList?.()||[]:cleanTab()==='stamps'?window.stampList?.()||[]:CLEAN[cleanTab()]).filter(i=>cleanTab()!=='videos'||!BYID.has(i)||cmpShown(BYID.get(i))).map(i=>({ids:[i]}))).map(x=>{const list=x.ids.map(i=>BYID.get(i)).filter(Boolean),s=list[0]?.s;
     return {list,g:x,m:s==null?'none':new Date(s*1000).toISOString().slice(0,7)};}).filter(u=>u.list.length>(g?1:0)&&shown(u.list[0]));
   const out=CUNITS.filter(u=>inPeriod(u)&&inSource(u)&&(!g||CKINDS[CF.kind][1](u.g)));
   if(inKinds()&&out.length>KMONTHS)out.forEach(u=>CGROUP.set(u.list[0].id,u.m)); // dlouhy seznam po mesicich, at ma "Vybrat vse" rozumny rozsah
@@ -5049,6 +5053,7 @@ function cleanFilt(list){
   const box=$('#cleanFilt');box.innerHTML='';
   if(!CLEAN)return;
   if(inKinds())window.kindsFilt?.(box);
+  if(cleanTab()==='stamps')window.stampFilt?.(box,list);
   const seen=new Set(list.map(i=>i.id));const was=SEL.size;let gone=0; // co filtr skryl, nesmi zustat oznacene
   SEL.forEach(i=>{if(!seen.has(i)){SEL.delete(i);gone+=BYID.has(i);}});
   if(SEL.size<was)selChanged();
@@ -5073,7 +5078,7 @@ function cleanFilt(list){
   if(cleanTab()==='copies'){const now=CUNITS.filter(u=>inPeriod(u)&&CKINDS[CF.kind][1](u.g));
     pick('Fotky, nebo videa',CF.type,Object.entries(CTYPES).map(([k,[n,f]])=>[k,t(n),now.filter(f).length]),v=>{CF.type=v;});}
   if(g){const now=CUNITS.filter(u=>inPeriod(u)&&inSource(u));pick('Druh skupin',CF.kind,Object.entries(CKINDS).map(([k,[n,f]])=>[k,t(n),now.filter(u=>f(u.g)).length]),v=>{CF.kind=v;});}
-  if(!['videos','bad','kinds'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
+  if(!['videos','bad','kinds','stamps'].includes(cleanTab())&&list.length){const b=button('Předvybrat návrhy',cleanPreselect,'acc');
     b.title=t(g?'Označí horší fotky ve skupinách, které teď vidíš. Z různé doby bere jen jisté zmenšené kopie. Oblíbené a fotky v albech vynechá. Nic nesmaže.':'Označí vše, co teď vidíš, kromě oblíbených a fotek v albech. Nic nesmaže.');box.append(b);}
   if(cleanTab()==='videos')for(const [pref,is,show,hide] of [['cmpAll',cmpDone,'Zobrazit i zkomprimovaná ({0})','Skrýt zkomprimovaná ({0})'],['cmpPoor',cmpPoor,'Zobrazit i ta, kde se zmenšení nevyplatí ({0})','Skrýt ta, kde se zmenšení nevyplatí ({0})']]){
     const n=CLEAN.videos.filter(i=>BYID.has(i)&&is(BYID.get(i))).length;
@@ -5100,7 +5105,7 @@ const cleanExtra=g=>{const live=g.ids.filter(i=>BYID.has(i));return g.extra.filt
 function cleanHead(k,a,b){
   const ids=LIST.slice(a,b).map(i=>i.id),g=cleanGroups()?.[k];
   if(!g&&typeof k==='string')return (LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,MON))+' · '+mb(cleanBytes(ids));
-  if(!g)return {kinds:t('Nejnovější první'),blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
+  if(!g)return {kinds:t('Nejnovější první'),blurry:t('Nejrozmazanější první'),shots:t('Nejnovější první'),stamps:t('Nejnovější první'),videos:t('Největší první'),bad:t('Fotky zůstávají v knihovně, jen je nejde porovnat s ostatními')}[cleanTab()]+' · '+mb(cleanBytes(ids));
   const d=LIST[a].s==null?t('Bez data'):fmt(LIST[a].s,DAY);
   return d+(g.same?' · '+t('shodný soubor'):g.sure?'':' · '+t('z různé doby'))+(g.faces==null?'':' · '+t(g.faces?'podle obličejů':'obličeje neposouzené'))+' · '+mb(cleanBytes(ids));
 }
@@ -5141,6 +5146,7 @@ function cleanWarn(ids){
 function cleanEmpty(){
   if(!CLEAN)return 'Hledám, co by šlo uklidit';
   if(inKinds())return window.kindsEmpty?.()||'';
+  if(cleanTab()==='stamps')return window.stampEmpty?.()||'';
   if(CUNITS.length&&cleanFiltered())return 'V tomhle výběru nic není. Zkus jiné období nebo druh skupin.';
   if(cleanTab()==='shots')return 'Žádné snímky obrazovky.';
   if(cleanTab()==='videos')return CLEAN.videos.length?'Žádné další video, které by se vyplatilo zmenšit.':'Žádná videa.';
@@ -5157,7 +5163,7 @@ function cleanActions(){
 }
 function cleanStatus(){
   const s=$('#cScanBox');if(!s||!CLEAN)return;
-  s.hidden=inKinds();if(s.hidden)return; // porovnavani s touhle zalozkou nesouvisi
+  s.hidden=inKinds()||cleanTab()==='stamps';if(s.hidden)return; // porovnavani s touhle zalozkou nesouvisi
   const wait=!CSCAN&&!!cleanGroups()&&CLEAN.faces[0]<CLEAN.faces[1],faces=CSCAN?CSCAN.faces:wait&&CLEAN.seen>=CLEAN.photos;
   const done=CSCAN?CSCAN.base+CSCAN.done:faces?CLEAN.faces[0]:CLEAN.seen,all=CSCAN?.all??(faces?CLEAN.faces[1]:CLEAN.photos),left=CSCAN?.rate?Math.ceil((all-done)/CSCAN.rate/60):0;
   s.innerHTML='';

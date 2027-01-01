@@ -376,7 +376,7 @@ function edOpen(E){
   try{painter();}catch(e){return fail(e);}
   ED=E;$('#eStrip').hidden=!E.many;$('#eStrip').innerHTML='';$('#eRun').hidden=true;edSay('');
   if(E.many)E.many.forEach(it=>{const b=button('',()=>{if(E.saving)return;edPick(E,it);});b.dataset.id=it.id;b.setAttribute('aria-label',it.n||'');b.innerHTML=`<img alt="" loading="lazy" src="${img(it.id)}">`;$('#eStrip').append(b);});
-  $('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
+  if(!$('#ed').open)$('#ed').showModal();edPanel();edFoot();edPick(E,E.many?E.many[0]:E.it);
 }
 function edPick(E,it){rfForget(E);E.depth=false;E.rf=null;E.rfFailed=false;E.erased=[];E.faces=null;E.face=0;E.ptFailed=false;E.rubs=[];E.rub=null;E.paint=[];E.inks=null;$('#eStrip').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.id===it.id));E.W=0;E.crop=null;edSay('');edLoad(E,it);}
 iconBtn($('#vEdit'),'sliders','Upravit').onclick=()=>edOpen(edNew({it:LIST[VP]}));$('#vEdit').title+=' (E)';
@@ -618,11 +618,11 @@ const EDIT_TOOLS=[
     if(!E.rub)edRubPaint(E);
     const off=E.cutting||E.saving,none=off||!E.rubs.length;E.brush=off?null:'rub';if(off)$('#eDot')?.remove();
     box.innerHTML=`<p>${t('Začmárej, co má zmizet: cizího člověka, drát nebo datum v rohu. Přemaluj to celé i s okrajem a stínem. Kolečkem myši fotku přiblížíš.')}</p>`+edSlider('size','Velikost štětce',E.brushSize,1,40)+
-      `<p class="row"><button class="acc" id="eWipe" ${none?'disabled':''}>${t('Vymazat')}</button><button id="eUndo" ${none?'disabled':''}>${t('Zpět o tah')}</button><button id="eNone" ${none?'disabled':''}>${t('Zrušit tahy')}</button></p>`+
-      (E.erased.length?`<p><button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button></p>`:'')+`<p>${t('AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.')}</p>`;
+      `<p class="row"><button id="eStamp" ${off?'disabled':''}>${t('Najít razítko')}</button><button class="acc" id="eWipe" ${none?'disabled':''}>${t('Vymazat')}</button><button id="eUndo" ${none?'disabled':''}>${t('Zpět o tah')}</button><button id="eNone" ${none?'disabled':''}>${t('Zrušit tahy')}</button></p>`+
+      (E.erased.length?`<p><button id="eBack" ${off?'disabled':''}>${t('Vrátit poslední úpravu AI')}</button></p>`:'')+`<div id="eStampDate"></div><p>${t('AI místo domaluje podle okolí, co za vymazanou věcí opravdu bylo, nepozná. Mimo začmárané zůstane fotka, jaká je.')}</p>`;
     edSliders(box,(k,v)=>{E.brushSize=v;},{size:6});
     const redo=()=>{edRubPaint(E);edPanel();edFoot();};
-    $('#eWipe').onclick=()=>edErase(E);$('#eUndo').onclick=()=>{E.rubs.pop();redo();};$('#eNone').onclick=()=>{E.rubs=[];redo();};
+    $('#eStamp').onclick=()=>edStamps(E);edStampDate(E,$('#eStampDate'),off);$('#eWipe').onclick=()=>edErase(E);$('#eUndo').onclick=()=>{E.rubs.pop();redo();};$('#eNone').onclick=()=>{E.rubs=[];redo();};
     if($('#eBack'))$('#eBack').onclick=()=>edUnerase(E);
   }},
   {id:'paint',name:'Malování',panel(E,box){
@@ -703,6 +703,7 @@ function edFoot(){
   const E=ED,box=$('#eSave');if(!E)return;const cut=E.mask&&E.back.mode==='cut',open=E.rubs.length>0,off=E.broken||E.saving||E.cutting||open||!E.W||!edChanged(E);
   box.innerHTML=`<h3>${E.many?tf('Uložit nové kopie ({0})',num(E.many.length)):t('Uložit novou kopii')}</h3><div class="row"><button class="${cut?'':'acc'}" id="eMon" ${off||cut?'disabled':''}>${t('Do Monumentu')}</button><button class="${cut?'acc':''}" id="eDir" ${off?'disabled':''}>${t('Do složky')}</button></div>
     <p>${t(open?'Máš začmárané místo, které ještě není vymazané. Klikni na Vymazat, nebo tahy zruš.':cut?'Fotka se vystřihla jako PNG s průhledným pozadím, uloží se do složky.':!E.broken&&E.W&&!edChanged(E)?'Nejdřív něco uprav, kopie by byla stejná jako originál.':'Originál zůstane beze změny.')}</p>`;
+  if(E.walk)return stampFoot(E,box,off);
   $('#eMon').onclick=()=>edGo(E,{to:'monument'});
   $('#eDir').onclick=()=>pickFolder(PREF.fixDir||PREF.dir||'',p=>{dlg.close();if(p){PREF.fixDir=p;savePref();edGo(E,{to:'folder',dir:p});}});
 }
@@ -720,7 +721,7 @@ async function edGo(E,to){
     if(E.many)await edGoMany(E,to);
     else{
       edSay(t('Stahuji fotku ze zařízení'));if(!await E.ready||ED!==E)return;edSay(t('Ukládám'));await edWait(30);rfFull(E);if(E.paint.length)edInkPaint(E,4096); // ostrejsi nez v nahledu
-      const mark=edMark(E),r=await edSend(E.job,await edRender(edScene(E),E.wide,E.mask&&E.back.mode==='cut'?'image/png':'image/jpeg'),to);if(ED!==E)return;E.saved=mark;
+      const mark=edMark(E),r=await edSend(E.job,await edRender(edScene(E),E.wide,E.mask&&E.back.mode==='cut'?'image/png':'image/jpeg'),to);if(E.stamp?.strokes.length)await stampSay(E.it.id,'done');if(ED!==E)return;E.saved=mark;
       edSay(r.path?tf('Uloženo: {0}',r.path):t(r.new?'Kopie je nahraná. V knihovně se objeví, až ji Monument zpracuje, může to trvat několik minut.':'Úplně stejná kopie už v Monumentu je.'),'ok');
     }
   }catch(e){if(ED===E)edSay(t(e.message),'bad');}

@@ -154,7 +154,17 @@ class KindsFailed(val why: String) : DeviceException("Kinds: $why", 200)
 data class Health(val well: Boolean, val storage: Boolean = false)
 
 /** A version of this app; [code] is what Android compares. */
-data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
+data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String, /** What this and earlier versions brought, from the newest. */ val news: List<News> = emptyList())
+
+data class News(val code: Long, val name: String, val cs: List<String>, val en: List<String>)
+
+/** From a file that is a part of the app; what cannot be read is left out. */
+fun news(json: String): List<News> = readNews(try { parse(json) } catch (_: IllegalArgumentException) { null })
+
+internal fun readNews(json: JsonElement?): List<News> = (json as? JsonArray).orEmpty().mapNotNull { v ->
+    fun texts(key: String) = ((v as JsonObject)[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    if (v is JsonObject) News(v.long("code") ?: return@mapNotNull null, v.text("name").orEmpty(), texts("cs"), texts("en")) else null
+}
 
 /** What a film is made of: these photos, or a whole year. */
 data class FilmSource(val ids: List<Long> = emptyList(), val year: Int? = null)
@@ -658,7 +668,7 @@ class Studio(val pairing: StudioPairing) {
     /** The newest version that the computer has, not necessarily newer than this one. Null when it has none or is too old to offer it. */
     fun newestApp(): AppOffer? = try {
         (ask("app")["app"] as? JsonObject)?.run {
-            AppOffer(long("code") ?: return@run null, text("name").orEmpty(), long("size") ?: return@run null, text("sha256") ?: return@run null)
+            AppOffer(long("code") ?: return@run null, text("name").orEmpty(), long("size") ?: return@run null, text("sha256") ?: return@run null, readNews(this["news"]))
         }
     } catch (e: DeviceException) {
         if (e.status == 404) null else throw e

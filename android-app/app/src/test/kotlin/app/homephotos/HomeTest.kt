@@ -343,6 +343,31 @@ class HomeTest {
     }
 
     @Test
+    fun `when Studio says that the trouble is over the phone does not wait on its own`() = FakeStudio().use { studio ->
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        join(studio)
+        // the phone meets the silence several times, so that it would leave the device alone for a long time
+        server.call("""["set", [], {"fail_next": 1000}]""")
+        repeat(8) { home.refresh(byUser = true) }
+        assertEquals(Trouble.UNREACHABLE, home.sync.value.trouble)
+        studio.call("""{"monument": {"state": "down", "kind": "silent", "since": 1}}""")
+        work()
+        assertEquals(Trouble.WATCHED to Home.OWED_ALL, home.watched.value to home.owed)
+        server.call("""["set", [], {"fail_next": 0}]""")
+        home.refresh()
+        assertEquals(Trouble.UNREACHABLE, home.sync.value.trouble)          // it was not asked
+        studio.call("""{"monument": {"state": "ok"}}""")
+        assertEquals(true, home.askStudio())
+        assertNull(home.sync.value.trouble)
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+        assertEquals(true, home.heardAt.value > 0)
+    }
+
+    @Test
     fun `a running backup is cut short when Studio finds the device down`() = FakeStudio().use { studio ->
         FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1, 20_000_000)))
         allowPhotos()

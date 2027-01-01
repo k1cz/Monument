@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request, zipfile
+import json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request, zipfile
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -363,6 +363,25 @@ class ApkTest(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.dir = tmp.name
+
+    def test_news_come_from_the_app_itself(self):
+        source = os.path.join(os.path.dirname(app_apk.__file__), "android-app", "app")
+        with open(os.path.join(source, "src", "main", "assets", "news.json"), "rb") as f:
+            raw = f.read()
+        with open(os.path.join(source, "build.gradle.kts"), encoding="utf-8") as f:
+            code, name = re.search(r'versionCode = (\d+)\s+versionName = "([^"]+)"', f.read()).groups()
+        path = os.path.join(self.dir, "a.apk")
+        for news, count in ((raw, None), (b"[{]", 0), (b'[{"code": 1}]', 0), (b" " * 70000, 0)):
+            fake_apk(path, 9)
+            with zipfile.ZipFile(path, "a") as z:
+                z.writestr(app_apk.NEWS, news)
+            got = app_apk.read(path)["news"]
+            if count is None:       # kazda verze ma napsane, co prinasi
+                self.assertEqual((got[0]["code"], got[0]["name"]), (int(code), name))
+                self.assertTrue(all(len(v["cs"]) == len(v["en"]) > 0 for v in got))
+                self.assertEqual([v["code"] for v in got], sorted((v["code"] for v in got), reverse=True))
+            else:
+                self.assertEqual(got, [])
 
     def test_newest_by_the_number_inside(self):
         self.assertEqual(app_apk.newest(), (None, None))

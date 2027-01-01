@@ -177,7 +177,7 @@ def newest(link, p):
         return {"app": None}
     with open(data["app"], "rb") as f:
         raw = f.read()
-    return {"app": {"code": data["code"], "name": "9.9", "size": len(raw), "sha256": data.get("sha256") or hashlib.sha256(raw).hexdigest()}}
+    return {"app": {"code": data["code"], "name": "9.9", "size": len(raw), "sha256": data.get("sha256") or hashlib.sha256(raw).hexdigest(), "news": data.get("news", [])}}
 
 
 def app_file(link, p):

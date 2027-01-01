@@ -288,7 +288,8 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 `python monument_studio.py` therefore runs as two processes: `studio_launcher.py` holds the window and restarts the other one.
 
 An APK of the Android app put into the git-ignored `phone-app/` folder is offered to paired phones as an update (the highest version code
-wins). Android itself checks that it is signed with the same key and asks before it installs it.
+wins). Android itself checks that it is signed with the same key and asks before it installs it. What a version brings is written in
+`android-app/app/src/main/assets/news.json`; every new version code needs an entry there, and Studio reads the list from the APK itself.
 
 ## When something goes wrong
 Studio writes errors, slow answers of the device, long waits and script errors of the page to `logs/studio.log` (git‑ignored, at most

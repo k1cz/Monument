@@ -1136,4 +1136,11 @@
     <string name="route_computer_first">Connect Studio on the computer first</string>
     <string name="route_waits">Files wait to go through the computer: %1$s</string>
     <string name="studio_unfiled">The Monument did not file the previous files from its network folder, the rest waits for the next try</string>
+    <string name="checked_at">Checked at %1$s</string>
+    <string name="check_now">Check now</string>
+    <string name="checking_now">Checking…</string>
+    <string name="choose_folders">Folders to back up</string>
+    <string name="choose_folders_text">Tick what to back up. Tap a folder to see everything inside.</string>
+    <string name="news_show">What is new</string>
+    <string name="news_hide">Hide what is new</string>
 </resources>

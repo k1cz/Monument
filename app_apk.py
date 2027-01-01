@@ -6,6 +6,7 @@ Cislo verze se cte primo z APK, na nazvu souboru nezalezi. Pravost overi az Andr
 podepsany stejnym klicem, jaky ma nainstalovana appka.
 """
 import hashlib
+import json
 import os
 import struct
 import threading
@@ -14,6 +15,7 @@ import zipfile
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone-app")
 PACKAGE = "app.homephotos"
 MOST_MANIFEST = 1 << 20
+NEWS, MOST_NEWS = "assets/news.json", 1 << 16       # co ktera verze prinesla, pise se do appky samotne
 _known, _lock = {}, threading.Lock()        # (cesta, velikost, cas) -> udaje, nebo None u vadneho souboru
 
 
@@ -66,14 +68,25 @@ def manifest(b):
     raise ValueError("no manifest tag")
 
 
+def _news(z):
+    """[{code, name, cs, en}] od nejnovejsi verze; starsi appka ani vadny seznam nabidku verze nezastavi."""
+    try:
+        if z.getinfo(NEWS).file_size > MOST_NEWS:
+            return []
+        return [{"code": v["code"], "name": str(v["name"]), "cs": [str(t) for t in v["cs"]], "en": [str(t) for t in v["en"]]}
+                for v in json.loads(z.read(NEWS).decode("utf-8")) if type(v["code"]) is int]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
 def read(path):
-    """{code, name, size, sha256} nebo None, kdyz to neni cely APK teto appky."""
+    """{code, name, size, sha256, news} nebo None, kdyz to neni cely APK teto appky."""
     try:
         with zipfile.ZipFile(path) as z:
             info = z.getinfo("AndroidManifest.xml")
             if info.file_size > MOST_MANIFEST:
                 return None
-            m = manifest(z.read(info))
+            m, news = manifest(z.read(info)), _news(z)
         if m.get("package") != PACKAGE or type(m.get("versionCode")) is not int:
             return None
         h = hashlib.sha256()
@@ -81,7 +94,7 @@ def read(path):
             for part in iter(lambda: f.read(1 << 20), b""):
                 h.update(part)
             size = f.tell()
-        return {"code": m["versionCode"], "name": str(m.get("versionName") or ""), "size": size, "sha256": h.hexdigest()}
+        return {"code": m["versionCode"], "name": str(m.get("versionName") or ""), "size": size, "sha256": h.hexdigest(), "news": news}
     except (OSError, ValueError, KeyError, IndexError, struct.error, zipfile.BadZipFile, RuntimeError, NotImplementedError):
         return None
 

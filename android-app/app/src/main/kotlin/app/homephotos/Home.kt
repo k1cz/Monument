@@ -96,7 +96,9 @@ enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED,
 
 data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null,
                       /** Places and other details are being added to a copy made by an older version, in percent. */
-                      val details: Int? = null)
+                      val details: Int? = null,
+                      /** When the trouble was found, in milliseconds. */
+                      val tried: Long = 0)
 /** [progress] stays after the run, so that its result can still be looked at. [paused] by the user: nothing is sent until they say so. */
 data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0,
                         val paused: Boolean = false)
@@ -129,13 +131,23 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     /** What Studio says is wrong with the device. The backup waits and goes on by itself when Studio says that it is over. */
     val watched = MutableStateFlow(Trouble.entries.find { it.name == prefs.getString("held", "") })
 
+    /** When Studio last said how the device is, in milliseconds; 0 when it has not yet. */
+    val heardAt = MutableStateFlow(0L)
+
     private fun hold(h: Trouble?) {
         if (h != watched.value) journal.add("Studio: the Monument is ${when (h) { null -> "no longer held"; Trouble.WATCHED_STORAGE -> "without storage"; else -> "silent" }}")
         held = h?.name.orEmpty()
+        val over = h == null && watched.value != null
         watched.value = h
+        if (!over) return
+        // The phone has met the same trouble. Without this it would leave the device alone for up to 15 more minutes and say that it is silent.
+        link.value?.device?.recovered()
+        _sync.update { if (it.trouble == Trouble.UNREACHABLE) it.copy(trouble = null) else it }
+        _backup.update { if (it.trouble == Trouble.UNREACHABLE) it.copy(trouble = null) else it }
     }
 
     private fun heard(h: Health): Boolean {
+        heardAt.value = System.currentTimeMillis()
         val before = watched.value
         hold(if (h.well) null else if (h.storage) Trouble.WATCHED_STORAGE else Trouble.WATCHED)
         if (before == null || !h.well) return false
@@ -293,6 +305,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     fun refresh(byUser: Boolean = false, stop: () -> Boolean = { false }) {
         val l = link.value ?: return
         if (busy.get()) return      // a running backup reads the changes itself
+        if (!byUser && watched.value != null) return        // it needs peace
         if (byUser) l.device.wake()
         _sync.update { it.copy(running = true, trouble = null) }
         try {
@@ -316,7 +329,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
                 changed()
             }
         } catch (e: DeviceException) {
-            _sync.value = SyncStatus(trouble = trouble(e))
+            _sync.value = SyncStatus(trouble = trouble(e), tried = System.currentTimeMillis())
         }
     }
 

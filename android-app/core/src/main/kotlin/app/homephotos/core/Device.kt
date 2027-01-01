@@ -252,6 +252,9 @@ class Device internal constructor(
     /** The user asks for something right now, see [Calm.wake]. */
     fun wake() = calm.wake()
 
+    /** See [Calm.over]. */
+    fun recovered() = calm.over()
+
     /** Leaves the device alone for a while, for example when it is starting. */
     fun rest(time: Long) = calm.rest(time)
 

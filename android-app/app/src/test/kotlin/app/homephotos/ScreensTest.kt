@@ -1309,6 +1309,42 @@ class ScreensTest : Screens() {
     }
 }
 
+class ChooseFoldersTest : Screens() {
+    @Test
+    fun `folders for the backup show what is inside and the trouble can be checked again`() = FakeStudio().use { studio ->
+        val wa = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"
+        FakeMedia.install(*Array(5) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", ByteArray(500) { (it * n).toByte() }) },
+            *Array(3) { n -> FakeMedia.Entry(n + 20L, "IMG-WA$n.jpg", ByteArray(500) { (it + n).toByte() }, wa) })
+        start()
+        app.home.decided = true
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            wait("Záloha")
+            tap("Záloha")
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Složky"))
+            rule.onAllNodesWithText("Změnit")[0].performClick()
+            wait("WhatsApp Images")
+            shot("zz-vyber-slozek", 40)
+            rule.onNode(hasContentDescription("WhatsApp Images")).performClick()
+            assertEquals(setOf(Phone.CAMERA, wa), app.home.folders)
+            rule.onNode(hasText("WhatsApp Images")).performClick()
+            rule.waitUntilAtLeastOneExists(hasContentDescription("IMG-WA1.jpg", substring = true), 10_000)
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            wait("WhatsApp Images")
+            rule.onNode(hasContentDescription("Zpět")).performClick()
+            studio.call("""{"monument": {"state": "down", "kind": "silent", "since": 1}}""")
+            app.home.askStudio()
+            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            wait("Naposledy ověřeno v")
+            shot("zz-overeno", 20)
+            studio.call("""{"monument": {"state": "ok"}}""")
+            tap("Zkontrolovat teď")
+            rule.waitUntil(15_000) { app.home.watched.value == null }
+        }
+    }
+}
+
 class RouteTest : Screens() {
     @Test
     fun `the way through the computer is chosen in the settings of the backup`() = FakeStudio().use { studio ->
@@ -2174,13 +2210,18 @@ class UpdateTest : Screens() {
             tap("Záloha")
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Zkontrolovat"))
             wait("novější neměl")
+            rule.onNode(hasText("Co je nového")).performScrollTo().performClick()
+            wait("Výběr složek k záloze")
+            rule.onNode(hasText("Skrýt, co je nového")).performScrollTo()
             shot("t-verze", 20)
-            studio.call("""{"code": 1000}""")
+            studio.call("""{"code": 1000, "news": [{"code": 1000, "name": "9.9", "cs": ["Opravená záloha"], "en": ["x"]}, {"code": 2, "name": "0.1", "cs": ["Stará věc"], "en": ["x"]}]}""")
             tap("Zkontrolovat")
             rule.waitForIdle()
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Zkontrolovat").fetchSemanticsNodes().isEmpty() }
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Aktualizovat"))
             wait("je připravená verze 9.9")
+            wait("Opravená záloha")
+            rule.onNode(hasText("Stará věc")).assertDoesNotExist()
             shot("t-aktualizace", 20)
             tap("Aktualizovat")
             var intent: Intent? = null

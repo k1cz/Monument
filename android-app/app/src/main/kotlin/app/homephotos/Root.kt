@@ -1,6 +1,8 @@
 package app.homephotos
 
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -47,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.homephotos.core.Shelf
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -142,6 +146,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Computer -> StudioScreen(model)
             Page.Notes -> NotesScreen(model)
             Page.AboutDevice -> DeviceScreen(model)
+            Page.Choosing -> saved.SaveableStateProvider("choosing") { ChooseFoldersScreen(model) }
             Page.Folders -> saved.SaveableStateProvider("folders") { FoldersScreen(model) }
             Page.Clutter -> ClutterScreen(model)
             Page.Freeing -> FreeingScreen(model)
@@ -202,6 +207,22 @@ fun Empty(text: String) = Box(Modifier.fillMaxSize().padding(32.dp), Alignment.C
 }
 
 /** A thin strip under the header: first download, or why the device cannot be reached. */
+/** When the trouble with the device was last looked at, and a way to look at it again. */
+@Composable
+fun CheckNow(model: Model) {
+    val watched by model.home.watched.collectAsStateWithLifecycle()
+    val heard by model.home.heardAt.collectAsStateWithLifecycle()
+    val sync by model.home.sync.collectAsStateWithLifecycle()
+    val checking by model.checking.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val at = if (watched != null) heard else sync.tried
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(if (at > 0) stringResource(R.string.checked_at, DateFormat.getTimeFormat(context).format(Date(at))) else "", Modifier.weight(1f),
+            MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        TextButton({ model.checkNow() }, enabled = !checking) { Text(stringResource(if (checking) R.string.checking_now else R.string.check_now)) }
+    }
+}
+
 @Composable
 fun SyncStrip(model: Model) {
     val s by model.home.sync.collectAsStateWithLifecycle()
@@ -214,7 +235,10 @@ fun SyncStrip(model: Model) {
             TextButton({ model.editor.stop() }) { Text(stringResource(R.string.stop)) }
         }
         watched != null || s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource((watched ?: s.trouble!!).text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)) {
+                Text(stringResource((watched ?: s.trouble!!).text), style = MaterialTheme.typography.bodySmall)
+                CheckNow(model)
+            }
         }
         s.details != null -> Column(Modifier.padding(16.dp, 8.dp)) {
             Text(stringResource(R.string.adding_details, s.details!!), style = MaterialTheme.typography.bodySmall)

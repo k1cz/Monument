@@ -654,6 +654,7 @@ def keep(app, p):
                 state()["ok"].pop(i, None)
             elif i in rows:
                 state()["ok"][i] = app.shot_time(rows[i])
+        HELD[0] += 1        # jinak by se dal nabizela mezi jasnymi pripady
         save(app)
     return {"ok": True}
 

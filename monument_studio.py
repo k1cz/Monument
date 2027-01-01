@@ -40,6 +40,7 @@ import share_read
 from photo_kinds_page import JS as KINDS_JS
 from share_page import JS as SHARE_JS
 import fresh_video
+import approve
 import compress_checks
 import video_compress
 import video_source
@@ -3412,7 +3413,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
-            or night.get(p) or watchdog.get(app, p) or motion_store.get(app, p, q)
+            or night.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -4202,7 +4203,7 @@ const EN={
 'Taková složka na tomto počítači není':'There is no such folder on this computer','Tahle složka už se zálohuje':'This folder is already backed up','Kontrola nebo zálohování už běží':'A check or backup is already running',
 'Nejdřív přidej složku':'Add a folder first','Počkej, až se dokončí stažení katalogu':'Wait until the catalog download finishes',
 'Zařízení soubor nepřijalo celý':'The device did not accept the whole file','Zařízení chce pokračovat od nesmyslného místa':'The device asked to continue from an invalid position','Nahrávání se neposouvá':'The upload is not progressing','Soubor se během nahrávání změnil':'The file changed during the upload',
-'Komprese videí':'Video compression',
+'Komprese videí':'Video compression','Ke schválení':'To approve',
 'Zkomprimovat':'Compress',
 'Zkomprimovat {0}':'Compress {0}',
 'Převod proběhne na grafické kartě tohoto počítače. V Monumentu se zatím nic nezmění. Výsledek si porovnáš a výměnu potvrdíš.':'The conversion runs on the graphics card of this computer. Nothing changes on the Monument yet. You compare the result and confirm the replacement.',
@@ -4389,16 +4390,17 @@ addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();
 $('#back').onclick=()=>{location.hash={person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
 const SECTIONS={memories:[['memories','V tento den'],['films','Sestřihy']],
-  cleanup:[['cleanup','Co uklidit'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
+  cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
   backup:[['backup','Záloha z PC'],['copies','Kopie ke mně']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
 const sectionOf=v=>Object.keys(SECTIONS).find(g=>SECTIONS[g].some(([p])=>p===v));
 const COUNTS={};      // stranka -> kolik veci na ni ceka; v kosi jen kolik toho je
 function setCount(page,n){COUNTS[page]=n;drawCounts();}
 function drawCounts(){
+  window.apCount?.();
   const show=(e,n)=>{const x=n?num(n):'';if(e&&e.textContent!==x)e.textContent=x;};
   document.querySelectorAll('#tabs em').forEach(e=>show(e,COUNTS[e.dataset.page]));
-  for(const [id,g] of [['#nClean','cleanup'],['#nBack','backup']])show($(id),SECTIONS[g].reduce((n,[p])=>n+(p==='trash'?0:COUNTS[p]||0),0));
+  for(const [id,g] of [['#nClean','cleanup'],['#nBack','backup']])show($(id),SECTIONS[g].reduce((n,[p])=>n+(['trash','approve'].includes(p)?0:COUNTS[p]||0),g==='cleanup'?COUNTS.faces||0:0));
 }
 function sectionTabs(v){
   const g=sectionOf(v),box=$('#tabs');box.hidden=!g;
@@ -4434,7 +4436,7 @@ function render(){
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -5455,6 +5457,7 @@ addEventListener('keydown',e=>{
   if(dlg.open||$('#fix')?.open||$('#ed')?.open)return;
   if(SHOW)return showKey(e);
   if(CV)return cvKey(e);
+  if(window.apKey?.(e))return;
   if(!$('#viewer').hidden){if(e.key==='ArrowRight')step(1);else if(e.key==='ArrowLeft')step(-1);else if(e.key==='Escape')closeViewer();else if(e.key==='i')$('#vInf').click();else if(e.key.toLowerCase()==='p'&&!e.ctrlKey&&!e.metaKey&&PREF.info)$('#vInfo [data-pin],#vInfo [data-unpin]')?.click();else if(e.key.toLowerCase()==='x'&&!e.ctrlKey&&!e.metaKey)$('#vSel').click();else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!$('#vRotR').hidden)rotate(e.shiftKey?-90:90);else if(e.key.toLowerCase()==='e'&&!e.ctrlKey&&!e.metaKey&&!$('#vEdit').hidden)$('#vEdit').click();}
   else if(e.key==='Escape'&&SEL.size)clearSel();
   else if(ROUTE.v==='map'&&!$('#map').hidden&&!/INPUT|SELECT/.test(e.target.tagName)){if(e.key==='+')zoomBy(1);else if(e.key==='-')zoomBy(-1);}
@@ -5882,13 +5885,17 @@ function compressDraw(){
     else{b.disabled=true;cmp({action:a,ids:[id]});}
   });
 }
-function compressReplace(js){
+/* na co upozornit pred vymenou */
+function cmpNotes(js){
   const count=(f,text)=>{const n=js.filter(f).length;return n?' '+(js.length>1?tf('{0} z {1}:',num(n),num(js.length))+' ':'')+t(text):'';},lacks=k=>j=>(j.losses||[]).includes(k);
-  const notes=count(j=>j.score==null&&!j.unscored,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.unscored,'Podobnost obrazu se neměřila.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
+  return count(j=>j.score==null&&!j.unscored,'Podobnost obrazu se nepodařilo změřit.')+count(j=>j.unscored,'Podobnost obrazu se neměřila.')+count(j=>j.score!=null&&j.score<SAFE,'Rozdíl v obraze může být vidět.')+Object.keys(CNOTE).map(k=>count(lacks(k),CNOTE[k])).join('');
+}
+function compressReplace(js){
+  const notes=cmpNotes(js);
   ask('Nahradit originál?',tf('Nahraje se {0} a originál půjde do koše Monumentu, odkud ho jde obnovit.',unit(js.length,'videos'))+(js.length>1?' '+t('Půjde to po jednom a další začne, až bude předchozí ověřené. Když Monument jedno video nezařadí, pokračuje se dalším, při jiné chybě zbytek počká na tebe. Kde se nepřenesou alba nebo lidé, zůstanou obě verze.'):'')+notes,'Nahradit',()=>cmp({action:'replace',ids:js.map(j=>j.id)}));
 }
 /* obe verze pres sebe: vlevo od deliciho posuvniku original, vpravo nova */
-function compressCompare(id){
+function compressCompare(id,yes){
   const j=CMP.jobs.find(j=>j.id===id);if(!j)return;
   openDlg(`<h2>${esc(j.name)}</h2><p>${gain(j.size,j.new_size)+likeness(j)}</p><div class="cwipe"><video id="cNew" src="/api/compress_file?id=${id}" playsinline preload="auto"></video><video id="cOld" src="${img(id,'orig')}" muted playsinline preload="auto"></video><i></i><span>${t('Originál')}</span><span>${t('Nové')}</span></div>
     <input type="range" id="cCut" min="0" max="100" value="50" aria-label="Rozdělení obrazu"><div class="row" style="flex-wrap:nowrap"><button id="cPlay">Přehrát</button><input type="range" id="cSeek" min="0" max="1" step="any" value="0" aria-label="Místo ve videu"></div>
@@ -5902,7 +5909,7 @@ function compressCompare(id){
   $('#cSeek').oninput=e=>{N.currentTime=O.currentTime=+e.target.value;};
   $('#cPlay').onclick=()=>{if(N.paused){O.currentTime=N.currentTime;N.play().catch(bad);O.play().catch(bad);}else{N.pause();O.pause();O.currentTime=N.currentTime;}};
   N.onplay=N.onpause=()=>{if($('#cPlay'))$('#cPlay').textContent=t(N.paused?'Přehrát':'Pozastavit');if(N.paused)O.pause();};
-  $('#cYes').onclick=()=>{dlg.close();compressReplace([j]);};
+  $('#cYes').onclick=()=>{dlg.close();yes?yes():compressReplace([j]);};
 }
 dlg.addEventListener('close',()=>{if(dlg.classList.contains('wide')){dlg.classList.remove('wide');dlg.innerHTML='';}});
 
@@ -6066,7 +6073,7 @@ async function refresh(){
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
-  cvSync();
+  cvSync();window.apSeen?.();
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
     if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
@@ -6078,7 +6085,7 @@ let pollT,DOWN=false;
 /* Po aktualizaci Studia je otevrena stranka od starsi verze. Sama se nacte, jen kdyz tim nikdo o nic neprijde. */
 const BUILD='/*@build*/';let STALE=false,TOUCHED=false;
 for(const e of ['pointerdown','keydown'])addEventListener(e,()=>{TOUCHED=true;},true);
-function freshen(){if(TOUCHED||BUSY||SEL.size||dlg.open||CV||!$('#viewer').hidden)return false;location.reload();return true;}
+function freshen(){if(TOUCHED||BUSY||SEL.size||dlg.open||CV||window.apOpen?.()||!$('#viewer').hidden)return false;location.reload();return true;}
 /* Cast stranky se nenacetla, treba kdyz se Studio zrovna spoustelo. Opakuje se nejvys jednou za pul minuty. */
 function mend(){
   try{if(Date.now()-(+sessionStorage.getItem('mended')||0)<30000)return false;sessionStorage.setItem('mended',Date.now());}catch(e){return false;}
@@ -6162,6 +6169,7 @@ if(LANG==='en'){
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/guard.js" onerror="LOST=true"></script>
+<script src="/approve.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
 <script src="/fresh.js" onerror="LOST=true"></script>
 <script src="/compress_checks.js" onerror="LOST=true"></script>

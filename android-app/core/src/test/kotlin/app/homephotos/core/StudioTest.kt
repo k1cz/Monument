@@ -376,8 +376,9 @@ class StudioTest {
         assertEquals(null, studio.newestApp())
         val dir = java.nio.file.Files.createTempDirectory("app").toFile()
         val source = dir.resolve("a.apk").apply { writeBytes(ByteArray(300_000) { (it / 3).toByte() }) }
-        fake.call("""{"app": "$source", "code": 99}""")
+        fake.call("""{"app": "$source", "code": 99, "news": [{"code": 99, "name": "9.9", "cs": ["Nové"], "en": ["New"]}, 5, {"name": "x"}]}""")
         val offer = studio.newestApp()!!
+        assertEquals(listOf(News(99, "9.9", listOf("Nové"), listOf("New"))), offer.news)
         assertEquals(Triple(99L, "9.9", 300_000L), Triple(offer.code, offer.name, offer.size))
         val to = dir.resolve("b.apk")
         var asked = 0

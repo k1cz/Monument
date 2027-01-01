@@ -1216,4 +1216,11 @@
     <string name="route_computer_first">Nejdřív připoj Studio v počítači</string>
     <string name="route_waits">Soubory čekají na cestu přes počítač: %1$s</string>
     <string name="studio_unfiled">Předchozí soubory Monument ze síťové složky nezařadil, zbytek počká na další pokus</string>
+    <string name="checked_at">Naposledy ověřeno v %1$s</string>
+    <string name="check_now">Zkontrolovat teď</string>
+    <string name="checking_now">Zjišťuji…</string>
+    <string name="choose_folders">Složky k záloze</string>
+    <string name="choose_folders_text">Zaškrtni, co se má zálohovat. Klepnutím na složku uvidíš celý její obsah.</string>
+    <string name="news_show">Co je nového</string>
+    <string name="news_hide">Skrýt, co je nového</string>
 </resources>

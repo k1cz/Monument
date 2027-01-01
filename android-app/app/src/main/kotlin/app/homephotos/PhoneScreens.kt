@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -152,7 +153,10 @@ fun Overall(p: Progress) {
 @Composable
 fun QueueNews(model: Model, status: BackupStatus) {
     val watched by model.home.watched.collectAsStateWithLifecycle()
-    (watched ?: status.trouble)?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+    (watched ?: status.trouble)?.let {
+        Text(stringResource(it.text), color = MaterialTheme.colorScheme.error)
+        if (watched != null || it == Trouble.UNREACHABLE) CheckNow(model)
+    }
     if (status.paused) Text(stringResource(R.string.paused_text), color = MaterialTheme.colorScheme.primary)
     if (model.home.viaComputer) {
         val stuck by read(model, status.running) { l -> l.backup.rows(State.MISSING).firstOrNull { it.why == Why.STUDIO } }
@@ -256,9 +260,37 @@ fun FoldersScreen(model: Model) = Column {
     if (model.home.phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) return@Column if (alone) Column(Modifier.padding(12.dp)) { AccessBlock(model) } else Empty(stringResource(R.string.trouble_access))
     LazyColumn(Modifier.fillMaxSize()) {
         items(folders.orEmpty(), key = { it.path }) { f ->
-            ListItem({ Text(f.path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }) }, Modifier.clickable { model.pages += Page.PhoneFolder(f.path) },
+            ListItem({ Text(folderName(f.path)) }, Modifier.clickable { model.pages += Page.PhoneFolder(f.path) },
                 leadingContent = { PhonePicture(f.cover.toString(), Modifier.size(64.dp)) },
                 supportingContent = { Text(f.path.trimEnd('/') + "\n" + pluralStringResource(R.plurals.items, f.count, f.count)) })
+        }
+    }
+}
+
+/** What is ticked is backed up. A tap on a folder shows all that is inside, so that it is clear what would be sent. */
+@Composable
+fun ChooseFoldersScreen(model: Model) = Column {
+    val folders by phone(model) { model.home.phone.folders() }
+    var on by remember { mutableStateOf(model.home.folders) }
+    fun flip(path: String) {
+        on = if (path in on) on - path else on + path
+        model.home.folders = on
+        model.home.changed()
+    }
+    Header(stringResource(R.string.choose_folders), model::back)
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Text(stringResource(R.string.choose_folders_text), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        items(folders.orEmpty(), key = { it.path }) { f ->
+            val name = folderName(f.path)
+            Row(Modifier.fillMaxWidth().clickable { model.pages += Page.PhoneFolder(f.path) }.padding(16.dp, 10.dp, 4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(pluralStringResource(R.plurals.items, f.count, f.count) + " · " + f.path.trimEnd('/'), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(4.dp)) { f.newest.forEach { PhonePicture(it.toString(), Modifier.size(64.dp)) } }
+                }
+                Checkbox(f.path in on, { flip(f.path) }, Modifier.semantics { contentDescription = name })
+            }
         }
     }
 }

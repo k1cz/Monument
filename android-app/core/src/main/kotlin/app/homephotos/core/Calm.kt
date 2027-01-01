@@ -66,6 +66,13 @@ internal class Calm(private val now: () -> Long) {
         until = Long.MIN_VALUE
     }
 
+    /** Somebody else who watches the device says that it is well: failures from before no longer count. */
+    @Synchronized
+    fun over() {
+        failures = 0
+        until = Long.MIN_VALUE
+    }
+
     companion object {
         const val PICTURES = 2
         private const val FIRST = 5_000L

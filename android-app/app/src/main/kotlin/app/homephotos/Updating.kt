@@ -4,25 +4,35 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.AppOffer
 import app.homephotos.core.DeviceException
 import app.homephotos.core.Journal
+import app.homephotos.core.News
 import app.homephotos.core.Stopped
+import app.homephotos.core.news
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +52,7 @@ class Updating(private val home: Home, private val scope: CoroutineScope, privat
     val state = _state.asStateFlow()
     private val dir = home.context.cacheDir.resolve("update")
 
-    private val mine = home.context.run { PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)) }
+    val mine = home.context.run { PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)) }
 
     /** When the computer was asked the last time. [silent] means that it did not answer then. */
     data class Asked(val at: Long = 0, val silent: Boolean = false, val asking: Boolean = false)
@@ -137,12 +147,30 @@ fun VersionBlock(model: Model) = Block(R.string.about_app) {
         else -> stringResource(R.string.version_newest, at)
     }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     OutlinedButton({ model.updating.ask() }, enabled = !asked.asking) { Text(stringResource(R.string.version_ask)) }
+    val own = remember { news(context.assets.open("news.json").use { it.readBytes().decodeToString() }) }
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = !open }) { Text(stringResource(if (open) R.string.news_hide else R.string.news_show)) }
+    if (open) Novelties(own)
+}
+
+/** What versions brought. With more of them each has its number above. */
+@Composable
+private fun Novelties(news: List<News>) {
+    val czech = LocalConfiguration.current.locales[0].language == "cs"
+    for (v in news) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (news.size > 1) Text(v.name, style = MaterialTheme.typography.titleSmall)
+        for (t in if (czech) v.cs else v.en) Row {
+            Text("•  ", style = MaterialTheme.typography.bodyMedium)
+            Text(t, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 @Composable
 fun UpdateBlock(model: Model, u: Update) = Block(R.string.update_title) {
     val context = LocalContext.current
     Text(stringResource(R.string.update_text, u.offer.name, Formatter.formatShortFileSize(context, u.offer.size)))
+    Novelties(u.offer.news.filter { it.code > model.updating.mine })
     u.trouble?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
     val part = u.part
     if (part == null) Button({ model.updating.install { context.startActivity(it) } }) { Text(stringResource(R.string.update_install)) }

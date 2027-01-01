@@ -24,7 +24,12 @@ import kotlinx.coroutines.flow.conflate
 
 enum class Access { ALL, ONLY_SELECTED, NO_LOCATION, NONE }
 
-data class Folder(val path: String, val count: Int, val cover: Uri? = null)
+data class Folder(val path: String, val count: Int, val newest: List<Uri> = emptyList()) {
+    val cover get() = newest.firstOrNull()
+}
+
+/** The last part of the path; the whole one of some apps does not fit on the screen. */
+fun folderName(path: String) = path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
 
 /** Photos and videos in the phone. The app has no permission to change them, it can only read; for the clean-up the system asks the user each time. */
 class Phone(private val context: Context) {
@@ -38,12 +43,12 @@ class Phone(private val context: Context) {
         else -> Access.ALL
     }
 
-    /** The newest file of each folder is its cover. */
+    /** With a few of the newest files of each folder, the first one is its cover. */
     fun folders(): List<Folder> = COLLECTIONS.flatMap { c ->
         query(c, arrayOf(MediaColumns.RELATIVE_PATH, MediaColumns._ID, MediaColumns.DATE_MODIFIED)) {
             Triple(it.getString(0) ?: "", ContentUris.withAppendedId(c, it.getLong(1)), it.getLong(2))
         }
-    }.groupBy { it.first }.map { (path, files) -> Folder(path, files.size, files.maxBy { it.third }.second) }.sortedByDescending { it.count }
+    }.groupBy { it.first }.map { (path, files) -> Folder(path, files.size, files.sortedByDescending { it.third }.take(4).map { it.second }) }.sortedByDescending { it.count }
 
     /** Files that are still being written or are in the phone's trash are left out by the system. */
     fun files(folders: Set<String>, also: Set<String> = emptySet()): List<LocalFile> = files(COLLECTIONS) { path, uri -> path in folders || uri in also }

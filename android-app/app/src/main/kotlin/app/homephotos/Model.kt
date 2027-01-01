@@ -96,6 +96,8 @@ sealed interface Page {
     /** The [faces] in all their photos, to be given to the [person] or to anybody. */
     data class Look(val faces: List<Long>, val person: Long? = null, val name: String = "") : Page
     data object Folders : Page
+    /** Which folders of the phone are backed up. */
+    data object Choosing : Page
     /** Drawings, screenshots and what came in messages. */
     data object Clutter : Page
     /** Backed up photos and videos that can leave the phone. */
@@ -190,10 +192,34 @@ class Model(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun goOn() {
+        BackupWorker.again(home.context, 0)
+        withContext(Dispatchers.IO) { home.refresh() }
+    }
+
+    val checking = MutableStateFlow(false)
+
+    /** The user wants to know at once whether the device is well. While Studio says that it is not, only Studio is asked. */
+    fun checkNow() = viewModelScope.launch(Dispatchers.IO) {
+        if (!checking.compareAndSet(false, true)) return@launch
+        try {
+            val waited = home.watched.value != null
+            val began = System.currentTimeMillis()
+            home.mayGo()
+            if (home.watched.value == null && waited) goOn()
+            else if (home.watched.value == null || home.heardAt.value < began) home.refresh(byUser = true)      // Studio is off
+        } finally {
+            checking.value = false
+        }
+    }
+
     /** The same: what Studio knows about the device. It asks the computer only, so it may go on while the device is silent. */
     suspend fun keepWatch() {
+        val began = System.currentTimeMillis()
         while (true) {
-            if (home.link.value != null && home.studio.value != null && !home.isBusy && withContext(Dispatchers.IO) { home.askStudio() }) BackupWorker.again(home.context, 0)
+            if (home.link.value != null && home.studio.value != null && !home.isBusy && withContext(Dispatchers.IO) { home.askStudio() }) goOn()
+            // what it said long ago no longer holds when it has been turned off since
+            if (home.watched.value != null && System.currentTimeMillis() - maxOf(began, home.heardAt.value) > 180_000 && withContext(Dispatchers.IO) { home.mayGo() }) goOn()
             delay(if (home.watched.value != null) 20_000 else 60_000)
         }
     }

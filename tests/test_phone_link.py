@@ -68,7 +68,7 @@ class PhoneLinkTest(unittest.TestCase):
         with open(path, "rb") as f:
             raw = f.read()
         app = self.ask("/link/app", {}, key)[1]["app"]
-        self.assertEqual(app, {"code": 21, "name": "0.19", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+        self.assertEqual(app, {"code": 21, "name": "0.19", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "news": []})
         for start in (0, 100):
             self.assertEqual(self.ask("/link/app_file", {"sha256": app["sha256"], "from": start}, key, read=bytes), (200, raw[start:]))
         self.assertEqual(self.ask("/link/app_file", {"sha256": "0" * 64}, key)[0], 409)

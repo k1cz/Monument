@@ -33,7 +33,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -286,7 +285,6 @@ private fun Settings(model: Model, resumed: Int) = Block(R.string.settings) {
     val home = model.home
     val context = LocalContext.current
     val changes by home.changes.collectAsStateWithLifecycle()
-    var folders by remember { mutableStateOf(false) }
     val free = remember(resumed) { context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) }
     Toggle(R.string.auto, remember(changes) { home.auto }, home.decided, model::setAuto)
     Toggle(R.string.mobile_data, remember(changes) { home.mobileData }, true, model::setMobileData)
@@ -294,16 +292,15 @@ private fun Settings(model: Model, resumed: Int) = Block(R.string.settings) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.folders))
-            Text(remember(changes, folders) { home.folders.sorted().joinToString { it.trimEnd('/') } },
+            Text(remember(changes) { home.folders.map(::folderName).sorted().joinToString() },
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        TextButton({ folders = true }) { Text(stringResource(R.string.change)) }
+        TextButton({ model.pages += Page.Choosing }) { Text(stringResource(R.string.change)) }
     }
     if (!free) {
         Text(stringResource(R.string.battery_text), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         OutlinedButton({ context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) { Text(stringResource(R.string.battery_open)) }
     }
-    if (folders) Folders(model) { folders = false }
 }
 
 /** How files get to the device. The computer can only be chosen once it is connected. */
@@ -330,23 +327,6 @@ private fun Toggle(title: Int, on: Boolean, enabled: Boolean, set: (Boolean) -> 
         Text(stringResource(title), Modifier.weight(1f))
         Switch(on, set, enabled = enabled)
     }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Folders(model: Model, onDismiss: () -> Unit) {
-    val all by read(model) { model.home.phone.folders() }
-    var on by remember { mutableStateOf(model.home.folders) }
-    ModalBottomSheet({ model.home.folders = on; model.home.changed(); onDismiss() }) {
-        LazyColumn {
-            items(all.orEmpty(), key = { it.path }) { f ->
-                fun flip() { on = if (f.path in on) on - f.path else on + f.path }
-                ListItem({ Text(f.path.trimEnd('/')) }, Modifier.clickable { flip() },
-                    supportingContent = { Text(pluralStringResource(R.plurals.items, f.count, f.count)) },
-                    trailingContent = { Checkbox(f.path in on, { flip() }) })
-            }
-        }
-    }
-}
 
 @Composable
 private fun Connection(model: Model) = Block(R.string.connection) {

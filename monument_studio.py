@@ -3712,6 +3712,7 @@ a{color:var(--link)}
 #filt h2{font-size:13px;margin:18px 0 8px;display:flex;align-items:center;gap:8px}
 #filt h2 button{margin-left:auto;padding:1px 9px;font-size:12px;font-weight:400}
 #filt input:not([type=checkbox]),#filt select{width:100%;padding:5px 9px;margin-bottom:8px}
+#filt .fbar{display:none}
 #filt .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #filt .two label{font-size:12px;color:var(--dim)}
 .opts{display:flex;flex-wrap:wrap;gap:6px}
@@ -3793,6 +3794,9 @@ input::placeholder{color:#7f8798}
 @media(prefers-reduced-motion:reduce){.slide img.pic{animation:none}.cell:hover img.ld,.tile:hover .ph img{transform:none}}
 @media(max-width:760px){
   #filt{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(310px,100%)}
+  /* panel tu zakryva i tlacitko, kterym se otevrel */
+  #filt{padding-top:0}#filt .fbar{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2;margin:0 -16px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  #filt .fbar button{padding:8px 16px}
   .side{width:56px}.brand span,.nav a span,.nav .badge,.foot span:not(.dot){display:none}
   #user{margin:0 4px 6px;padding:5px 2px;font-size:11px;background-image:none}
   .brand{justify-content:center;padding-inline:0}
@@ -4542,7 +4546,12 @@ function filterUi(){
   if(n)box.append(button('Zrušit filtry',()=>setF(noFilter()),'clear'));
   $('#filt').hidden=!PREF.panel;if(PREF.panel)panel();
 }
-$('#fBtn').onclick=()=>{PREF.panel=!PREF.panel;savePref();filterUi();if(ROUTE.v==='map')mapShow();};
+const panelShow=on=>{PREF.panel=on;savePref();filterUi();if(ROUTE.v==='map')mapShow();};
+$('#fBtn').onclick=()=>panelShow(!PREF.panel);
+/* Na mobilu panel lezi pres fotky: zavre ho i klepnuti vedle a po otevreni stranky nezacina nad nimi. */
+const NARROW=matchMedia('(max-width:760px)');
+if(NARROW.matches)PREF.panel=false;
+$('main').addEventListener('click',e=>{if(!NARROW.matches||$('#filt').hidden||!e.isTrusted||e.target.closest('#filt,#fBtn')||!e.target.isConnected)return;e.stopPropagation();e.preventDefault();panelShow(false);},true);
 /* skupina voleb: vybrane, pak nejcastejsi, u dlouhych seznamu s hledanim */
 function facet(root,k,title,opts,counts,extra){
   opts=opts.filter(o=>counts.get(o.id)||F[k].includes(o.id)).sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0));
@@ -4560,6 +4569,7 @@ function facet(root,k,title,opts,counts,extra){
 const plain=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function panel(){
   const P=$('#filt'),top=P.scrollTop,foc=document.activeElement?.dataset?.k;P.innerHTML='';
+  const bar=document.createElement('div');bar.className='fbar';bar.innerHTML=`<b>${t('Filtry')}</b>`;bar.append(button('Zavřít',()=>{panelShow(false);$('#fBtn').focus();},'acc'));P.append(bar);
   const src=BASE.filter(i=>(!HITS||FOUND||HITS.has(i.id))&&(!PREF.fType||!!i.v===(PREF.fType==='v')));
   const count=(skip,get)=>{const m=new Map();for(const i of src)if(passes(i,skip)){const v=get(i);if(Array.isArray(v))for(const x of v)m.set(x,(m.get(x)||0)+1);else if(v!=null)m.set(v,(m.get(v)||0)+1);}return m;};
   const head=t=>{const h=document.createElement('h2');h.textContent=t;P.append(h);return h;};

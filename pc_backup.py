@@ -236,6 +236,7 @@ def _reply(status, data):
 
 
 LARGE = None            # LARGE(cesta, velikost, progress, stop) -> (id, je_novy): jina cesta pro video, ktere vcelku neprojde; None = nejde
+HOLD = lambda stop: False       # pri vypadku zarizeni pocka, az bude v poradku (watchdog.py), a vrati True
 MINE = set()            # co od spusteni nahralo Studio samo; ostatni nove polozky v katalogu prisly odjinud
 
 
@@ -608,6 +609,7 @@ class Backup:
             size = self.files[path][1]
             base = self.job["bytes"]
             try:
+                HOLD(lambda: self.cancel or self.pausing)
                 self._send_one(path, sent, lambda pos: self.job.update(bytes=base + pos))
                 bad_row = 0
             except InterruptedError:
@@ -639,7 +641,8 @@ class Backup:
             small = self._smaller(path, value)
             goes = (small.path, small.size) if small else (path, size)
             try:
-                for attempt in range(3):
+                attempt = tries = outages = 0
+                while True:
                     try:
                         cid, fresh = upload(*goes, when, self.send, progress, self._stop)
                         break
@@ -649,9 +652,17 @@ class Backup:
                             self.files[path] = (REFUSED, size)
                         raise
                     except BackupError:
-                        if attempt == 2:
+                        attempt += 1
+                        if HOLD(lambda: self.cancel or self.pausing):
+                            outages += 1
+                            if outages == 2:        # co kdyz zarizeni shazuje prave tenhle soubor
+                                raise
+                            tries = 0
+                            continue
+                        if tries == 2:
                             raise
-                        time.sleep(2 * (attempt + 1))
+                        tries += 1
+                        time.sleep(2 * tries)
             finally:
                 if small:
                     small.drop()

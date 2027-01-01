@@ -171,6 +171,13 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
   after three outages the device is left alone until the next night. In the morning Studio shows what was done, what failed and
   why, what is left and what held it up, including a sleeping computer. On Windows it can put off idle sleep while it works; it does
   not wake a sleeping computer or change power settings. Settings and the summary are in the git‑ignored `night.json`
+- **Monument watchdog** – when the device stops answering, or says it has no storage, Studio stops sending it anything: sync,
+  uploads, compression, rotation, indexing, thumbnails and night mode all wait. Only one light request goes out, after 30 s and
+  then less and less often, at most every 5 minutes. One good answer is not enough to go on: the device has to answer for 2
+  minutes in a row (longer after repeated outages) and hand out a byte of an original from its disk; long tasks then wait
+  another 10 minutes. A strip on every page and a Windows notification say what is going on. *Settings > Monument watchdog*
+  keeps the history of outages with what Studio was doing in the 10 minutes before each of them, in the git‑ignored `guard.json`.
+  While the Monument is fine, the disk is tested with a one byte read every 10 minutes
 - **Copy to me** – select another user's photos or videos and copy them into your own library. The device has no call for
   changing the owner, so Studio downloads the original, uploads it under your account, then downloads the copy back and
   compares it. Date and coordinates carry over; albums, favorites, names of people and edits do not. The other user's items are

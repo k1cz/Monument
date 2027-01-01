@@ -577,9 +577,9 @@ class Studio(val pairing: StudioPairing) {
             Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
     }
 
-    // ---- videos that the device does not take from the phone; Studio copies them to its network drive ----
+    // ---- files that do not go to the device from the phone; Studio copies them to its network drive ----
     /**
-     * Sends the video to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
+     * Sends the file to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
      * the computer has.
      */
     fun carry(f: LocalFile, sum: String, user: Long, serial: String, stop: () -> Boolean, progress: (Long) -> Unit, pause: (Long) -> Unit = Thread::sleep): Sent = try {
@@ -589,7 +589,7 @@ class Studio(val pairing: StudioPairing) {
             put("name", f.name)
             put("size", f.size)
             put("sha1", sum)
-            put("small", true)       // the app knows what to do with a smaller version; whether one is made is chosen in Studio
+            put("small", f.isVideo)  // the app knows what to do with a smaller version; whether one is made is chosen in Studio
         }
         var told = post("video", offer)
         var copied = -1L
@@ -603,6 +603,7 @@ class Studio(val pairing: StudioPairing) {
                 return Sent(id, told.flag("new"), small)
             }
             told = if (told.text("failed") == "gone" && lost++ < 3) post("video", offer)
+            else if (told.text("failed") == "name" && !f.isVideo && !told.flag("photos")) throw StudioTrouble("old")
             else if (told.text("failed") != null) throw StudioTrouble(told.text("failed")!!)
             else if (from != null) {
                 if (from !in 0 until f.size) throw StudioTrouble("copy")

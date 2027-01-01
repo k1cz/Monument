@@ -340,6 +340,11 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.changed()
     }
 
+    fun setViaComputer(on: Boolean) {
+        home.viaComputer = on
+        home.changed()
+    }
+
     fun sendAgain(keys: List<String>) = viewModelScope.launch(Dispatchers.IO) {
         home.link.value?.backup?.sendAgain(keys)
         home.changed()

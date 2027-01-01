@@ -168,7 +168,7 @@ class FreshTest(unittest.TestCase):
         """Nahradni QuickImport, ktery polozku rovnou zaradi do katalogu."""
         self.drive = []
 
-        def quick(path, size, progress):
+        def quick(path, size, progress, sha1):
             with open(path, "rb") as f:
                 raw = f.read()
             self.drive.append(os.path.basename(path))

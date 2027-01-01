@@ -235,7 +235,7 @@
     <string name="gif_normal">Normálně</string>
     <string name="gif_fast">Rychle</string>
     <string name="gif_back">Tam a zpět</string>
-    <string name="studio_old">Má přes 50 MB, čeká na novější verzi Studia v počítači</string>
+    <string name="studio_old">Čeká na novější verzi Studia v počítači</string>
     <string name="repair">Oprava fotky</string>
     <string name="repair_make">Opravit na počítači</string>
     <string name="repair_start">Opravit</string>
@@ -352,12 +352,12 @@
     <string name="phone_videos_found">V Monumentu je %1$d z %2$d</string>
     <string name="phone_videos_text">Porovnává se se seznamem toho, co Monument má, ať je poslala kterákoli appka. Chybějící a nejistá videa z telefonu nemaž.</string>
     <string name="phone_videos_large">Chybějící videa nad 50 MB: %1$d. Monument je z telefonu nevezme, jdou přes Studio v počítači.</string>
-    <string name="studio_none">Má přes 50 MB, jde jen přes Studio v počítači. Připoj ho v Záloze.</string>
-    <string name="studio_off">Má přes 50 MB, čeká, až poběží Studio v počítači</string>
+    <string name="studio_none">Jde přes Studio v počítači. Připoj ho v Záloze.</string>
+    <string name="studio_off">Čeká, až poběží Studio v počítači</string>
     <string name="studio_key">Studio už tenhle telefon nezná, připoj ho znovu</string>
     <string name="studio_share">Studio se nedostane na síťovou složku Monumentu, zapni ji v jeho nastavení</string>
     <string name="studio_space">V počítači není dost místa</string>
-    <string name="studio_user">Studio pracuje pro jiného uživatele Monumentu, video by uložilo k němu</string>
+    <string name="studio_user">Studio pracuje pro jiného uživatele Monumentu, soubor by uložilo k němu</string>
     <string name="studio_library">Studio pracuje s jiným Monumentem</string>
     <string name="studio_catalog">Studio ještě není připravené, zkusí se to příště</string>
     <string name="studio_slow">Studio na něm ještě pracuje, ověří se to příště</string>
@@ -1208,4 +1208,12 @@
     <string name="other_time">z různé doby, zkontroluj</string>
     <string name="watched_silent">Studio hlásí, že Monument neodpovídá. Záloha počká a sama naváže, až bude v pořádku.</string>
     <string name="watched_storage">Studio hlásí, že Monument nevidí svůj disk, proto se do něj teď nic neposílá. Záloha sama naváže, až bude v pořádku.</string>
+    <string name="route">Jak soubory posílat</string>
+    <string name="route_direct">Přímo do Monumentu</string>
+    <string name="route_direct_text">Obvyklý způsob, počítač není potřeba. Jdou přes něj jen videa nad 50 MB.</string>
+    <string name="route_computer">Přes počítač a síťovou složku</string>
+    <string name="route_computer_text">Fotky i videa. Musí běžet Studio se zapnutou síťovou složkou Monumentu, jinak soubory počkají a jinudy se nepošlou. Fotky bez data uvnitř, třeba z WhatsAppu, můžou dostat špatné datum.</string>
+    <string name="route_computer_first">Nejdřív připoj Studio v počítači</string>
+    <string name="route_waits">Soubory čekají na cestu přes počítač: %1$s</string>
+    <string name="studio_unfiled">Předchozí soubory Monument ze síťové složky nezařadil, zbytek počká na další pokus</string>
 </resources>

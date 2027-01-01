@@ -295,6 +295,30 @@ class HomeTest {
     }
 
     @Test
+    fun `with the way through the computer nothing goes to the device directly`() = FakeStudio().use { studio ->
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        home.viaComputer = true
+        fun why() = home.link.value!!.backup.rows(State.MISSING).single().run { "$why $detail" }
+        work()
+        assertEquals("STUDIO none", why())
+        join(studio)
+        studio.call("""{"share": false}""")
+        work()
+        assertEquals("STUDIO share", why())
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        studio.call("""{"share": true, "filed": 77}""")
+        work()
+        assertEquals(mapOf(State.WAITING to 1), counts)
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        home.viaComputer = false            // what the computer took is not sent once more
+        work()
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+    }
+
+    @Test
     fun `Studio that is off does not hold the backup, but does not lift a stop of the phone either`() {
         FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
         allowPhotos()

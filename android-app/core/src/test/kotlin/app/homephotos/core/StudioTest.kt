@@ -437,6 +437,10 @@ class StudioTest {
         assertEquals(Sent(77, true, small), studio.carry(other, other.sha1(), 100, "serial", { false }, {}) { Thread.sleep(2) })
         assertEquals(mapOf(other.sha1() to (small to "sum")), studio.smaller(listOf(v.sha1() to v.size, other.sha1() to other.size), 100, "serial"))
         assertEquals(emptyMap(), studio.smaller(listOf(other.sha1() to 5L), 100, "serial"))
+        // a photo is never stored smaller
+        val photo = MemoryFile("p", "IMG 1.heic", bytes(3, 5000), "image/heic")
+        assertEquals(Sent(77, true), studio.carry(photo, photo.sha1(), 100, "serial", { false }, {}) { Thread.sleep(2) })
+        assertEquals("name", trouble { MemoryFile("x", "IMG.exe", bytes(3, 50)).let { studio.carry(it, it.sha1(), 100, "serial", { false }, {}) } })
         fake.call("""{"device": "S9"}""")
         assertEquals("library", trouble { carry() })
         fake.call("""{"device": "serial"}""")

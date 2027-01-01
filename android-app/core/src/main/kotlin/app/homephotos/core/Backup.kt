@@ -30,14 +30,14 @@ enum class Why { UNREADABLE, CHANGED, NO_ANSWER, REJECTED, DIFFERENT_THERE, NOT_
     /** Needs Monument Studio, which could not do it; the detail is a word from [StudioTrouble]. */
     STUDIO }
 
-/** Takes videos that are too large for the device to accept from the phone. Throws [StudioTrouble] when it cannot. */
+/** Takes files to the device through the computer and the network drive. Throws [StudioTrouble] when it cannot. */
 fun interface Carrier {
     fun carry(f: LocalFile, sum: String, user: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent
 }
 
 /** The device is not to blame, so other files can still be sent to it. */
 class StudioTrouble(val word: String) : Exception(word) {
-    /** It would be the same with every other video, and it may be fine the next time. The file is just missing until then. */
+    /** It would be the same with every other file, and it may be fine the next time. The file is just missing until then. */
     val lasts get() = word in setOf(NONE, OFF, "old", "share", "space", "user", "catalog", "library", "slow", "refused_key")
 
     companion object {
@@ -82,6 +82,8 @@ class Backup(
     private val carrier: () -> Carrier? = { null },
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val pause: (Long) -> Unit = device::doze,
+    /** The user wants every file to go through the computer, not only videos too large for the device. Nothing is then sent to the device directly. */
+    private val viaComputer: () -> Boolean = { false },
 ) {
     init {
         db.exec("CREATE TABLE IF NOT EXISTS b_file(file TEXT PRIMARY KEY, name TEXT, size INTEGER, modified INTEGER, sum TEXT, " +
@@ -100,6 +102,8 @@ class Backup(
         db.exec("CREATE TABLE IF NOT EXISTS b_drop(sum TEXT PRIMARY KEY, n INTEGER NOT NULL)")
         // Originals in the phone of which the device has a smaller version only, as Studio told. By their content or by [nameKey].
         db.exec("CREATE TABLE IF NOT EXISTS b_small(sum TEXT PRIMARY KEY, id INTEGER NOT NULL, size INTEGER NOT NULL)")
+        // Items whose content was compared with the phone, because the device knows them by something else than their content.
+        db.exec("CREATE TABLE IF NOT EXISTS b_same(sum TEXT PRIMARY KEY, id INTEGER NOT NULL)")
         db.exec("CREATE TABLE IF NOT EXISTS b_meta(name TEXT PRIMARY KEY, value INTEGER)")
     }
 
@@ -134,6 +138,12 @@ class Backup(
     internal fun smaller(sum: String): Catalog.Stored? =
         db.query("SELECT id, size FROM b_small WHERE sum=?", sum) { it.long(0)!! to it.long(1)!! }.firstOrNull()
             ?.let { (id, size) -> catalog.byId(id)?.takeIf { it.video && it.size == size } }
+
+    /** The item that was compared with this content once. */
+    internal fun compared(sum: String): Catalog.Stored? =
+        db.query("SELECT id FROM b_same WHERE sum=?", sum) { it.long(0)!! }.firstOrNull()?.let(catalog::byId)
+
+    private fun same(sum: String, row: Catalog.Stored) = db.exec("INSERT OR REPLACE INTO b_same VALUES(?,?)", sum, row.id)
 
     /** Whether the device has only a smaller version of this file, as far as the phone knows. */
     fun isSmaller(f: LocalFile): Boolean = stored(f)?.let { it.id == smaller(f)?.id } == true
@@ -171,7 +181,7 @@ class Backup(
         if (sameSize.isNotEmpty()) {
             val sum = old?.second ?: db.query("SELECT sum FROM b_hash WHERE file=? AND modified=? AND size=?", f.key, f.modified, f.size) { it.text(0) }.firstOrNull()
                 ?: if (read) f.sha1(stop).also { db.exec("INSERT OR REPLACE INTO b_hash VALUES(?,?,?,?)", f.key, f.size, f.modified, it) } else return Mark(null, false)
-            catalog.bySum(sum)?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
+            (catalog.bySum(sum) ?: compared(sum))?.let { return Mark(if (it.trashed) State.TRASHED else State.SAFE, true) }
             // the device knows these by name only, their content may be the same
             if (f.isVideo || sameSize.any { it.checksum == named }) return Mark(null, false)
         }
@@ -185,7 +195,7 @@ class Backup(
 
     /** An original in the trash gives way to its smaller version. */
     internal fun stored(f: LocalFile): Catalog.Stored? {
-        val exact = known(f)?.let(catalog::bySum) ?: catalog.bySum(nameKey(f.name, f.size))
+        val exact = known(f)?.let { catalog.bySum(it) ?: compared(it) } ?: catalog.bySum(nameKey(f.name, f.size))
         return exact?.takeIf { !it.trashed } ?: smaller(f)?.takeIf { !it.trashed } ?: exact
     }
 
@@ -283,7 +293,7 @@ class Backup(
         val known = db.long("SELECT value FROM b_meta WHERE name='resets'")
         if (known == catalog.resets) return
         db.tx {
-            if (known != null) listOf("b_seen", "b_sent", "b_undated", "b_drop", "b_small").forEach { db.exec("DELETE FROM $it") }
+            if (known != null) listOf("b_seen", "b_sent", "b_undated", "b_drop", "b_small", "b_same").forEach { db.exec("DELETE FROM $it") }
             db.exec("INSERT OR REPLACE INTO b_meta VALUES('resets', ?)", catalog.resets)
         }
     }
@@ -333,12 +343,15 @@ class Backup(
             f.sha1(stop).also { db.exec("UPDATE b_file SET sum=? WHERE file=?", it, f.key) }
         } else null
         if (sum != null) {
-            (catalog.bySum(sum) ?: smaller(sum).takeIf { f.isVideo })?.let { return found(it, sum, force) }
+            (catalog.bySum(sum) ?: compared(sum) ?: smaller(sum).takeIf { f.isVideo })?.let { return found(it, sum, force) }
             if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return State.WAITING
         }
         // A video renamed in the phone, or a photo the device knows by name only.
         for (there in sameSize.filter { it.video == f.isVideo && it.checksum != sum && (f.isVideo || it.checksum == named) }) {
-            if (uploader.same(f, there.id) == Uploader.Same.YES) return found(there, sum ?: named, force)
+            if (uploader.same(f, there.id) == Uploader.Same.YES) {
+                if (sum != null) same(sum, there)
+                return found(there, sum ?: named, force)
+            }
         }
         // its original is not even in the trash any more
         if (f.isVideo) smaller(named)?.let { return found(it, sum ?: named, force) }
@@ -374,35 +387,42 @@ class Backup(
 
     private fun sendMissing(files: List<LocalFile>, stop: () -> Boolean, progress: (Progress) -> Unit): Boolean {
         val due = db.query("SELECT file FROM b_file WHERE state='MISSING' OR (state='FAILED' AND retry_at<=?)", now()) { it.text(0)!! }.toHashSet()
-        // the newest photos matter most; videos that go through the computer take long and wait for the rest
-        val todo = files.filter { it.key in due }.sortedWith(compareBy<LocalFile> { viaStudio(it) }.thenByDescending { it.modified })
+        // the newest photos matter most; large videos take long and wait for the rest
+        val todo = files.filter { it.key in due }.sortedWith(compareBy<LocalFile> { tooLarge(it) }.thenByDescending { it.modified })
         var trouble: StudioTrouble? = null
+        var unfiled = 0
         var sent = false
         todo.forEachIndexed { n, f ->
             if (stop()) throw Stopped()
             if (db.long("SELECT 1 FROM b_file WHERE file=? AND state='SKIPPED'", f.key) != null) return@forEachIndexed      // dropped in the meantime
             progress(Progress(n, todo))
             val began = System.nanoTime()
-            trouble?.takeIf { viaStudio(f) }?.let {
+            val far = viaComputer() || tooLarge(f)      // may be changed during the run
+            trouble?.takeIf { far }?.let {
                 waits(f.key, it)
                 return@forEachIndexed
             }
             sent = true
             try {
-                sendOne(f, stop) {
-                    val waits = if (viaStudio(f) || it in 1 until f.size) null else System.currentTimeMillis()
+                sendOne(f, far, stop) {
+                    val waits = if (far || it in 1 until f.size) null else System.currentTimeMillis()
                     progress(Progress(n, todo, it, waits))
                 }
+                if (far) unfiled = 0
             } catch (_: Refused) {
                 set(f.key, State.REFUSED)
             } catch (e: StudioTrouble) {
-                device.log("Backup: a video of ${f.size} B did not go through Studio, ${e.word}")
+                device.log("Backup: a file of ${f.size} B did not go through Studio, ${e.word}")
                 when {
                     e.lasts -> {
                         trouble = e
                         waits(f.key, e)
                     }
-                    e.word == "refused" -> fail(f.key, Why.THROWN_AWAY)
+                    e.word == "refused" -> {
+                        fail(f.key, Why.THROWN_AWAY)
+                        // Each of them means minutes of waiting, and the device may be in trouble.
+                        if (++unfiled == UNFILED) trouble = e
+                    }
                     else -> fail(f.key, Why.STUDIO, e.word)
                 }
             } catch (e: DifferentDevice) {
@@ -426,13 +446,13 @@ class Backup(
         return sent
     }
 
-    private fun viaStudio(f: LocalFile) = f.isVideo && f.size > uploader.whole
+    private fun tooLarge(f: LocalFile) = f.isVideo && f.size > uploader.whole
 
     private fun waits(key: String, e: StudioTrouble) =
         db.exec("UPDATE b_file SET state='MISSING', error=? WHERE file=? AND state<>'SKIPPED'", "${Why.STUDIO}:${e.word}", key)
 
-    private fun sendOne(f: LocalFile, stop: () -> Boolean, progress: (Long) -> Unit) {
-        val carrier = if (viaStudio(f)) carrier() ?: throw StudioTrouble(StudioTrouble.NONE) else null
+    private fun sendOne(f: LocalFile, far: Boolean, stop: () -> Boolean, progress: (Long) -> Unit) {
+        val carrier = if (far) carrier() ?: throw StudioTrouble(StudioTrouble.NONE) else null
         val sum = f.sha1(stop)
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
@@ -473,7 +493,10 @@ class Backup(
                     val f = files[p.key]
                     if (f == null || f.size != p.size || !f.unchanged()) forget(p)  // changed in the phone, judged anew
                     else when (uploader.same(f, row.id)) {
-                        Uploader.Same.YES -> settled(p, row)
+                        Uploader.Same.YES -> {
+                            same(p.sum, row)
+                            settled(p, row)
+                        }
                         Uploader.Same.NO -> lost(p, Why.DIFFERENT_THERE)
                         Uploader.Same.UNKNOWN -> Unit
                     }
@@ -540,6 +563,8 @@ class Backup(
     private companion object {
         const val PATIENCE = 600L
         const val DROPS = 3
+        /** After so many files in a row that the device did not file from its network drive the others wait for the next run. */
+        const val UNFILED = 2
         const val LARGE = 10L * 1024 * 1024
         const val ROW = "file, name, size, state, error"
     }

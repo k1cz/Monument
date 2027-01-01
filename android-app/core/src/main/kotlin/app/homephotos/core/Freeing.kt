@@ -104,8 +104,8 @@ class Freeing(private val db: Db, private val catalog: Catalog, private val back
             return Proof.UNREADABLE
         }
         val exact = catalog.bySum(sum)
-        // the device knows most videos by their name and size only
-        val row = exact ?: (if (f.isVideo) catalog.bySum(nameKey(f.name, f.size)) else null)
+        // the device knows most videos, and maybe what came over its network drive, by their name and size only
+        val row = exact ?: backup.compared(sum) ?: (if (f.isVideo) catalog.bySum(nameKey(f.name, f.size)) else null)
         if (f.isVideo && (row == null || row.trashed)) {
             // Studio may know the content although it was asked by the name only so far
             if (backup.smaller(sum) == null) catalog.me?.let { smaller(listOf(sum to f.size), it) }?.get(sum)?.let { backup.pair(sum, it.first) }

@@ -1,5 +1,5 @@
 """Cteni ze sitove slozky: misto Samby je mistni slozka, prihlaseni do Windows je nahrazene."""
-import json
+import hashlib, json
 import os
 import sys
 import tempfile
@@ -165,6 +165,17 @@ class ShareVideoTest(unittest.TestCase):
         self.assertEqual(seen[-1], 6000)
         ms.CONFIG["share"]["path"] = os.path.join(self.root, "Users")
         self.assertEqual(ms.SHARE.import_dir(), quick)
+
+    def test_photo_the_library_has_is_not_copied_again(self):
+        src, quick = self.big(name="IMG_1.jpg")
+        with open(src, "rb") as f:
+            raw = f.read()
+        mark = hashlib.sha1(raw).hexdigest()
+        cid, fresh = ms.QUICK.send(src, 6000, sha1=mark)
+        self.assertEqual((fresh, self.dev.files[cid]), (True, raw))
+        ms.CAT.tables["content"][cid].update(filename="jine.jpg", checksum=mark)        # dorazila mezitim primo z telefonu
+        with mock.patch.object(ms.SHARE, "drop", side_effect=AssertionError("nema se kopirovat")):
+            self.assertEqual(ms.QUICK.send(src, 6000, sha1=mark), (cid, False))
 
     def test_incomplete_copy_goes_to_the_trash(self):
         src, quick = self.big()

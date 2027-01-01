@@ -235,7 +235,7 @@
     <string name="gif_normal">Normal</string>
     <string name="gif_fast">Fast</string>
     <string name="gif_back">There and back</string>
-    <string name="studio_old">Over 50 MB, waits for a newer version of Studio on the computer</string>
+    <string name="studio_old">Waits for a newer version of Studio on the computer</string>
     <string name="repair">Restore photo</string>
     <string name="repair_make">Restore on the computer</string>
     <string name="repair_start">Restore</string>
@@ -352,12 +352,12 @@
     <string name="phone_videos_found">In the Monument: %1$d of %2$d</string>
     <string name="phone_videos_text">Compared with the list of what the Monument has, whichever app sent them. Do not delete those that are missing or unsure from the phone.</string>
     <string name="phone_videos_large">Missing videos over 50 MB: %1$d. The Monument does not take them from the phone, they go through Studio on the computer.</string>
-    <string name="studio_none">Over 50 MB, needs Studio on the computer. Connect it in Backup.</string>
-    <string name="studio_off">Over 50 MB, waits until Studio on the computer is running</string>
+    <string name="studio_none">Goes through Studio on the computer. Connect it in Backup.</string>
+    <string name="studio_off">Waits until Studio on the computer is running</string>
     <string name="studio_key">Studio no longer knows this phone, connect it again</string>
     <string name="studio_share">Studio cannot reach the network folder of the Monument, turn it on in its settings</string>
     <string name="studio_space">There is not enough space on the computer</string>
-    <string name="studio_user">Studio works for another user of the Monument, it would save the video to them</string>
+    <string name="studio_user">Studio works for another user of the Monument, it would save the file to them</string>
     <string name="studio_library">Studio works with another Monument</string>
     <string name="studio_catalog">Studio is not ready yet, it is tried again next time</string>
     <string name="studio_slow">Studio is still working on it, it is checked next time</string>
@@ -1128,4 +1128,12 @@
     <string name="other_time">from different times, check them</string>
     <string name="watched_silent">Studio says that the Monument does not answer. The backup waits and goes on by itself when it is well.</string>
     <string name="watched_storage">Studio says that the Monument does not see its disk, so nothing is being sent to it. The backup goes on by itself when it is well.</string>
+    <string name="route">How files are sent</string>
+    <string name="route_direct">Straight to the Monument</string>
+    <string name="route_direct_text">The usual way, the computer is not needed. Only videos over 50 MB go through it.</string>
+    <string name="route_computer">Through the computer and the network folder</string>
+    <string name="route_computer_text">Photos and videos. Studio must be running with the network folder of the Monument turned on, otherwise files wait and are not sent another way. Photos without a date inside, such as those from WhatsApp, may get a wrong date.</string>
+    <string name="route_computer_first">Connect Studio on the computer first</string>
+    <string name="route_waits">Files wait to go through the computer: %1$s</string>
+    <string name="studio_unfiled">The Monument did not file the previous files from its network folder, the rest waits for the next try</string>
 </resources>

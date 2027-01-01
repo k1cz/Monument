@@ -266,6 +266,76 @@ class BackupTest {
         assertEquals(1, fake.uploads)
     }
 
+    /** The network drive: [sum] is what the device calls the file, nobody knows what that is for photos. */
+    private inner class Drive(val sum: (LocalFile) -> String) : Carrier {
+        val asked = mutableListOf<String>()
+        var word: String? = null
+        var damage = false
+        override fun carry(f: LocalFile, sum: String, user: Long, stop: () -> Boolean, progress: (Long) -> Unit): Sent {
+            asked += f.name
+            word?.let { throw StudioTrouble(it) }
+            val raw = (f as MemoryFile).bytes.copyOf().also { if (damage) it[3]++ }
+            val id = 70L + asked.size
+            fake.call("photo", id, "2024-01-01 10:00:00", kw = mapOf("filename" to f.name, "filesize" to f.size, "type" to if (f.isVideo) 2 else 1, "checksum" to sum(f), "raw_hex" to raw.hex()))
+            return Sent(id, true)
+        }
+    }
+
+    @Test
+    fun `everything goes through the computer when the user wants it`() {
+        for ((n, sum) in listOf<(LocalFile) -> String>({ nameKey(it.name, it.size) }, { it.sha1() }, { "f".repeat(40) }).withIndex()) {
+            val drive = Drive(sum)
+            var computer = false
+            var on: Carrier? = null
+            val backup = Backup(db, catalog, device, uploader, { on }, { clock }, {}, { computer })
+            val before = fake.uploads
+            val (direct, p, v) = listOf(photo(10 * n + 1), photo(10 * n + 2), video(10 * n + 3, size = 700))
+            val files = listOf(direct, p, v)
+            backup.run(listOf(direct))
+            computer = true
+            backup.run(files)                           // no computer: they wait, nothing goes the other way
+            assertEquals(listOf("STUDIO none"), backup.rows(State.MISSING).map { "${it.why} ${it.detail}" }.distinct())
+            on = drive
+            backup.run(files)
+            assertEquals(listOf(p.name, v.name).sorted(), drive.asked.sorted())     // what was sent directly is not sent again
+            clock += 700
+            backup.run(files)
+            assertEquals(mapOf(State.SAFE to 3), backup.counts())
+            assertEquals(before + 1, fake.uploads)
+            // the comparison is remembered, the device is not asked for the content in every run
+            pauses.clear()
+            backup.run(files)
+            assertEquals(mapOf(State.SAFE to 3), backup.counts())
+            assertEquals(emptyList(), pauses)           // there is one before every look at the content
+            assertEquals(2, drive.asked.size)
+            // nothing in the phone relies on the name only
+            assertEquals(setOf(State.SAFE), files.map { backup.lookUp(it, read = false).state }.toSet())
+            assertTrue(files.all { backup.there(it) != null })
+            backup.run(emptyList())
+        }
+    }
+
+    @Test
+    fun `a damaged copy from the computer is not a backup and files that are not filed stop the queue`() {
+        val drive = Drive { nameKey(it.name, it.size) }
+        val backup = Backup(db, catalog, device, uploader, { drive }, { clock }, {}, { true })
+        drive.damage = true
+        val p = photo(1)
+        backup.run(listOf(p))
+        assertEquals(State.WAITING, state(p))
+        clock += 700
+        backup.run(listOf(p))
+        assertEquals(State.FAILED, state(p))
+        assertEquals(Why.DIFFERENT_THERE, backup.rows(State.FAILED).single().why)
+        drive.damage = false
+        drive.word = "refused"
+        drive.asked.clear()
+        backup.run(List(5) { photo(20 + it) })
+        assertEquals(2, drive.asked.size)
+        assertEquals(mapOf(State.FAILED to 2, State.MISSING to 3), backup.counts())
+        assertEquals(0, fake.uploads)
+    }
+
     @Test
     fun `failed file is tried again later`() {
         fake.set("chunk_fail" to 1)

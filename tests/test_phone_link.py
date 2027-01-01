@@ -80,7 +80,7 @@ class PhoneLinkTest(unittest.TestCase):
     def test_large_video_is_saved_through_the_network_drive(self):
         pv, drive, share = pl.phone_videos, [], [True]
 
-        def quick(path, size, progress):
+        def quick(path, size, progress, sha1):
             with open(path, "rb") as f:
                 drive.append((os.path.basename(path), f.read()))
             if not results:
@@ -90,7 +90,7 @@ class PhoneLinkTest(unittest.TestCase):
         def import_dir():
             if not share[0]:
                 raise OSError("off")
-        results, root = [None, (9, True)], os.path.join(os.path.dirname(pl.FILE), "phone")
+        results, root = [None, (9, True), (10, True)], os.path.join(os.path.dirname(pl.FILE), "phone")
         self.patch(pv, "_videos", None)
         self.patch(pv, "WAIT", 0.01)
         may = iter((False, True))
@@ -119,7 +119,7 @@ class PhoneLinkTest(unittest.TestCase):
                     return out
                 time.sleep(0.01)
         for bad in ("../VID.mp4", "a\\VID.mp4", ".VID.mp4", "con.mp4", "VID.exe", "a:b.mp4", "VID.mp4 "):
-            self.assertEqual(offer(name=bad), {"failed": "name"})
+            self.assertEqual(offer(name=bad), {"failed": "name", "photos": True})
         self.assertEqual(offer(user=6), {"failed": "user"})
         for kw in ({"size": 0}, {"size": True}, {"sha1": "x"}, {"sha1": None}, {"name": 5}):
             self.assertEqual(self.ask("/link/video", dict(video, **kw), key)[0], 400)
@@ -149,6 +149,11 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(wait(), {"id": 9, "new": True})
         self.assertEqual(drive, [("VID.mp4", raw)] * 2)
         self.assertEqual((os.listdir(root), offer()), ([], {"id": 9, "new": True}))
+
+        # fotka jde stejne, jen se nikdy nezmensuje
+        part(offer(name="IMG.heic", small=True)["key"], 0, raw)
+        self.assertEqual(wait(name="IMG.heic", small=True), {"id": 10, "new": True})
+        self.assertEqual(drive.pop(), ("IMG.heic", raw))
 
         # jiny obsah, nez telefon ohlasil, se nikam neposle
         other = offer(name="B.mp4")["key"]

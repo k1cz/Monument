@@ -94,6 +94,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
     val alone = link == null
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepFresh() } }
+    LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepWatch() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.asking.keepSharing() } }
     LaunchedEffect(link) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.onlyHere.keep() } }
 
@@ -206,13 +207,14 @@ fun SyncStrip(model: Model) {
     val s by model.home.sync.collectAsStateWithLifecycle()
     val complete by read(model, s.running) { it.catalog.complete }
     val edits by model.editor.state.collectAsStateWithLifecycle()
+    val watched by model.home.watched.collectAsStateWithLifecycle()
     when {
         edits != null -> Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.saving_changes, edits!!.done, edits!!.total), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             TextButton({ model.editor.stop() }) { Text(stringResource(R.string.stop)) }
         }
-        s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(s.trouble!!.text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
+        watched != null || s.trouble != null -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource((watched ?: s.trouble!!).text), Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
         }
         s.details != null -> Column(Modifier.padding(16.dp, 8.dp)) {
             Text(stringResource(R.string.adding_details, s.details!!), style = MaterialTheme.typography.bodySmall)
@@ -232,4 +234,6 @@ val Trouble.text get() = when (this) {
     Trouble.NO_ACCESS -> R.string.trouble_access
     Trouble.HALTED -> R.string.trouble_halted
     Trouble.NO_STORAGE -> R.string.trouble_storage
+    Trouble.WATCHED -> R.string.watched_silent
+    Trouble.WATCHED_STORAGE -> R.string.watched_storage
 }

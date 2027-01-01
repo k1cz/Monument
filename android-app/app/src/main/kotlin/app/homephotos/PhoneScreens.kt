@@ -149,8 +149,9 @@ fun Overall(p: Progress) {
 
 /** Why nothing is being sent, if so. */
 @Composable
-fun QueueNews(status: BackupStatus) {
-    status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+fun QueueNews(model: Model, status: BackupStatus) {
+    val watched by model.home.watched.collectAsStateWithLifecycle()
+    (watched ?: status.trouble)?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
     if (status.paused) Text(stringResource(R.string.paused_text), color = MaterialTheme.colorScheme.primary)
 }
 
@@ -193,13 +194,13 @@ fun UploadsScreen(model: Model) = Column {
         else p.queue.drop(p.done + if (sending) 1 else 0).map { Triple(it.key, it.name, it.size) }).filterNot { elsewhere(it.first) }
     val left = (counts?.get(State.MISSING) ?: 0) + (counts?.get(State.FAILED) ?: 0)
     if (!status.running && (p == null || p.total == 0) && left == 0) return@Column Column(Modifier.padding(16.dp)) {
-        QueueNews(status)
+        QueueNews(model, status)
         if (rows != null) Empty(stringResource(R.string.no_uploads))
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
-                QueueNews(status)
+                QueueNews(model, status)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { QueueButtons(model, status, left) }
                 if (sending && p == null) {
                     Text(stringResource(R.string.first_checking))

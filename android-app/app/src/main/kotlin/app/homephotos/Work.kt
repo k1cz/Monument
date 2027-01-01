@@ -19,6 +19,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import app.homephotos.core.End
 import app.homephotos.core.State
 import java.util.concurrent.TimeUnit
@@ -40,10 +41,13 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun doWork(): Result {
         val home = applicationContext.home
-        val chosen = tags.contains(CHOSEN)
+        val again = tags.contains(AGAIN)
+        if (again && home.owed == 0) return Result.success()
+        val chosen = tags.contains(CHOSEN) || again && home.owed == Home.OWED_CHOSEN
         if (home.link.value == null || !(home.decided || chosen)) return Result.success()
         if (tags.contains(NEW_PHOTO)) watch(applicationContext)     // a trigger works once
         if (home.paused && !chosen) return Result.success()
+        if (again && !withContext(Dispatchers.IO) { home.mayGo() }) return later(home)     // quietly, without a notification of work
         try {
             setForeground(info(null))
         } catch (_: IllegalStateException) {
@@ -64,7 +68,15 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             show.cancel()
             end
         }
-        if (end != null) report(home)
+        if (end != null || home.watched.value != null) report(home)
+        return later(home)
+    }
+
+    /** What the device did not take goes once more when Studio says that it is well. Without Studio it waits for the user. */
+    private fun later(home: Home): Result {
+        val n = inputData.getInt(TRY, 0)
+        if (home.owed != 0 && home.studio.value != null && n < if (home.watched.value != null) 50 else 4)
+            again(applicationContext, n + 1, if (tags.contains(AGAIN)) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
         return Result.success()
     }
 
@@ -83,6 +95,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val status = home.backup.value
         val days = (System.currentTimeMillis() / 1000 - status.checked) / 86400
         val text = when {
+            home.watched.value != null -> c.getString(home.watched.value!!.text)
             status.trouble == Trouble.HALTED -> c.getString(R.string.trouble_halted)
             status.trouble == Trouble.NO_STORAGE -> c.getString(R.string.trouble_storage)
             status.trouble == Trouble.NO_ACCESS -> c.getString(R.string.trouble_access)
@@ -104,6 +117,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val PROBLEM = 2
         private const val NEW_PHOTO = "new-photo"
         private const val CHOSEN = "chosen"
+        private const val AGAIN = "again"
+        private const val TRY = "try"
 
         private fun notification(c: Context, channel: String, importance: Int, name: Int, title: String, text: String?): NotificationCompat.Builder {
             c.getSystemService(NotificationManager::class.java)
@@ -144,6 +159,14 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         fun now(c: Context) {
             c.home.resume()
             WorkManager.getInstance(c).enqueueUniqueWork("now", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackupWorker>().build())
+        }
+
+        /** Asks Studio after a while, less and less often, and sends what is owed when the device is well. Right away with [n] = 0. */
+        fun again(c: Context, n: Int, policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
+            val minutes = if (n == 0) 0L else minOf(3L * n, 30)
+            WorkManager.getInstance(c).enqueueUniqueWork(AGAIN, policy, OneTimeWorkRequestBuilder<BackupWorker>().addTag(AGAIN)
+                .setInputData(workDataOf(TRY to n)).setInitialDelay(minutes, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(network(c)).build()).build())
         }
 
         /** Sends what the user picked by hand, through the same queue. */

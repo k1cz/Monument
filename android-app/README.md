@@ -153,7 +153,9 @@ It is a small computer that stops answering when it is given too much, and needs
 - When the device stops answering during an upload, the backup stops, says so and goes on only after **Back up now**.
 - The queue can be paused and goes on only after **Continue**, also after a restart of the phone. Cancelling the queue or one file only takes it
   off the list (Backup, *Left out*); photos in the phone are never touched. Both work while the device is silent.
-- When the device says it has no storage, the whole queue stops and no file is blamed for it.
+- When the device says it has no storage, the whole queue stops and no file is blamed for it. Studio is told, because it can't see it by itself.
+- Studio watches the device all the time. While it says that the device is silent or without its disk, the backup waits, and it goes on by itself when
+  Studio says that it is over. Without an answer from Studio nothing waits, and what was paused by hand stays paused.
 
 ## Security
 - The credentials are encrypted with a key in the phone's secure hardware, left out of phone backups and never logged.

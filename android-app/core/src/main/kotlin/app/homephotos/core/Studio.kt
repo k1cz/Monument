@@ -150,6 +150,9 @@ data class Kinds(val ready: Boolean, val busy: Boolean, val failed: Boolean, val
 /** The same for sorting by content. */
 class KindsFailed(val why: String) : DeviceException("Kinds: $why", 200)
 
+/** How the Monument is, as Studio sees it: it stops asking a device that is silent or has lost its [storage]. */
+data class Health(val well: Boolean, val storage: Boolean = false)
+
 /** A version of this app; [code] is what Android compares. */
 data class AppOffer(val code: Long, val name: String, val size: Long, val sha256: String)
 
@@ -161,6 +164,9 @@ class Studio(val pairing: StudioPairing) {
     private val client = pinnedClient(PinnedKey(pairing.computer.fingerprint), 3).newBuilder()
         // the first question by description waits until the computer loads the model
         .readTimeout(100, TimeUnit.SECONDS).build()
+
+    /** A backup waits for the answer, so a computer that is off must not hold it for long. */
+    private val brief = client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
 
     @Volatile private var works: String? = null
 
@@ -185,6 +191,23 @@ class Studio(val pairing: StudioPairing) {
         val r = ask("status")
         check(r.text("device"), serial)
         return ((r["search"] as? JsonObject)?.get("describe") as? JsonPrimitive)?.booleanOrNull == true
+    }
+
+    /** Null when Studio does not say: it is off, too old, or works for another device than the one with this [serial]. */
+    fun health(serial: String) = health { ask("status", brief).also { check(it.text("device"), serial) } }
+
+    /** Tells Studio what it can't see: the device refused a photo sent straight from the phone, because it has no storage. */
+    fun refused(serial: String) = health {
+        ask("monument", brief) {
+            put("device", mark(serial))
+            put("refused", true)
+        }
+    }
+
+    private fun health(what: () -> JsonObject): Health? = try {
+        (what()["monument"] as? JsonObject)?.let { m -> m.text("state")?.let { Health(it == "ok", it != "ok" && m.text("kind") == "storage") } }
+    } catch (_: DeviceException) {
+        null
     }
 
     /** How many GB Studio still has to download for its second model for changes by words. Null when it does not have the choice yet. */

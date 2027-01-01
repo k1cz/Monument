@@ -205,6 +205,15 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual((self.w.state, self.w.event["kind"], self.told), ("down", "storage", ["storage"]))
         self.assertEqual(ms.dev_json("v2/events")[1]["message"], watchdog.TEXT["storage"])
 
+    def test_phone_was_refused_for_missing_disk(self):
+        self.w.told()
+        self.assertEqual((self.w.phone()["state"], self.w.phone()["kind"]), ("down", "storage"))
+        self.assertEqual(len(self.w.s["events"]), 1)
+        self.w.told()
+        self.w.state = "check"
+        self.w.told()
+        self.assertEqual((self.w.state, len(self.w.s["events"]), self.w.event["relapses"]), ("down", 1, 1))
+
     def test_disk_missing_while_the_device_answers(self):
         self.assertEqual(self.ask(), 200)
         self.dev.gone = set(range(1, 9))

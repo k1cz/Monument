@@ -345,6 +345,18 @@ class PhoneLinkTest(unittest.TestCase):
         says("start", pr.RepairError("C:/tajna/cesta"))
         self.assertEqual(ask("start", id=5, device=device), (200, {"failed": "failed"}))
 
+    def test_phone_tells_that_the_device_has_no_storage(self):
+        self.link.switch(True)
+        key, device, told = self.pair(), self.link.serial(), []
+        self.patch(self.app, "WATCH", types.SimpleNamespace(told=lambda: told.append(1), phone=lambda: {"state": "down" if told else "ok"}))
+        self.assertEqual(self.ask("/link/monument", {"device": device}, key)[0], 400)
+        self.assertEqual(self.ask("/link/monument", {"device": "jiny", "refused": True}, key)[0], 409)
+        self.assertEqual(told, [])
+        self.assertEqual(self.ask("/link/monument", {"device": device, "refused": True}, key), (200, {"monument": {"state": "down"}}))
+        self.assertIn("monument", self.ask("/link/status", {}, key)[1])
+        with self.assertRaises(pl.NotAllowed):
+            pl._allowed("/link/monument", {"refused": True})
+
     def test_restored_picture_and_its_trouble_get_to_the_phone(self):
         pr = pl.photo_repair
         self.link.switch(True)

@@ -207,7 +207,7 @@ private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatu
     Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
         val progress = status.progress
         Safety(counts.orEmpty(), status)
-        QueueNews(status)
+        QueueNews(model, status)
         counts.orEmpty().filterKeys { it != State.SAFE }.toSortedMap().forEach { (state, n) ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onList(state) }.padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Text(stringResource(state.title), Modifier.weight(1f), if (state == State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)

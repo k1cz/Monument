@@ -273,6 +273,8 @@ def kinds(app):
 
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
+app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
+                                  told=lambda: data.update(monument={"state": "down", "kind": "storage", "since": 1}))
 link = pl.Link(app, 0, "127.0.0.1")
 link.switch(True)
 texts = []

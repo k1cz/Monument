@@ -1206,4 +1206,6 @@
     <string name="medium_photos">Jen fotky</string>
     <string name="medium_videos">Jen videa</string>
     <string name="other_time">z různé doby, zkontroluj</string>
+    <string name="watched_silent">Studio hlásí, že Monument neodpovídá. Záloha počká a sama naváže, až bude v pořádku.</string>
+    <string name="watched_storage">Studio hlásí, že Monument nevidí svůj disk, proto se do něj teď nic neposílá. Záloha sama naváže, až bude v pořádku.</string>
 </resources>

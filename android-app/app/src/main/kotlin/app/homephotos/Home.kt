@@ -12,6 +12,7 @@ import app.homephotos.core.Catalog
 import app.homephotos.core.Device
 import app.homephotos.core.DeviceException
 import app.homephotos.core.DeviceResting
+import app.homephotos.core.NoStorage
 import app.homephotos.core.DifferentDevice
 import app.homephotos.core.End
 import app.homephotos.core.Faces
@@ -89,13 +90,14 @@ class Link(context: Context, val device: Device, db: AndroidDb, clid: String,
     val redate = Redate(device, catalog, db)
 }
 
-enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED }
+enum class Trouble { UNREACHABLE, DIFFERENT_DEVICE, REJECTED, NO_ACCESS, HALTED, NO_STORAGE }
 
 data class SyncStatus(val running: Boolean = false, val at: Long = 0, val target: Long = 0, val trouble: Trouble? = null,
                       /** Places and other details are being added to a copy made by an older version, in percent. */
                       val details: Int? = null)
-/** [progress] stays after the run, so that its result can still be looked at. */
-data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0)
+/** [progress] stays after the run, so that its result can still be looked at. [paused] by the user: nothing is sent until they say so. */
+data class BackupStatus(val running: Boolean = false, val progress: Progress? = null, val trouble: Trouble? = null, val checked: Long = 0,
+                        val paused: Boolean = false)
 
 class Home(val context: Application, private val vault: Vault, val journal: Journal) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -144,7 +146,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     private val _sync = MutableStateFlow(SyncStatus())
     val sync = _sync.asStateFlow()
     private val _backup = MutableStateFlow(BackupStatus(checked = prefs.getLong("checked", 0),
-        trouble = Trouble.HALTED.takeIf { prefs.getBoolean("halted", false) }))
+        trouble = (if (prefs.getBoolean("no_storage", false)) Trouble.NO_STORAGE else Trouble.HALTED).takeIf { prefs.getBoolean("halted", false) },
+        paused = prefs.getBoolean("paused", false)))
     val backup = _backup.asStateFlow()
 
     // ---- settings ----
@@ -162,6 +165,11 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     var decided by Setting("decided", false)
     /** The device stopped answering during an upload. Nothing more is sent until the user says so. */
     var halted by Setting("halted", false)
+        private set
+    /** It was halted because the device said that it has no storage. */
+    private var noStorage by Setting("no_storage", false)
+    /** The user wants nothing to be sent for now, not even automatically. */
+    var paused by Setting("paused", false)
         private set
     var folders: Set<String>
         get() = prefs.getStringSet("folders", null) ?: setOf(Phone.CAMERA)
@@ -264,10 +272,42 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     @Volatile private var leaving = false
 
     /** The user wants to go on after the device stopped answering. */
-    fun resume() {
+    fun resume(stayPaused: Boolean = false) {
         halted = false
+        if (!stayPaused) paused = false
         link.value?.device?.wake()
-        _backup.update { it.copy(trouble = null) }
+        _backup.update { it.copy(trouble = null, paused = paused) }
+    }
+
+    /** What is being sent now ends at once and starts over later. */
+    @Volatile private var cut = false
+
+    /** Nothing more is sent, by hand or automatically, until [resume]. */
+    fun pause() {
+        paused = true
+        _backup.update { it.copy(paused = true) }
+        journal.add("Backup: paused by the user")
+        cutShort()
+    }
+
+    private fun cutShort() {
+        cut = true
+        if (busy.get()) link.value?.device?.cut()
+    }
+
+    /** Takes everything out of the queue. Nothing happens to the files, and new ones are sent as before. Blocks for a moment. */
+    fun cancelQueue() {
+        val l = link.value ?: return
+        l.backup.drop()
+        cutShort()
+        _backup.update { it.copy(progress = null) }
+        journal.add("Backup: the queue was cancelled by the user")
+        changed()
+    }
+
+    fun drop(keys: List<String>) {
+        link.value?.backup?.drop(keys)
+        changed()
     }
 
     val isBusy get() = busy.get()
@@ -277,7 +317,9 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         val l = link.value ?: return null
         if (send && halted) return null
         if (!busy.compareAndSet(false, true)) return null
+        cut = false
         try {
+            if (send && paused && !chosen) return null      // asked only now, so that a pause is never missed
             if (phone.access() !in listOf(Access.ALL, Access.ONLY_SELECTED)) {
                 _backup.update { it.copy(trouble = Trouble.NO_ACCESS) }
                 return End.STOPPED
@@ -287,10 +329,10 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             val picked = l.backup.chosen()
             val files: List<LocalFile> = phone.files(folders, picked)
             var last: Progress? = null
-            val end = l.backup.run(files, send, { leaving || stop() }, picked.takeIf { chosen }) { p ->
+            val end = l.backup.run(files, send, { leaving || cut || stop() }, picked.takeIf { chosen }) { p ->
                 val percent = maxOf(1, (p.file?.size ?: 0) / 100)
                 val before = last
-                if (before == null || before.done != p.done || p.sent / percent != before.sent / percent || (p.waits == null) != (before.waits == null)) {
+                if (!cut && (before == null || before.done != p.done || p.sent / percent != before.sent / percent || (p.waits == null) != (before.waits == null))) {
                     if (before?.done != p.done && p.done % 20 == 0) changed()
                     last = p
                     _backup.update { it.copy(progress = p) }
@@ -305,8 +347,9 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
             }
             // Losing the home network in the middle of a file is normal, silence or an error on it is not.
             if (end == End.BROKE && (l.backup.error?.status != 0 || atHome())) {
+                noStorage = l.backup.error is NoStorage
                 halted = true
-                _backup.update { it.copy(trouble = Trouble.HALTED) }
+                _backup.update { it.copy(trouble = if (noStorage) Trouble.NO_STORAGE else Trouble.HALTED) }
             } else if (end == End.UNREACHABLE || end == End.BROKE) _backup.update { it.copy(trouble = Trouble.UNREACHABLE) }
             return end
         } catch (e: DeviceException) {

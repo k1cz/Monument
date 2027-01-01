@@ -51,6 +51,13 @@ open class DeviceException(message: String, val status: Int = 0, cause: Throwabl
 /** Somebody else answers on the saved address, or the device got a new certificate. */
 class DifferentDevice(val fingerprint: String) : DeviceException("Certificate changed")
 
+/** The device has no place for files: its storage is full, gone or not ready. No other file would fare better. */
+class NoStorage(message: String, status: Int) : DeviceException(message, status) {
+    companion object {
+        fun says(message: String?) = message?.contains("no volume available", ignoreCase = true) == true
+    }
+}
+
 /** An answer that is not JSON. */
 internal class Raw(val header: (String) -> String?, val bytes: ByteArray)
 
@@ -208,6 +215,40 @@ class Device internal constructor(
 
     private val calm = Calm(now)
 
+    @Volatile private var worker: Thread? = null
+    @Volatile private var ended = false
+    @Volatile private var current: Call? = null
+
+    /** Long work that [cut] can end, also while it waits for a device that is silent. */
+    internal fun <T> long(work: () -> T): T {
+        ended = false
+        worker = Thread.currentThread()
+        try {
+            return work()
+        } finally {
+            worker = null
+        }
+    }
+
+    /** Ends what goes on in [long] with [Stopped], even in the middle of a request. Everything else goes on. */
+    fun cut() {
+        if (worker == null) return
+        ended = true
+        current?.cancel()
+    }
+
+    /** A pause that ends early when the work is [cut]. */
+    internal fun doze(time: Long) {
+        if (Thread.currentThread() !== worker) return Thread.sleep(time)
+        val end = System.nanoTime() + time * 1_000_000
+        while (true) {
+            if (ended) throw Stopped()
+            val left = (end - System.nanoTime()) / 1_000_000
+            if (left <= 0) return
+            Thread.sleep(minOf(left, 200))
+        }
+    }
+
     /** The user asks for something right now, see [Calm.wake]. */
     fun wake() = calm.wake()
 
@@ -276,17 +317,25 @@ class Device internal constructor(
 
     private fun <T> run(call: Call, read: (Response) -> T): T = calm.alone {
         val began = System.nanoTime()
+        val long = Thread.currentThread() === worker
         try {
+            if (long) {
+                current = call
+                if (ended) throw Stopped()
+            }
             call.execute().use { r ->
                 calm.note(!Calm.down(r.code))
                 read(r).also { note(call.request(), began, r.code) }
             }
         } catch (e: IOException) {
+            if (long && ended && call.isCanceled()) throw Stopped()     // it says nothing about the device
             note(call.request(), began, (e as? DeviceException)?.status ?: 0, e.takeIf { it !is DeviceException || it.status == 0 })
             if (e is DeviceException) throw e
             if (e.badKey()) throw DifferentDevice(trust.seen.orEmpty())
             calm.note(false)
             throw DeviceException(e.message ?: "No answer", cause = e)
+        } finally {
+            if (long) current = null
         }
     }
 

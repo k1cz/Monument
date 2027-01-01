@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -204,10 +205,9 @@ private fun FirstRun(model: Model, counts: Map<State, Int>?, status: BackupStatu
 private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatus, onList: (State) -> Unit) = Card(
     Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
     Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
-        val context = LocalContext.current
         val progress = status.progress
         Safety(counts.orEmpty(), status)
-        status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+        QueueNews(status)
         counts.orEmpty().filterKeys { it != State.SAFE }.toSortedMap().forEach { (state, n) ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onList(state) }.padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Text(stringResource(state.title), Modifier.weight(1f), if (state == State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -215,7 +215,7 @@ private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatu
                 Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (status.running) {
+        if (status.running && !status.paused) {
             if (progress?.file != null) {
                 Sending(progress)
                 Overall(progress)
@@ -223,15 +223,11 @@ private fun Overview(model: Model, counts: Map<State, Int>?, status: BackupStatu
                 Text(stringResource(R.string.first_checking), style = MaterialTheme.typography.bodySmall)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (progress != null) Button({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
-                OutlinedButton({ BackupWorker.stop(context) }) { Text(stringResource(R.string.stop)) }
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
-                if (progress != null) OutlinedButton({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
-            }
+        }
+        val waiting = (counts?.get(State.MISSING) ?: 0) + (counts?.get(State.FAILED) ?: 0)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (progress != null || waiting > 0) Button({ model.pages += Page.Uploads }) { Text(stringResource(R.string.show_uploads)) }
+            QueueButtons(model, status, waiting)
         }
     }
 }

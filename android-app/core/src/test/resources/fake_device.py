@@ -110,12 +110,15 @@ def store(name, raw, chunked, *rest, store=fake.store):
         fake.release(True)
 
 
+fake.no_volume = False
 fake.most = 1 << 40        # what does not fit in one piece is refused
 
 
 def receive(path, headers, raw, receive=fake.receive):
     if path == "content" and len(raw) > fake.most:
         return 413, {}
+    if path == "content" and fake.no_volume:        # as the real device said on 2027-01-01, its status is a guess
+        return 400, {"message": "No volume available for storage"}
     if path == "content" and fake.chunk_fail:
         fake.chunk_fail -= 1
         return 502, {}

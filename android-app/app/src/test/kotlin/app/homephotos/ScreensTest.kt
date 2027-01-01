@@ -275,6 +275,47 @@ class PhoneFoldersTest : Screens() {
     }
 }
 
+class QueueTest : Screens() {
+    @Test
+    fun `the queue is paused, goes on, loses a file and is cancelled`() {
+        FakeMedia.install(*Array(5) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", ByteArray(20_000_000 + n) { (it / 9 + n).toByte() }) })
+        start()
+        app.home.decided = true
+        server.call("""["set", [], {"slow": 0.2}]""")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val first = thread { app.home.backUp() }
+            tap("Záloha")
+            wait("Zobrazit soubory")
+            tap("Zobrazit soubory")
+            rule.waitUntil(20_000) { (app.home.backup.value.progress?.sent ?: 0) > 1_000_000 }
+            shot("qa-bezi", 2)
+            tap("Pozastavit")
+            wait("Nahrávání je pozastavené")
+            first.join(5000)
+            assertEquals(false, first.isAlive)
+            shot("qb-pozastaveno")
+            assertEquals(null, app.home.backUp())
+            rule.waitUntilAtLeastOneExists(hasContentDescription("Vyřadit PXL_2.jpg z fronty"), 10_000)
+            rule.onNode(hasContentDescription("Vyřadit PXL_2.jpg z fronty")).performClick()
+            rule.waitUntilDoesNotExist(hasContentDescription("Vyřadit PXL_2.jpg z fronty"), 10_000)
+            assertEquals(State.SKIPPED, app.home.link.value!!.backup.rows().values.single { it.name == "PXL_2.jpg" }.state)
+            // the device has no storage
+            app.home.resume()
+            server.call("""["set", [], {"slow": 0, "no_volume": true}]""")
+            app.home.backUp()
+            wait("nemá kam ukládat")
+            wait("Pokračovat")
+            shot("qc-bez-disku")
+            tap("Zrušit frontu")
+            wait("4 soubory se nebudou nahrávat")
+            window("qd-zrusit")
+            rule.onAllNodes(hasText("Zrušit frontu")).onLast().performClick()
+            wait("Ve frontě nic není")
+            assertEquals(mapOf(State.SKIPPED to 5), app.home.link.value!!.backup.counts())
+        }
+    }
+}
+
 class FreeingTest : Screens() {
     @Test
     fun `old files leave the phone only after they were compared with the device`() {

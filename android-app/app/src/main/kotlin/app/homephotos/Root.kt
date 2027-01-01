@@ -231,4 +231,5 @@ val Trouble.text get() = when (this) {
     Trouble.REJECTED -> R.string.trouble_rejected
     Trouble.NO_ACCESS -> R.string.trouble_access
     Trouble.HALTED -> R.string.trouble_halted
+    Trouble.NO_STORAGE -> R.string.trouble_storage
 }

@@ -43,6 +43,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val chosen = tags.contains(CHOSEN)
         if (home.link.value == null || !(home.decided || chosen)) return Result.success()
         if (tags.contains(NEW_PHOTO)) watch(applicationContext)     // a trigger works once
+        if (home.paused && !chosen) return Result.success()
         try {
             setForeground(info(null))
         } catch (_: IllegalStateException) {
@@ -83,6 +84,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val days = (System.currentTimeMillis() / 1000 - status.checked) / 86400
         val text = when {
             status.trouble == Trouble.HALTED -> c.getString(R.string.trouble_halted)
+            status.trouble == Trouble.NO_STORAGE -> c.getString(R.string.trouble_storage)
             status.trouble == Trouble.NO_ACCESS -> c.getString(R.string.trouble_access)
             status.trouble == Trouble.DIFFERENT_DEVICE -> c.getString(R.string.trouble_different)
             status.trouble == Trouble.REJECTED -> c.getString(R.string.trouble_rejected)
@@ -146,11 +148,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         /** Sends what the user picked by hand, through the same queue. */
         fun chosen(c: Context) {
-            c.home.resume()
+            c.home.resume(stayPaused = true)
             WorkManager.getInstance(c).enqueueUniqueWork("chosen", ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<BackupWorker>().addTag(CHOSEN).build())
         }
-
-        fun stop(c: Context) = listOf("now", "chosen").forEach { WorkManager.getInstance(c).cancelUniqueWork(it) }
     }
 }

@@ -32,7 +32,7 @@
     <string name="awaiting">Waiting for the Monument</string>
     <string name="of_bytes">%1$s of %2$s</string>
     <string name="overall">%1$d of %2$d files, %3$s of %4$s</string>
-    <string name="no_uploads">Nothing has been uploaded since the app was started</string>
+    <string name="no_uploads">The queue is empty</string>
     <string name="filter_all">All</string>
     <string name="filter_missing">Missing: %1$d</string>
     <string name="filter_unsure">Unsure: %1$d</string>
@@ -886,7 +886,7 @@
     <string name="trouble_unreachable">The device does not answer. Is the phone on the home network?</string>
     <string name="trouble_different">A different device answers on this address, so nothing was sent to it. If yours was replaced or reset, connect it again.</string>
     <string name="trouble_rejected">The device refused the credentials</string>
-    <string name="trouble_halted">The device stopped answering during an upload, so the backup was stopped and will not go on by itself. Let the device recover, then tap Back up now.</string>
+    <string name="trouble_halted">The device stopped answering during an upload, so the backup was stopped and will not go on by itself. Let the device recover, then tap Continue.</string>
     <string name="trouble_access">The app may not read photos in the phone</string>
     <string name="pair_title">Connect your photo device</string>
     <string name="pair_intro">The phone has to be on the same network as the device. In Monument Studio on the computer, open Settings and show the code to connect a phone.</string>
@@ -1107,5 +1107,18 @@
     <plurals name="no_backup_days">
         <item quantity="one">No backup for %d day</item>
         <item quantity="other">No backup for %d days</item>
+    </plurals>
+    <string name="queue_pause">Pause</string>
+    <string name="queue_resume">Continue</string>
+    <string name="queue_cancel">Cancel the queue</string>
+    <string name="queue_cancel_title">Cancel the whole queue?</string>
+    <string name="queue_keep">Keep it</string>
+    <string name="queue_drop">Take %1$s out of the queue</string>
+    <string name="paused_text">Paused. Nothing is sent, not even automatically, until you tap Continue.</string>
+    <string name="paused_queued">In the queue. It is paused, so it goes once you continue.</string>
+    <string name="trouble_storage">The Monument says it has nowhere to store files, it probably does not see its disk. The backup stopped and the files wait in the queue. Check the Monument, then tap Continue.</string>
+    <plurals name="queue_cancel_text">
+        <item quantity="one">%d file will not be sent. It stays in the phone, and you find it in Backup under Left out, where you can send it later. New photos are backed up as before.</item>
+        <item quantity="other">%d files will not be sent. They stay in the phone, and you find them in Backup under Left out, where you can send them later. New photos are backed up as before.</item>
     </plurals>
 </resources>

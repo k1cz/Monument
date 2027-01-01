@@ -32,7 +32,7 @@
     <string name="awaiting">Čeká na Monument</string>
     <string name="of_bytes">%1$s z %2$s</string>
     <string name="overall">%1$d z %2$d souborů, %3$s z %4$s</string>
-    <string name="no_uploads">Od spuštění aplikace se nic nenahrávalo</string>
+    <string name="no_uploads">Ve frontě nic není</string>
     <string name="filter_all">Vše</string>
     <string name="filter_missing">Chybí: %1$d</string>
     <string name="filter_unsure">Nejisté: %1$d</string>
@@ -886,7 +886,7 @@
     <string name="trouble_unreachable">Zařízení neodpovídá. Je telefon v domácí síti?</string>
     <string name="trouble_different">Na téhle adrese odpovídá jiné zařízení, proto se mu nic neposlalo. Pokud jsi svoje vyměnil/a nebo resetoval/a, připoj ho znovu.</string>
     <string name="trouble_rejected">Zařízení odmítlo přihlašovací údaje</string>
-    <string name="trouble_halted">Zařízení při nahrávání přestalo odpovídat, proto se záloha zastavila a sama dál nepokračuje. Nech ho vzpamatovat a pak dej Zálohovat teď.</string>
+    <string name="trouble_halted">Zařízení při nahrávání přestalo odpovídat, proto se záloha zastavila a sama dál nepokračuje. Nech ho vzpamatovat a pak dej Pokračovat.</string>
     <string name="trouble_access">Aplikace nesmí číst fotky v telefonu</string>
     <string name="pair_title">Připojit zařízení s fotkami</string>
     <string name="pair_intro">Telefon musí být ve stejné síti jako zařízení. V Monument Studiu na počítači otevři Nastavení a u Připojit telefon zobraz kód.</string>
@@ -1185,5 +1185,20 @@
         <item quantity="few">Záloha neproběhla %d dny</item>
         <item quantity="other">Záloha neproběhla %d dnů</item>
         <item quantity="many">Záloha neproběhla %d dnů</item>
+    </plurals>
+    <string name="queue_pause">Pozastavit</string>
+    <string name="queue_resume">Pokračovat</string>
+    <string name="queue_cancel">Zrušit frontu</string>
+    <string name="queue_cancel_title">Zrušit celou frontu?</string>
+    <string name="queue_keep">Nechat</string>
+    <string name="queue_drop">Vyřadit %1$s z fronty</string>
+    <string name="paused_text">Nahrávání je pozastavené. Nic se neodešle, ani automaticky, dokud nedáš Pokračovat.</string>
+    <string name="paused_queued">Zařazeno do fronty. Ta je pozastavená, odešle se, až dáš Pokračovat.</string>
+    <string name="trouble_storage">Monument hlásí, že nemá kam ukládat, nejspíš nevidí svůj disk. Záloha se zastavila a soubory čekají ve frontě. Zkontroluj Monument a pak dej Pokračovat.</string>
+    <plurals name="queue_cancel_text">
+        <item quantity="one">%d soubor se nebude nahrávat. V telefonu zůstane a najdeš ho v Záloze pod Vynecháno, odkud ho můžeš poslat později. Nové fotky se zálohují dál.</item>
+        <item quantity="few">%d soubory se nebudou nahrávat. V telefonu zůstanou a najdeš je v Záloze pod Vynecháno, odkud je můžeš poslat později. Nové fotky se zálohují dál.</item>
+        <item quantity="many">%d souboru se nebude nahrávat. V telefonu zůstanou a najdeš je v Záloze pod Vynecháno, odkud je můžeš poslat později. Nové fotky se zálohují dál.</item>
+        <item quantity="other">%d souborů se nebude nahrávat. V telefonu zůstanou a najdeš je v Záloze pod Vynecháno, odkud je můžeš poslat později. Nové fotky se zálohují dál.</item>
     </plurals>
 </resources>

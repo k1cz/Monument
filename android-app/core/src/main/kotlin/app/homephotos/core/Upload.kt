@@ -92,7 +92,7 @@ class Uploader(
     private val part: Int = 10 * 1024 * 1024,
     /** Up to this size a file goes in one piece. */
     internal val whole: Long = WHOLE,
-    private val pause: (Long) -> Unit = Thread::sleep,
+    private val pause: (Long) -> Unit = device::doze,
 ) {
     /** Gives the device time to breathe after work that began at [began]. A large photo is quickly sent, but the device has to make its pictures. */
     fun breathe(began: Long, size: Long = 0) = pause(maxOf((System.nanoTime() - began) / 1_000_000, size / DIGEST).coerceIn(1000, 10_000))
@@ -224,6 +224,7 @@ class Uploader(
             (r.status == 200 || r.status == 409) && kind == NEXT -> Answer(null, next)
             r.status == 409 -> Answer(Sent(id, false), null)
             r.status == 200 && (kind != null || id != null) -> Answer(Sent(id, true), null)
+            NoStorage.says(r.message) -> throw NoStorage(r.message!!, r.status)
             else -> throw DeviceException(r.message ?: "HTTP ${r.status}", r.status)
         }
     }

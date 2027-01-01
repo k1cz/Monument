@@ -149,6 +149,9 @@ It is a small computer that stops answering when it is given too much, and needs
   never next to anything else.
 - After an error or silence nobody asks for 5 seconds, then 10, 20 and so on up to 15 minutes.
 - When the device stops answering during an upload, the backup stops, says so and goes on only after **Back up now**.
+- The queue can be paused and goes on only after **Continue**, also after a restart of the phone. Cancelling the queue or one file only takes it
+  off the list (Backup, *Left out*); photos in the phone are never touched. Both work while the device is silent.
+- When the device says it has no storage, the whole queue stops and no file is blamed for it.
 
 ## Security
 - The credentials are encrypted with a key in the phone's secure hardware, left out of phone backups and never logged.

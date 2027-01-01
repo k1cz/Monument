@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -40,6 +42,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -286,6 +290,7 @@ private fun Settings(model: Model, resumed: Int) = Block(R.string.settings) {
     val free = remember(resumed) { context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) }
     Toggle(R.string.auto, remember(changes) { home.auto }, home.decided, model::setAuto)
     Toggle(R.string.mobile_data, remember(changes) { home.mobileData }, true, model::setMobileData)
+    Route(model, remember(changes) { home.viaComputer })
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.folders))
@@ -299,6 +304,24 @@ private fun Settings(model: Model, resumed: Int) = Block(R.string.settings) {
         OutlinedButton({ context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) { Text(stringResource(R.string.battery_open)) }
     }
     if (folders) Folders(model) { folders = false }
+}
+
+/** How files get to the device. The computer can only be chosen once it is connected. */
+@Composable
+private fun Route(model: Model, computer: Boolean) = Column(Modifier.selectableGroup()) {
+    val studio by model.home.studio.collectAsStateWithLifecycle()
+    @Composable
+    fun Way(title: Int, text: Int, on: Boolean, free: Boolean, pick: () -> Unit) =
+        Row(Modifier.fillMaxWidth().selectable(on, enabled = free, role = Role.RadioButton, onClick = pick).padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            RadioButton(on, null, enabled = free)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(title))
+                Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    Text(stringResource(R.string.route))
+    Way(R.string.route_direct, R.string.route_direct_text, !computer, true) { model.setViaComputer(false) }
+    Way(R.string.route_computer, if (studio == null) R.string.route_computer_first else R.string.route_computer_text, computer, computer || studio != null) { model.setViaComputer(true) }
 }
 
 @Composable
@@ -382,6 +405,7 @@ fun reason(r: BackupRow): String = when (r.why!!) {
         "catalog" -> R.string.studio_catalog
         "slow" -> R.string.studio_slow
         "name" -> R.string.studio_name
+        "refused" -> R.string.studio_unfiled
         else -> R.string.studio_failed
     })
 }

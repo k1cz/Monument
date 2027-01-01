@@ -77,10 +77,10 @@ val Context.home get() = (applicationContext as HomeApp).home
 
 /** Everything that exists only while the app is paired with a device. */
 class Link(context: Context, val device: Device, db: AndroidDb, clid: String,
-           smaller: (List<Pair<String, Long>>, Long) -> Map<String, Pair<Smaller, String>>?, carrier: () -> Carrier?) {
+           smaller: (List<Pair<String, Long>>, Long) -> Map<String, Pair<Smaller, String>>?, viaComputer: () -> Boolean, carrier: () -> Carrier?) {
     val catalog = Catalog(db, clid)
     val library = Library(catalog, db)
-    val backup = Backup(db, catalog, device, carrier = carrier)
+    val backup = Backup(db, catalog, device, carrier = carrier, viaComputer = viaComputer)
     val actions = Actions(device, catalog)
     val turner = Turner(device, catalog, context.filesDir.resolve("originals")) { jpeg, by -> turnJpeg(context, jpeg, by) }
     val faces = Faces(device, catalog)
@@ -113,7 +113,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         } catch (_: DeviceException) {
             null
         }
-    }) {
+    }, { viaComputer }) {
         studio.value?.let { s -> Carrier { f, sum, user, stop, progress -> s.carry(f, sum, user, p.who.serial, stop, progress) } }
     }
 
@@ -199,6 +199,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     // ---- settings ----
     var auto by Setting("auto", false)
     var mobileData by Setting("mobile_data", false)
+    /** The backup sends everything through Studio and the network drive of the device, nothing to the device directly. */
+    var viaComputer by Setting("via_computer", false)
     /** A notification in the morning about photos from this day in earlier years. */
     var morning by Setting("morning", false)
     /** Photos that are only in the phone are among the others. */

@@ -69,6 +69,7 @@ import app.homephotos.core.Mark
 import app.homephotos.core.Progress
 import app.homephotos.core.State
 import app.homephotos.core.Uploader
+import app.homephotos.core.Why
 import app.homephotos.core.isVideo
 import coil3.ImageLoader
 import coil3.asImage
@@ -153,6 +154,10 @@ fun QueueNews(model: Model, status: BackupStatus) {
     val watched by model.home.watched.collectAsStateWithLifecycle()
     (watched ?: status.trouble)?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
     if (status.paused) Text(stringResource(R.string.paused_text), color = MaterialTheme.colorScheme.primary)
+    if (model.home.viaComputer) {
+        val stuck by read(model, status.running) { l -> l.backup.rows(State.MISSING).firstOrNull { it.why == Why.STUDIO } }
+        if (!status.running) stuck?.let { Text(stringResource(R.string.route_waits, reason(it)), color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 /** What can be done with the queue, also while the device is silent. [waiting] is how many files would be dropped. */

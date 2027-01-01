@@ -96,6 +96,8 @@ def photo(cid, taken="", photo=fake.photo, **kw):
     """A video sent in one piece is a video too."""
     if str(kw.get("filename")).lower().endswith(".mp4"):
         kw["type"] = 2
+    if "raw_hex" in kw:         # its real content, when that will be compared
+        fake.files[cid] = bytes.fromhex(kw.pop("raw_hex"))
     photo(cid, taken, **kw)
 
 

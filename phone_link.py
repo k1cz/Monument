@@ -616,7 +616,7 @@ def _compress(link, p):
 
 
 def _video(link, p):
-    """Velke video z telefonu. Ulozilo by se uzivateli, pod kterym bezi Studio, proto musi byt v telefonu tentyz."""
+    """Velke video z telefonu, nebo kterykoli soubor, kdyz si to tak telefon zvoli. Ulozil by se uzivateli, pod kterym bezi Studio, proto musi byt v telefonu tentyz."""
     _same_device(link, p)
     app, name = link.app, p.get("name")
     if not isinstance(name, str) or not phone_videos.size_ok(p.get("size")) or not phone_videos.sum_ok(p.get("sha1")):

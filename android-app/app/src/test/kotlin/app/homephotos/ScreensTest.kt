@@ -46,6 +46,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -1304,6 +1305,37 @@ class ScreensTest : Screens() {
             app.home.backUp()
             wait("Všechno je zálohované")
             shot("8-zaloha")
+        }
+    }
+}
+
+class RouteTest : Screens() {
+    @Test
+    fun `the way through the computer is chosen in the settings of the backup`() = FakeStudio().use { studio ->
+        FakeMedia.install(FakeMedia.Entry(1, "PXL_1.jpg", ByteArray(500) { it.toByte() }))
+        start()
+        app.home.decided = true
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun show(text: String) = rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+            wait("Záloha")
+            tap("Záloha")
+            show("Jak soubory posílat")
+            tap("Přes počítač a síťovou složku")
+            assertEquals(false, app.home.viaComputer)       // there is no computer
+            val (computer, code) = fromStudioCode(studio.call("code"))!!
+            app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+            studio.call("""{"share": false}""")
+            wait("Musí běžet Studio")
+            tap("Přes počítač a síťovou složku")
+            rule.waitUntil(10_000) { app.home.viaComputer }
+            shot("zz-cesta", 20)
+            app.home.backUp()
+            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            wait("Soubory čekají na cestu přes počítač")
+            shot("zz-cesta-ceka", 20)
+            show("Jak soubory posílat")
+            tap("Přímo do Monumentu")
+            rule.waitUntil(10_000) { !app.home.viaComputer }
         }
     }
 }

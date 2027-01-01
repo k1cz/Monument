@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Nahrani velkeho videa pres slozku QuickImport na sitovem disku Monumentu.
+Nahrani souboru pres slozku QuickImport na sitovem disku Monumentu: velkych videi, a kdyz si to tak telefon zvoli, vsech fotek a videi.
 
 Video nad 50 MB zarizeni vcelku nevezme a poslane po castech ho vetsinou po minute zahodi. Ze slozky QuickImport si ho
 zaradi samo. Overeno 26. 12. 2026 na umelych videich do 311 MB:
@@ -30,17 +30,19 @@ class QuickImport:
         self.file, self.share, self.rows, self.piece, self.trash = file, share, rows, piece, trash
         self.lock = threading.Lock()
 
-    def send(self, path, size, progress=lambda sent: None, stop=lambda: False):
-        """Vrati (id, je_nova), nebo None, kdyz slozka nejde pouzit a nic se do ni nezapsalo."""
+    def send(self, path, size, progress=lambda sent: None, stop=lambda: False, sha1=None):
+        """Vrati (id, je_nova), nebo None, kdyz slozka nejde pouzit a nic se do ni nezapsalo.
+
+        Podle sha1 pozna i soubor, ktery uz v knihovne je pod jinym nazvem nebo ho tam mezitim poslal telefon sam."""
         while not self.lock.acquire(timeout=0.5):
             if stop():
                 raise InterruptedError
         try:
-            return self._send(path, size, progress, stop)
+            return self._send(path, size, progress, stop, sha1)
         finally:
             self.lock.release()
 
-    def _send(self, path, size, progress, stop):
+    def _send(self, path, size, progress, stop, sha1):
         name = os.path.basename(path)
         try:
             folder = self.share.import_dir()
@@ -49,7 +51,7 @@ class QuickImport:
             return None
         self.clean()
         rows = self.rows(True)
-        same = next((r for r in rows if self._named(r, name) and r.get("filesize") == size), None)
+        same = next((r for r in rows if sha1 and r.get("checksum") == sha1 and not r.get("deleted_at")), None) or next((r for r in rows if self._named(r, name) and r.get("filesize") == size), None)
         if same:
             return same["id"], False
         # zapis vydrzi i pad Studia; podle nej se pak najde nedokopirovane video

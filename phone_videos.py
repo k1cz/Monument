@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Velka videa z telefonu. Monument je z telefonu nevezme (vcelku odmitne, po castech vetsinou zahodi), a tak je appka po castech posle
-sem a Studio je ulozi do slozky QuickImport na sitovem disku (quick_import.py).
+Velka videa z telefonu, a kdyz se to v appce zapne, vsechny fotky a videa. Velke video Monument z telefonu nevezme (vcelku odmitne, po castech
+vetsinou zahodi), a tak je appka po castech posle sem a Studio je ulozi do slozky QuickImport na sitovem disku (quick_import.py).
 
 Video zustava v cache/phone jen do ulozeni. Dokud neni cele a nesouhlasi jeho SHA-1 s telefonem, na Monument se nic neposle.
 Hotovo znamena, ze je v katalogu; jestli je opravdu cele, si telefon jeste overi sam.
@@ -13,7 +13,7 @@ import hashlib, os, re, shutil, threading, time
 
 import studio_log
 import updates
-from pc_backup import VIDEOS, BackupError
+from pc_backup import IMAGES, VIDEOS, BackupError
 from quick_import import NotFiled
 
 MOST_PART = 8 << 20
@@ -33,8 +33,11 @@ class Videos:
 
     def offer(self, name, size, sha1, small=None):
         """Telefon nabizi video; stejnym dotazem se pak pta, jak je na tom. small = uzivatel, kteremu se smi ulozit zmensene."""
-        if BAD_NAME.search(name) or len(name) > 200 or name.rpartition(".")[2].lower() not in VIDEOS:
-            return {"failed": "name"}
+        kind = name.rpartition(".")[2].lower()
+        if BAD_NAME.search(name) or len(name) > 200 or kind not in VIDEOS and kind not in IMAGES:
+            return {"failed": "name", "photos": True}       # starsi Studio fotky nebralo, podle photos to appka pozna
+        if kind in IMAGES:
+            small = None
         key = hashlib.sha256("{}|{}|{}".format(sha1, size, name).encode("utf-8", "replace")).hexdigest()[:32]
         with self.lock:
             job = self.jobs.get(key)
@@ -49,7 +52,7 @@ class Videos:
         try:
             self.app.SHARE.import_dir()         # nez telefon posle stovky megabajtu
         except OSError as e:
-            studio_log.note("phone", "large video not taken, network folder: {}".format(e))
+            studio_log.note("phone", "file from the phone not taken, network folder: {}".format(e))
             return {"failed": "share"}
         with self.lock:
             if key not in self.jobs:
@@ -121,11 +124,11 @@ class Videos:
         except NotFiled:
             result = {"failed": "refused"}
         except Exception as e:
-            studio_log.note("phone", "large video: {} {}".format(type(e).__name__, e if isinstance(e, BackupError) else ""))
+            studio_log.note("phone", "file from the phone: {} {}".format(type(e).__name__, e if isinstance(e, BackupError) else ""))
             result = {"failed": "copy"}
         if result.get("failed") not in ("copy", "share"):       # ty se zkusi znovu, telefon uz nic neposila
             shutil.rmtree(os.path.dirname(job["path"]), ignore_errors=True)
-        studio_log.note("phone", "large video of {} B: {}".format(job["size"], result.get("failed") or "saved"))
+        studio_log.note("phone", "file from the phone of {} B: {}".format(job["size"], result.get("failed") or "saved"))
         with self.lock:
             job.update(result)
 
@@ -143,7 +146,7 @@ class Videos:
                 if self.app.may_start(True):
                     try:
                         with updates.working():
-                            got = self.app.QUICK.send(path, size, lambda sent: job.update(sent=sent))
+                            got = self.app.QUICK.send(path, size, lambda sent: job.update(sent=sent), sha1=None if small else job["sha1"])
                             if not got:
                                 return {"failed": "share"}
                             out = {"id": got[0], "new": got[1]}

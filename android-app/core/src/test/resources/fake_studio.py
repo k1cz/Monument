@@ -207,7 +207,7 @@ def share():
         raise OSError("off")
 
 
-def quick(path, size, progress):
+def quick(path, size, progress, sha1):
     """In place of the network drive: "filed" is the number that the device gives to the video, without it the device takes nothing."""
     if "filed" not in data:
         raise pl.phone_videos.NotFiled("?")

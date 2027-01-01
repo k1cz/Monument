@@ -3680,10 +3680,12 @@ body.sel .cell:hover .zoom,body.sel .cell .zoom:focus-visible{display:block}
 .cell.on{outline:3px solid var(--acc);outline-offset:-3px}
 .cell.on img{filter:brightness(.7)}
 .cell.on .chk{background:var(--acc);border-color:var(--acc);color:#1a1300;opacity:1}
-#years{position:absolute;right:14px;top:8px;bottom:8px;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;z-index:2}
-#years button{background:none;border:0;padding:0 4px;font-size:11px;line-height:1;color:var(--dim);flex:0 1 24px;min-height:0;font-variant-numeric:tabular-nums}
+#years{position:absolute;right:14px;top:8px;bottom:8px;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:none;z-index:2}
+#years::-webkit-scrollbar{display:none}
+#years button{background:none;border:0;padding:0 4px;font-size:11px;line-height:1;color:var(--dim);flex:0 1 24px;min-height:16px;font-variant-numeric:tabular-nums}
 #years button:hover{color:var(--txt)}
 #years button.on{color:var(--acc);font-weight:700}
+#years .yms{display:contents}#years .yms button{font-size:10.5px;flex-basis:20px}
 .selbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;box-shadow:0 8px 30px #000a;z-index:20;width:max-content;max-width:calc(100% - 24px)}
 .selbar b{padding:0 8px;font-variant-numeric:tabular-nums}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;align-items:start}
@@ -3889,7 +3891,7 @@ input::placeholder{color:#7f8798}
   #vTitle{flex:1;min-width:0}#vPos{padding-right:8px}.stage>button{width:40px;height:40px}#vPrev{left:4px}#vNext{right:4px}
 }
 /* bez mysi neni jak na neco najet, proto je videt hned */
-@media(hover:none){.cell .chk,.gh button{opacity:1}.cell .chk::before{content:"";position:absolute;inset:-9px}.cell:hover img.ld,.tile:hover .ph img{transform:none}}
+@media(hover:none){#years button,#years .yms button{flex-shrink:0;flex-basis:26px;padding:0 6px}.cell .chk,.gh button{opacity:1}.cell .chk::before{content:"";position:absolute;inset:-9px}.cell:hover img.ld,.tile:hover .ph img{transform:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -4519,7 +4521,7 @@ function layout(){
   while(i<LIST.length){
     const k=key(LIST[i]);let j=i+1;while(j<LIST.length&&key(LIST[j])===k)j++;
     const s=LIST[i].s;
-    ROWS.push({y,h:44,head:clean?cleanHead(k,i,j):s==null?t('Bez data'):fmt(s,months?MON:DAY),a:i,b:j,year:s==null||clean?null:new Date(s*1000).getUTCFullYear()});y+=44;
+    ROWS.push({y,h:44,head:clean?cleanHead(k,i,j):s==null?t('Bez data'):fmt(s,months?MON:DAY),a:i,b:j,year:s==null||clean?null:new Date(s*1000).getUTCFullYear(),s});y+=44;
     for(let a=i;a<j;a+=COLS){ROWS.push({y,h:size,a,b:Math.min(j,a+COLS)});y+=size+gap;}
     i=j;
   }
@@ -4587,12 +4589,45 @@ $('#canvas').onclick=e=>{
 $('#photos').addEventListener('scroll',()=>requestAnimationFrame(draw),{passive:true});
 let rw=0;new ResizeObserver(()=>{const w=$('#canvas').clientWidth;if(w&&w!==rw&&CAT&&isPhotos()&&ROUTE.v!=='map'){const top=ROWS.length&&rw?ROWS[rowAt($('#photos').scrollTop)].a:0;rw=w;layout();if(top)scrollToItem(top);}else if(w)draw();}).observe($('#photos'));
 function scrollToItem(n){const r=ROWS.find(r=>!r.head&&r.b>n);if(r){$('#photos').scrollTop=Math.max(0,r.y-50);draw();}}
+/* Sloupec s roky. Klik na rok na nej skoci a rozbali jeho mesice, dalsi klik je sbali; rozbaleny je vzdy jen jeden. */
+const MSHORT=new Intl.DateTimeFormat(LOC,{month:'short',timeZone:'UTC'});
+let YOPEN={},YJUMP=null,YCUR=null;
 function yearsBar(){
-  const seen=new Map();ROWS.forEach(r=>{if(r.head){const y=r.year??'?';if(!seen.has(y))seen.set(y,r.y);}});
-  const box=$('#years');box.innerHTML='';
-  if(seen.size>1)seen.forEach((y,k)=>{const b=button(k,()=>{$('#photos').scrollTop=y;});b.dataset.y=y;if(k==='?')b.title='Bez data';box.append(b);});
+  const seen=new Map();
+  for(const r of ROWS)if(r.head){
+    const y=r.year??'?';if(!seen.has(y))seen.set(y,{y:r.y,ms:new Map()});
+    if(r.year!=null){const ms=seen.get(y).ms,m=new Date(r.s*1000).getUTCMonth();if(!ms.has(m))ms.set(m,r);}
+  }
+  const box=$('#years');box.innerHTML='';YJUMP=YCUR=null;
+  if(YOPEN.route!==ROUTE)YOPEN={route:ROUTE,year:null};
+  if(seen.size<2)return;
+  const jump=y=>{const p=$('#photos');p.scrollTop=y;YJUMP={y,top:p.scrollTop};markYear();};
+  seen.forEach(({y,ms},k)=>{
+    const b=button(k,()=>{YOPEN.year=ms.size&&YOPEN.year!==k?k:null;openYear();jump(y);});b.dataset.y=y;box.append(b);
+    if(!ms.size){b.title='Bez data';return;}
+    const d=document.createElement('div');d.className='yms';d.dataset.year=k;
+    ms.forEach(r=>{const m=button(MSHORT.format(new Date(r.s*1000)),()=>jump(r.y));m.dataset.y=r.y;m.title=fmt(r.s,MON);m.setAttribute('aria-label',m.title);d.append(m);});
+    box.append(d);
+  });
+  openYear();
 }
-function markYear(){let cur=null;const t=$('#photos').scrollTop+10;for(const b of $('#years').children){if(+b.dataset.y<=t)cur=b;b.classList.remove('on');}cur?.classList.add('on');}
+function openYear(){
+  for(const d of document.querySelectorAll('#years .yms')){
+    const on=+d.dataset.year===YOPEN.year,b=d.previousElementSibling;d.hidden=!on;b.setAttribute('aria-expanded',on);
+    d.querySelector('.on')?.classList.remove('on');
+    if(on){yearSeen(d.lastChild);yearSeen(b);}
+  }
+}
+/* kdyz se sloupec nevejde, posune se tak, aby bylo tlacitko videt */
+function yearSeen(b){const x=$('#years'),B=b.getBoundingClientRect(),X=x.getBoundingClientRect();if(B.top<X.top)x.scrollTop-=X.top-B.top;else if(B.bottom>X.bottom)x.scrollTop+=B.bottom-X.bottom;}
+function markYear(){
+  const top=$('#photos').scrollTop;if(YJUMP&&YJUMP.top!==top)YJUMP=null;
+  // na konci seznamu uz nejde dorolovat az k cili, zvyrazni se ale to, na co se kliklo
+  const at=(YJUMP?YJUMP.y:top)+10,last=q=>{let cur=null;for(const b of document.querySelectorAll(q)){if(+b.dataset.y<=at)cur=b;b.classList.remove('on');}cur?.classList.add('on');return cur;};
+  const y=last('#years>button'),m=last('#years .yms:not([hidden]) button');
+  const mine=m&&m.parentNode.previousElementSibling===y;if(m&&!mine)m.classList.remove('on');
+  const cur=mine?m:y;if(cur&&cur!==YCUR)yearSeen(cur);YCUR=cur;
+}
 
 /* ---- filtry ---- */
 const noFilter=()=>({people:[],any:false,country:'',places:[],cams:[],tags:[],from:'',to:'',is:[],user:'',box:null});

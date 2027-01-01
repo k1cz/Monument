@@ -222,12 +222,13 @@ class Night:
         out["index"] = {"done": {k: max(0, v[0] - was.get(k, v)[0]) for k, v in now["done"].items()},
                         "left": {k: v[1] - v[0] for k, v in now["done"].items()},
                         "failed": max(0, now["bad"] - base["index"]["bad"]) if base["index"]["done"] else 0}
+        out["check"] = self.app.backup_check.checker(self.app).read_since(night["start"])
         return out
 
     def finish(self):
         night, self.s["night"] = self.s["night"], None
         r = self.results(night)
-        some = any(r[k][x] for k in ("turn", "fix") for x in ("done", "failed", "left")) or r["fix"]["edited"] or \
+        some = r["check"]["done"] or any(r[k][x] for k in ("turn", "fix") for x in ("done", "failed", "left")) or r["fix"]["edited"] or \
             any(r["index"]["done"].values()) or any(r["index"]["left"].values())
         if some:
             night.pop("base")
@@ -268,7 +269,8 @@ class Night:
 
             active = s["manual"] or night and not night["ended"]
             work = self.pending() if active else []
-            if s["manual"] and not work:
+            reading = self.app.backup_check.checker(self.app).wants()       # na zarizeni nesaha, bezi vedle ostatnich
+            if s["manual"] and not work and not reading:
                 s["manual"] = False
             stage = work[0] if work else None
             block = self.blocked(stage, now) if stage else None
@@ -279,7 +281,7 @@ class Night:
                     night["waits"][why] = round(night["waits"].get(why, 0) + now - seen)
             if self.app.ai_search.running() and (stage != "index" or block):
                 self.app.ai_search.index_stop()
-            self.awake(bool(s["awake"] and stage))
+            self.awake(bool(s["awake"] and (stage or reading and (s["manual"] or night))))
             if night or json.dumps(s, ensure_ascii=False) != before:        # v noci i kvuli "seen": odkdy Studio nebezelo
                 self.save()
 
@@ -361,7 +363,7 @@ class Night:
             s, night = self.s, self.s["night"]
             out = {k: s[k] for k in ("on", "from", "to", "awake", "manual", "halted", "last", "fresh")}
             out.update(stage=self.stage, block=self.block, inside=bool(night), ended=bool(night and night["ended"]),
-                       settling=not self.app.ai_search.settled(), left=dict(self.left(), index=self.index_todo()), windows=os.name == "nt")
+                       settling=not self.app.ai_search.settled(), left=dict(self.left(), index=self.index_todo(), check=self.app.backup_check.checker(self.app).wants()), windows=os.name == "nt")
             return out
 
 
@@ -381,6 +383,11 @@ def allows(app, kind, asked, urgent=False):
 def holds(kind):
     """Drzi uloha kvuli nocnimu rezimu? (bez ohledu na to, jestli je zarizeni v poradku)"""
     return NIGHT is not None and NIGHT.s["on"] and not NIGHT.runs(kind)
+
+
+def free():
+    """Smi ted bezet dlouha prace, ktera se Monumentu vubec netyka (kontrola zaloh)? Na zarizeni ani na ostatni fronty neceka."""
+    return NIGHT is None or not NIGHT.s["on"] or bool(NIGHT.s["manual"] or NIGHT.s["night"])
 
 
 def working():

@@ -1244,7 +1244,7 @@ class PageTest(unittest.TestCase):
             self.assertIn(group, menu)
             self.assertEqual(group, pages[0])       # the menu opens the first tab
         self.assertEqual(sorted(set(menu) | set(sum(tabs.values(), []))), sorted([
-            "albums", "backup", "cleanup", "compress", "copies", "dates", "device", "explorer", "favorites", "filefix",
+            "albums", "backup", "cleanup", "compress", "copies", "copycheck", "dates", "device", "explorer", "favorites", "filefix",
             "films", "library", "map", "memories", "people", "settings", "trash", "trips", "turns"]))
 
 

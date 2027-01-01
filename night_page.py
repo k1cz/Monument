@@ -7,7 +7,7 @@ Object.assign(EN,{
 'Platí jen v nastaveném čase a jen dokud je co dělat. Spící počítač to neprobudí a nastavení napájení ve Windows se nemění.':'Only within the set hours and only while there is something to do. It does not wake a sleeping computer and the power settings of Windows stay as they are.',
 'Studio musí běžet, okno prohlížeče zavřít můžeš.':'Studio must be running; the browser window can be closed.',
 'Úlohy teď běží hned, jak je zadáš.':'Tasks now run as soon as you ask for them.','V noci není co dělat.':'There is nothing to do at night.','Další noc: od {0}. Čeká na ni: {1}.':'The next night starts at {0}. Waiting for it: {1}.',
-'Pracuje se: {0}.':'Working on: {0}.','Všechno je hotové.':'Everything is done.','otáčení fotek':'turning photos','zápis do souborů':'writing into files','hledání podle obsahu':'content search',
+'Pracuje se: {0}.':'Working on: {0}.','Všechno je hotové.':'Everything is done.','otáčení fotek':'turning photos','zápis do souborů':'writing into files','hledání podle obsahu':'content search','kontrola záloh':'backup check','zkontrolováno souborů v zálohách: {0}':'files checked in the backups: {0}','Kontrola záloh':'Backup check',
 'otáčení fotek ({0})':'turning photos ({0})','zápis do souborů ({0})':'writing into files ({0})',
 'Spustit hned':'Start now','Nechat na noc':'Leave for the night','Zkusit znovu':'Try again','Souhrn poslední noci':'Summary of the last night',
 'Neplatné nastavení':'Invalid setting','Začátek a konec musí být v jiný čas':'The start and the end must differ','Noční režim je vypnutý, úlohy běží samy':'Night mode is off, tasks run by themselves',
@@ -53,7 +53,7 @@ window.nightBox=(kind,N)=>{
 /* ---- ranni souhrn ---- */
 function brief(L){
   const r=L.results,bad=r.turn.failed+r.fix.failed+r.index.failed;
-  const parts=[r.turn.done&&tf('otočeno {0}',num(r.turn.done)),r.fix.done&&tf('ke kontrole {0} se zápisem do souboru',num(r.fix.done)),sum(r.index.done)&&tf('do hledání přidáno {0}',num(sum(r.index.done)))].filter(Boolean);
+  const parts=[r.turn.done&&tf('otočeno {0}',num(r.turn.done)),r.fix.done&&tf('ke kontrole {0} se zápisem do souboru',num(r.fix.done)),sum(r.index.done)&&tf('do hledání přidáno {0}',num(sum(r.index.done))),r.check?.done&&tf('zkontrolováno souborů v zálohách: {0}',num(r.check.done))].filter(Boolean);
   if(!parts.length)parts.push(t('nic se neudělalo'));
   if(bad)parts.push(tf('nepovedlo se {0}',num(bad)));
   return parts.join(', ');
@@ -70,6 +70,7 @@ function details(L){
   if(used(r.fix))h+=part('Zápis do souborů',esc(line([tf('připraveno ke kontrole {0}',num(r.fix.done)),r.fix.edited&&tf('upravené v mobilu, čekají na tebe: {0}',num(r.fix.edited)),r.fix.failed&&tf('nepovedlo se {0}',num(r.fix.failed)),left(r.fix.left)]))+why(r.fix)+halted('fix'));
   const ix=INDEX.filter(([k])=>r.index.done[k]||r.index.left[k]);
   if(ix.length)h+=part('Hledání podle obsahu',ix.map(([k,name])=>esc(t(name)+': '+line([tf('přidáno {0}',num(r.index.done[k])),left(r.index.left[k])]))).join('<br>')+(r.index.failed?`<br>${tf('nešlo přečíst: {0}',num(r.index.failed))}`:'')+halted('index'));
+  if(r.check?.done||r.check?.left)h+=part('Kontrola záloh',esc(line([tf('zkontrolováno souborů v zálohách: {0}',num(r.check.done)),left(r.check.left)])));
   const slow=L.gaps.map(([a,b,k])=>tf(k==='sleep'?'Od {0} do {1} počítač spal.':'Od {0} do {1} Studio neběželo.',clock(a),clock(b)));
   if(L.gaps.some(g=>g[2]==='sleep'))slow.push(t('Spící počítač Studio neprobudí. Pomůže začít dřív, dokud u něj ještě jsi.'));
   for(const [k,text] of [['phone','Kvůli nahrávání do Monumentu odjinud: {0}.'],['other','Kvůli jiné práci Studia: {0}.'],['device','Než byl Monument 10 minut bez potíží: {0}.']])if(L.waits[k]>=60)slow.push(tf(text,lasted(L.waits[k])));
@@ -117,13 +118,14 @@ function state(N){
   const box=$('#ntState');if(!box)return;box.innerHTML='';$('#ntMore').hidden=!N.on;
   const p=(text,warn)=>{const e=document.createElement('p');e.style.margin='0 0 8px';if(warn)e.style.color='#ffe2a0';e.textContent=text;box.append(e);};
   const run=body=>()=>act(body).then(r=>{state(r);setTimeout(tick,700);},fail),row=document.createElement('div');row.className='row';
-  const wait=[N.left.turn&&tf('otáčení fotek ({0})',num(N.left.turn)),N.left.fix&&tf('zápis do souborů ({0})',num(N.left.fix)),N.left.index&&t('hledání podle obsahu')].filter(Boolean);
+  const wait=[N.left.turn&&tf('otáčení fotek ({0})',num(N.left.turn)),N.left.fix&&tf('zápis do souborů ({0})',num(N.left.fix)),N.left.index&&t('hledání podle obsahu'),N.left.check&&t('kontrola záloh')].filter(Boolean);
   if(!N.on)p(t('Úlohy teď běží hned, jak je zadáš.'));
   else{
     if(N.stage){
       p(tf('Pracuje se: {0}.',t(NAMES[N.stage])));
       if(BLOCK[N.block])p(t(BLOCK[N.block]));else if(N.settling)p(t('Začnu, až bude Monument 10 minut bez potíží odpovídat.'));
-    }else if(N.inside&&!N.ended)p(t('Všechno je hotové.'));
+    }else if(N.inside&&N.left.check)p(tf('Pracuje se: {0}.',t('kontrola záloh')));
+    else if(N.inside&&!N.ended)p(t('Všechno je hotové.'));
     else p(wait.length?tf('Další noc: od {0}. Čeká na ni: {1}.',hm(N.from),wait.join(', ')):t('V noci není co dělat.'));
     if(N.ended)p(t('Monument tuhle noc několikrát přestal odpovídat, do další noci ho nechám v klidu.'),true);
     for(const k in N.halted){

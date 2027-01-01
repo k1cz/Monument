@@ -456,7 +456,7 @@ class Backup(
         val sum = f.sha1(stop)
         db.exec("UPDATE b_file SET sum=? WHERE file=?", sum, f.key)
         if (db.long("SELECT 1 FROM b_sent WHERE sum=?", sum) != null) return set(f.key, State.WAITING)  // a copy in another folder
-        val taken = f.takenAt ?: Dates.fromName(f.name)?.let(Dates::fromWall) ?: f.modified
+        val taken = f.taken
         progress(0)     // from here on it is up to the device
         val r = carrier?.carry(f, sum, catalog.me!!, stop, progress) ?: uploader.upload(f, taken, stop, progress)
         if (!f.unchanged()) throw FileChanged()

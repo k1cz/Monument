@@ -30,6 +30,9 @@ interface LocalFile {
     fun unchanged(): Boolean
 }
 
+/** When it was taken, as well as the phone can tell. */
+internal val LocalFile.taken get() = takenAt ?: Dates.fromName(name)?.let(Dates::fromWall) ?: modified
+
 val LocalFile.isVideo get() = mime.startsWith("video/")
 
 class Refused : Exception()

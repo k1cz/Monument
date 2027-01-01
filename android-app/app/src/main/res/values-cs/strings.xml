@@ -1211,8 +1211,8 @@
     <string name="route">Jak soubory posílat</string>
     <string name="route_direct">Přímo do Monumentu</string>
     <string name="route_direct_text">Obvyklý způsob, počítač není potřeba. Jdou přes něj jen videa nad 50 MB.</string>
-    <string name="route_computer">Přes počítač a síťovou složku</string>
-    <string name="route_computer_text">Fotky i videa. Musí běžet Studio se zapnutou síťovou složkou Monumentu, jinak soubory počkají a jinudy se nepošlou. Fotkám bez data uvnitř, třeba z WhatsAppu, ho appka doplní podle telefonu.</string>
+    <string name="route_computer">Přes počítač</string>
+    <string name="route_computer_text">Fotky i videa jdou do Studia a jak je pošle dál, určuje jeho nastavení: webovou službou, nebo vše přes síťovou složku (Samba). Když Studio neběží, soubory počkají. Fotkám bez data uvnitř, třeba z WhatsAppu, ho appka doplní podle telefonu.</string>
     <string name="route_computer_first">Nejdřív připoj Studio v počítači</string>
     <string name="route_waits">Soubory čekají na cestu přes počítač: %1$s</string>
     <string name="studio_unfiled">Předchozí soubory Monument ze síťové složky nezařadil, zbytek počká na další pokus</string>

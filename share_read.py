@@ -320,7 +320,7 @@ class Share:
 def save(config, p):
     """Ulozi nastaveni z formulare do config["share"]. Prazdne heslo znamena nechat ulozene."""
     old = config.get("share") or {}
-    new = {"on": bool(p.get("on")), "path": clean_path(p.get("path")), "user": str(p.get("user") or "").strip()}
+    new = {"on": bool(p.get("on")), "all": bool(p.get("on") and p.get("all")), "path": clean_path(p.get("path")), "user": str(p.get("user") or "").strip()}
     if new["on"] and not new["path"]:
         raise ShareError("Vyplň adresu síťové složky")
     if new["path"] and not server(new["path"]) and (os.name == "nt" or not os.path.isabs(new["path"])):
@@ -337,5 +337,5 @@ def save(config, p):
 def view(config):
     """Nastaveni pro stranku, bez hesla."""
     s = config.get("share") or {}
-    return {"on": bool(s.get("on")), "path": s.get("path") or suggest(config.get("host")), "user": s.get("user") or "",
+    return {"on": bool(s.get("on")), "all": bool(s.get("on") and s.get("all")), "path": s.get("path") or suggest(config.get("host")), "user": s.get("user") or "",
             "password": bool(s.get("secret")), "host": config.get("host") or ""}

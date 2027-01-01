@@ -236,14 +236,25 @@ def _reply(status, data):
 
 
 LARGE = None            # LARGE(cesta, velikost, progress, stop) -> (id, je_novy): jina cesta pro video, ktere vcelku neprojde; None = nejde
+ALL = lambda: False     # maji pres ni jit vsechny soubory? (volba v Nastaveni)
+DATE = lambda cid, when: None      # doplni datum tomu, co prislo jinou cestou nez primo; zarizeni ho tam nedostalo
 HOLD = lambda stop: False       # pri vypadku zarizeni pocka, az bude v poradku (watchdog.py), a vrati True
 MINE = set()            # co od spusteni nahralo Studio samo; ostatni nove polozky v katalogu prisly odjinud
 
 
-def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False, whole=False):
+def upload(path, size, when, send, progress=lambda sent: None, stop=lambda: False, whole=False, share=True):
     """Nahraje soubor a vrati (id obsahu, je_novy). send(cesta, hlavicky, telo, metoda=None) -> (status, hlavicky, json).
-    whole = i velkou fotku poslat vcelku; po castech Monument zahazoval videa a u fotek se to nevi."""
-    cid, fresh = _upload(path, size, when, send, progress, stop, whole)
+    whole = i velkou fotku poslat vcelku; po castech Monument zahazoval videa a u fotek se to nevi.
+    share = smi jit pres sitovou slozku, kdyz jsou tam zapnute vsechny soubory. Jinudy se pak potichu neposila."""
+    if share and ALL() and LARGE:
+        got = LARGE(path, size, progress, stop, checksum(path, stop))
+        if not got:
+            raise BackupError("Síťová složka Monumentu není dostupná, soubor se neposlal")
+        cid, fresh = got
+        if fresh:
+            DATE(cid, when)
+    else:
+        cid, fresh = _upload(path, size, when, send, progress, stop, whole)
     MINE.add(cid)
     return cid, fresh
 

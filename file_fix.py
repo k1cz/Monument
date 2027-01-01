@@ -475,7 +475,7 @@ class Fixer(Copier):
         self.update(job, size=len(new), sha1=hashlib.sha1(new).hexdigest(), was=state_of(row), when=when, turn=turn, place=bool(pos),
                     confirmed=False, accepted=[])
         new_id, fresh = upload(path, len(new), max(0, int((when if photo_dates.held(row) else row.get("taken_at")) or 0)), app.backup_send,
-                               self.phase("upload", len(new)))
+                               self.phase("upload", len(new)), share=False)      # original se nahrazuje jen pri sedicim otisku, a jaky dava sitova slozka fotkam, se nevi
         if type(new_id) is not int or new_id == cid:
             raise FixError("Monument novou verzi nepřijal jako samostatný soubor")
         self.update(job, new_id=new_id, existing=not fresh, since=time.time(), verified=False)

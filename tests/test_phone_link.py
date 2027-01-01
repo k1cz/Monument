@@ -93,6 +93,7 @@ class PhoneLinkTest(unittest.TestCase):
         results, root = [None, (9, True), (10, True)], os.path.join(os.path.dirname(pl.FILE), "phone")
         self.patch(pv, "_videos", None)
         self.patch(pv, "WAIT", 0.01)
+        self.patch(pv.pc_backup, "ALL", lambda: True)
         may = iter((False, True))
         self.app.__dict__.update(CACHE_DIR=os.path.dirname(root), LOCK=threading.RLock(), CAT=object(), my_user_id=lambda cat: 5, may_start=lambda asked: next(may, True),
                                  SHARE=types.SimpleNamespace(import_dir=import_dir), QUICK=types.SimpleNamespace(send=quick))
@@ -154,6 +155,19 @@ class PhoneLinkTest(unittest.TestCase):
         part(offer(name="IMG.heic", small=True)["key"], 0, raw)
         self.assertEqual(wait(name="IMG.heic", small=True), {"id": 10, "new": True})
         self.assertEqual(drive.pop(), ("IMG.heic", raw))
+
+        # cestu urcuje Studio: mensi soubory jdou webovou sluzbou, kdyz neni nastaveno jinak, a slozka k tomu byt nemusi
+        web = []
+        self.app.backup_send = None
+        with unittest.mock.patch.object(pv.pc_backup, "ALL", lambda: False), \
+                unittest.mock.patch.object(pv.pc_backup, "upload", lambda path, size, when, *a, **kw: web.append((os.path.basename(path), when)) or (11, True)):
+            share[0] = False
+            part(offer(name="W.jpg", taken=1700000000)["key"], 0, raw)
+            self.assertEqual(wait(name="W.jpg"), {"id": 11, "new": True})
+            with unittest.mock.patch.object(pv.pc_backup, "WHOLE", 4000):
+                self.assertEqual(offer(name="W.mp4"), {"failed": "share"})
+            share[0] = True
+        self.assertEqual(web, [("W.jpg", 1700000000)])
 
         # jiny obsah, nez telefon ohlasil, se nikam neposle
         other = offer(name="B.mp4")["key"]

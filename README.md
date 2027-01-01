@@ -359,7 +359,9 @@ begins at once unless there has been an outage since the app started.
 downloading them, in the same small parts but with a pause of only 0.15 s, or as long as the part took if that is more. New videos over 50 MB (compression, PC backup, copies) are written to its
 `QuickImport` folder, from which the device files them by itself; in a trial it kept all of them up to 311 MB. The device takes a file
 as soon as it is closed, even an incomplete one, so Studio looks for the new item with the full size in the catalog and moves an
-incomplete copy to the trash. Nothing else is written there. A file is used only if
+incomplete copy to the trash. Nothing else is written there. A second switch sends everything that way: photos and videos from the phone,
+the PC backup, edited and restored photos. They are then never sent over the web service instead. Only photos that Studio writes fixes into keep
+using it, because the original is replaced only when the checksum of the new one fits. Whether the device takes photos from the folder is untested. A file is used only if
 its name, size and a 64 kB sample match what the device returns; otherwise, or when the folder is not available, the video is downloaded
 directly, and the compression page says which way was used and why. Leave the user name empty to use the sign-in Windows already has. A password
 is kept in `config.json` encrypted for your Windows account (DPAPI) and is never shown in the page. Windows allows only one sign-in per server, so an

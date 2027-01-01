@@ -95,12 +95,12 @@ async function ffPlain(jobs){
   try{const turns=[];for(const j of jobs)turns.push([j.id,j.turn==null?await ffSeen(j.id):null]);await ffDo({do:'plain',turns});}catch(e){fail(e);}
   ffBusy=false;ffDraw();
 }
-function ffConfirm(jobs){
+function ffConfirm(jobs,done){
   const bare=jobs.filter(j=>j.lost.length).length;
   const lost=!bare?'':(jobs.length===1&&jobs[0].lost.some(k=>k!=='people')?tf('Tohle se na novou fotku nepřeneslo: {0}.',ffLost(jobs[0])):tf('Bez označených lidí: {0}. Monument je obvykle doplní sám během pár minut, i když je původní fotka v koši. Koho nenajde, toho si u nové fotky zapamatuje Studio.',num(bare)))+' ';
   const cut=jobs.filter(j=>j.plain).length,gone=cut?tf('Bez úpravy z mobilu: {0}. Úprava zůstane jen na původních fotkách a po vysypání koše zmizí.',num(cut))+' ':'';
   ask(tf('Původní do koše: {0}?',num(jobs.length)),lost+gone+t('V knihovně zůstanou nové verze s opravou v souboru. Původní půjde z koše obnovit, dokud ho nevysypeš.'),t('Původní do koše'),
-    ()=>ffDo({do:'confirm',ids:jobs.map(j=>j.id),accepted:!!lost}),!!lost);
+    ()=>done?done(!!lost):ffDo({do:'confirm',ids:jobs.map(j=>j.id),accepted:!!lost}),!!lost);
 }
 function ffDraw(){
   const box=$('#ffTop');if(!ffHere()||!box)return;

@@ -230,6 +230,27 @@ class HomeTest {
     }
 
     @Test
+    fun `a paused backup sends nothing by itself and a device without storage says so`() {
+        FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
+        allowPhotos()
+        server.pair()
+        home.decided = true
+        home.pause()
+        work()
+        assertEquals("0", server.call("""["uploads", [], {}]"""))
+        home.resume()
+        server.call("""["set", [], {"no_volume": true}]""")
+        work()
+        assertEquals(Trouble.NO_STORAGE, home.backup.value.trouble)
+        assertEquals(mapOf(State.MISSING to 1), counts)
+        server.call("""["set", [], {"no_volume": false}]""")
+        home.resume(stayPaused = true)
+        assertNull(home.backup.value.trouble)
+        work()
+        assertEquals(mapOf(State.SAFE to 1), counts)
+    }
+
+    @Test
     fun `another device on the same address gets nothing`() {
         FakeMedia.install(FakeMedia.Entry(1, "a.jpg", bytes(1)))
         allowPhotos()

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,12 +29,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -143,41 +147,88 @@ fun Overall(p: Progress) {
     LinearProgressIndicator({ if (total == 0L) 0f else (before + p.sent).toFloat() / total }, Modifier.fillMaxWidth())
 }
 
-/** Everything the current or the last run sends: what is on its way, waits, failed and is done. */
+/** Why nothing is being sent, if so. */
+@Composable
+fun QueueNews(status: BackupStatus) {
+    status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
+    if (status.paused) Text(stringResource(R.string.paused_text), color = MaterialTheme.colorScheme.primary)
+}
+
+/** What can be done with the queue, also while the device is silent. [waiting] is how many files would be dropped. */
+@Composable
+fun QueueButtons(model: Model, status: BackupStatus, waiting: Int) {
+    val context = LocalContext.current
+    var ask by remember { mutableStateOf(false) }
+    val still = status.paused || status.trouble == Trouble.HALTED || status.trouble == Trouble.NO_STORAGE
+    if (still && !(status.running && !status.paused)) OutlinedButton({ BackupWorker.now(context) }) { Text(stringResource(R.string.queue_resume)) }
+    else {
+        if (!status.running) OutlinedButton({ BackupWorker.now(context) }) { Text(stringResource(R.string.back_up_now)) }
+        OutlinedButton({ model.pause() }) { Text(stringResource(R.string.queue_pause)) }
+    }
+    if (waiting > 0) TextButton({ ask = true }) { Text(stringResource(R.string.queue_cancel), color = MaterialTheme.colorScheme.error) }
+    if (ask) AlertDialog({ ask = false }, title = { Text(stringResource(R.string.queue_cancel_title)) },
+        text = { Text(pluralStringResource(R.plurals.queue_cancel_text, waiting, waiting)) },
+        confirmButton = { TextButton({ ask = false; model.cancelQueue() }) { Text(stringResource(R.string.queue_cancel), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ ask = false }) { Text(stringResource(R.string.queue_keep)) } })
+}
+
+/** Everything the current or the last run sends: what is on its way, waits, failed and is done. Without a run it is what waits for the next one. */
 @Composable
 fun UploadsScreen(model: Model) = Column {
     val status by model.home.backup.collectAsStateWithLifecycle()
     val p = status.progress
     val rows by read(model, p?.done, status.running) { it.backup.rows() }
+    val idle by read(model, status.running) { l -> l.backup.rows(State.MISSING) }
+    val counts by read(model, p?.done, status.running) { it.backup.counts() }
     Header(stringResource(R.string.uploads), model::back)
-    if (status.running && p == null) return@Column Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.first_checking))
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-    }
-    if (p == null || p.total == 0) return@Column Empty(stringResource(R.string.no_uploads))
+    val sending = status.running && !status.paused
     // A run that ended early leaves the rest waiting for the next one.
-    val past = p.queue.take(p.done + if (status.running) 0 else 1)
-    val failed = past.mapNotNull { rows?.get(it.key) }.filter { it.state == State.FAILED || it.state == State.REFUSED }
+    val past = p?.queue.orEmpty().take((p?.done ?: 0) + if (sending) 0 else 1)
+    val failed = if (p == null) rows.orEmpty().values.filter { it.state == State.FAILED }
+        else past.mapNotNull { rows?.get(it.key) }.filter { it.state == State.FAILED || it.state == State.REFUSED }
     val sent = past.mapNotNull { rows?.get(it.key) }.filter { it.state == State.SAFE || it.state == State.WAITING }
-    val waiting = p.queue.drop(p.done + if (status.running) 1 else 0).filter { f -> failed.none { it.key == f.key } && sent.none { it.key == f.key } }
+    // what was read before the last file was done may still name it as waiting
+    fun elsewhere(key: String) = failed.any { it.key == key } || sent.any { it.key == key } || rows?.get(key)?.state == State.SKIPPED
+    val waiting = (if (p == null || !sending && p.done >= p.total) idle.orEmpty().map { Triple(it.key, it.name, it.size) }
+        else p.queue.drop(p.done + if (sending) 1 else 0).map { Triple(it.key, it.name, it.size) }).filterNot { elsewhere(it.first) }
+    val left = (counts?.get(State.MISSING) ?: 0) + (counts?.get(State.FAILED) ?: 0)
+    if (!status.running && (p == null || p.total == 0) && left == 0) return@Column Column(Modifier.padding(16.dp)) {
+        QueueNews(status)
+        if (rows != null) Empty(stringResource(R.string.no_uploads))
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
-                status.trouble?.let { Text(stringResource(it.text), color = MaterialTheme.colorScheme.error) }
-                Overall(p)
-                if (status.running && p.file != null) {
+                QueueNews(status)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { QueueButtons(model, status, left) }
+                if (sending && p == null) {
+                    Text(stringResource(R.string.first_checking))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                if (p != null && p.total > 0) Overall(p)
+                if (sending && p?.file != null) {
                     Text(stringResource(R.string.now_sending), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
                     Sending(p)
                 }
             }
         }
         section(R.string.failed_list, failed.size)
-        items(failed, key = { it.key }) { FileRow(it.key, it.name, { Text(if (it.why != null) reason(it) else stringResource(it.state.title), color = MaterialTheme.colorScheme.error) }) }
+        items(failed, key = { it.key }) {
+            FileRow(it.key, it.name, { Text(if (it.why != null) reason(it) else stringResource(it.state.title), color = MaterialTheme.colorScheme.error) },
+                if (it.state == State.FAILED) { { Drop(model, it.key, it.name) } } else null)
+        }
         section(R.string.in_queue, waiting.size)
-        items(waiting, key = { it.key }) { f -> FileRow(f.key, f.name, { Text(rows?.get(f.key)?.takeIf { it.why != null }?.let { reason(it) } ?: size(f.size)) }) }
+        items(waiting, key = { it.first }) { (key, name, size) ->
+            FileRow(key, name, { Text(rows?.get(key)?.takeIf { it.why != null }?.let { reason(it) } ?: size(size)) }) { Drop(model, key, name) }
+        }
         section(R.string.sent_files, sent.size)
         items(sent.asReversed(), key = { it.key }) { FileRow(it.key, it.name, { Text(stringResource(it.state.title)) }) { Badge(Mark(it.state, true)) } }
     }
+}
+
+@Composable
+private fun Drop(model: Model, key: String, name: String) = IconButton({ model.drop(key) }) {
+    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.queue_drop, name), Modifier.size(20.dp))
 }
 
 private fun LazyListScope.section(title: Int, count: Int) {

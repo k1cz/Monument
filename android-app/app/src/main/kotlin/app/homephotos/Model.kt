@@ -335,8 +335,12 @@ class Model(app: Application) : AndroidViewModel(app) {
     fun sendAgain(keys: List<String>) = viewModelScope.launch(Dispatchers.IO) {
         home.link.value?.backup?.sendAgain(keys)
         home.changed()
-        BackupWorker.now(getApplication())
+        if (home.paused) say(R.string.paused_queued) else BackupWorker.now(getApplication())
     }
+
+    fun pause() = viewModelScope.launch(Dispatchers.IO) { home.pause() }
+    fun cancelQueue() = viewModelScope.launch(Dispatchers.IO) { home.cancelQueue() }
+    fun drop(key: String) = viewModelScope.launch(Dispatchers.IO) { home.drop(listOf(key)) }
 
     /** Picked by hand in a folder of the phone. */
     fun send(files: List<LocalFile>) = viewModelScope.launch(Dispatchers.IO) {

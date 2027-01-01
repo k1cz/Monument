@@ -1,6 +1,9 @@
 package app.homephotos.core
 
 import java.util.concurrent.CancellationException
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -285,6 +288,57 @@ class BackupTest {
         assertEquals(End.UNREACHABLE, backup.run(files))
         assertTrue(backup.error is DeviceResting)
         assertEquals(1, fake.uploads)
+    }
+
+    @Test
+    fun `a device without storage stops the whole queue and no file is blamed`() {
+        fake.set("no_volume" to true)
+        val files = List(3) { photo(it) }
+        assertEquals(End.BROKE, backup.run(files))
+        assertTrue(backup.error is NoStorage)
+        assertEquals(mapOf(State.MISSING to 3), backup.counts())
+        fake.set("no_volume" to false)
+        backup.run(files)
+        assertEquals(mapOf(State.SAFE to 3), backup.counts())
+    }
+
+    @Test
+    fun `files taken out of the queue are not sent until asked for`() {
+        val (a, b, c) = List(3) { photo(it) }
+        // one while the queue runs, when its turn has not come yet
+        backup.run(listOf(a, b, c)) { p -> if (p.done == 0) backup.drop((p.queue.drop(1) - c).map { it.key } - a.key) }
+        assertEquals(mapOf(State.SAFE to 2, State.SKIPPED to 1), backup.counts())
+        backup.run(listOf(a, b, c))
+        assertEquals(State.SKIPPED, state(b))
+        val new = photo(7)
+        fake.set("no_volume" to true)
+        backup.run(listOf(a, b, c, new))
+        fake.set("no_volume" to false)
+        backup.drop()
+        backup.run(listOf(a, b, c, new, photo(8)))
+        assertEquals(mapOf(State.SAFE to 3, State.SKIPPED to 2), backup.counts())       // what comes later is sent
+        backup.sendAgain(listOf(b.key))
+        backup.run(listOf(a, b, c, new, photo(8)))
+        assertEquals(State.SAFE, state(b))
+    }
+
+    @Test
+    fun `a backup is cut short while the device is silent`() {
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { silent ->
+            val device = Device.plain(silent.localPort, Credentials("127.0.0.1", 0, "1", "secret", "s"))
+            val own = Backup(db, catalog, device)
+            val began = System.nanoTime()
+            val cutter = thread {
+                silent.accept()
+                Thread.sleep(300)
+                device.cut()
+            }
+            assertEquals(End.STOPPED, own.run(listOf(photo(1))))
+            cutter.join()
+            assertTrue(System.nanoTime() - began < 20_000_000_000)
+            device.cut()        // nothing runs, so the next one is not touched
+            assertEquals(5L, device.long { device.doze(1); 5L })
+        }
     }
 
     @Test

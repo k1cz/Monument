@@ -81,7 +81,7 @@ class Backup(
     /** Null while no computer is connected. */
     private val carrier: () -> Carrier? = { null },
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
-    private val pause: (Long) -> Unit = Thread::sleep,
+    private val pause: (Long) -> Unit = device::doze,
 ) {
     init {
         db.exec("CREATE TABLE IF NOT EXISTS b_file(file TEXT PRIMARY KEY, name TEXT, size INTEGER, modified INTEGER, sum TEXT, " +
@@ -233,10 +233,18 @@ class Backup(
     /** Leaves everything that is missing now out; only what comes later is sent. */
     fun skipMissing() = db.exec("UPDATE b_file SET state='SKIPPED', error=NULL WHERE state IN ('MISSING','FAILED')")
 
+    /** Takes waiting files out of the queue, all of them or those with these [keys]. They stay in the phone and go only when the user asks for it. */
+    fun drop(keys: Collection<String>? = null) {
+        if (keys == null) skipMissing()
+        else db.tx { for (k in keys) db.exec("UPDATE b_file SET state='SKIPPED', error=NULL WHERE file=? AND state IN ('MISSING','FAILED')", k) }
+    }
+
     /** With [send] false it only finds out what is missing, with [only] it sends just these files. */
     @Synchronized
     fun run(files: List<LocalFile>, send: Boolean = true, stop: () -> Boolean = { false }, only: Set<String>? = null,
-            progress: (Progress) -> Unit = {}): End {
+            progress: (Progress) -> Unit = {}): End = device.long { work(files, send, stop, only, progress) }
+
+    private fun work(files: List<LocalFile>, send: Boolean, stop: () -> Boolean, only: Set<String>?, progress: (Progress) -> Unit): End {
         var sending = false
         try {
             catalog.sync(device)
@@ -260,7 +268,7 @@ class Backup(
         } catch (e: DifferentDevice) {
             throw e
         } catch (e: DeviceException) {
-            if (e.status in 400..499) throw e       // wrong credentials will not get better by waiting
+            if (e.status in 400..499 && e !is NoStorage) throw e       // wrong credentials will not get better by waiting
             error = e
             return if (sending) End.BROKE else End.UNREACHABLE
         }
@@ -360,7 +368,7 @@ class Backup(
         val fails = (db.long("SELECT fails FROM b_file WHERE file=?", key) ?: 0) + 1
         // 15 minutes, 30, 60 ... at most a day: a file that keeps failing is never given up silently
         val wait = if (why == Why.THROWN_AWAY) 86400L else minOf(900L shl minOf(fails.toInt() - 1, 7), 86400L)
-        db.exec("UPDATE b_file SET state='FAILED', error=?, fails=?, retry_at=? WHERE file=?",
+        db.exec("UPDATE b_file SET state='FAILED', error=?, fails=?, retry_at=? WHERE file=? AND state<>'SKIPPED'",
             why.name + (detail?.let { ":$it" } ?: ""), fails, now() + wait, key)
     }
 
@@ -372,6 +380,7 @@ class Backup(
         var sent = false
         todo.forEachIndexed { n, f ->
             if (stop()) throw Stopped()
+            if (db.long("SELECT 1 FROM b_file WHERE file=? AND state='SKIPPED'", f.key) != null) return@forEachIndexed      // dropped in the meantime
             progress(Progress(n, todo))
             val began = System.nanoTime()
             trouble?.takeIf { viaStudio(f) }?.let {
@@ -398,6 +407,9 @@ class Backup(
                 }
             } catch (e: DifferentDevice) {
                 throw e
+            } catch (e: NoStorage) {
+                device.log("Backup: the device has no storage, HTTP ${e.status}")
+                throw e         // not the fault of this file, it just waits
             } catch (e: DeviceException) {
                 if (e is DeviceResting || e.status == 401 || e.status == 403) throw e
                 device.log("Backup: a file of ${f.size} B was not sent, " + if (e.status == 0) "no answer" else "HTTP ${e.status}")
@@ -417,7 +429,7 @@ class Backup(
     private fun viaStudio(f: LocalFile) = f.isVideo && f.size > uploader.whole
 
     private fun waits(key: String, e: StudioTrouble) =
-        db.exec("UPDATE b_file SET state='MISSING', error=? WHERE file=?", "${Why.STUDIO}:${e.word}", key)
+        db.exec("UPDATE b_file SET state='MISSING', error=? WHERE file=? AND state<>'SKIPPED'", "${Why.STUDIO}:${e.word}", key)
 
     private fun sendOne(f: LocalFile, stop: () -> Boolean, progress: (Long) -> Unit) {
         val carrier = if (viaStudio(f)) carrier() ?: throw StudioTrouble(StudioTrouble.NONE) else null

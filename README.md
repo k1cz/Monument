@@ -23,7 +23,7 @@ The left menu has ten items. Pages that belong together share one and switch by 
 (PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
 
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
-  year strip for quick jumps. Items without a usable date (no EXIF, camera clock reset) take the date
+  year strip for quick jumps; clicking a year also unfolds its months. Items without a usable date (no EXIF, camera clock reset) take the date
   from the file name; the rest go to a "no date" group at the end
 - **Search** – place, person, camera, tag, file name or date (`2021`, `10/2021`, `24.10.2021`)
 - **Content search** (optional, needs an NVIDIA card) – describe a scene (`dog on a beach`, in Czech, English and many other

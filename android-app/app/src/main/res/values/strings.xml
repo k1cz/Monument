@@ -1447,4 +1447,5 @@
         <item quantity="one">Look at the photo</item>
         <item quantity="other">Look at %d photos</item>
     </plurals>
+    <string name="moved_first">Moving and removing faces has not been tried on a real Monument yet. Start with a single face and check the result in the Monument.</string>
 </resources>

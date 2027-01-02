@@ -8,6 +8,7 @@ odhad se i ukaze; bez opory se zadny cas nenavrhne. Zapis dela az okno Opravit d
 """
 import bisect, contextlib, os, pathlib, re, sqlite3, struct, time
 
+import date_period
 import photo_dates as pd
 from date_finder_page import JS   # noqa: F401  posila ho photo_dates.get
 
@@ -229,6 +230,7 @@ def propose(app, key, gone=lambda: False):
     day, until = odkdy dokdy byla akce, ze ktere serie je, sure = zadna jina ji nekonkuruje; jinak je day None
     pins  = [{id, s, ref, at}] opory pro cas; ostatni fotky dostanou odhad mezi nimi, nebo stejny posun hodin (shift).
             Prazdne, kdyz podoba fotek nesedi s jejich poradim.
+    period = jen kdyz se akce nepoznala: priblizne obdobi, viz date_period.estimate()
     """
     group = next((g for g in groups(app) if g["key"] == key), None)
     if not group:
@@ -258,12 +260,13 @@ def _propose(app, group, gone):
 
     # 1. ze kterych akci serie nejspis je: hlasuje cast fotek serie a fotky nahrane hned vedle
     step = max(1, len(group["ids"]) / ASK)
-    votes = {}
+    votes, alike = {}, []
     for i in dict.fromkeys(group["ids"][int(k * step)] for k in range(min(ASK, len(group["ids"])))):
         with pd.NEAR:       # po jedne fotce, at se mezi ne vejde hledani, na ktere clovek ceka
             if gone():
                 raise Gone
             found = pd.ai_similar(app, i)
+        alike.append([j for _, j in found if j in dated][:date_period.ALIKE])
         mine = {}
         for score, j in [x for x in found if x[1] in dated and x[0] >= FLOOR][:pd.LIMIT]:
             mine.setdefault(event(j), score - FLOOR + 0.01)
@@ -291,9 +294,17 @@ def _propose(app, group, gone):
         votes = {e: v for e, v in votes.items()
                  if any(time.gmtime(s)[1:3] == named for s in {*range(span(e)[0], span(e)[1], pd.DAY), span(e)[1]})}
     order = sorted(votes, key=lambda e: -votes[e])
-    out = {"key": group["key"], "pins": [], "sure": False, "day": None, "shift": None}
-    if not order:
+    out = {"key": group["key"], "pins": [], "sure": False, "day": None, "shift": None, "period": None}
+
+    def roughly():
+        with pd.NEAR:
+            if gone():
+                raise Gone
+            out["period"] = date_period.estimate(app, rows, group["ids"], dated, alike, named)
         return out
+
+    if not order:
+        return roughly()
     # sousedni dny teze dovolene si nekonkuruji
     top = votes[order[0]]
     mine = [e for e in order if votes[e] >= top / 2 and abs(span(e)[0] - span(order[0])[0]) <= EVENT_SPAN]
@@ -303,7 +314,7 @@ def _propose(app, group, gone):
     else:
         out["sure"] = top >= 0.05 and top >= CLEAR * rest
     if not out["sure"] and not copies:
-        return out
+        return roughly()
     out["day"] = min(span(e)[0] for e in mine)
     out["until"] = max(span(e)[1] for e in mine)
     # 2. s fotkami nejlepsi akce se presne porovna cela serie; cas se cte, jen kdyz je jasna i mezi sousednimi dny
@@ -318,17 +329,17 @@ def _propose(app, group, gone):
         vec = _vectors(app, {*group["ids"], *pool})
     with app.LOCK:
         near = {j: app._Look(j, None, app.LOOKS[j]) for j in pool if j in app.LOOKS}
-    alike, same = {}, set()
+    likeness, same = {}, set()
     for i in group["ids"]:
         with pd.NEAR:
             if gone():
                 raise Gone
             a = vec.get(i)
-            alike[i] = {j: pd._dot(a, vec[j]) for j in pool if j in vec and len(vec[j]) == len(a)} if a else {}
+            likeness[i] = {j: pd._dot(a, vec[j]) for j in pool if j in vec and len(vec[j]) == len(a)} if a else {}
         me = app._Look(i, None, looks[i]) if i in looks else None
         same |= {(i, j) for j in pool if copies.get(i) == j or me and me.contrast >= app.FAR_CONTRAST and j in near and
                  me.differs(near[j], 16) <= app.FAR_BITS}
-    out.update(_times(group, alike, same, own, dated, names, trust))
+    out.update(_times(group, likeness, same, own, dated, names, trust))
     return out
 
 

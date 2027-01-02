@@ -10,6 +10,10 @@ Object.assign(EN,{
 'Podle podobné fotky: {0}, zbytek je odhad. Počítej s odchylkou desítek minut.':'By a similar photo: {0}, the rest is an estimate. Expect it to be off by tens of minutes.','Nejdelší úsek bez opory: {0}.':'Longest stretch without a match: {0}.',
 'Shoduje se {0}.':'{0} agree.','Nejistý návrh, zkontroluj ho.':'Uncertain suggestion, check it.',
 'Nejspíš z akce {0}. Přesný čas se z podobných fotek poznat nedá, nastav ho ručně podle fotek z téže doby.':'Probably from the event of {0}. Similar photos do not tell the exact time, set it by hand using photos from the same time.','Akci ani čas se nepodařilo spolehlivě poznat.':'Neither the event nor the time could be recognized reliably.',
+'Nejspíš {0}':'Probably {0}','Jen zhruba: {0}':'Only roughly: {0}','Název souborů říká {0}.':'The file names say {0}.',
+'Odhad vychází z toho, {0}. Podobně určené období sedělo ve zkoušce asi v 9 případech z 10.':'The estimate is based on {0}. Periods found this way were right in about 9 of 10 trials.','Odhad vychází z toho, {0}. Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.':'The estimate is based on {0}. Periods this wide were right in about 8 of 10 trials.',
+'kdy jsou vyfocení stejní lidé':'when the same people were photographed','kdy vznikly podobné fotky':'when similar photos were taken','kdy se fotilo stejným fotoaparátem':'when the same camera was used','co se nahrálo těsně před sérií a po ní':'what was uploaded just before and after the series','jaký den je v názvu souborů':'the day in the file names',
+'Fotky s datem, o které se odhad opírá':'Dated photos behind the estimate','stejní lidé':'same people','podobná fotka':'similar photo','nahráno vedle':'uploaded next to it',
 'Zkontrolovat':'Check','Nastavit ručně':'Set by hand','i s druhou kopií {0}':'{0} with the second copy','{0} h {1} min':'{0} h {1} min',
 'Tahle série se mezitím změnila, načti stránku znovu':'This series has changed meanwhile, reload the page',
 });
@@ -17,6 +21,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .dser{padding:12px;margin:0 0 12px}.dser h3{margin:0}
 .dser .row{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}
 .dser .row img{width:100%;aspect-ratio:1;object-fit:cover;background:var(--panel2);border-radius:4px;display:block}
+.dser figure{margin:0;min-width:0}.dser figcaption{font-size:12px;color:var(--dim);margin-top:2px;overflow-wrap:anywhere}
 .dser p{margin:0 0 8px}.dser .warn{color:#ffe2a0}
 @media(max-width:700px){.dser .row{grid-template-columns:repeat(4,1fr)}}
 </style>`);
@@ -35,9 +40,21 @@ async function dSeriesPump(){
 }
 const dSpan=s=>s<3600?tf('{0} min',Math.round(s/60)):tf('{0} h {1} min',Math.floor(s/3600),Math.round(s%3600/60));
 /* Cas prvni a posledni fotky, jak ho ukaze i okno serie, a nejdelsi usek mezi oporami. */
+const DBY={person:'kdy jsou vyfocení stejní lidé',look:'kdy vznikly podobné fotky',camera:'kdy se fotilo stejným fotoaparátem',beside:'co se nahrálo těsně před sérií a po ní',name:'jaký den je v názvu souborů'};
+const DREF={person:'stejní lidé',look:'podobná fotka',beside:'nahráno vedle'};
+/* Jen priblizne obdobi: jak je jiste, z ceho vyslo a fotky s datem, o ktere se opira. */
+function dPeriodText(p){
+  const fmt=(s,o)=>new Date(s*1000).toLocaleDateString(LOC,{timeZone:'UTC',...o}),months=p.end-p.start<730*86400;
+  const part=s=>fmt(s,months?{month:'long',year:'numeric'}:{year:'numeric'}),a=part(p.start),b=part(p.end),span=a===b?a:tf('{0} až {1}',a,b);
+  const by=new Intl.ListFormat(LOC).format(Object.keys(DBY).filter(k=>p.by.includes(k)).map(k=>t(DBY[k])));
+  return [`<p${p.sure?'':' class="warn"'}><b>${esc(tf(p.sure?'Nejspíš {0}':'Jen zhruba: {0}',span))}</b>${p.named?' '+esc(tf('Název souborů říká {0}.',fmt(Date.UTC(2000,p.named[0]-1,p.named[1])/1000,{day:'numeric',month:'long'}))):''}</p>`,
+    `<p class="muted">${esc(tf(p.sure?'Odhad vychází z toho, {0}. Podobně určené období sedělo ve zkoušce asi v 9 případech z 10.':'Odhad vychází z toho, {0}. Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.',by))}</p>`,
+    p.refs.length?`<p class="muted" style="margin:0">${t('Fotky s datem, o které se odhad opírá')}:</p><div class="row">${p.refs.map(r=>`<figure><img alt="" ${dSrcOf(r.id)}><figcaption>${fmt(r.s,{dateStyle:'medium'})}<br>${t(DREF[r.why])}</figcaption></figure>`).join('')}</div>`:''];
+}
 function dSeriesText(g,r){
   const text=[],at=r.pins.map(p=>p.s);
   const date=s=>new Date(s*1000).toLocaleDateString(LOC,{timeZone:'UTC',dateStyle:'medium'});
+  if(!r.pins.length&&r.period)return dPeriodText(r.period);
   if(!r.pins.length)return [`<p class="warn">${r.day!=null?tf('Nejspíš z akce {0}. Přesný čas se z podobných fotek poznat nedá, nastav ho ručně podle fotek z téže doby.',date(r.day)===date(r.until)?date(r.day):tf('{0} až {1}',date(r.day),date(r.until))):t('Akci ani čas se nepodařilo spolehlivě poznat.')}</p>`];
   const own=g.ids.map(i=>BYID.get(i)?.s).filter(s=>s!=null);
   const lo=g.clock?Math.min(...own)+r.shift:Math.min(...at),hi=g.clock?Math.max(...own)+r.shift:Math.max(...at);
@@ -60,7 +77,7 @@ function dSeries(list){
     c.className='card dser';c.dataset.key=g.key;
     c.innerHTML=`<h3>${items(g.count)}${extra?` <span class="muted">(${tf('i s druhou kopií {0}',num(n))})</span>`:''}</h3><p class="muted" style="overflow-wrap:anywhere">${esc(tf('{0} až {1}',name(g.ids[0]),name(g.ids[n-1])))} · ${t(DWHY[g.why])}</p><div class="row">${some.map(i=>`<img alt="" ${dSrcOf(i)}>`).join('')}</div><div class="say" aria-live="polite"><p class="muted">${t('Čeká na hledání')}</p></div><div class="opts" style="margin:0"></div>`;
     const say=c.querySelector('.say'),bar=c.querySelector('.opts');
-    const open=r=>seriesDlg(g.ids,{ids:g.ids,pins:r?.pins,day:r?.day,clock:g.clock,done:()=>dNext([])});
+    const open=r=>seriesDlg(g.ids,{ids:g.ids,pins:r?.pins,day:r?.day??r?.period?.near,clock:g.clock,done:()=>dNext([])});
     const act=r=>{
       const b=button(t(r?.pins?.length?'Zkontrolovat':'Nastavit ručně'),()=>open(r),r?.pins?.length?'acc':'');
       const k=button(t(g.why==='none'?'Nechat bez data':'Datum je správně'),async()=>{
@@ -72,7 +89,7 @@ function dSeries(list){
     c.job={g,show:r=>{
       if(r==='busy'){say.innerHTML=`<p class="muted">${t('Hledám podobné fotky z téže akce')}…</p>`;return;}
       if(r.error||!r.pins){say.innerHTML=`<p class="warn">${esc(t(r.error||'Tahle série se mezitím změnila, načti stránku znovu'))}</p>`;return;}
-      say.innerHTML=dSeriesText(g,r).join('');act(r);
+      say.innerHTML=dSeriesText(g,r).join('');act(r);say.querySelectorAll('img').forEach(m=>DEYE.observe(m));
     }};
     act(null);m.append(c);DSER.eye.observe(c);
   });

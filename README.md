@@ -95,7 +95,10 @@ The left menu has ten items. Pages that belong together share one and switch by 
   *Fix dates > Series* finds such series by itself: undated photos with consecutive file names, or a run from a camera with
   a reset clock. It compares them with dated photos of the same event (this needs the content search index) and keeps only
   matches that also agree in order, or in one common clock shift. The matched pairs are shown side by side, all other times
-  are marked as estimates (expect them to be off by tens of minutes), and without a clear match no time is suggested. Nothing is written until you confirm
+  are marked as estimates (expect them to be off by tens of minutes), and without a clear match no time is suggested. Nothing is written until you confirm.
+  When the event cannot be told, the series gets an approximate period instead: from dated photos of the same people (the faces the
+  Monument grouped), similar photos, the same camera and what was uploaded just before and after it. The card says how sure
+  the period is and shows the dated photos behind it; you still set the date by hand
 - **Fixes into files** – writes the corrected date, the location taken over with it and the rotation into the photo file
   itself, so they hold outside the Monument too (JPEG only). The picture data is not re-encoded. The fixed file is uploaded as a
   new photo named `…_exif.jpg`, read back and compared, and albums and favorites are carried over. The original goes to

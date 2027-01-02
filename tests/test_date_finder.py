@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import ai_search                        # noqa: E402
 import date_finder as df                # noqa: E402
+import date_period as dp                # noqa: E402
 import monument_studio as ms            # noqa: E402
 import photo_dates as pd                # noqa: E402
 import test_dates                       # noqa: E402
@@ -161,6 +162,64 @@ class FinderTest(unittest.TestCase):
         self.index()
         r = df.propose(ms, 5000)
         self.assertEqual((r["pins"], r["sure"], r["day"]), ([], False, None))
+
+    def library(self):
+        """Deset let fotek: kazdy mesic jeden den s peti fotkami, id jdou za sebou jako cas."""
+        for m in range(120):
+            for k in range(5):
+                self.dev.photo(1000 + 100 * m + k, "{}-{:02}-10 12:0{}:00".format(2003 + m // 12, m % 12 + 1, k), filename="x{}_{}.jpg".format(m, k))
+
+    def inside(self, period, when):
+        return period["start"] <= at(when) <= period["end"]
+
+    def test_period_from_what_was_uploaded_around(self):
+        self.library()
+        self.olympus(1000 + 100 * 45 + 50, range(1, 6))     # nahrane mezi 10. 10. a 10. 11. 2006
+        self.index()
+        r = df.propose(ms, 5550)
+        self.assertEqual((r["pins"], r["day"]), ([], None))
+        p = r["period"]
+        self.assertTrue(p["sure"] and self.inside(p, "2006-10-20 12:00:00"))
+        self.assertLess(p["end"] - p["start"], 70 * pd.DAY)
+        self.assertEqual(p["by"], ["beside"])
+        self.assertTrue(p["refs"] and all(p["start"] <= x["s"] <= p["end"] for x in p["refs"]))
+        self.assertEqual(self.writes(), [])
+
+    def test_period_shows_photos_of_the_same_people(self):
+        self.library()
+        self.olympus(90000, range(1, 9))                    # nahrane jindy, sousede nic nerikaji
+        group = [1000 + 100 * m + 1 for m in range(60, 66)]
+        self.dev.person(7)
+        self.dev.face(70, group + list(range(90000, 90006)), 7, 1)
+        self.dev.face(71, [1001, 90006], 8, 100)            # zamitnuty oblicej se nepocita
+        self.index()
+        p = df.propose(ms, 90000)["period"]
+        self.assertEqual(p["by"], ["person"])
+        self.assertFalse(p["sure"])
+        self.assertTrue(p["refs"])
+        self.assertLessEqual({x["id"] for x in p["refs"]}, set(group))
+
+    def test_period_keeps_the_day_from_the_names(self):
+        self.library()
+        for k in range(3):
+            self.dev.photo(90000 + k, filename="P30869{}.JPG".format(66 + k))
+        self.dev.face(70, [90000, 90001, 4901], 0)
+        self.index()
+        p = df.propose(ms, 90000)["period"]
+        self.assertEqual((p["named"], p["by"]), ((3, 8), ["name", "person"]))
+
+    def test_no_clue_means_no_period(self):
+        self.library()
+        self.olympus(90000, range(1, 6))
+        self.index()
+        self.assertIsNone(df.propose(ms, 90000)["period"])
+
+    def test_upload_out_of_order_is_not_a_clue(self):
+        day = pd.DAY
+        near = [(i * 10 + k, s * day) for i, s in ((1, 100), (2, 200), (5, 230), (6, 300)) for k in range(3)]
+        self.assertEqual(dp.between(near, 30, 40), (200 * day, 230 * day, True))
+        self.assertIsNone(dp.between([(i, s - 150 * day if i >= 50 else s) for i, s in near], 30, 40))
+        self.assertIsNone(dp.between([(i, s + 300 * day if i >= 50 else s) for i, s in near], 30, 40))
 
     def test_works_without_the_content_index(self):
         self.olympus(5000, range(1, 6))

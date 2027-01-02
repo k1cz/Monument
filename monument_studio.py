@@ -56,6 +56,7 @@ import people_hidden
 import people_marks
 import people_match
 import people_match_page
+import thumb_fill
 import photo_dates
 import photo_edit
 import photo_repair
@@ -3471,7 +3472,7 @@ class Handler(BaseHTTPRequestHandler):
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
             or night.get(p) or work.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q) \
-            or backup_check.get(app, p, q)
+            or backup_check.get(app, p, q) or thumb_fill.get(app, p)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -3610,7 +3611,8 @@ class Handler(BaseHTTPRequestHandler):
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
-                or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload))
+                or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
+                or thumb_fill.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -5375,6 +5377,7 @@ function peoplePage(){
     if(PICKP){PICKP=PICKP.includes(id)?PICKP.filter(x=>x!==id):PICKP.concat(id);const y=$('#page').scrollTop;render();$('#page').scrollTop=y;}
     else if(who(id).name)location.hash='person/'+id;else nameGroup(id);});
   if($('#gMore'))$('#gMore').onclick=()=>{GROUPS+=120;const y=$('#page').scrollTop;render();$('#page').scrollTop=y;};
+  window.thumbsCard?.();
 }
 function mergeDlg(){
   const ps=PICKP.map(who).filter(Boolean).sort((a,b)=>!!b.name-!!a.name||b.ids.length-a.ids.length),named=ps.filter(p=>p.name);
@@ -6287,6 +6290,7 @@ if(LANG==='en'){
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
 <script src="/who.js" onerror="LOST=true"></script>
+<script src="/thumbs.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
@@ -6390,6 +6394,7 @@ def main():
     updates.start(sys.modules[__name__])
     night.start(sys.modules[__name__])
     motion_store.store(sys.modules[__name__]).start()
+    thumb_fill.fill(sys.modules[__name__]).start()
     backup_check.checker(sys.modules[__name__]).start()
     if not restarted:       # stranka uz otevrena je a sama se nacte znovu
         try:

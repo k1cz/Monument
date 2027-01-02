@@ -65,6 +65,7 @@ class Matcher:
         self.read, self.keys = {}, None         # {id: klic} uz spocitanych; stav souboru, ze ktereho jsou
         self.offered, self.want = None, False   # nabidky pro vsechny lidi; ma se volne obliceje ucit cely cas?
         self.counted, self.broken = (None, 0), 0
+        self.more = 0               # zvysi se, kdyz na disku pribyly nahledy, ktere katalog nijak nezmenily
         self.learn = None           # kolik potvrzenych obliceju uz je prectenych a kolik jich ma byt
         self.setup = {"busy": False, "done": 0, "size": sum(m[2] for m in MODELS.values()), "error": None}
 
@@ -231,15 +232,15 @@ class Matcher:
             with self.cond:
                 want = self.want
                 ask = self.todo[0] if self.todo else None
-                idle = rev == self.app.REV and not ask and not left and (not want or free is not None and not more and not fresh)
+                idle = rev == self._state() and not ask and not left and (not want or free is not None and not more and not fresh)
                 if idle:
                     self.learn = None
                     self.want = False
                     if not self.cond.wait_for(lambda: self.todo or self.want, IDLE):
                         return
                     continue
-            if rev != self.app.REV:         # mezitim nekdo neco potvrdil; co uz je spocitane, se neopakuje
-                rev, known = self.app.REV, self.known()
+            if rev != self._state():        # mezitim nekdo neco potvrdil; co uz je spocitane, se neopakuje
+                rev, known = self._state(), self.known()
                 left, free, more, fresh = self._left(known), None, [], 0
                 whole = len(left)
             if ask and len(known) - len(left) >= min(FIRST, len(known)):
@@ -269,6 +270,13 @@ class Matcher:
                 fresh = 0
 
     # ------- nabidka u cloveka -------
+    def _state(self):
+        return self.app.REV, self.more
+
+    def renew(self):
+        """Pribyly nahledy: nabidka se priste spocita znovu i s nimi."""
+        self.more += 1
+
     def _file(self):
         return os.path.join(self.app.CACHE_DIR, "people", "vectors.db")
 
@@ -288,8 +296,8 @@ class Matcher:
 
     def _count(self):
         """Kolik obliceju se jeste musi spocitat; pocita se jednou pro kazdou podobu katalogu."""
-        if self.counted[0] != self.app.REV:
-            rev = self.app.REV
+        if self.counted[0] != self._state():
+            rev = self._state()
             self._load()
             free, rows, _ = self.free()
             self.counted = rev, len(self._left(self.known())) + len(self._left([(i, rows[i]) for ids in free.values() for i in ids]))
@@ -306,7 +314,7 @@ class Matcher:
             if not p or not p.get("name"):
                 raise WhoError("Tenhle člověk už mezi lidmi není")
             mine = sum(1 for _, q, ok in app.face_links(app.CAT) if ok and q == pid)
-            rev = app.REV
+            rev = self._state()
         if mine < FEW:
             return dict(out, why="few")
         o = self.offered

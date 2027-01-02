@@ -310,6 +310,29 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/motion", {"device": device}, key), (200, {"ids": [5, 9]}))
         self.assertEqual(self.ask("/link/motion", {"device": "jiny"}, key)[0], 409)
 
+    def test_phone_sees_the_work_and_the_best_of_a_year(self):
+        self.link.switch(True)
+        key, device = self.pair(), {"device": hashlib.sha256(b"S1").hexdigest()}
+        self.patch(pl.work, "brief", lambda app: [{"k": "turn", "run": False, "wait": 2, "why": "night", "until": "23:00", "name": "tajne"}])
+        self.assertEqual(self.ask("/link/work", device, key), (200, {"down": False, "jobs": [{"k": "turn", "run": False, "wait": 2, "why": "night", "until": "23:00"}]}))
+        self.app.CAT, told = None, []
+        self.assertEqual(self.ask("/link/best", dict(device, year=2020), key)[1], {"failed": "empty"})
+        self.app.CAT = object()
+
+        def change(app, p):
+            told.append(p)
+            if p["year"] < 0:
+                raise pl.best_year.BestError("Neplatný rok")
+            return {"year": 2020, "ids": [1], "count": 60, "videos": True, "edited": False, "of": 9, "others": False}
+        self.patch(pl.best_year, "change", change)
+        self.assertEqual(self.ask("/link/best", dict(device, year=2020, do="swap", ids=[2], seen=[1, 2], others=True), key),
+                         (200, {"year": 2020, "ids": [1], "count": 60, "videos": True, "edited": False, "of": 9}))
+        self.assertEqual(told, [{"do": "swap", "year": 2020, "ids": [2], "seen": [1, 2]}])
+        self.assertEqual(self.ask("/link/best", dict(device, year=-1), key)[0], 400)
+        for path in ("/link/work", "/link/best", "/link/approve"):
+            self.assertNotIn(path, pl.EDITS)
+            self.assertEqual(self.ask(path, {"device": "x", "do": "list", "year": 2020}, key)[0], 409)
+
     def test_phone_goes_through_stamps(self):
         marked = []
         def mark(app, cid, what):

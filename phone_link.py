@@ -19,22 +19,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import ai_search
 import app_apk
+import approve
+import best_year
 import ffmpeg_tool
 import highlights
 import motion_store
 import people_hidden
 import people_marks
 import people_match
+import photo_dates
 import photo_edit
 import photo_kinds
 import phone_videos
 import photo_repair
+import photo_turns
 import qr_code
 import qwen_edit
 import stamps
 import tls_cert
 import updates
 import video_compress
+import work
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(APP_DIR, "phones.json")             # git oba soubory ignoruje
@@ -768,12 +773,73 @@ def _stamps(link, p):
     raise LinkError("Neznámá akce")
 
 
-POSTS = {"/link/who": _who, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+WORK_KEYS = ("k", "run", "wait", "filing", "part", "done", "total", "why", "until", "eta", "off", "stuck", "left")
+
+
+def _work(link, p):
+    """Co Studio dela a co ceka na Monument, totez co lista dole na jeho strankach."""
+    _same_device(link, p)
+    return {"down": bool(link.app.WATCH.holds()), "jobs": [{k: j[k] for k in WORK_KEYS if k in j} for j in work.brief(link.app)]}
+
+
+def _best(link, p):
+    """Nejlepsi fotky roku; vyber je spolecny se Studiem. Do zarizeni se tu nic nezapisuje."""
+    _same_device(link, p)
+    if not link.app.CAT:
+        return {"failed": "empty"}
+    try:
+        v = best_year.change(link.app, {k: p[k] for k in ("do", "year", "count", "videos", "ids", "seen") if k in p})
+    except best_year.BestError as e:
+        raise LinkError(str(e)) from e
+    return {k: v[k] for k in ("year", "ids", "count", "videos", "edited", "of", "fresh") if k in v}
+
+
+def _approve(link, p):
+    """Jasne navrhy data a otoceni, po jednom. Zapis je stejny jako ve Studiu, i s jeho pojistkami a vracenim."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if not app.CAT or app.NEEDS_FULL:
+        return {"failed": "empty"}
+    if do == "list":
+        v = approve.overview(app)
+        dates, turns = v["dates"], v["turns"]
+        with app.LOCK:          # u fotky bez data je "old" jen odhad z nazvu
+            blank = {x["id"] for x in dates.get("clear", ()) if (app.CAT.tables["content"].get(x["id"], {}).get("taken_at") or 0) <= photo_dates.NO_DATE}
+        return {"down": bool(app.WATCH.holds()),
+                "dates": [dict({k: x[k] for k in ("id", "s", "ref", "rough", "timed")}, old=None if x["id"] in blank else x["old"]) for x in dates.get("clear", ())],
+                "turns": [{k: x[k] for k in ("id", "deg")} for x in turns.get("clear", ())],
+                "other": {"dates": dates.get("other", 0), "turns": turns.get("other", 0)}}
+    if do not in ("date", "date_ok", "date_back", "turn", "turn_ok", "turn_back"):
+        raise LinkError("Neznámá akce")
+    cid = _numbers([p.get("id")])[0]
+    if do.startswith("date") and app.WATCH.holds():     # otoceni ma frontu, ktera pocka, datum se zapisuje hned
+        return {"failed": "down"}
+    try:
+        if do == "date":
+            photo_dates.fix_many(app, {"items": [{"id": cid, "s": p.get("s")}]})
+        elif do == "date_ok":
+            photo_dates.keep(app, {"ids": [cid]})
+        elif do == "date_back":
+            if p.get("kept"):
+                photo_dates.keep(app, {"ids": [cid], "on": False})
+            else:
+                photo_dates.undo(app, {"ids": [cid]})
+        else:
+            photo_turns.post(app, "/api/turns", {"do": "undo", "ids": [cid]} if do == "turn_back" else
+                             {"do": "confirm", "turn": [{"id": cid, "deg": p.get("deg")}] if do == "turn" else [], "keep": [cid] if do == "turn_ok" else []})
+            if do == "turn_back" and cid in app.file_fix.fixer(app).spinning():     # nova fotka uz vznika, rozhodne se o ni ve Studiu
+                return {"failed": "begun"}
+    except (photo_dates.DateError, photo_turns.TurnError, app.file_fix.FixError) as e:
+        return {"failed": "changed" if str(e).startswith("Návrhy se mezitím") else "refused"}
+    return {}
+
+
+POSTS = {"/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 # telefon jen na upravy: vlastni fotka z telefonu a nova verze appky

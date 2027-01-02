@@ -111,6 +111,7 @@ fun BackupScreen(model: Model) = Column {
         }
         if (!decided) item { FirstRun(model, counts, status) } else item { Overview(model, counts, status) { listed = it } }
         item { Settings(model, resumed) }
+        if (studio != null) item { ChoresCard(model) }
         item { Links(model) }
         item { Connection(model) }
         if (studio != null && update == null) item { VersionBlock(model) }

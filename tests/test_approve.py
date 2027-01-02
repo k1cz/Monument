@@ -2,12 +2,14 @@
 import os
 import re
 import sys
+import types
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import approve                          # noqa: E402
 import monument_studio as ms            # noqa: E402
+import phone_link as pl                 # noqa: E402
 import photo_dates as pd                # noqa: E402
 import photo_turns as pt                # noqa: E402
 import test_turns                       # noqa: E402
@@ -36,6 +38,45 @@ class ApproveTest(test_turns.TurnsTest):
         pd.keep(ms, {"ids": [5]})
         got = approve.overview(ms)
         self.assertEqual((got["dates"]["clear"], got["turns"]["clear"]), ([], []))
+
+    def test_phone_approves_one_by_one(self):
+        self.dev.photo(5, "2003-01-01 00:00:00", filename="IMG_20220315_101112.jpg")
+        self.dev.photo(6, filename="IMG_20220316_101112.jpg")
+        ms.sync()
+        self.judged(_1=(90, .99))
+        link = types.SimpleNamespace(app=ms, serial=lambda: "S1")
+        ask = lambda do, **p: pl._approve(link, dict(p, do=do, device="S1"))
+        got = ask("list")
+        self.assertEqual(([x["id"] for x in got["dates"]], got["turns"], got["down"]), ([5, 6], [{"id": 1, "deg": 90}], False))
+        self.assertEqual([x["old"] is None for x in got["dates"]], [False, True])
+        self.assertEqual(ask("date", id=6, s=got["dates"][1]["s"]), {})
+        self.assertEqual(ask("date_back", id=6), {"failed": "refused"})       # prazdne datum Monument zapsat neumi
+        s = got["dates"][0]["s"]
+        self.assertEqual(ask("date", id=5, s=s + 1), {"failed": "changed"})
+        with mock.patch.object(ms.WATCH, "holds", lambda: True):
+            self.assertEqual(ask("date", id=5, s=s), {"failed": "down"})
+        self.assertEqual(ask("date", id=5, s=s), {})
+        self.assertEqual(ask("list")["dates"], [])
+        self.assertEqual(ask("date_back", id=5), {})
+        self.assertEqual([x["id"] for x in ask("list")["dates"]], [5])
+        self.assertEqual(ask("date_ok", id=5), {})
+        self.assertEqual(ask("list")["dates"], [])
+        ask("date_back", id=5, kept=True)
+        self.assertEqual(len(ask("list")["dates"]), 1)
+        self.assertEqual(ask("turn_ok", id=1), {})
+        self.assertEqual(ask("list")["turns"], [])
+        ask("turn_back", id=1)
+        self.assertEqual(len(ask("list")["turns"]), 1)
+        self.assertEqual(ask("turn", id=1, deg=90), {})
+        self.assertEqual(ask("list")["turns"], [])
+        self.assertEqual(ask("turn_back", id=1), {})
+        self.assertEqual(len(ask("list")["turns"]), 1)
+        self.assertEqual(ask("turn", id=1, deg=45), {"failed": "refused"})
+        ask("turn", id=1, deg=90)
+        with mock.patch.object(ms.file_fix.Fixer, "unspin", lambda *a: None), mock.patch.object(ms.file_fix.Fixer, "spinning", lambda *a: {1: 90}):
+            self.assertEqual(ask("turn_back", id=1), {"failed": "begun"})
+        self.assertRaises(pl.LinkError, ask, "neco", id=1)
+        self.assertRaises(pl.LinkError, ask, "turn", id="1")
 
     def test_one_broken_kind_does_not_hide_the_others(self):
         self.judged(_1=(90, .99))

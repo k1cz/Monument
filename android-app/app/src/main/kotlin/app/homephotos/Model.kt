@@ -88,6 +88,10 @@ sealed interface Page {
     data object Shrinking : Page
     data class Shrunk(val id: Long) : Page
     data object Cleaning : Page
+    /** What Studio works on. */
+    data object Chores : Page
+    data object Best : Page
+    data object Approving : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
     data class Faces(val person: Long, val name: String) : Page
@@ -182,6 +186,9 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     val sorting = Sorting(home, asking::trouble)
     val stamps = Stamping(home, asking::trouble)
+    val watching = Watching(home, asking::trouble)
+    val choosing = Choosing(home, viewModelScope, asking::trouble)
+    val approving = Approving(home, viewModelScope, asking::trouble) { withContext(Dispatchers.IO) { home.refresh(byUser = true) } }
 
     val naming = Naming(viewModelScope, { act(it) }) { if (it is Page.Group && pages.lastOrNull() is Page.Group) pages[pages.lastIndex] = it else pages += it }
 

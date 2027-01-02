@@ -471,4 +471,38 @@ class StudioTest {
         fake.call("off")
         assertEquals("off", trouble { carry() })
     }
+
+    @Test
+    fun `work, the best of a year and proposals`() {
+        val studio = Studio(join())
+        assertEquals(Chores(false, emptyList()), studio.chores("serial"))
+        fake.call("""{"work": {"down": true, "jobs": [{"k": "phone", "run": true, "wait": 2, "filing": 1, "part": 0.5, "done": 3, "total": 6, "stuck": true}, {"k": "turn", "run": false, "wait": 4, "why": "night", "until": "23:00"}, {"k": "copy", "wait": 1, "why": "rest", "until": 90.5}]}}""")
+        val now = studio.chores("serial")
+        assertEquals(listOf(Chore("phone", true, 3, .5f, 3, 6, null, null, null, true), Chore("turn", false, 4, null, null, null, null, "night", "23:00", false), Chore("copy", false, 1, null, null, null, null, "rest", "90.5", false)), now.all)
+        assertEquals(true to 8, now.down to now.waiting)
+
+        assertEquals("empty", assertFailsWith<BestFailed> { studio.best(2020, "serial") }.why)
+        fake.call("""{"best": [1, 2, 3, 4, 5]}""")
+        assertEquals(Best(2020, listOf(1, 2, 3), 3, true, false, 5), studio.best(2020, "serial"))
+        assertEquals(listOf<Long>(1, 3, 4), studio.bestDrop(2020, listOf(2), true, listOf(1, 2, 3), "serial").ids)
+        assertEquals(listOf<Long>(3, 4), studio.bestDrop(2020, listOf(1), false, listOf(1, 3, 4), "serial").ids)
+        assertEquals(listOf<Long>(1, 2, 3), studio.bestReset(2020, "serial").ids)
+        assertEquals(Best(2020, listOf(1, 2), 2, false, false, 5), studio.bestSet(2020, 2, false, "serial"))
+        assertFailsWith<OtherLibrary> { studio.best(2020, "other") }
+
+        fake.call("""{"approve": {"down": false, "dates": [{"id": 1, "old": 5, "s": 86400, "ref": 9, "rough": false, "timed": true}, {"id": 2, "old": null, "s": 7, "ref": null, "rough": true, "timed": false}], "turns": [{"id": 3, "deg": 90}], "other": {"dates": 4, "turns": 5}}, "refuse": [3]}""")
+        val p = studio.proposals("serial")
+        assertEquals(Proposals(false, listOf(Proposal.Redated(1, 5, 86400, 9, false, true), Proposal.Redated(2, null, 7, null, true, false), Proposal.Turned(3, 90)), 4, 5), p)
+        studio.approve(p.all[0], true, "serial")
+        studio.approve(p.all[1], false, "serial")
+        assertEquals("refused", assertFailsWith<ApproveFailed> { studio.approve(p.all[2], true, "serial") }.why)
+        studio.approve(p.all[2], true, "serial")
+        studio.approveBack(p.all[1], false, "serial")
+        studio.approveBack(p.all[2], true, "serial")
+        assertEquals("""[["date", 1, 86400], ["date_ok", 2, 7], ["turn", 3, 90], ["date_back", 2, true], ["turn_back", 3, false]]""", fake.call("answers"))
+        fake.call("old")
+        assertEquals("old", assertFailsWith<BestFailed> { studio.best(2020, "serial") }.why)
+        assertEquals("old", assertFailsWith<ApproveFailed> { studio.proposals("serial") }.why)
+        assertEquals(404, assertFailsWith<DeviceException> { studio.chores("serial") }.status)
+    }
 }

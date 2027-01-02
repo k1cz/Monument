@@ -45,6 +45,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -1733,6 +1734,72 @@ class RetouchTest : Screens() {
             tap("Odejít")
             rule.waitUntilAtLeastOneExists(hasContentDescription("Sdílet"), 10_000)
             until { studio.call("open") == "0" }
+        }
+    }
+}
+
+class FromStudioTest : Screens() {
+    private fun studio(studio: FakeStudio) {
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+    }
+
+    @Test
+    fun `work, the best of a year and proposals are in the albums`() = FakeStudio().use { studio ->
+        start()
+        studio(studio)
+        val all = app.home.link.value!!.library.items(Shelf.Library).filter { !it.video && it.shot != null }
+        val ids = all.take(6).map { it.id }
+        studio.call("""{"work": {"down": false, "jobs": [{"k": "phone", "run": true, "wait": 2, "part": 0.4, "done": 3, "total": 6}, {"k": "turn", "run": false, "wait": 4, "why": "night", "until": "23:00"}]}, "best": $ids,
+            "approve": {"down": false, "dates": [{"id": ${ids[0]}, "old": 1700000000, "s": 1500000000, "ref": ${ids[3]}, "rough": false, "timed": true}], "turns": [{"id": ${ids[1]}, "deg": 90}, {"id": ${ids[2]}, "deg": 270}],
+            "other": {"dates": 4, "turns": 5}}, "refuse": [${ids[1]}]}""".replace("\n", " "))
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java] }
+            tap("Alba")
+            until { sees("Čeká na Monument: 6") }
+            shot("st-alba", 20)
+            rule.onNode(hasText("Co Studio dělá")).performScrollTo().performClick()
+            until { sees("čeká na noc, začne v 23:00") && sees("3 z 6") }
+            shot("st-prace", 20)
+
+            it.onActivity { model.back(); model.pages += Page.Best }
+            until { model.choosing.state.value.best?.ids == ids.take(3) && rule.onAllNodesWithContentDescription(all[1].name).fetchSemanticsNodes().isNotEmpty() }
+            val year = model.choosing.state.value.best!!.year
+            assertTrue(sees("$year") && sees("3 fotky z 6"))
+            rule.onNodeWithContentDescription(all[1].name).performClick()
+            wait("Vyměnit (1)")
+            shot("st-nejlepsi", 20)
+            tap("Vyměnit (1)")
+            until { model.choosing.state.value.run { !working && best?.ids == listOf(ids[0], ids[2], ids[3]) } && sees("Začít znovu od návrhu") }
+            assertTrue(sees("Vytvořit album") && sees("Vytvořit koláž"))
+
+            it.onActivity { model.back(); model.pages += Page.Approving }
+            until { sees("1 z 3") && sees("Podle téhle skoro stejné fotky") }
+            shot("st-datum", 20)
+            rule.mainClock.advanceTimeBy(500)
+            until { rule.onAllNodes(hasText("Změnit").and(isEnabled())).fetchSemanticsNodes().isNotEmpty() }
+            tap("Změnit")
+            until { studio.call("answers").contains("date") && sees("2 z 3") && model.approving.state.value.saved }
+            until { rule.onAllNodes(hasText("Otočit").and(isEnabled())).fetchSemanticsNodes().isNotEmpty() }
+            shot("st-otocit", 20)
+            tap("Otočit")       // refused, so it comes back at the end
+            until { model.approving.state.value.run { trouble != null && line?.map { p -> p.id } == listOf(ids[2], ids[1]) } }
+            until { rule.onAllNodes(hasText("Nechat").and(isEnabled())).fetchSemanticsNodes().isNotEmpty() }
+            tap("Nechat")
+            until { model.approving.state.value.saved }
+            tap("Vrátit")
+            until { model.approving.state.value.line?.map { p -> p.id } == listOf(ids[2], ids[1]) }
+            repeat(2) { n ->
+                until { model.approving.state.value.line?.size == 2 - n && rule.onAllNodes(hasText("Otočit").and(isEnabled())).fetchSemanticsNodes().isNotEmpty() }
+                tap("Otočit")
+            }
+            wait("Hotovo, nic dalšího tu nečeká.")
+            until { model.approving.state.value.saved }
+            shot("st-hotovo", 20)
+            assertEquals("""[["date", ${ids[0]}, 1500000000], ["turn_ok", ${ids[2]}, 270], ["turn_back", ${ids[2]}, true], ["turn", ${ids[2]}, 270], ["turn", ${ids[1]}, 90]]""", studio.call("answers"))
         }
     }
 }

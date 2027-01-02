@@ -122,11 +122,22 @@ def _faces(app, ids, dated):
     return {k: len(v) for k, v in mine.items()}, seen
 
 
+def _named_days(named, start, end):
+    """Poledne dne z nazvu souboru v kazdem roce obdobi"""
+    out = []
+    for y in range(time.gmtime(start).tm_year, time.gmtime(end).tm_year + 1):
+        s = calendar.timegm((y, *named, 12, 0, 0))
+        if start <= s <= end and time.gmtime(s)[1:3] == tuple(named):       # 29. unor neni kazdy rok
+            out.append(s)
+    return out
+
+
 def estimate(app, rows, ids, dated, alike, named):
-    """{start, end, near, sure, by, named, refs} nebo None, kdyz neni z ceho odhadovat.
+    """{start, end, near, guess, days, sure, by, named, refs} nebo None, kdyz neni z ceho odhadovat.
 
     dated = {id: cas} fotek s duveryhodnym datem, alike = [[id podobnych fotek]] od nejpodobnejsi, named = (mesic, den).
     refs = [{id, s, why}] fotky s datem z toho obdobi, o ktere se odhad opira; near = cas, u ktereho ma clovek zacit hledat.
+    guess = poledne dne, ktery se predvyplni; None, kdyz nazvy souboru rikaji den a rok se ma vybrat z days.
     """
     dated = {i: s for i, s in dated.items() if s >= START}      # starsi jsou skeny, serie z fotaku mezi ne nepatri
     lo, hi, own = min(ids), max(ids), set(ids)
@@ -179,6 +190,10 @@ def estimate(app, rows, ids, dated, alike, named):
             if start <= dated[i] <= end and day not in days and len(refs) < SHOWN:      # z kazdeho dne jedna, at je videt cele obdobi
                 days.add(day)
                 refs.append({"id": i, "s": dated[i], "why": why})
+    near = min((r["s"] for r in refs), key=lambda s: abs(s - peak), default=int(peak))
+    days = _named_days(named, start, end) if named else []
+    # den z nazvu plati, rok se ale nehada: predvyplni se, jen kdyz je v obdobi jediny
+    guess = near // pd.DAY * pd.DAY + pd.DAY // 2 if not days else days[0] if len(days) == 1 else None
     return {"start": start, "end": end, "sure": z - a < SURE, "named": named, "refs": sorted(refs, key=lambda r: r["s"]),
-            "near": min((r["s"] for r in refs), key=lambda s: abs(s - peak), default=None),
+            "near": near, "guess": guess, "days": days,
             "by": sorted({"person" if k == "face" else "beside" if k == "order" else k for k in by})}

@@ -17,7 +17,7 @@ Object.assign(EN,{
 'Zkontrolovat':'Check','Zkontrolovat znovu':'Check again','Nejdřív se musí naučit {0} obličejů, asi {1} min. Běží to jen v počítači a Monument to nezatíží.':'First it has to learn {0} faces, about {1} min. It runs on the computer only and puts no load on the Monument.',
 'Kontroluji obličeje…':'Checking the faces…','Učím se obličeje: {0} z {1}':'Learning the faces: {0} of {1}','Kontrola se zastavila na chybě. Podrobnosti jsou v záznamu Studia.':'The check stopped on an error. Details are in the Studio log.','Zkusit znovu':'Try again',
 'Kontrola potřebuje lokální AI, zapneš ji v Nastavení.':'The check needs the local AI, turn it on in Settings.','Zapnout rozpoznávání (stáhne {0} MB)':'Turn on recognition (downloads {0} MB)','Stahuji model: {0} %':'Downloading the model: {0} %',
-'Zkontrolováno {0} z {1} obličejů.':'Checked {0} of {1} faces.','Ostatní nemají v počítači náhled, proto je zkontrolovat nejde. Přibývají prohlížením fotek, pak dej Zkontrolovat znovu.':'The others have no thumbnail on the computer, so they cannot be checked. Browsing the photos adds them, then use Check again.',
+'Zkontrolováno {0} z {1} obličejů.':'Checked {0} of {1} faces.','Ostatní nemají v počítači náhled, proto je zkontrolovat nejde. Až přibydou, dej Zkontrolovat znovu.':'The others have no thumbnail on the computer, so they cannot be checked. Once they are added, use Check again.',
 'Všichni lidé':'All people','Člověk':'Person','Důvod':'Reason','Všechny důvody':'All reasons','Před narozením':'Before birth','Podobá se jinému':'Looks like somebody else','Nepodobá se':'Does not look like them','Nesedí věk':'Age does not fit',
 'Podezřelé obličeje tu nejsou.':'There are no suspicious faces.','Aby šlo hlídat i věk, doplň narozeniny:':'To watch the age too, add birthdays:','Narozeniny:':'Birthdays:','doplnit':'add',
 'Označeno jako {0}':'Marked as {0}','Fotka je podle data z doby před narozením.':'By its date, the photo is from before the birth.','Víc se podobá: {0}.':'Looks more like {0}.','Trochu víc se podobá: {0}.':'Looks slightly more like {0}.','Ostatním fotkám se skoro nepodobá.':'It hardly looks like the other photos.','Ostatním fotkám se moc nepodobá.':'It does not look much like the other photos.',
@@ -201,7 +201,10 @@ function head(box){
   else if(d.why==='learn')box.append(para(tf('Nejdřív se musí naučit {0} obličejů, asi {1} min. Běží to jen v počítači a Monument to nezatíží.',num(d.of),num(Math.max(1,Math.round(d.of*.18/60))))),row(start('Zkontrolovat')));
   else if(d.why==='down')box.append(para(t('Kontrola se zastavila na chybě. Podrobnosti jsou v záznamu Studia.')),row(start('Zkusit znovu')));
   const of=Object.entries(d.people).filter(([p])=>!PID||p==PID).reduce((a,[,[x,y]])=>[a[0]+x,a[1]+y],[0,0]);
-  if(d.at)box.append(para(tf('Zkontrolováno {0} z {1} obličejů.',num(of[0]),num(of[1]))+(of[0]<of[1]?' '+t('Ostatní nemají v počítači náhled, proto je zkontrolovat nejde. Přibývají prohlížením fotek, pak dej Zkontrolovat znovu.'):'')));
+  if(d.at){
+    const p=para(tf('Zkontrolováno {0} z {1} obličejů.',num(of[0]),num(of[1])));box.append(p);
+    if(of[0]<of[1]){const a=document.createElement('a');a.href='#people';a.textContent=t('Doplnit náhledy');p.append(' '+t('Ostatní nemají v počítači náhled, proto je zkontrolovat nejde. Až přibydou, dej Zkontrolovat znovu.')+' ',a);}
+  }
   if(d.at&&!d.busy&&d.why!=='down')box.append(row(button(t('Zkontrolovat znovu'),()=>load({do:'start'}))));
 }
 const xkey=x=>x.person+':'+(x.face??'-'+x.at.cid);

@@ -24,6 +24,7 @@ import highlights
 import motion_store
 import people_hidden
 import people_marks
+import people_match
 import photo_edit
 import photo_kinds
 import phone_videos
@@ -740,6 +741,16 @@ def _kinds(link, p):
             "kinds": {k: v["kinds"][k] for k in photo_kinds.KINDS}}
 
 
+def _who(link, p):
+    """Kdo je nejspis na vybranych oblicejich; bez mistni AI nebo modelu {"ready": false}. Potvrzuje vzdycky clovek v telefonu."""
+    _same_device(link, p)
+    try:
+        got = people_match.matcher(link.app).ask(p.get("faces"))
+        return {k: got[k] for k in ("ready", "busy", "seen", "of", "people", "odd") if k in got}
+    except people_match.WhoError as e:
+        raise LinkError(str(e)) from e
+
+
 def _stamps(link, p):
     """Fotky s razitkem telefonu. Ktere ma kopii bez nej nebo razitko neni, se pamatuje tady, aby to telefon i Studio vedely stejne."""
     _same_device(link, p)
@@ -757,7 +768,7 @@ def _stamps(link, p):
     raise LinkError("Neznámá akce")
 
 
-POSTS = {"/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/who": _who, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

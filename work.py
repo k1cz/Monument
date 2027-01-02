@@ -10,7 +10,7 @@ Nova fronta: pridat funkci do READ a popisek do work_page.py.
 """
 import time
 
-import ai_search, backup_check, copy_to_me, file_fix, motion_store, night, phone_videos, photo_edit, photo_kinds, photo_repair, photo_turns
+import ai_search, backup_check, copy_to_me, file_fix, motion_store, night, people_match, phone_videos, photo_edit, photo_kinds, photo_repair, photo_turns
 import studio_log, updates
 import video_compress as vc
 
@@ -167,8 +167,12 @@ def once(app):
         yield line("edit", True, off=True)
     if photo_kinds._job["proc"]:
         yield line("kinds", True, off=True)
+    who = people_match.MATCHER
+    if who and who.learn:
+        at, of = who.learn
+        yield line("people", True, part=at / of if of else None, done=at, total=of or None, off=True)
     t = photo_turns.TURNER
-    for job in (app.FFMPEG_JOB, f.setup if f else {}):
+    for job in (app.FFMPEG_JOB, f.setup if f else {}, dict(who.setup, running=who.setup["busy"], bytes=who.setup["done"]) if who else {}):
         if job.get("running"):
             yield line("install", True, part=job["bytes"] / job["size"] if job.get("size") else None, off=True)
     if t and t.heif["busy"]:

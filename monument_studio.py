@@ -54,6 +54,8 @@ from tag_names import TAG_CS
 from world_map import WORLD
 import people_hidden
 import people_marks
+import people_match
+import people_match_page
 import photo_dates
 import photo_edit
 import photo_repair
@@ -1119,9 +1121,15 @@ def one_per_face(rows):
     for r in rows:
         if r.get("face_id"):
             found.setdefault(r["face_id"], []).append(r)
-    out = [dict(face_box(max(rs, key=face_area)), f=fid, n=len({r["content_id"] for r in rs})) for fid, rs in found.items()]
+    out = [dict(face_box(max(rs, key=face_area)), f=fid, n=len({r["content_id"] for r in rs}), y=years(rs)) for fid, rs in found.items()]
     out.sort(key=lambda f: (-f["n"], f["f"]))
     return out
+
+
+def years(rows):
+    """Prvni a posledni rok, ze ktereho fotky obliceje jsou, nebo None."""
+    found = {time.gmtime(t).tm_year for t in (shot_time(CAT.tables["content"].get(r["content_id"]) or {}) for r in rows) if t is not None}
+    return [min(found), max(found)] if found else None
 
 
 def guessed_faces(pid):
@@ -3396,6 +3404,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, share_read.view(CONFIG))
         if p == "/best.js":
             return self._send(200, best_year.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/who.js":
+            return self._send(200, people_match_page.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/kinds.js":
             return self._send(200, KINDS_JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/share.js":
@@ -3586,7 +3596,7 @@ class Handler(BaseHTTPRequestHandler):
                 or copy_to_me.post(app, p, payload) or file_fix.post(app, p, payload)
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
-                or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload))
+                or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -3834,6 +3844,7 @@ a{color:var(--link)}
 .faces.pick button{opacity:1}
 .faces.big{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}.faces.big img{display:block;width:100%;height:100%;object-fit:cover}
 .faces button.on{opacity:1;box-shadow:0 0 0 2px var(--acc)}
+.faces button .yr{position:absolute;left:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .faces button em{position:absolute;right:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .crop{display:block;position:relative;width:100%;height:100%;overflow:hidden;background:var(--panel2)}
 .crop img{position:absolute;max-width:none}
@@ -4103,7 +4114,7 @@ const EN={
 'Klikni na všechny dlaždice, které patří jednomu člověku.':'Click all the tiles that belong to one person.','Kdo je to?':'Who is this?',
 'Klikni a napiš jméno. Když napíšeš jméno, které už mezi lidmi je, fotky se přidají k té osobě.':'Click and type a name. If you type a name that already exists, the photos are added to that person.',
 'Zařízení zatím nikoho nerozpoznalo.':'The device has not recognized anyone yet.','Tady už není co potvrzovat.':'There is nothing left to confirm here.',
-'Jméno':'Name','Klikni na obličeje, které sem nepatří.':'Click the faces that do not belong here.','Obličej':'Face',
+'Jméno':'Name','Založí se nový člověk {0}.':'A new person {0} will be created.','Klikni na obličeje, které sem nepatří.':'Click the faces that do not belong here.','Obličej':'Face',
 'Neznám, smazat skupinu':'Unknown, delete group','Zobrazit fotky':'Show photos','Pojmenovat':'Name','Potvrdit':'Confirm','Uloženo':'Saved',
 'Nech vybraný aspoň jeden obličej, nebo dej Neznám.':'Keep at least one face selected, or choose Unknown.','Neznám, už nenabízet':'Unknown, stop offering','Znovu nabízet':'Offer again',
 'Nikdo z nich to není':'None of them','Neznámí lidé':'Unknown people','Neznámí lidé ({0})':'Unknown people ({0})','Zpět na lidi':'Back to people','Skupina se už nebude nabízet':'The group will not be offered again','Skupina se zase nabízí':'The group is offered again',
@@ -5362,7 +5373,7 @@ async function nameGroup(id,review){
 function faceGrid(faces,click,face=crop){
   const grid=dlg.querySelector('.faces'),more=$('#fMore');let shown=0;
   const add=()=>{const part=faces.slice(shown,shown+60);shown+=part.length;
-    part.forEach(f=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',t('Obličej'));b.innerHTML=face(f,b)+(f.n>1?`<em>${f.n}×</em>`:'');b.onclick=()=>click(f,b);grid.append(b);});
+    part.forEach(f=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',t('Obličej'));b.innerHTML=face(f,b)+(f.n>1?`<em>${f.n}×</em>`:'')+yearTag(f);b.onclick=()=>click(f,b);grid.append(b);});
     placeCrops(grid);more.hidden=shown>=faces.length;more.textContent=tf('Zobrazit další ({0})',num(faces.length-shown));};
   more.onclick=add;add();
 }
@@ -5383,21 +5394,23 @@ async function rejectedDlg(){
     if(!on.size)return toast('Vyber aspoň jeden obličej.');
     saveName(null,name,[...on],[]);};
 }
+const yearTag=f=>f.y?`<i class="yr">${f.y[0]}${f.y[1]>f.y[0]?'–'+((f.y[0]/100|0)===(f.y[1]/100|0)?String(f.y[1]).slice(2):f.y[1]):''}</i>`:'';
 const nameInput=()=>`<input id="nName" maxlength="100" placeholder="Jméno" aria-label="Jméno" list="nKnown" autocomplete="off"><datalist id="nKnown">${CAT.people.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>`;
 const knownName=()=>CAT.people.find(p=>p.name.toLowerCase()===$('#nName').value.trim().toLowerCase());
-function nameHint(){const p=knownName();$('#nHint').textContent=p?tf('{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.',p.name,items(p.ids.length)):'';}
+function nameHint(){const p=knownName();$('#nHint').textContent=p?tf('{0} už existuje ({1}), obličeje se přidají k této osobě. Vrátit to nejde.',p.name,items(p.ids.length)):$('#nName').value.trim()?tf('Založí se nový člověk {0}.',$('#nName').value.trim()):'';}
 function saveName(person,name,accept,reject){const old=knownName();dlg.close();op({op:'person_name',person,name:old?old.name:name,accept,reject},old?tf('Přidáno k {0}',old.name):tf('{0} je mezi lidmi',name)).catch(quiet);}
 /* review = jmeno uz znamého cloveka, kteremu se jen potvrzuji navrhy */
 function nameDlg(pid,faces,review){
   const off=new Set(),many=faces.length>1,shown=faces.slice(0,60),again=CAT.unknown.some(g=>g.id===pid);
-  openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':nameInput()}
-    ${many||review?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}</button>`).join('')}</div>
+  openDlg(`<form><h2>${review?tf('Je to {0}?',esc(review)):t('Kdo je to?')}</h2>${review?'':nameInput()+'<div id="nWho" aria-live="polite"></div>'}
+    ${many||review?'<p style="margin:12px 0 0">Klikni na obličeje, které sem nepatří.</p>':''}<div class="faces">${shown.map(f=>`<button type="button" class="on" data-f="${f.f}" aria-pressed="true" aria-label="Obličej">${crop(f)}${f.n>1?`<em>${f.n}×</em>`:''}${yearTag(f)}</button>`).join('')}</div>
     ${faces.length>60?`<p style="margin:10px 0 0">${tf('Zobrazeno 60 nejčastějších z {0}, potvrdí se jen ty.',num(faces.length))}</p>`:''}<p id="nHint" style="margin:10px 0 0"></p>
     <div class="btns">${pid&&!review?'<button type="button" class="ghost" id="nDrop">'+(again?'Znovu nabízet':'Neznám, už nenabízet')+'</button><button type="button" id="nAll">Zobrazit fotky</button>':''}${review?`<button type="button" class="ghost" id="nNone">${many?t('Nikdo z nich to není'):tf('Není to {0}',esc(review))}</button>`:''}<button type="button" data-close>Zrušit</button><button class="acc">${review?'Potvrdit':'Uložit'}</button></div></form>`);
   placeCrops(dlg);
   dlg.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{if(!many&&!review)return;const f=+b.dataset.f;off.has(f)?off.delete(f):off.add(f);b.classList.toggle('on',!off.has(f));b.setAttribute('aria-pressed',!off.has(f));
     if(review)dlg.querySelector('.btns .acc').textContent=off.size===shown.length?tf('Není to {0}',review):t('Potvrdit');});
-  if(!review){$('#nName').focus();$('#nName').oninput=nameHint;}
+  if(!review){$('#nName').focus();$('#nName').oninput=nameHint;
+    window.whoIsIt?.(shown.map(f=>f.f),f=>{const b=dlg.querySelector(`[data-f="${f}"]`);if(many&&b&&!off.has(f))b.click();});}
   if($('#nAll'))$('#nAll').onclick=()=>{dlg.close();if(!$('#viewer').hidden)closeViewer();location.hash='person/'+pid;};
   if($('#nDrop'))$('#nDrop').onclick=()=>{dlg.close();unknown(pid,!again);};
   if($('#nNone'))$('#nNone').onclick=()=>{dlg.close();op({op:'person_review',person:pid,accept:[],reject:faces.map(f=>f.f)},'Uloženo').catch(quiet);};
@@ -6257,6 +6270,7 @@ if(LANG==='en'){
 <script src="/compress_checks.js" onerror="LOST=true"></script>
 <script src="/motion.js" onerror="LOST=true"></script>
 <script src="/kinds.js" onerror="LOST=true"></script>
+<script src="/who.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>

@@ -109,6 +109,17 @@ class LibraryTest(test_edit.EditTest):
         ms.CAT.tables["content"][10]["checksum"] = "jina"   # pod stejnym cislem je jina fotka
         self.assertEqual(stamps.lists(ms)["stamps"], [10])
 
+    def test_cleanup_page_gets_sizes_from_both_lists(self):
+        for i in (20, 21, 22):
+            self.dev.photo(i, "2020-05-{} 10:00:00".format(i), camera_id=9, checksum="jina" if i == 22 else "stejna")
+        ms.sync()
+        self.read({22: ["Galaxy S20+"]})
+        page = mock.Mock()
+        ms.Handler._get(page, "/api/cleanup", {})
+        code, d = page._send.call_args[0]
+        self.assertEqual((code, d["stamps"], [sorted(g["ids"]) for g in d["copies"]]), (200, [22], [[20, 21]]))
+        self.assertLessEqual({20, 21, 22}, set(d["info"]))
+
     def test_strokes_and_a_date_fixed_in_the_open_editor_reaches_the_copy(self):
         self.dev.photo(20, filename="sken.jpg")
         ms.sync()

@@ -14,6 +14,7 @@ pl.FILE, pl.CERT = os.path.join(folder, "phones.json"), os.path.join(folder, "ke
 ms.COVERS_FILE = os.path.join(folder, "covers.json")
 ms.people_marks.FILE = os.path.join(folder, "marks.json")
 ms.people_hidden.FILE = os.path.join(folder, "hidden.json")
+ms.people_births.FILE = os.path.join(folder, "births.json")
 data = {"text": [], "said": [], "look": [], "describe": True}
 asked = []
 

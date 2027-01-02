@@ -74,8 +74,9 @@ class MatchTest(unittest.TestCase):
         def tell(do, **kw):
             self.seen.append((do, kw))
             out = w.vectors(kw["rows"]) if do == "vectors" else w.forget(kw["keep"]) if do == "forget" else w.offers(
-                *json.loads(json.dumps([kw["faces"], kw["refs"], kw["not"]]))) if do == "offers" else w.who(
-                **json.loads(json.dumps({"ask": kw["ask"], "refs": kw["refs"], "no": kw["not"]})))
+                *json.loads(json.dumps([kw["faces"], kw["refs"], kw["not"], kw["born"]]))) if do == "offers" else w.check(
+                *json.loads(json.dumps([kw["ask"], kw["refs"], kw["born"]]))) if do == "check" else w.who(
+                **json.loads(json.dumps({"ask": kw["ask"], "refs": kw["refs"], "no": kw["not"], "born": kw["born"]})))
             return json.loads(json.dumps(out))
         for name, value in (("_start", lambda: None), ("_tell", tell)):
             p = mock.patch.object(self.m, name, value)

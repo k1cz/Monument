@@ -473,6 +473,7 @@ if __name__ == "__main__":
     ms.CACHE_DIR, ms.THUMB_DIR, ms.TILE_DIR = tmp, os.path.join(tmp, "thumbs"), os.path.join(tmp, "tiles")
     ms.people_marks.FILE = os.path.join(tmp, "marks.json")
     ms.people_hidden.FILE = os.path.join(tmp, "hidden.json")
+    ms.people_births.FILE = os.path.join(tmp, "births.json")
     ms.phone_link.FILE, ms.phone_link.CERT = os.path.join(tmp, "phones.json"), os.path.join(tmp, "phone_link.pem")
     ms.web_access.FILE = os.path.join(tmp, "web_access.json")
     ms.best_year.FILE = os.path.join(tmp, "best.json")

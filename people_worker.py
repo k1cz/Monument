@@ -4,6 +4,7 @@
 
 Cte po radcich JSON ze stdin a na kazdy odpovi jednim radkem:
   {"do": "vectors", "rows": [[id, klic, cesta k nahledu, [x, y, sirka, vyska]], ...]}     spocita a ulozi, co jeste chybi
+  {"do": "check", "ask": [[id, osoba, oblicej, cas], ...], "refs": [[id, osoba, cas, oblicej], ...], "born": {osoba: cas}}
   {"do": "offers", "faces": {oblicej: [[id, cas], ...]}, "refs": [[id, osoba, cas], ...], "not": {oblicej: [osoba, ...]}}
   {"do": "who", "ask": [[id, oblicej, fotka, cas], ...], "refs": [[id, osoba, cas], ...], "not": {oblicej: [osoba, ...]}}
 Obrazky cte jen z disku, graficka karta potreba neni.
@@ -26,6 +27,13 @@ MAYBE = 0.35                # tolik mivaji i cizi lide, proto jen "mozna"
 SURE, PERHAPS = (0.6, 0.1), (0.42, 0.03)        # totez pro nabidku u cloveka: mezi volnymi obliceji je nejvic cizich, proto prisneji
 FEW = 10                    # kdo ma min potvrzenych obliceju, u toho se nic neoznaci jako jiste
 ODD = 0.1                   # o kolik musi byt fotka podobnejsi nekomu jinemu, aby vycnivala
+# Kontrola potvrzenych obliceju; mereno na skutecne knihovne s dvema podobnymi detmi, viz check()
+APART = 2                   # dny: fotky z tehoz dne a tehoz obliceje se neporovnavaji, chyba by potvrzovala sama sebe
+CLEAR = 0.08                # naskok jineho cloveka, od ktereho je zamena skoro jista
+STRANGE = 0.3, 0.25        # pod prvni hranici se oblicej cloveku skoro nepodoba (cizich 91 %, spravnych 2,5 %), pod druhou to je zretelne (71 % a 0,6 %)
+GROWS = 14                  # do kolika let se vek z obliceje pozna
+OLDER, SHARE = 1, 0.3       # o kolik let a o jakou cast veku se musi lisit podoba od data
+AGE_GAP = 0.08              # o kolik musi byt podobnejsi fotkam z jineho veku nez fotkam z doby, kdy ma byt
 SIDE = 320
 # kde ma mit zarovnany oblicej 112 x 112 oci, nos a koutky (usporadani ArcFace)
 POINTS = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]], "float32")
@@ -86,7 +94,7 @@ def open_db(path):
     return db
 
 
-def similar(ask, when, refs, whose, then, people):
+def similar(ask, when, refs, whose, then, people, born=None):
     """Podobnost kazdeho z obliceju ask kazdemu cloveku: prumer nejpodobnejsich potvrzenych, jine obdobi se pocita min."""
     s = ask @ refs.T
     d = np.abs(when[:, None] - then[None]) / YEAR
@@ -95,9 +103,15 @@ def similar(ask, when, refs, whose, then, people):
     for n, p in enumerate(people):
         t = then[whose == p]
         t = t[~np.isnan(t)]
-        if len(t) >= MANY:
+        if born and p in born:
+            out[when < born[p] - 86400, n] -= TOO_SOON
+        elif len(t) >= MANY:
             out[when < np.percentile(t, EARLY) - YEAR, n] -= TOO_SOON
     return out
+
+
+def numbered(born):
+    return {int(p): t for p, t in (born or {}).items()}
 
 
 def judge(s, people, banned=()):
@@ -146,7 +160,7 @@ class Worker:
             self.db.executemany("DELETE FROM vec WHERE id=?", [(i,) for i in gone])
         return {"gone": len(gone)}
 
-    def who(self, ask, refs, no):
+    def who(self, ask, refs, no, born=None):
         ask, refs = ([r for r in rows if self.have.get(r[0], (0, None))[1] is not None] for rows in (ask, refs))
         if not ask or not refs:
             return {"people": [], "odd": [], "seen": len(ask)}
@@ -154,13 +168,76 @@ class Worker:
         people = sorted({r[1] for r in refs})
         table = [np.stack([self.have[r[0]][1] for r in rows]) for rows in (ask, refs)]
         when, then = (np.array([np.nan if r[-1] is None else r[-1] for r in rows], float) for rows in (ask, refs))
-        s = similar(table[0], when, table[1], whose, then, people)
+        s = similar(table[0], when, table[1], whose, then, people, numbered(born))
         # koho clovek u vetsiny obliceju uz odmitl, toho znovu nenabizet
         banned = {p for p in people if 2 * sum(p in no.get(str(r[1]), ()) for r in ask) >= len(ask)}
         names, odd = judge(s, people, banned)
         return {"people": names, "odd": [[ask[n][1], ask[n][2], p] for n, p in odd], "seen": len(ask)}
 
-    def offers(self, faces, refs, no):
+    def check(self, ask, refs, born):
+        """Kontrola nadvakrat: co napoprve zretelne patri nekomu jinemu, s tim se podruhe uz neporovnava, jinak by spatne oznacene
+        fotky zpochybnovaly i ty spravne z teze doby."""
+        first = self.compare(ask, refs, born)
+        wrong = {r[0] for r in first["rows"] if r[3] or r[7] == 2}
+        return self.compare(ask, [r for r in refs if r[0] not in wrong], born) if wrong else first
+
+    def compare(self, ask, refs, born):
+        """Nesedi nektery z potvrzenych obliceju? Porovna ho s ostatnimi potvrzenymi, krome tehoz obliceje a fotek z tehoz dne.
+
+        Vrati {"rows": [[id, naskok, jiny clovek nebo 0, zretelne (0/1), na kolik let vypada nebo null, nejpodobnejsi vlastni,
+        nejpodobnejsi jineho, nepodoba se ani svemu cloveku: 0 ne, 1 spis, 2 zretelne]],
+        "gaps": {id: o kolik je podobnejsi nekomu jinemu}, "seen": kolik obliceju slo posoudit}."""
+        ask, refs = ([r for r in rows if self.have.get(r[0], (0, None))[1] is not None] for rows in (ask, refs))
+        out, gaps, born = [], {}, numbered(born)
+        if not ask or not refs:
+            return {"rows": out, "gaps": gaps, "seen": 0}
+        R, whose, face = np.stack([self.have[r[0]][1] for r in refs]), np.array([r[1] for r in refs]), np.array([r[3] or 0 for r in refs])
+        then, people = np.array([np.nan if r[2] is None else r[2] for r in refs], float), sorted({r[1] for r in refs})
+        cols = [np.flatnonzero(whose == p) for p in people]
+        for at in range(0, len(ask), 500):
+            part = ask[at:at + 500]
+            when = np.array([np.nan if r[3] is None else r[3] for r in part], float)
+            raw = np.stack([self.have[r[0]][1] for r in part]) @ R.T
+            d = np.abs(when[:, None] - then[None]) / YEAR
+            mine = np.array([r[2] or 0 for r in part])
+            raw[(mine[:, None] == face[None]) & (mine[:, None] > 0) | (np.nan_to_num(d, nan=1e9) * 365.25 < APART)] = -9
+            s = raw - AWAY * np.minimum(np.where(np.isnan(d), YEARS, d) / YEARS, 1)
+            whole = np.stack([np.sort(s[:, c], 1)[:, -TOP:].mean(1) if len(c) >= TOP else np.full(len(part), -9.0) for c in cols], 1)
+            for n, (i, pid, _, t) in enumerate(part):
+                own = people.index(pid) if pid in people else None
+                looks = self._age(raw[n], cols[own], then, born[pid], t) if own is not None and pid in born and t is not None else None
+                rest = [k for k, p in enumerate(people) if p != pid and whole[n, k] > -1 and not (t is not None and p in born and t < born[p] - 86400)]
+                best = max(rest, key=lambda k: whole[n, k], default=None)
+                gap = None
+                if own is not None and whole[n, own] > -1:
+                    gap = float(whole[n, best] - whole[n, own]) if best is not None else -1.0
+                    gaps[i] = round(gap, 3)
+                other = gap is not None and best is not None and gap >= 0 and whole[n, best] >= MAYBE
+                strange = sum(whole[n, own] < v for v in STRANGE) if gap is not None else 0
+                if other or strange or looks is not None:
+                    top = lambda k: refs[cols[k][s[n, cols[k]].argmax()]][0]
+                    out.append([i, round(gap or 0, 3), people[best] if other else 0, int(other and gap >= CLEAR), looks,
+                                top(own) if gap is not None else 0, top(best) if other else 0, int(strange)])
+        return {"rows": out, "gaps": gaps, "seen": len(gaps)}
+
+    @staticmethod
+    def _age(s, mine, then, born, t):
+        """Na kolik let oblicej vypada, kdyz to nesedi s datem fotky; jinak None. Pred narozenim nesedi nikdy."""
+        mine = mine[(s[mine] > -1) & ~np.isnan(then[mine]) & (then[mine] >= born - 86400)]
+        if len(mine) < 10:
+            return None
+        ages, near, at = (then[mine] - born) / YEAR, s[mine], (t - born) / YEAR
+        looks = round(float(np.median(ages[np.argsort(-near)[:10]])), 1)
+        if at < -1 / 365:
+            return looks
+        if at > GROWS or looks > GROWS or abs(looks - at) <= max(OLDER, SHARE * max(looks, at)):
+            return None
+        half = np.floor(ages * 2).astype(int)
+        best = {h: np.sort(near[half == h])[-TOP:].mean() for h in np.unique(half) if (half == h).sum() >= TOP}
+        here = [v for h, v in best.items() if abs(h / 2 + .25 - at) <= 1]
+        return looks if here and max(best.values()) - max(here) >= AGE_GAP else None
+
+    def offers(self, faces, refs, no, born=None):
         """Komu by mohly patrit volne obliceje: [[oblicej, osoba, jiste (0/1), podobnost]], kazdy jen tomu nejpodobnejsimu."""
         refs = [r for r in refs if self.have.get(r[0], (0, None))[1] is not None]
         rows = [(f, i, t) for f, photos in faces.items() for i, t in photos if self.have.get(i, (0, None))[1] is not None]
@@ -170,7 +247,7 @@ class Worker:
         people = sorted({r[1] for r in refs})
         table, then = np.stack([self.have[r[0]][1] for r in refs]), np.array([np.nan if r[2] is None else r[2] for r in refs], float)
         s = np.concatenate([similar(np.stack([self.have[i][1] for _, i, _ in part]), np.array([np.nan if t is None else t for _, _, t in part], float),
-                                    table, whose, then, people) for part in (rows[n:n + 1000] for n in range(0, len(rows), 1000))])
+                                    table, whose, then, people, numbered(born)) for part in (rows[n:n + 1000] for n in range(0, len(rows), 1000))])
         of, out = {}, []
         for n, (f, _, _) in enumerate(rows):
             of.setdefault(f, []).append(n)
@@ -195,7 +272,8 @@ def main():
         q = json.loads(line)
         do = q.pop("do")
         out = w.vectors(q["rows"]) if do == "vectors" else w.forget(q["keep"]) if do == "forget" else \
-            w.offers(q["faces"], q["refs"], q["not"]) if do == "offers" else w.who(q["ask"], q["refs"], q["not"])
+            w.offers(q["faces"], q["refs"], q["not"], q.get("born")) if do == "offers" else w.check(q["ask"], q["refs"], q["born"]) if do == "check" else \
+            w.who(q["ask"], q["refs"], q["not"], q.get("born"))
         print(json.dumps(out), flush=True)
 
 

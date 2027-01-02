@@ -15,7 +15,7 @@ Object.assign(EN,{
 '{0} nemá zadané narozeniny, věk nejde spočítat.':'{0} has no birthday set, so the age cannot be counted.','Někdo z pravidla už mezi lidmi není. Uprav pravidlo.':'Somebody in the rule is no longer among the people. Edit the rule.',
 'Hledám podle obsahu…':'Searching by content…','Podle obsahu teď hledat nejde, chybí index nebo model.':'Searching by content is not possible now, the index or the model is missing.','Hledání podle obsahu se nepovedlo, za chvíli to zkusím znovu.':'Searching by content failed, I will try again in a while.',
 'Pravidlo nejde přečíst, možná je z novější verze Studia.':'The rule cannot be read, it may come from a newer version of Studio.','Doplnit narozeniny':'Add the birthday',
-'{0} nových':'{0} new','{0} nových od minula':'{0} new since last time','Nepatří sem':'Does not belong here','Vyřazeno z chytrého alba':'Removed from the smart album','Vrátit vyřazené ({0})':'Put back removed ({0})','Vyřazené fotky jsou zpátky':'Removed photos are back',
+'přibylo {0}':'{0} new','od minula přibylo {0}':'{0} new since last time','Nepatří sem':'Does not belong here','Vyřazeno z chytrého alba':'Removed from the smart album','Vrátit vyřazené ({0})':'Put back removed ({0})','Vyřazené fotky jsou zpátky':'Removed photos are back',
 'Smazat chytré album {0}?':'Delete the smart album {0}?','Smaže se jen pravidlo. Fotky ani alba v Monumentu se nezmění.':'Only the rule is deleted. Photos and albums on the Monument stay as they are.','Smazat album':'Delete album','Chytré album je smazané':'Smart album deleted',
 'Uložit do Monumentu':'Save to the Monument','Uložit do Monumentu jako album':'Save to the Monument as an album','Vznikne obyčejné album s tím, co v chytrém albu právě je ({0}). Samo se pak už nedoplňuje, tímhle tlačítkem ho ale můžeš kdykoli doplnit.':'This creates an ordinary album with what the smart album holds now ({0}). It does not update on its own, but this button can add what is missing at any time.',
 'Album {0} už v Monumentu je. Přibude do něj {1}, nic se z něj neodebere.':'The album {0} already exists on the Monument. {1} will be added, nothing will be removed.','Doplnit album':'Add to album','Všechno už v albu je.':'Everything is already in the album.',
@@ -103,7 +103,7 @@ window.smartPage=()=>{
   P.innerHTML=intro+'<div class="tiles wide"></div>';
   for(const a of al){
     const ids=scoped(a.ids),cover=scoped([a.cover])[0]||ids[0],b=document.createElement('button'),say=reason(a);b.className='tile';
-    b.innerHTML=`<div class="ph">${cover?`<img alt="" loading="lazy" src="${img(cover)}">`:t('Prázdné')}</div><b>${esc(a.name)}</b><span>${items(ids.length)}${a.new?` · <span class="fresh">${tf('{0} nových',num(a.new))}</span>`:''}</span><br><span class="muted">${esc(text(a.rule))}</span>${say?`<br><span class="q">${esc(say)}</span>`:''}`;
+    b.innerHTML=`<div class="ph">${cover?`<img alt="" loading="lazy" src="${img(cover)}">`:t('Prázdné')}</div><b>${esc(a.name)}</b><span>${items(ids.length)}${a.new?` · <span class="fresh">${tf('přibylo {0}',num(a.new))}</span>`:''}</span><br><span class="muted">${esc(text(a.rule))}</span>${say?`<br><span class="q">${esc(say)}</span>`:''}`;
     b.onclick=()=>{location.hash='smartalbum/'+a.id;};P.lastChild.append(b);
   }
 };
@@ -137,7 +137,7 @@ window.smartList=()=>(cur()?.ids||[]).map(i=>BYID.get(i)).filter(Boolean);
 window.smartEmpty=()=>{const a=cur();return !a?(bad?'Chytrá alba se nepodařilo načíst.':'Načítám chytrá alba…'):reason(a)||'Do tohohle alba zatím nic nepatří.';};
 window.smartSub=()=>{
   const a=cur();if(!a)return;
-  const s=$('#sub'),l=[text(a.rule)];if(freshOf?.n)l.push(tf('{0} nových od minula',num(freshOf.n)));if(a.waiting)l.push(reason(a));
+  const s=$('#sub'),l=[text(a.rule)];if(freshOf?.n)l.push(tf('od minula přibylo {0}',num(freshOf.n)));if(a.waiting)l.push(reason(a));
   s.textContent+=' · '+l.join(' · ');
   if(a.waiting==='birth')s.append(' ',button('Doplnit narozeniny',()=>{location.hash='person/'+a.unborn[0];},'ghost'));
 };

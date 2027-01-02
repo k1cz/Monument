@@ -3315,7 +3315,8 @@ class Handler(BaseHTTPRequestHandler):
             if not CAT:
                 return self._send(200, {})
             data, marked = view_cleanup(), stamps.lists(sys.modules[__name__])
-            return self._send(200, dict(data, **dict(marked, info=dict(marked["info"], **data["info"]))))
+            # klice v info jsou cisla, a ta pres dict(a, **b) neprojdou
+            return self._send(200, dict(data, **dict(marked, info={**marked["info"], **data["info"]})))
         if p == "/api/looks_todo":
             return self._send(200, {"ids": looks_todo() if CAT else []})
         if p == "/api/faces_todo":

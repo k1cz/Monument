@@ -4,6 +4,7 @@
 
 Cte po radcich JSON ze stdin a na kazdy odpovi jednim radkem:
   {"do": "vectors", "rows": [[id, klic, cesta k nahledu, [x, y, sirka, vyska]], ...]}     spocita a ulozi, co jeste chybi
+  {"do": "offers", "faces": {oblicej: [[id, cas], ...]}, "refs": [[id, osoba, cas], ...], "not": {oblicej: [osoba, ...]}}
   {"do": "who", "ask": [[id, oblicej, fotka, cas], ...], "refs": [[id, osoba, cas], ...], "not": {oblicej: [osoba, ...]}}
 Obrazky cte jen z disku, graficka karta potreba neni.
 """
@@ -22,6 +23,8 @@ AWAY, YEARS = 0.05, 2       # oblicej z jine doby dostane az o tolik mensi podob
 MANY, EARLY, TOO_SOON = 150, 2, 0.15
 LIKELY = 0.5, 0.05          # podobnost a naskok pred dalsim clovekem, aby se dalo rict "nejspis"
 MAYBE = 0.35                # tolik mivaji i cizi lide, proto jen "mozna"
+SURE, PERHAPS = (0.6, 0.1), (0.42, 0.03)        # totez pro nabidku u cloveka: mezi volnymi obliceji je nejvic cizich, proto prisneji
+FEW = 10                    # kdo ma min potvrzenych obliceju, u toho se nic neoznaci jako jiste
 ODD = 0.1                   # o kolik musi byt fotka podobnejsi nekomu jinemu, aby vycnivala
 SIDE = 320
 # kde ma mit zarovnany oblicej 112 x 112 oci, nos a koutky (usporadani ArcFace)
@@ -157,6 +160,33 @@ class Worker:
         names, odd = judge(s, people, banned)
         return {"people": names, "odd": [[ask[n][1], ask[n][2], p] for n, p in odd], "seen": len(ask)}
 
+    def offers(self, faces, refs, no):
+        """Komu by mohly patrit volne obliceje: [[oblicej, osoba, jiste (0/1), podobnost]], kazdy jen tomu nejpodobnejsimu."""
+        refs = [r for r in refs if self.have.get(r[0], (0, None))[1] is not None]
+        rows = [(f, i, t) for f, photos in faces.items() for i, t in photos if self.have.get(i, (0, None))[1] is not None]
+        if not refs or not rows:
+            return {"offers": []}
+        whose = np.array([r[1] for r in refs])
+        people = sorted({r[1] for r in refs})
+        table, then = np.stack([self.have[r[0]][1] for r in refs]), np.array([np.nan if r[2] is None else r[2] for r in refs], float)
+        s = np.concatenate([similar(np.stack([self.have[i][1] for _, i, _ in part]), np.array([np.nan if t is None else t for _, _, t in part], float),
+                                    table, whose, then, people) for part in (rows[n:n + 1000] for n in range(0, len(rows), 1000))])
+        of, out = {}, []
+        for n, (f, _, _) in enumerate(rows):
+            of.setdefault(f, []).append(n)
+        for f, at in of.items():
+            whole = s[at].mean(0)
+            order = np.argsort(-whole)
+            # druhy nejpodobnejsi se pocita i kdyz ho clovek uz odmitl: kdo je podobny dvema, neni jisty
+            best, gap = order[0], whole[order[0]] - (whole[order[1]] if len(order) > 1 else -1)
+            if people[best] in no.get(f, ()):
+                best = next((i for i in order if people[i] not in no[f]), None)
+                gap = PERHAPS[1]
+            if best is not None and whole[best] >= PERHAPS[0] and gap >= PERHAPS[1]:
+                sure = whole[best] >= SURE[0] and gap >= SURE[1] and int((whose == people[best]).sum()) >= FEW
+                out.append([int(f), people[best], int(sure), round(float(whole[best]), 3)])
+        return {"offers": sorted(out, key=lambda o: (-o[2], -o[3]))}
+
 
 def main():
     w = Worker(os.environ["FACE_MODELS"], os.environ["FACE_DB"])
@@ -164,7 +194,8 @@ def main():
     for line in sys.stdin:
         q = json.loads(line)
         do = q.pop("do")
-        out = w.vectors(q["rows"]) if do == "vectors" else w.forget(q["keep"]) if do == "forget" else w.who(q["ask"], q["refs"], q["not"])
+        out = w.vectors(q["rows"]) if do == "vectors" else w.forget(q["keep"]) if do == "forget" else \
+            w.offers(q["faces"], q["refs"], q["not"]) if do == "offers" else w.who(q["ask"], q["refs"], q["not"])
         print(json.dumps(out), flush=True)
 
 

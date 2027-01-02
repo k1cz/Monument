@@ -758,6 +758,20 @@ def _who(link, p):
         raise LinkError(str(e)) from e
 
 
+def _person(link, p):
+    """Volne obliceje, ktere jsou nejspis tenhle clovek. Potvrzeni posila telefon Monumentu sam, odmitnuti si pamatuje Studio."""
+    _same_device(link, p)
+    do, m = p.get("do"), people_match.matcher(link.app)
+    if do not in (None, "list", "learn", "no", "back"):
+        raise LinkError("Neznámá akce")
+    try:
+        if do in ("no", "back"):
+            m.refuse(p.get("person"), p.get("faces"), do == "no")
+        return m.person(p.get("person"), do == "learn")
+    except people_match.WhoError as e:
+        raise LinkError(str(e)) from e
+
+
 def _stamps(link, p):
     """Fotky s razitkem telefonu. Ktere ma kopii bez nej nebo razitko neni, se pamatuje tady, aby to telefon i Studio vedely stejne."""
     _same_device(link, p)
@@ -880,7 +894,7 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

@@ -52,6 +52,7 @@ from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, FileBody, name_key
 from tag_names import TAG_CS
 from world_map import WORLD
+import growing
 import people_ages
 import people_births
 import people_hidden
@@ -2068,7 +2069,8 @@ def run_op(p):
                 people_marks.move(sys.modules[__name__], pids, left[0])
                 people_hidden.move(sys.modules[__name__], pids, left[0])
                 people_births.move(sys.modules[__name__], pids, left[0])
-        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError) as e:
+                growing.move(sys.modules[__name__], pids, left[0])
+        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError, growing.GrowError) as e:
             out["warning"] = str(e)
     if p["op"] == "person_merge":
         # Kterou z osob zarizeni nechalo, neni zdokumentovane: pripadne vrat vybrane jmeno
@@ -3044,7 +3046,8 @@ class CompressDevice:
         try:
             people_marks.copy(sys.modules[__name__], old, new)
             people_births.copy(sys.modules[__name__], old, new)
-        except (people_marks.MarkError, people_births.BirthError) as e:
+            growing.replace(sys.modules[__name__], old, new)
+        except (people_marks.MarkError, people_births.BirthError, growing.GrowError) as e:
             print("Compression:", e)
         albums, covers, fav, people = self.links(old)
         has = self.links(new)
@@ -3426,6 +3429,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, best_year.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/who.js":
             return self._send(200, people_match_page.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/growing.js":
+            return self._send(200, growing.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/ages.js":
             return self._send(200, people_ages.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/kinds.js":
@@ -3619,7 +3624,7 @@ class Handler(BaseHTTPRequestHandler):
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
                 or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
-                or people_ages.post(app, p, payload)
+                or people_ages.post(app, p, payload) or growing.post(app, p, payload)
                 or thumb_fill.post(app, p, payload))
         if done:
             return self._send(200, done)
@@ -4465,7 +4470,7 @@ addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();
 $('#back').onclick=()=>{location.hash=ROUTE.v==='faces'?'person/'+ROUTE.id:{person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
 const SECTIONS={people:[['people','Lidé'],['facecheck','Kontrola obličejů']],
-  memories:[['memories','V tento den'],['best','Nejlepší roku'],['films','Sestřihy']],
+  memories:[['memories','V tento den'],['best','Nejlepší roku'],['growing','Jak jsme rostli'],['films','Sestřihy']],
   cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
   backup:[['backup','Záloha z PC'],['copies','Kopie ke mně'],['copycheck','Kontrola záloh']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
@@ -4514,7 +4519,7 @@ function render(){
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),growing:()=>window.growPage?.(),approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -5660,7 +5665,7 @@ function slide(){
     if(SHOW!==S||seq!==S.seq||d.isConnected)return;
     S.bad=0;const old=[...$('#sStage').children];$('#sStage').append(d);d.offsetWidth;d.classList.add('in');S.el=m;
     old.forEach(o=>{o.querySelector('video')?.pause();setTimeout(()=>o.remove(),1200);});
-    $('#sTitle').textContent=it.s==null?(it.n||''):fmt(it.s,DAY);$('#sText').textContent=it.p!=null?CAT.places[it.p]?.n||'':'';
+    $('#sTitle').textContent=it.cap?it.cap:it.s==null?(it.n||''):fmt(it.s,DAY);$('#sText').textContent=it.p!=null?CAT.places[it.p]?.n||'':'';
     $('#sPos').textContent=num(S.at+1)+' / '+num(S.list.length);
     if(it.v){if(!S.pause)m.play().catch(()=>{m.muted=true;m.play().catch(quiet);});}else arm();
     const nx=S.list[(S.at+1)%S.list.length];if(!nx.v)new Image().src=img(nx.id,'fs');
@@ -6195,7 +6200,7 @@ async function refresh(){
   if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
-  cvSync();window.apSeen?.();window.agesSeen?.();
+  cvSync();window.apSeen?.();window.agesSeen?.();window.growSeen?.();
   if(!$('#viewer').hidden){ // zustat na stejne fotce, i kdyz se seznam posunul
     const n=LIST.findIndex(i=>i.id===VID);
     if(n>=0&&!LIST[n].v&&!SHOW&&VSHOWN!==VER.get(VID)){VP=n;show();} // obrazek se na zarizeni zmenil
@@ -6303,6 +6308,7 @@ if(LANG==='en'){
 <script src="/ages.js" onerror="LOST=true"></script>
 <script src="/thumbs.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
+<script src="/growing.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
 </html>"""

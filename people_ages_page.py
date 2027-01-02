@@ -3,7 +3,7 @@
 JS = r"""'use strict';
 Object.assign(EN,{
 'před narozením':'before birth','v den narození':'on the day of birth','{0} a {1}':'{0} and {1}','teď {0}':'now {0}',
-'Narozeniny':'Birthday','Kdy se narodil(a) {0}?':'When was {0} born?','U fotek pak uvidíš věk a kontrola obličejů pozná, co k němu nesedí.':'Photos will then show the age, and the face check will notice what does not fit it.','Datum narození':'Date of birth',
+'Narozeniny':'Birthday','Jak rostl(a)':'Growing up','Kdy se narodil(a) {0}?':'When was {0} born?','U fotek pak uvidíš věk a kontrola obličejů pozná, co k němu nesedí.':'Photos will then show the age, and the face check will notice what does not fit it.','Datum narození':'Date of birth',
 'Datum zůstává jen v tomhle počítači a ve spárovaných telefonech, do Monumentu se nezapisuje.':'The date stays on this computer and on paired phones only, it is not written to the Monument.','Smazat datum':'Remove the date','Narozeniny jsou uložené':'The birthday is saved',
 'Obličeje':'Faces','Obličeje: {0}':'Faces: {0}','Kontrola obličejů':'Face check','obličejů: {0}':'faces: {0}',
 'Všechny obličeje, které Monument u člověka sloučil. Jeden obličej může být i ve víc fotkách. Klikni na ty, které sem nepatří. Nejmíň podobné a podezřelé (červeně) jsou první.':'All faces the Monument merged into this person. One face can be in more photos. Click those that do not belong here. The least similar and the suspicious ones (red) come first.',
@@ -57,13 +57,14 @@ function age(born,s){
   const y=Math.floor(m/12),r=m%12;
   return {text:y<2&&r?tf('{0} a {1}',unit(1,'years'),unit(r,'months')):unit(y,'years')};
 }
+window.bornDlg=bornDlg;window.ageAt=age;
 const ageOf=(pid,s)=>{const p=CAT.people.find(p=>p.id===pid);return p?age(p.b,s):null;};
 window.ageHtml=(pid,s)=>{const a=ageOf(pid,s);return a?`<span class="age${a.bad?' bad':''}">${esc(a.text)}</span>`:'';};
 const now=()=>{const d=new Date();return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/1000;};
 window.agePerson=(act,p)=>{
   act.append(button('Obličeje',()=>{location.hash='faces/'+p.id;}));
   act.append(button(p.b?tf('teď {0}',age(p.b,now())?.text||''):'Narozeniny',()=>bornDlg(p)));
-  if(p.b)act.lastChild.title=t('Narozeniny')+' '+date(Date.parse(p.b)/1000);
+  if(p.b){act.lastChild.title=t('Narozeniny')+' '+date(Date.parse(p.b)/1000);act.append(button('Jak rostl(a)',()=>{location.hash='growing/'+p.id;}));}
 };
 function bornDlg(p){
   openDlg(`<form><h2>${esc(tf('Kdy se narodil(a) {0}?',p.name))}</h2><p>${t('U fotek pak uvidíš věk a kontrola obličejů pozná, co k němu nesedí.')}</p><input type="date" id="bDate" min="1850-01-01" max="${new Date().toLocaleDateString('sv')}" value="${p.b||''}" aria-label="${t('Datum narození')}" required>

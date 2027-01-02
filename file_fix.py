@@ -424,10 +424,11 @@ class Fixer(Copier):
         there = self.dev.people([job["id"], job["new_id"]])
         for go in (lambda: people_marks.put(self.app, [(p, job["new_id"]) for p in there[job["id"]] - there[job["new_id"]]], True),
                    lambda: self.app.replace_in_trips(job["id"], job["new_id"]),
-                   lambda: self.app.best_year.replace(self.app, job["id"], job["new_id"])):
+                   lambda: self.app.best_year.replace(self.app, job["id"], job["new_id"]),
+                   lambda: self.app.growing.replace(self.app, job["id"], job["new_id"])):
             try:
                 go()
-            except ValueError as e:     # poskozeny marks.json, covers.json nebo best.json; fotka uz je vymenena
+            except ValueError as e:     # poskozeny marks.json, covers.json, best.json nebo growing.json; fotka uz je vymenena
                 studio_log.note("queue", "Fixes into files {}: {}".format(job["id"], e))
 
     def copy(self, job, row):

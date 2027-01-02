@@ -3009,7 +3009,7 @@ class AgesTest : Screens() {
             until { sees("Nepatří sem (1)") }
             shot("ve-obliceje", 20)
             tap("Nepatří sem (1)")
-            until { sees("Jen odebrat") }
+            until { sees("Jen odebrat") && sees("Napoprvé zkus jen jeden") }
             tap("Jen odebrat od osoby Vendula")
             until { sees("Odebírám od osoby Vendula: 1") && !sees("před narozením") }
             shot("ve-vratit", 20)
@@ -3029,7 +3029,7 @@ class AgesTest : Screens() {
             until { sees("Přesouvám k osobě Ema: 1") && !sees("Je to Ema") }
             it.onActivity { model.belonging.now() }
             until { studio.call("answers") == """[["start"], ["change", 90, 92, [914]]]""" }
-            until { !sees("Přesouvám") && !model.belonging.state.value.moving }
+            until { !sees("Přesouvám") && !model.belonging.state.value.moving && !sees("Napoprvé zkus jen jeden") }
             press("Je to Vendula")
             until { "fine" in studio.call("answers") && sees("Označeno jako správné") }
             studio.call("off")

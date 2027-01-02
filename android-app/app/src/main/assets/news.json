@@ -1,4 +1,11 @@
 [
+ {"code": 56, "name": "0.54",
+  "cs": ["Série bez data: Studio odhadne, kdy fotky vznikly, a po potvrzení dostanou datum všechny najednou.",
+         "Porovnat: podobné fotky v Úklidu jdou ukázat vedle sebe a přiblížit obě zároveň.",
+         "Kontrola zálohy: co v další kopii fotek chybí nebo je poškozené, i s náhledy."],
+  "en": ["Series without a date: Studio guesses when the photos were taken and, once you confirm it, all of them get a date at once.",
+         "Compare: similar photos in Clean-up can be shown side by side and zoomed together.",
+         "Backup check: what is missing or damaged in another copy of the photos, with previews."]},
  {"code": 55, "name": "0.53",
   "cs": ["Co Studio dělá: v Albech a v Záloze je vidět, na čem počítač pracuje a kolik věcí čeká na Monument.",
          "Nejlepší roku: výběr fotek z roku, výměna těch, které nechceš, a z výběru album, koláž nebo sestřih.",

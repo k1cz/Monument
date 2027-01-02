@@ -80,7 +80,10 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   a Monument for them either. A Monument can be connected at any time on the page **More**, everything that depends on it is hidden until then
 - **From Studio**, when it is connected: what the computer is working on and how much waits for the Monument (`/link/work`), the **best of a year** with
   swapping and an album, a collage or a highlight video made of it (`/link/best`, the choice is shared with Studio), and clear proposals of dates and turns
-  **to approve** one by one, with undo (`/link/approve`). Studio makes the changes, with the same checks as on its own pages
+  **to approve** one by one, with undo (`/link/approve`). Studio makes the changes, with the same checks as on its own pages.
+  **Series without a date** get one at once from a guess that the user can change (`/link/series`, `SeriesPlan`), and the result of the **backup check** is shown
+  with previews, only to look at (`/link/check`)
+- **Similar photos side by side** in Clean-up, both zoomed at once (`BesideScreen.kt`)
 - **Photo editing**: filters, sliders with an Auto button, crop, leveling, a new background, painting with a finger (Studio can make a real thing of it), an eraser that can also find the stamp of a phone by itself, changes described in words and colors for
   black and white photos, always saved as a new photo next to the original. Two fingers zoom in, one paints. It works for photos on the device and
   for those only in the phone; a filter and the sliders can be given to more photos at once. The picture is computed on the phone's processor in bands

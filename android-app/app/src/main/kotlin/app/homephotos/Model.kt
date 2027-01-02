@@ -1,13 +1,13 @@
 package app.homephotos
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,6 +23,7 @@ import app.homephotos.core.Journal
 import app.homephotos.core.Library
 import app.homephotos.core.Local
 import app.homephotos.core.LocalFile
+import app.homephotos.core.Series
 import app.homephotos.core.Shelf
 import app.homephotos.core.Spot
 import app.homephotos.core.Stopped
@@ -92,6 +93,12 @@ sealed interface Page {
     data object Chores : Page
     data object Best : Page
     data object Approving : Page
+    /** Photos without a date that belong together. */
+    data object SeriesList : Page
+    data class Dated(val one: Series) : Page
+    /** Other copies of the photos that Studio compared with the device. */
+    data object CopiesCheck : Page
+    data class Checked(val copy: Long, val state: app.homephotos.core.Checked.State) : Page
     /** What went wrong, see [app.homephotos.core.Journal]. */
     data object Notes : Page
     data class Faces(val person: Long, val name: String) : Page
@@ -188,7 +195,10 @@ class Model(app: Application) : AndroidViewModel(app) {
     val stamps = Stamping(home, asking::trouble)
     val watching = Watching(home, asking::trouble)
     val choosing = Choosing(home, viewModelScope, asking::trouble)
-    val approving = Approving(home, viewModelScope, asking::trouble) { withContext(Dispatchers.IO) { home.refresh(byUser = true) } }
+    val approving = Approving(home, viewModelScope, asking::trouble, ::refreshed)
+    val dating = Dating(home, viewModelScope, asking::trouble, ::refreshed)
+    fun studioTrouble(e: DeviceException) = asking.trouble(e)
+    private suspend fun refreshed() { withContext(Dispatchers.IO) { home.refresh(byUser = true) } }
 
     val naming = Naming(viewModelScope, { act(it) }) { if (it is Page.Group && pages.lastOrNull() is Page.Group) pages[pages.lastIndex] = it else pages += it }
 

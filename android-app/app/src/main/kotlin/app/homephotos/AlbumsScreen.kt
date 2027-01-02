@@ -108,6 +108,10 @@ private fun Shortcuts(model: Model) {
             Tool(model, Page.Best, R.string.best, R.drawable.ic_star)
             Tool(model, Page.Approving, R.string.approve, R.drawable.ic_check)
         }
+        if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tool(model, Page.SeriesList, R.string.series_undated, R.drawable.ic_memories)
+            Tool(model, Page.CopiesCheck, R.string.copies_check, R.drawable.ic_computer)
+        }
         if (studio != null) ChoresCard(model)
         if (studio != null) ShrinkCard(model)
     }

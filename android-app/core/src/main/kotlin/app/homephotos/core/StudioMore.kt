@@ -32,3 +32,61 @@ sealed interface Proposal {
 data class Proposals(val down: Boolean, val all: List<Proposal>, val datesLeft: Int, val turnsLeft: Int)
 
 class ApproveFailed(val why: String) : DeviceException("To approve: $why", 200)
+
+/** Photos without a right date that were taken together, [ids] in order. With [clock] the camera had a wrong time, so the gaps between them are right. */
+data class Series(val key: Long, val ids: List<Long>, val count: Int, val clock: Boolean, val why: String)
+
+/** When a series was probably taken. [refs] are dated photos behind it: their id and why. Times are those of the place. */
+data class Period(val start: Long, val end: Long, val sure: Boolean, val guess: Long?, val near: Long, val days: List<Long>, val refs: List<Pair<Long, String>>)
+
+/** [pins] are photos whose time is known from a nearly identical one. Without them only the [day] is known, or at least a [period]. */
+data class SeriesGuess(val pins: Map<Long, Long>, val sure: Boolean, val day: Long?, val until: Long?, val shift: Long?, val period: Period?)
+
+/** A date for each photo of a series: [start] is the first one, [gaps] are seconds from it. */
+class SeriesPlan(val start: Long?, val gaps: Map<Long, Long>) {
+    fun dates(from: Long) = gaps.mapValues { from + it.value }
+
+    companion object {
+        const val STEP = 60L
+
+        /** Two copies of one photo have the same name and get the same time. */
+        fun of(series: Series, items: List<Item>, guess: SeriesGuess?): SeriesPlan {
+            val first = items.firstOrNull()?.shot
+            if (series.clock && first != null && items.all { it.shot != null }) {
+                val least = items.minOf { it.shot!! }
+                return SeriesPlan(guess?.shift?.let { least + it } ?: guess?.soon(), items.associate { it.id to it.shot!! - least })
+            }
+            var k = -1
+            val line = items.mapIndexed { n, i ->
+                if (n == 0 || items[n - 1].name != i.name) k++
+                i.id to k
+            }
+            val pins = mutableListOf<Pair<Int, Long>>()
+            line.forEach { (id, at) -> guess?.pins?.get(id)?.let { s -> if (pins.isEmpty() || at > pins.last().first && s > pins.last().second) pins += at to s } }
+            if (pins.isEmpty()) return SeriesPlan(guess?.soon(), line.associate { (id, at) -> id to at * STEP })
+            val (a, z) = pins.first() to pins.last()
+            val pace = if (z.first > a.first) (z.second - a.second).toDouble() / (z.first - a.first) else STEP.toDouble()
+            fun time(at: Int): Long {
+                val before = pins.lastOrNull { it.first <= at } ?: return a.second - ((a.first - at) * pace).toLong()
+                val after = pins.firstOrNull { it.first > at } ?: return before.second + ((at - before.first) * pace).toLong()
+                return before.second + (after.second - before.second) * (at - before.first) / (after.first - before.first)
+            }
+            val start = time(0)
+            return SeriesPlan(start, line.associate { (id, at) -> id to time(at) - start })
+        }
+
+        private fun SeriesGuess.soon() = day ?: period?.guess
+    }
+}
+
+class SeriesFailed(val why: String) : DeviceException("Series: $why", 200)
+
+/** Another copy of the photos that Studio compared with the device. [counts] are numbers of photos by [State]. */
+data class Checked(val id: Long, val path: String, val running: Boolean, val waiting: Boolean, val scanned: Boolean, val finished: Long?, val error: Boolean, val done: Long, val total: Long, val counts: Map<State, Int>) {
+    enum class State { DAMAGED, UNREAD, MISSING, VERSION, NAMED, PENDING, SAME }
+}
+
+/** [ready] is false until Studio has the catalog; [mine] is the number of photos that should be in every copy. */
+data class Checks(val ready: Boolean, val mine: Int, val copies: List<Checked>)
+
+class CheckFailed(val why: String) : DeviceException("Backup check: $why", 200)

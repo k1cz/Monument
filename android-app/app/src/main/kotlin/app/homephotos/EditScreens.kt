@@ -207,21 +207,29 @@ private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, o
             }
         }
     }
-    if (day) {
-        val state = rememberDatePickerState(at.toLocalDate().toEpochDay() * 86_400_000, yearRange = 1900..LocalDate.now().year)
-        DatePickerDialog({ day = false }, {
-            TextButton({
-                state.selectedDateMillis?.let { at = LocalDate.ofEpochDay(Math.floorDiv(it, 86_400_000L)).atTime(at.toLocalTime()) }
-                day = false
-            }) { Text(stringResource(R.string.done)) }
-        }, dismissButton = { TextButton({ day = false }) { Text(stringResource(R.string.cancel)) } }) { DatePicker(state) }
-    }
-    if (clock) {
-        val state = rememberTimePickerState(at.hour, at.minute)
-        AlertDialog({ clock = false }, title = { Text(stringResource(R.string.time)) }, text = { TimePicker(state) },
-            confirmButton = { TextButton({ at = at.withHour(state.hour).withMinute(state.minute).withSecond(0); clock = false }) { Text(stringResource(R.string.done)) } },
-            dismissButton = { TextButton({ clock = false }) { Text(stringResource(R.string.cancel)) } })
-    }
+    if (day) DayPicker(at, { day = false }) { at = it }
+    if (clock) ClockPicker(at, { clock = false }) { at = it }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DayPicker(at: LocalDateTime, onDismiss: () -> Unit, onDone: (LocalDateTime) -> Unit) {
+    val state = rememberDatePickerState(at.toLocalDate().toEpochDay() * 86_400_000, yearRange = 1900..LocalDate.now().year)
+    DatePickerDialog(onDismiss, {
+        TextButton({
+            state.selectedDateMillis?.let { onDone(LocalDate.ofEpochDay(Math.floorDiv(it, 86_400_000L)).atTime(at.toLocalTime())) }
+            onDismiss()
+        }) { Text(stringResource(R.string.done)) }
+    }, dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } }) { DatePicker(state) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClockPicker(at: LocalDateTime, onDismiss: () -> Unit, onDone: (LocalDateTime) -> Unit) {
+    val state = rememberTimePickerState(at.hour, at.minute)
+    AlertDialog(onDismiss, title = { Text(stringResource(R.string.time)) }, text = { TimePicker(state) },
+        confirmButton = { TextButton({ onDone(at.withHour(state.hour).withMinute(state.minute).withSecond(0)); onDismiss() }) { Text(stringResource(R.string.done)) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

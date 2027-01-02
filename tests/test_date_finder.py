@@ -5,7 +5,9 @@ import os
 import random
 import struct
 import sys
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -13,6 +15,7 @@ import ai_search                        # noqa: E402
 import date_finder as df                # noqa: E402
 import date_period as dp                # noqa: E402
 import monument_studio as ms            # noqa: E402
+import phone_link as pl                 # noqa: E402
 import photo_dates as pd                # noqa: E402
 import test_dates                       # noqa: E402
 from test_dates import at, look         # noqa: E402
@@ -105,6 +108,32 @@ class FinderTest(unittest.TestCase):
         self.assertEqual({p["id"]: p["s"] for p in r["pins"]}, self.shared)
         self.assertTrue(r["sure"])
         self.assertEqual(self.writes(), [])
+
+    def test_phone_sets_a_series(self):
+        self.concert()
+        self.index()
+        link = types.SimpleNamespace(app=ms, serial=lambda: "S1")
+        ask = lambda do, **p: pl._series(link, dict(p, do=do, device="S1"))
+        g, = ask("list")["series"]
+        self.assertEqual((g["key"], g["clock"], g["why"]), (5000, False, "none"))
+        r = ask("look", key=5000)
+        self.assertEqual(({i: s for i, s in r["pins"]}, r["sure"], r["period"]), (self.shared, True, None))
+        self.assertEqual(ask("look", key=1), {"failed": "changed"})
+        ids = g["ids"]
+        self.assertEqual(ask("keep", ids=ids), {})
+        self.assertEqual(ask("list")["series"], [])
+        ask("back", ids=ids)
+        self.assertEqual(len(ask("list")["series"]), 1)
+        self.assertEqual(self.writes(), [])
+        items = [{"id": i, "s": at("2005-11-18 20:00:00") + 60 * n} for n, i in enumerate(ids)]
+        with mock.patch.object(ms.WATCH, "holds", lambda: True):
+            self.assertEqual(ask("set", items=items), {"failed": "down"})
+        self.assertEqual(ask("set", items=[dict(items[0], s=5)]), {"failed": "refused"})
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(ask("set", items=items), {"left": 0})
+        self.assertEqual(ms.shot_time(ms.CAT.tables["content"][ids[3]]), items[3]["s"])
+        self.assertEqual(ask("list")["series"], [])
+        self.assertRaises(pl.LinkError, ask, "neco")
 
     def test_match_against_the_order_is_dropped(self):
         self.concert()

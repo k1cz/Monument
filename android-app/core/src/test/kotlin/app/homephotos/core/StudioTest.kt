@@ -505,4 +505,29 @@ class StudioTest {
         assertEquals("old", assertFailsWith<ApproveFailed> { studio.proposals("serial") }.why)
         assertEquals(404, assertFailsWith<DeviceException> { studio.chores("serial") }.status)
     }
+
+    @Test
+    fun `series without a date and other copies of the photos`() {
+        val studio = Studio(join())
+        assertEquals("empty", assertFailsWith<SeriesFailed> { studio.series("serial") }.why)
+        fake.call("""{"series": [{"key": 1, "ids": [1, 2, 3], "count": 2, "clock": false, "why": "none"}], "stuck": [2],
+            "guess": {"pins": [[1, 1000], [3, 1600]], "sure": true, "day": 900, "until": 2000, "shift": null, "period": {"start": 1, "end": 9, "sure": false, "guess": null, "near": 5, "days": [3, 4], "refs": [{"id": 7, "s": 2, "why": "look"}]}}}""".replace("\n", " "))
+        val one = studio.series("serial").single()
+        assertEquals(Series(1, listOf(1, 2, 3), 2, false, "none"), one)
+        assertEquals(SeriesGuess(mapOf(1L to 1000L, 3L to 1600L), true, 900, 2000, null, Period(1, 9, false, null, 5, listOf(3, 4), listOf(7L to "look"))), studio.seriesGuess(1, "serial"))
+        assertEquals(1, studio.seriesSet(mapOf(1L to 10L, 2L to 20L), "serial"))
+        studio.seriesKeep(listOf(1, 2), true, "serial")
+        studio.seriesKeep(listOf(1, 2), false, "serial")
+        assertEquals("""[["set", [[1, 10], [2, 20]]], ["keep", [1, 2]], ["back", [1, 2]]]""", fake.call("answers"))
+
+        assertEquals(Checks(true, 1234, emptyList()), studio.checks("serial"))
+        fake.call("""{"copies": [{"id": 5, "path": "E:/Fotky", "want": true, "phase": "read", "waiting": null, "n": {"missing": 3, "same": 1200}, "scanned": 1700000000.5, "finished": 0, "error": null, "done": 2, "total": 9}], "copied": {"missing": {"2020-05": [1, 2], "none": [3]}}}""")
+        assertEquals(Checked(5, "E:/Fotky", true, false, true, null, false, 2, 9, mapOf(Checked.State.MISSING to 3, Checked.State.SAME to 1200)), studio.checks("serial").copies.single())
+        assertEquals(listOf("none" to 1, "2020-05" to 2), studio.checkMonths(5, Checked.State.MISSING, "serial"))
+        assertEquals(listOf(1L, 2L), studio.checkPhotos(5, Checked.State.MISSING, "2020-05", "serial"))
+        assertEquals("gone", assertFailsWith<CheckFailed> { studio.checkMonths(6, Checked.State.MISSING, "serial") }.why)
+        fake.call("old")
+        assertEquals("old", assertFailsWith<SeriesFailed> { studio.series("serial") }.why)
+        assertEquals("old", assertFailsWith<CheckFailed> { studio.checks("serial") }.why)
+    }
 }

@@ -329,9 +329,34 @@ class PhoneLinkTest(unittest.TestCase):
                          (200, {"year": 2020, "ids": [1], "count": 60, "videos": True, "edited": False, "of": 9}))
         self.assertEqual(told, [{"do": "swap", "year": 2020, "ids": [2], "seen": [1, 2]}])
         self.assertEqual(self.ask("/link/best", dict(device, year=-1), key)[0], 400)
-        for path in ("/link/work", "/link/best", "/link/approve"):
+        for path in ("/link/work", "/link/best", "/link/approve", "/link/series", "/link/check"):
             self.assertNotIn(path, pl.EDITS)
             self.assertEqual(self.ask(path, {"device": "x", "do": "list", "year": 2020}, key)[0], 409)
+
+    def test_phone_looks_at_the_backup_check(self):
+        self.link.switch(True)
+        key, device = self.pair(), {"device": hashlib.sha256(b"S1").hexdigest()}
+        copy = {"id": 3, "path": "E:\\Fotky", "want": True, "phase": "read", "waiting": None, "job": {"done": 1, "total": 2, "bytes": 3, "all_bytes": 4}, "n": {"missing": 1}, "why": {}, "files": 9,
+                "blind": [], "scanned": 1.5, "finished": 0, "error": None, "again": False}
+
+        class Checker:
+            def status(self):
+                return {"ready": True, "mine": 7, "copies": [copy], "night": None}
+
+            def get(self, cid):
+                if cid != 3:
+                    raise pl.backup_check.CheckError("neni")
+                return copy
+
+            def listing(self, c, state, month=None):
+                return {"items": [{"id": 8, "path": "tajne"}]} if month else {"months": [["2020-05", 1]]}
+        self.patch(pl.backup_check, "checker", lambda app: Checker())
+        self.assertEqual(self.ask("/link/check", device, key)[1], {"ready": True, "mine": 7, "copies": [
+            {"id": 3, "path": "E:\\Fotky", "want": True, "phase": "read", "waiting": None, "n": {"missing": 1}, "scanned": 1.5, "finished": 0, "error": None, "done": 1, "total": 2}]})
+        self.assertEqual(self.ask("/link/check", dict(device, id=3, state="missing"), key)[1], {"months": [["2020-05", 1]]})
+        self.assertEqual(self.ask("/link/check", dict(device, id=3, state="missing", month="2020-05"), key)[1], {"ids": [8]})
+        self.assertEqual(self.ask("/link/check", dict(device, id=4, state="missing"), key)[1], {"failed": "gone"})
+        self.assertEqual(self.ask("/link/check", dict(device, id=3, state="x"), key)[0], 400)
 
     def test_phone_goes_through_stamps(self):
         marked = []

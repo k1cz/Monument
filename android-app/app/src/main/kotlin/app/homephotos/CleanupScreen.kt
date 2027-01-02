@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -253,6 +254,15 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val shown = remember(groups, picked) { groups.flatMap { it.items }.map { it.id }.toSet().let { all -> picked.filter { it in all } }.toSet() }
     fun size(ids: Collection<Long>) = Formatter.formatShortFileSize(context, ids.sumOf { found?.sizes?.get(it) ?: 0 })
 
+    val list = rememberLazyListState()      // kept while two photos are compared
+    var beside by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pairs = remember(groups) { if (kind == Sort.COPIES || kind == Sort.SERIES) groups.map { it.items }.filter { it.size > 1 } else emptyList() }
+    val start = pairs.indexOfFirst { it[0].id == beside }
+    if (start >= 0) {
+        Beside(model, pairs, start, picked, { i -> listOfNotNull(i.shot?.let { day(it) }, size(listOf(i.id))).joinToString(" · ") }, { picked = if (it in picked) picked - it else picked + it }) { beside = null }
+        return@Column
+    }
+
     Header(stringResource(R.string.cleanup), model::back)
     SyncStrip(model)
     // everything is in sight: a row that scrolls to the side hides what does not fit
@@ -307,7 +317,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             }) { whom = it; picked = emptyList() }
         }
     }
-    LazyColumn(Modifier.weight(1f)) {
+    LazyColumn(Modifier.weight(1f), list) {
         val f = found ?: return@LazyColumn
         if (kind.compares && (comparing != null || f.compared < f.comparable)) item { Progress(model, f, comparing, year) }
         if (kind == Sort.VIDEOS && studio != null) item {
@@ -338,6 +348,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                     Text(listOfNotNull(g.items[0].shot?.let { day(it) }, stringResource(R.string.same_files).takeIf { g.same },
                         stringResource(R.string.other_time).takeIf { !g.sure }).joinToString(" · "), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge)
+                    if (g.items.size > 1) TextButton({ beside = id }) { Text(stringResource(R.string.beside)) }
                     if (g.worse.isNotEmpty()) TextButton({ picked = if (picked.containsAll(g.worse)) picked - g.worse else (picked + g.worse).distinct() }) {
                         Text(stringResource(R.string.pick_worse))
                     }

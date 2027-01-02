@@ -32,6 +32,7 @@ import app.homephotos.core.restart
 import app.homephotos.core.search
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -95,6 +96,11 @@ sealed interface Page {
     /** Faces that Studio thinks are the person. */
     data class Offers(val person: Long, val name: String) : Page
     data object Approving : Page
+    /** All faces put together under the person, and one of them in all its photos; [other] is who it could be. */
+    data class Merged(val person: Long, val name: String) : Page
+    data class MergedPhotos(val person: Long, val name: String, val face: Long, val other: Long? = null) : Page
+    /** Faces that probably are under a wrong person. */
+    data object Suspects : Page
     /** Photos without a date that belong together. */
     data object SeriesList : Page
     data class Dated(val one: Series) : Page
@@ -200,6 +206,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     val approving = Approving(home, viewModelScope, asking::trouble, ::refreshed)
     val dating = Dating(home, viewModelScope, asking::trouble, ::refreshed)
     val offering = Offering(home, viewModelScope, asking::trouble)
+    val belonging = Belonging(home, viewModelScope, asking::trouble, ::say, { asking.shareNow(); refreshed() })
     fun studioTrouble(e: DeviceException) = asking.trouble(e)
     private suspend fun refreshed() { withContext(Dispatchers.IO) { home.refresh(byUser = true) } }
 
@@ -297,6 +304,13 @@ class Model(app: Application) : AndroidViewModel(app) {
         home.changed()
         asking.shareNow()
         done?.let { _messages.emit(it) }
+    }
+
+    /** The birthday stays in the phone and in Studio. */
+    fun bornOn(person: Long, day: LocalDate?) = viewModelScope.launch(Dispatchers.IO) {
+        home.link.value?.catalog?.births?.put(person, day) ?: return@launch
+        home.changed()
+        asking.shareNow()
     }
 
     /** Gives faces to somebody, without the photos that are [wrong]. */

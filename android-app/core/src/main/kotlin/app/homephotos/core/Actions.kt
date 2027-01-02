@@ -162,7 +162,7 @@ class Actions(private val device: Device, private val catalog: Catalog) {
         change("POST", "person/merge", JsonObject(mapOf("pids" to list(both), "fids" to list(faces))))
         // Which of them stays is up to the device, so the name may have to be put back.
         val left = both.filter { catalog.personName(it) != null }.singleOrNull() ?: return keep
-        both.filter { it != left }.forEach { catalog.marks.move(it, left) }
+        both.filter { it != left }.forEach { catalog.marks.move(it, left); catalog.births.move(it, left) }
         if (name.isNotEmpty() && catalog.personName(left) != name) renamePerson(left, name)
         return left
     }

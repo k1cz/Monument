@@ -44,6 +44,7 @@ import app.homephotos.core.Spot
 import app.homephotos.core.State
 import java.io.IOException
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -61,7 +62,7 @@ data class Fact(val label: Int, val value: String?)
 data class Pinned(val id: Long, val name: String, val size: Long, val facts: List<Fact>)
 
 /** What the phone's copy of the catalog says about one photo, read at once. */
-private class Known(val item: Item, val details: Details?, val place: Place?, val spot: Spot?, val things: List<String>, val marked: List<Pair<Long, String>>)
+private class Known(val item: Item, val details: Details?, val place: Place?, val spot: Spot?, val things: List<String>, val marked: List<Pair<Long, String>>, val born: Map<String, LocalDate> = emptyMap())
 
 /** What a photo of the phone says about itself. */
 private fun fromFile(item: Item, file: LocalFile): Known {
@@ -102,7 +103,7 @@ fun InfoPanel(model: Model, item: Item) = Surface(Modifier.fillMaxSize(), color 
     val own by produceState<Known?>(null, item) { value = item.local?.let { withContext(Dispatchers.IO) { fromFile(item, it.file) } } }
     val there by read(model, item) { l ->
         if (item.local != null) null
-        else Known(item, l.catalog.details(item.id), l.library.place(item.id), l.library.spot(item.id), l.library.things(item.id), l.catalog.marked(item.id))
+        else Known(item, l.catalog.details(item.id), l.library.place(item.id), l.library.spot(item.id), l.library.things(item.id), l.catalog.marked(item.id), l.catalog.born(item.id))
     }
     var shown by remember { mutableStateOf<Known?>(null) }
     val read = if (item.local != null) own else there
@@ -200,7 +201,7 @@ private fun Rest(model: Model, known: Known) {
         }
     }
     val d = known.details ?: return
-    if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.joinToString())
+    if (d.people.isNotEmpty()) Line(R.string.tab_people, d.people.map { n -> ageOn(known.born[n], known.item.date)?.let { "$n ($it)" } ?: n }.joinToString())
     known.marked.forEach { (id, name) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.mark_yours, name), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)

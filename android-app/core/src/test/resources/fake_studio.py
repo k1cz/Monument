@@ -371,8 +371,38 @@ def person(link, p):
     return left.pop(0) if len(left) > 1 else left[0]
 
 
+def ages(link, p):
+    """Birthdays are put together as in Studio. "check" are the answers about suspicious faces, one for each time it is asked, "merged" {person: [faces]},
+    "places" {face: [photos]}. What is confirmed or moved is written down and no longer told; "stays" is why a move fails once."""
+    pl._same_device(link, p)
+    do = p["do"]
+    if do == "born":
+        for who, day, at in p["born"] + data.pop("born", []):
+            if at > births.get(who, (None, 0))[1]:
+                births[who] = day, at
+        return {"born": [[who, day, at] for who, (day, at) in births.items()]}
+    if do in ("state", "start"):
+        if do == "start":
+            answers.append(["start"])
+        left = data.get("check", [{"ready": False, "busy": False, "why": "install", "done": 0, "of": 0, "at": None, "people": {}, "items": []}])
+        now = left.pop(0) if len(left) > 1 else left[0]
+        return dict(now, items=[x for x in now["items"] if (x["person"], x["at"]["cid"]) not in settled])
+    if do == "faces":
+        return {"faces": [f for f in data["merged"][str(p["person"])] if (p["person"], f["cid"]) not in settled]}
+    if do == "photos":
+        return {"photos": data["places"][str(p["face"])]}
+    if do == "change" and "stays" in data:
+        return {"failed": data.pop("stays")}
+    answers.append([do, p["person"]] + ([p["to"], p["faces"]] if "faces" in p else [p["to"], p.get("face"), p["ids"]] if do == "change" else [p["ids"]]))
+    hit = {(p["person"], i) for i in p.get("ids", [])} | {(p["person"], f["cid"]) for f in data.get("merged", {}).get(str(p["person"]), []) if f["f"] in p.get("faces", [])}
+    hit |= {(x["person"], x["at"]["cid"]) for c in data.get("check", []) for x in c["items"] if x["person"] == p["person"] and x["face"] in p.get("faces", [])}
+    settled.difference_update(hit) if do == "back" else settled.update(hit)
+    return dict({"marked": 0, "late": False}, **data.get("moved", {})) if do == "change" else {"ok": True}
+
+
+births, settled = {}, set()
 chosen, answers = {}, []
-pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve, "/link/series": series, "/link/check": check, "/link/person": person})
+pl.POSTS.update({"/link/ages": ages, "/link/work": work, "/link/best": best, "/link/approve": approve, "/link/series": series, "/link/check": check, "/link/person": person})
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -400,7 +430,7 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"], pl.POSTS["/link/series"], pl.POSTS["/link/check"], pl.POSTS["/link/person"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"], pl.POSTS["/link/series"], pl.POSTS["/link/check"], pl.POSTS["/link/ages"], pl.POSTS["/link/person"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":

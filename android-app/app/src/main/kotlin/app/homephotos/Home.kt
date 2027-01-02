@@ -191,6 +191,7 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
         if (link.value === l && l.catalog.marks.merge(marks)) changed()
         val told = l.catalog.hidden.unsent().take(5000)
         with.hidden(told, serial)?.let { if (link.value === l && l.catalog.hidden.merge(told, it)) changed() }
+        with.births(l.catalog.births.all(), serial)?.let { if (link.value === l && l.catalog.births.merge(it)) changed() }
         val moving = with.motion(serial) ?: return true      // Studio from before it knew them
         if (link.value === l && l.motions.add(moving)) changed()
         return true

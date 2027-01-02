@@ -98,3 +98,25 @@ data class Offer(val face: Long, val sure: Boolean, val odd: List<Long>)
 data class Offers(val ready: Boolean, val busy: Boolean, val why: String?, val seen: Int, val of: Int, val faces: List<Offer>, /** Faces Studio cannot judge, it has no previews of them. */ val missing: Int = 0)
 
 class OffersFailed(val why: String) : DeviceException("Offers: $why", 200)
+
+/** One face in one photo, [x] to [height] are in 1/10000 of it. [count] is the number of photos with the face. */
+data class Crop(val face: Long?, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val count: Int = 1)
+
+/** A face that probably is not the [person]: from before the birth, like somebody else ([other]), like nobody known ([odd]), or it looks [looks] years old. [whole] means all its photos. */
+data class Suspect(val person: Long, val face: Long?, val photos: List<Long>, val count: Int, val whole: Boolean, val before: Boolean, val other: Long?, val sure: Boolean, val odd: Boolean, val looks: Double?,
+                   val at: Crop, /** Surely the person. */ val own: Crop?, /** Surely the other one. */ val ref: Crop?) {
+    val key get() = "$person ${face ?: -at.photo}"
+}
+
+/** [people] are the faces looked at and all faces of each person, [at] says whether it was ever done. [why] says why there is nothing yet. */
+data class FaceCheck(val ready: Boolean, val busy: Boolean, val why: String?, val done: Int, val of: Int, val at: Boolean, val people: Map<Long, Pair<Int, Int>>, val items: List<Suspect>)
+
+/** One of the faces put together under one person. The higher the [gap], the less it looks like the others. */
+data class Merged(val at: Crop, val shot: Long?, val gap: Double?, val odd: Boolean) {
+    val key get() = at.face ?: -at.photo
+}
+
+/** [marked] photos show the right person only in Studio and here, the device could not move the face. [late] means that the device has not confirmed it yet. */
+data class Moved(val marked: Int, val late: Boolean)
+
+class AgesFailed(val why: String) : DeviceException("Ages: $why", 200)

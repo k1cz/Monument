@@ -85,6 +85,8 @@ class Catalog(internal val db: Db, private val clid: String) {
     /** Faces the user does not want to be asked about. */
     val hidden = HiddenFaces(db)
 
+    val births = Births(db)
+
     init {
         db.exec("CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value INTEGER)")
         for ((table, columns) in TABLES) {
@@ -357,6 +359,20 @@ class Catalog(internal val db: Db, private val clid: String) {
         fun away(t: Long?) = if (t == null || shot == null) 0L else Math.abs(t - shot)
         val photo = at.filter { away(it.second) <= away(at[0].second) + 60 * 86_400L }.maxByOrNull { it.third }?.first ?: return null
         return shown(spots("g.person_id=? AND g.status=1 AND fc.content_id=?", person, photo).take(1).map { it to 1 }).firstOrNull()
+    }
+
+    /** Who in the photo has a birthday, by name. */
+    fun born(photo: Long): Map<String, LocalDate> = births.days().let { days ->
+        if (days.isEmpty()) emptyMap() else db.query("SELECT DISTINCT p.id, p.name FROM $WHO w JOIN c_person p ON p.id=w.person WHERE w.photo=? AND p.name<>''", photo) { it.long(0)!! to it.text(1)!! }
+            .mapNotNull { (id, name) -> days[id]?.let { name to it } }.toMap()
+    }
+
+    /** Faces as Studio tells about them. A photo that is not here any more is left out. */
+    fun crops(all: Collection<Crop>): Map<Crop, Face> = all.distinct().let { some ->
+        val edited = some.map { it.photo }.distinct().chunked(500).flatMap { ids -> db.query("SELECT id FROM c_content WHERE edited<>0 AND id IN (${ids.joinToString()})") { it.long(0)!! } }.toSet()
+        // without a number the face still has to differ from the others
+        val faces = shown(some.map { c -> Spot(c.face ?: -c.photo, c.photo, c.x, c.y, c.width, c.height, c.photo in edited) to c.count }).associateBy { it.id to it.sample.id }
+        some.mapNotNull { c -> faces[(c.face ?: -c.photo) to c.photo]?.let { c to it } }.toMap()
     }
 
     private class Spot(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)

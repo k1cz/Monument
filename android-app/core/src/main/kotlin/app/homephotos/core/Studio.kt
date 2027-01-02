@@ -4,6 +4,8 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonArray
@@ -18,6 +20,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
@@ -307,6 +310,24 @@ class Studio(val pairing: StudioPairing) {
             val (face, person) = (f as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }?.takeIf { it.size == 2 } ?: return@mapNotNull null
             face to person
         }
+    }
+
+    /** Birthdays, the newer one wins. Null when Studio does not know them yet, or can't read its own. */
+    fun births(mine: List<Birth>, serial: String): List<Birth>? = try {
+        shared {
+            ask("ages") {
+                put("device", mark(serial))
+                put("do", "born")
+                put("born", buildJsonArray { mine.forEach { b -> add(buildJsonArray { add(JsonPrimitive(b.person)); add(JsonPrimitive(b.day?.toString())); add(JsonPrimitive(b.at)) }) } })
+            }.list("born").mapNotNull { r ->
+                val (person, day, at) = (r as? JsonArray)?.takeIf { it.size == 3 }?.map { it as? JsonPrimitive } ?: return@mapNotNull null
+                val on = day?.contentOrNull?.let { try { LocalDate.parse(it) } catch (_: DateTimeParseException) { return@mapNotNull null } }
+                Birth(person?.longOrNull ?: return@mapNotNull null, on, at?.longOrNull ?: return@mapNotNull null)
+            }
+        }
+    } catch (e: DeviceException) {
+        if (e.status != 400) throw e
+        null
     }
 
     /** The motion photos that Studio has found. */
@@ -776,6 +797,58 @@ class Studio(val pairing: StudioPairing) {
     fun refuse(person: Long, faces: List<Long>, no: Boolean, serial: String) {
         task("person", if (no) "no" else "back", ::OffersFailed, client) { put("device", mark(serial)); put("person", person); put("faces", numbers(faces)) }
     }
+
+    private fun JsonObject.decimal(key: String) = (this[key] as? JsonPrimitive)?.doubleOrNull
+
+    private fun crop(o: JsonObject, face: Long?, count: Int = 1): Crop? {
+        val (x, y, w, h) = o.list("box").mapNotNull { (it as? JsonPrimitive)?.doubleOrNull }.takeIf { it.size == 4 } ?: return null
+        return Crop(face, o.long("cid") ?: return null, x, y, w, h, count)
+    }
+
+    /** Faces that probably are not who they are said to be. With [start] Studio goes through them again. */
+    fun suspects(start: Boolean, serial: String): FaceCheck = task("ages", if (start) "start" else "state", ::AgesFailed, client) { put("device", mark(serial)) }.run {
+        FaceCheck(flag("ready"), flag("busy"), text("why"), long("done")?.toInt() ?: 0, long("of")?.toInt() ?: 0, decimal("at") != null,
+            (get("people") as? JsonObject).orEmpty().mapNotNull { (id, n) ->
+                val (seen, all) = (n as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }?.takeIf { it.size == 2 } ?: return@mapNotNull null
+                (id.toLongOrNull() ?: return@mapNotNull null) to (seen to all)
+            }.toMap(),
+            list("items").mapNotNull { it as? JsonObject }.mapNotNull { x ->
+                val face = x.long("face")
+                fun some(key: String, face: Long? = null) = (x[key] as? JsonObject)?.let { crop(it, face) }
+                Suspect(x.long("person") ?: return@mapNotNull null, face, x.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }, x.long("n")?.toInt() ?: 1, x.flag("whole"), x.flag("before"),
+                    x.long("other")?.takeIf { it > 0 }, x.flag("sure"), x.flag("odd"), x.decimal("looks"), some("at", face) ?: return@mapNotNull null, some("own"), some("ref"))
+            }.distinctBy { it.key })
+    }
+
+    /** All faces put together under the person. */
+    fun merged(person: Long, serial: String): List<Merged> = task("ages", "faces", ::AgesFailed, client) { put("device", mark(serial)); put("person", person) }.list("faces").mapNotNull { it as? JsonObject }.mapNotNull { f ->
+        Merged(crop(f, f.long("f"), f.long("n")?.toInt() ?: 1) ?: return@mapNotNull null, f.long("s"), f.decimal("gap"), f.flag("odd"))
+    }.distinctBy { it.key }
+
+    /** One of the faces in every photo where it is. */
+    fun mergedPhotos(person: Long, face: Long, serial: String): List<Merged> = task("ages", "photos", ::AgesFailed, client) { put("device", mark(serial)); put("person", person); put("face", face) }
+        .list("photos").mapNotNull { it as? JsonObject }.mapNotNull { f -> Merged(crop(f, face) ?: return@mapNotNull null, f.long("s"), null, f.flag("odd")) }.distinctBy { it.at.photo }
+
+    /** The person is right in these photos, or ([on] is false) they may be offered again. */
+    fun rightFace(person: Long, photos: List<Long>, on: Boolean, serial: String) {
+        task("ages", if (on) "fine" else "back", ::AgesFailed, client) { put("device", mark(serial)); put("person", person); put("ids", numbers(photos)) }
+    }
+
+    /** Studio moves whole [faces] on the device from one person [to] another, or only takes them away. */
+    fun moveFaces(person: Long, to: Long?, faces: List<Long>, serial: String) = move(person, to, serial) { put("faces", numbers(faces)) }
+
+    /** The same for some photos only. Without a [face] all faces of the person in them. */
+    fun movePhotos(person: Long, to: Long?, face: Long?, photos: List<Long>, serial: String) = move(person, to, serial) {
+        face?.let { put("face", it) }
+        put("ids", numbers(photos))
+    }
+
+    private fun move(person: Long, to: Long?, serial: String, what: JsonObjectBuilder.() -> Unit): Moved = task("ages", "change", ::AgesFailed, patient) {
+        put("device", mark(serial))
+        put("person", person)
+        put("to", to)
+        what()
+    }.run { Moved(long("marked")?.toInt() ?: 0, flag("late")) }
 
     /** Who these faces could be. While it is busy, Studio wants to be asked again with the same ones. Null when it does not know how to tell. */
     fun who(faces: List<Long>, serial: String): Guess? {

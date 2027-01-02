@@ -183,6 +183,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     val sorting = Sorting(home, asking::trouble)
     val stamps = Stamping(home, asking::trouble)
 
+    val naming = Naming(viewModelScope, { act(it) }) { if (it is Page.Group && pages.lastOrNull() is Page.Group) pages[pages.lastIndex] = it else pages += it }
+
     val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 
     val pairState = MutableStateFlow<PairState>(PairState.Idle)
@@ -237,12 +239,13 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** Runs a change on the device and says so when it failed. */
-    fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
-        val link = home.link.value ?: return@launch
+    fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) { act { what(); done } }
+
+    private suspend fun act(what: Actions.() -> Int?) {
+        val link = home.link.value ?: return
         try {
             link.device.wake()
-            link.actions.what()
-            done?.let { _messages.emit(it) }
+            link.actions.what()?.let { _messages.emit(it) }
         } catch (_: DeviceException) {
             _messages.emit(R.string.change_failed)
         }
@@ -277,9 +280,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** Gives faces to somebody, without the photos that are [wrong]. */
-    fun give(faces: List<Long>, name: String, wrong: List<Long>) = change {
-        val left = nameFaces(faces, name, wrong)
-        _messages.tryEmit(if (left == 0) R.string.who_saved else R.string.look_left)
+    fun give(faces: List<Long>, name: String, wrong: List<Long> = emptyList(), back: Page? = null) = naming.give(name, faces, back = back) {
+        if (nameFaces(faces, name, wrong) == 0) R.string.who_saved else R.string.look_left
     }
 
     /** Puts faces aside as unknown or [thrown] away, or offers them again. The device is not told, Studio is. */

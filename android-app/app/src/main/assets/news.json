@@ -1,4 +1,11 @@
 [
+ {"code": 54, "name": "0.52",
+  "cs": ["Obličeje jsou seřazené podle let a u každého je rok fotky.",
+         "Jméno se před uložením potvrzuje a potom jde 10 sekund vrátit.",
+         "Kdo je to? ukazuje u lidí, jak vypadali zhruba ve stejné době, a umí nabídnout návrhy ze Studia."],
+  "en": ["Faces are sorted by years and each one shows the year of its photo.",
+         "A name is confirmed before it is saved and can be undone for 10 seconds.",
+         "Who is this? shows how people looked at about the same time, and can offer suggestions from Studio."]},
  {"code": 53, "name": "0.51",
   "cs": ["Guma umí sama najít razítko telefonu nebo vypálené datum (Najít razítko).",
          "Úklid má nový seznam Razítka ve fotkách, dá se projít po jedné. Ukládá se kopie, originál zůstane.",

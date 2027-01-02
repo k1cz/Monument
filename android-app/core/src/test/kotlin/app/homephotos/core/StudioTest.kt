@@ -331,10 +331,15 @@ class StudioTest {
         fake.call("""{"kinds": {"draw": [1]}, "later": {"draw": [1, 2], "doc": [3], "other": [4]}}""")
         assertEquals(setOf(1L), studio.kinds(false, "serial").run { assertTrue(ready && !busy && !failed); assertEquals(3, unread); of["draw"] })
         assertTrue(studio.kinds(true, "serial").busy)
+        assertEquals(Guess(false, false, emptyList(), emptySet()), studio.who(listOf(5), "serial"))
+        fake.call("""{"who": [{"ready": true, "busy": true, "people": []}, {"ready": true, "busy": false, "people": [{"person": 12, "level": "likely"}, {"person": 7, "level": "maybe"}, {"x": 1}], "odd": [[5, 31, 0], [6]]}]}""")
+        assertTrue(studio.who((1L..500L).toList(), "serial")!!.busy)
+        assertEquals(Guess(true, false, listOf(12L to true, 7L to false), setOf(5L to 31L)), studio.who(listOf(5), "serial"))
         assertEquals(mapOf("draw" to setOf(1L, 2L), "graphic" to emptySet(), "screen" to emptySet(), "doc" to setOf(3L), "blank" to emptySet()), studio.kinds(false, "serial").of)
         assertFailsWith<OtherLibrary> { studio.kinds(true, "other") }
         fake.call("old")
         assertEquals("old", assertFailsWith<KindsFailed> { studio.kinds(true, "serial") }.why)
+        assertEquals(null, studio.who(listOf(5), "serial"))
     }
 
     @Test

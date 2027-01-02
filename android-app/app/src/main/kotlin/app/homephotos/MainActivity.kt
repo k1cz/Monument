@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        model.naming.now()
         (application as HomeApp).watch.stop()
         super.onStop()
     }

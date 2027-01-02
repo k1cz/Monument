@@ -1080,8 +1080,8 @@
         <item quantity="other">The computer has taken %d videos and will replace them one by one.</item>
     </plurals>
     <plurals name="name_text">
-        <item quantity="one">%d face will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>
-        <item quantity="other">%d faces will belong to the person you choose. If they already have a name here, it cannot be taken back at once.</item>
+        <item quantity="one">%d face will belong to the person you choose.</item>
+        <item quantity="other">%d faces will belong to the person you choose.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d item</item>
@@ -1180,4 +1180,30 @@
     <string name="shrink_frames">The check did not find all frames of the original in the smaller video, so it was not uploaded. The original has stayed.</string>
     <string name="shrink_frames_more">Another try usually ends the same.</string>
     <string name="shrink_unlike">The smaller video does not match the original, so it was not uploaded. The original has stayed.</string>
+    <string name="named_undo">Undo</string>
+    <string name="name_ask">Is it %1$s?</string>
+    <string name="name_ask_new">Add %1$s as a new person?</string>
+    <string name="name_known">This is how the Monument knows %1$s from about that time:</string>
+    <string name="name_years">years %1$d to %2$d</string>
+    <string name="name_save">Save</string>
+    <string name="name_after">You can undo it for 10 seconds. After that the name can only be removed from single photos.</string>
+    <string name="name_after_new">You can undo it for 10 seconds. After that the person stays and can be renamed.</string>
+    <string name="year_none">No date</string>
+    <string name="who_hint">Studio thinks it could be</string>
+    <string name="who_likely">likely</string>
+    <string name="who_maybe">maybe</string>
+    <string name="odd_out">Leave them out</string>
+    <string name="odd_look">Look through all faces</string>
+    <plurals name="named">
+        <item quantity="one">%2$s: %1$d face</item>
+        <item quantity="other">%2$s: %1$d faces</item>
+    </plurals>
+    <plurals name="name_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="odd_text">
+        <item quantity="one">Studio thinks that %d photo shows somebody else.</item>
+        <item quantity="other">Studio thinks that %d photos show somebody else.</item>
+    </plurals>
 </resources>

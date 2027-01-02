@@ -558,7 +558,7 @@ private fun LazyListScope.section(title: Int, videos: List<Shrunk>?, top: @Compo
 private fun size(bytes: Long) = Formatter.formatShortFileSize(LocalContext.current, bytes)
 
 @Composable
-fun Small(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+fun Small(text: String, modifier: Modifier = Modifier) = Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 
 @Composable
 private fun Title(text: String) = Text(text, Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)

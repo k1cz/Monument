@@ -134,7 +134,7 @@ class Videos:
             result = {"failed": "copy"}
         if result.get("failed") not in ("copy", "share"):       # ty se zkusi znovu, telefon uz nic neposila
             shutil.rmtree(os.path.dirname(job["path"]), ignore_errors=True)
-        studio_log.note("phone", "file from the phone of {} B: {}".format(job["size"], result.get("failed") or "saved"))
+        studio_log.note("phone", "file from the phone, {} of {} B: {}".format(job["path"].rpartition(".")[2].lower()[:5], job["size"], result.get("failed") or "saved"))
         with self.lock:
             job.update(result)
 

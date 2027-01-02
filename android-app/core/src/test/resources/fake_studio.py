@@ -284,6 +284,14 @@ def kinds(app):
     return {"ready": True, "busy": busy, "error": None, "unread": 3, "todo": "later" in data, "kinds": dict({k: [] for k in pl.photo_kinds.KINDS}, **data.get("kinds", {}))}
 
 
+def who(link, p):
+    """Who the faces could be: {"who": [answers, one for each time it is asked, the last one stays]}."""
+    pl._same_device(link, p)
+    data.setdefault("asked", []).append(p["faces"])
+    return data["who"].pop(0) if len(data["who"]) > 1 else data["who"][0]
+
+
+pl.POSTS["/link/who"] = lambda link, p: who(link, p) if data.get("who") else {"ready": False, "busy": False, "seen": 0, "of": 0, "people": [], "odd": []}
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -311,7 +319,7 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/stamps"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":

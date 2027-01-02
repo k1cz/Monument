@@ -1047,6 +1047,7 @@ class NamingTest : Screens() {
         val catalog by lazy { app.home.link.value!!.catalog }
         fun loose() = catalog.faceWork().loose.values.toList()
         val tile = hasContentDescription("polož", substring = true)
+        fun name(who: String) { wait("Je to $who?"); tap("Uložit") }
         ActivityScenario.launch(MainActivity::class.java).use {
             wait("Lidé")
             tap("Lidé")
@@ -1066,7 +1067,26 @@ class NamingTest : Screens() {
             tap("Pojmenovat…")
             wait("Jméno známého nebo nového")
             window("uj-jmeno")
+            // nothing is saved before it is confirmed, and then it can be taken back
             tap("Alena")
+            wait("Je to Alena?")
+            window("uja-potvrdit")
+            rule.onAllNodesWithText("Zpět").onLast().performClick()
+            rule.waitUntilDoesNotExist(hasText("Je to Alena?"), 10_000)
+            tap("Alena")
+            name("Alena")
+            wait("Alena: 2 obličeje")
+            shot("ujb-vratit", 60)
+            tap("Vrátit")
+            wait("které sem nepatří")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == faces.size }
+            assertEquals(before.size, catalog.groups().size)
+            rule.onAllNodes(tile)[1].performClick()
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].naming.patience = 500 }
+            tap("Pojmenovat…")
+            wait("Jméno známého nebo nového")
+            tap("Alena")
+            name("Alena")
             rule.waitUntil(20_000) { catalog.groups().size == before.size - 1 }
             assertTrue(catalog.people().first { it.name == "Alena" }.count > alena.count)
             assertEquals(listOf(faces[1]), catalog.loose(Loose.REFUSED).map { it.id } - 9003L)
@@ -1158,10 +1178,60 @@ class NamingTest : Screens() {
             tap("Pojmenovat…")
             wait("Jméno známého nebo nového")
             tap("Alena")
+            name("Alena")
             wait("Co s 1 vynechaným obličejem?")
             window("uq-vynechane")
             tap("Zahodit")
             rule.waitUntil(20_000) { catalog.loose(Loose.THROWN).map { f -> f.id } == listOf(single) && (catalog.loose(Loose.FREE) + catalog.loose(Loose.REFUSED)).none { f -> f.id == more } }
+        }
+    }
+}
+
+class SuggestedTest : Screens() {
+    @Test
+    fun `faces are by years, Studio suggests who it is and leaving the app saves the name`() = FakeStudio().use { studio ->
+        // one child in 2016 to 2018, and somebody else in one photo
+        val years = listOf(2016, 2016, 2017, 2018, 2018, 2018)
+        years.forEachIndexed { n, y -> server.call("""["photo", [${760 + n}], {"taken": "$y-07-1$n 18:30:00", "width": 1920, "height": 1080, "filename": "IMG_${760 + n}.jpg"}]""") }
+        server.call("""["person", [90, "Vendula"], {}]""")
+        server.call("""["person", [91, ""], {}]""")
+        server.call("""["photo", [770], {"taken": "2017-03-01 10:00:00", "width": 1920, "height": 1080, "filename": "IMG_770.jpg"}]""")
+        server.call("""["photo", [771], {"taken": "2025-03-01 10:00:00", "width": 1920, "height": 1080, "filename": "IMG_771.jpg"}]""")
+        server.call("""["face", [900, [770, 771], 90, 1], {}]""")
+        years.indices.forEach { n -> server.call("""["face", [${910 + n}, [${760 + n}], 91, 0], {}]""") }
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        studio.call("""{"who": [{"ready": true, "busy": true, "people": []}, {"ready": true, "busy": false, "people": [{"person": 90, "level": "likely"}], "odd": [[915, 765, 0]]}]}""")
+        val catalog = app.home.link.value!!.catalog
+        assertEquals(listOf(770L, 771L), listOf("2017-07-10", "2026-01-01").map { catalog.near(90, java.time.LocalDate.parse(it).toEpochDay() * 86_400)!!.sample.id })
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Group(91, false) }
+            wait("2018, před")
+            wait("2016, před")
+            wait("na 1 fotce někdo jiný")
+            shot("wa-roky", 40)
+            tap("Prohlédnout všechny obličeje")
+            wait("Vybráno 6 z 6")
+            wait("Odškrtnout je")
+            tap("Odškrtnout je")
+            wait("Vybráno 5 z 6")
+            shot("wb-odskrtnuto", 40)
+            tap("Pojmenovat…")
+            wait("Podle Studia by to mohl být")
+            wait("nejspíš · 2017")
+            window("wc-navrh")
+            rule.onNode(hasText("nejspíš", substring = true) and hasClickAction()).performClick()
+            wait("roky 2016 až 2018")
+            window("wd-potvrdit")
+            tap("Uložit")
+            wait("Vendula: 5 obličejů")
+            assertEquals(6, catalog.guesses(91).size)       // nothing is saved yet
+            wait("Co s 1 vynechaným obličejem?")
+            tap("Nabízet dál")
+            it.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            rule.waitUntil(20_000) { catalog.items(Shelf.OfPerson(90)).size == 7 }
+            assertEquals(listOf(915L), catalog.guesses(91).map { f -> f.id })
         }
     }
 }

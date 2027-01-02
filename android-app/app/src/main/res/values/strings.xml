@@ -1373,4 +1373,5 @@
     <string name="groups_hide">Hide (%1$d)</string>
     <string name="groups_hid">Hidden: %1$d. They are among the Unknown.</string>
     <string name="groups_pick">Tick those you do not want to be asked about. The photos stay and you can bring them back from Unknown.</string>
+    <string name="offers_down">Recognizing faces has stopped on the computer.</string>
 </resources>

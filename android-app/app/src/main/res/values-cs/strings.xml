@@ -1463,4 +1463,5 @@
     <string name="groups_hide">Skrýt (%1$d)</string>
     <string name="groups_hid">Skryto: %1$d. Najdeš je v Neznámých.</string>
     <string name="groups_pick">Zaškrtni ty, na které se appka nemá ptát. Fotky zůstanou a z Neznámých jdou vrátit.</string>
+    <string name="offers_down">Rozpoznávání obličejů se na počítači zastavilo.</string>
 </resources>

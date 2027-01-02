@@ -152,14 +152,14 @@ private fun How(model: Model, id: Long, none: Boolean, modifier: Modifier, onAga
                 Small(if (now.of > 0) stringResource(R.string.offers_busy, now.seen, now.of) else stringResource(R.string.offers_asking))
                 if (now.of > 0) LinearProgressIndicator({ (now.seen.toFloat() / now.of).coerceIn(0f, 1f) }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            now.why == "learn" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Small(stringResource(R.string.offers_learn), Modifier.weight(1f))
-                TextButton({ learn = true }) { Text(stringResource(R.string.offers_learn_start)) }
+            now.why == "learn" || now.why == "down" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                val down = now.why == "down"
+                Small(stringResource(if (down) R.string.offers_down else R.string.offers_learn), Modifier.weight(1f))
+                TextButton({ learn = true }) { Text(stringResource(if (down) R.string.try_again else R.string.offers_learn_start)) }
             }
             now.why != null -> Small(stringResource(when (now.why) {
                 "install" -> R.string.offers_install
                 "few" -> R.string.offers_few
-                "down" -> R.string.approve_down
                 else -> R.string.offers_failed
             }))
             none -> Small(stringResource(R.string.offers_none))

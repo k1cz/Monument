@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -191,6 +192,7 @@ fun UploadsScreen(model: Model) = Column {
     val idle by read(model, status.running) { l -> l.backup.rows(State.MISSING) }
     val counts by read(model, p?.done, status.running) { it.backup.counts() }
     Header(stringResource(R.string.uploads), model::back)
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val sending = status.running && !status.paused
     // A run that ended early leaves the rest waiting for the next one.
     val past = p?.queue.orEmpty().take((p?.done ?: 0) + if (sending) 0 else 1)
@@ -223,10 +225,7 @@ fun UploadsScreen(model: Model) = Column {
             }
         }
         section(R.string.failed_list, failed.size)
-        items(failed, key = { it.key }) {
-            FileRow(it.key, it.name, { Text(if (it.why != null) reason(it) else stringResource(it.state.title), color = MaterialTheme.colorScheme.error) },
-                if (it.state == State.FAILED) { { Drop(model, it.key, it.name) } } else null)
-        }
+        failedFiles(model, failed, picked) { picked = it }
         section(R.string.in_queue, waiting.size)
         items(waiting, key = { it.first }) { (key, name, size) ->
             FileRow(key, name, { Text(rows?.get(key)?.takeIf { it.why != null }?.let { reason(it) } ?: size(size)) }) { Drop(model, key, name) }
@@ -236,8 +235,19 @@ fun UploadsScreen(model: Model) = Column {
     }
 }
 
+/** One reason after another. What the device has thrown away on its own is not sent again from here. */
+fun LazyListScope.failedFiles(model: Model, failed: List<BackupRow>, picked: List<String>, onPick: (List<String>) -> Unit) =
+    failed.groupBy { Triple(it.state, it.why, it.detail) }.entries.sortedByDescending { it.value.size }.forEach { (kind, rows) ->
+        val own = kind.first == State.FAILED
+        failures("$kind", rows, { it.key }, picked, onPick, {
+            Text(if (kind.second != null) reason(rows[0]) else stringResource(kind.first.title), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }, true, if (own) { some -> model.sendAgain(some.map { it.key }) } else null, R.string.fail_skip, if (own) { some -> model.drop(some.map { it.key }) } else null, 16.dp) {
+            LowRow(it.name, size(it.size), picture = { PhonePicture(it.key, Modifier.fillMaxSize()) })
+        }
+    }
+
 @Composable
-private fun Drop(model: Model, key: String, name: String) = IconButton({ model.drop(key) }) {
+private fun Drop(model: Model, key: String, name: String) = IconButton({ model.drop(listOf(key)) }) {
     Icon(painterResource(R.drawable.ic_close), stringResource(R.string.queue_drop, name), Modifier.size(20.dp))
 }
 

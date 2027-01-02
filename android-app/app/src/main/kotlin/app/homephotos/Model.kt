@@ -51,6 +51,11 @@ enum class Tab(val title: Int, val icon: Int) {
     BACKUP(R.string.tab_backup, R.drawable.ic_backup),
 }
 
+/** Where one is among [photos]. */
+class Walk(val photos: List<Item>, val at: Int) {
+    val last get() = at == photos.size - 1
+}
+
 /** One step deeper than a tab; the last one is on the screen. */
 sealed interface Page {
     data class Photos(val shelf: Shelf, val title: String) : Page
@@ -74,7 +79,7 @@ sealed interface Page {
     /** Restoring a photo in Studio. */
     data class Repairing(val item: Item) : Page
     /** Changing the look of a photo into a new copy. */
-    data class Retouching(val work: PhotoWork) : Page
+    data class Retouching(val work: PhotoWork, val walk: Walk? = null) : Page
     /** Highlights made by Studio. */
     data object Films : Page
     data class Filming(val from: FilmSource, val title: String, val subtitle: String) : Page
@@ -176,6 +181,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     val filming = Filming(home, viewModelScope, asking::trouble)
 
     val sorting = Sorting(home, asking::trouble)
+    val stamps = Stamping(home, asking::trouble)
 
     val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 
@@ -379,7 +385,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun pause() = viewModelScope.launch(Dispatchers.IO) { home.pause() }
     fun cancelQueue() = viewModelScope.launch(Dispatchers.IO) { home.cancelQueue() }
-    fun drop(key: String) = viewModelScope.launch(Dispatchers.IO) { home.drop(listOf(key)) }
+    fun drop(keys: List<String>) = viewModelScope.launch(Dispatchers.IO) { home.drop(keys) }
 
     /** Picked by hand in a folder of the phone. */
     fun send(files: List<LocalFile>) = viewModelScope.launch(Dispatchers.IO) {
@@ -466,6 +472,17 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun retouch(vararg items: Item) {
         pages += Page.Retouching(PhotoWork(home, viewModelScope, items.toList(), asking::trouble, ::say))
+    }
+
+    /** Goes through photos with a stamp one by one, see [PhotoWork.findStamp]. */
+    fun walk(photos: List<Item>, at: Int) {
+        pages += Page.Retouching(PhotoWork(home, viewModelScope, listOf(photos[at]), asking::trouble, ::say, stamp = true), Walk(photos, at))
+    }
+
+    fun next(walk: Walk) {
+        if ((pages.lastOrNull() as? Page.Retouching)?.walk !== walk) return
+        back()
+        if (walk.last) say(R.string.stamp_end) else walk(walk.photos, walk.at + 1)
     }
 
     // ---- sharing ----

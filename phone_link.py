@@ -30,6 +30,7 @@ import phone_videos
 import photo_repair
 import qr_code
 import qwen_edit
+import stamps
 import tls_cert
 import updates
 import video_compress
@@ -402,7 +403,7 @@ EDIT_TROUBLE = dict(CUTOUT_TROUBLE, **{
     "Model se nepodařilo stáhnout z internetu": "download",
     "Model se nepodařilo stáhnout z internetu. Zkus to znovu, naváže se tam, kde to skončilo.": "download",
 })
-EDIT_STEPS = "load", "cut", "erase", "redraw", "color", "paint"
+EDIT_STEPS = "load", "cut", "erase", "stamps", "redraw", "color", "paint"
 
 
 def _edit(link, p):
@@ -427,6 +428,8 @@ def _edit(link, p):
             return photo_edit.cut(job, p.get("after"))
         if do == "erase":
             return photo_edit.erase(job, p.get("strokes"), p.get("after"))
+        if do == "stamps":
+            return photo_edit.stamps(app, job, p.get("after"))
         if do == "redraw":
             return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"), p.get("model"))
         if do == "color":
@@ -564,6 +567,25 @@ COMPRESS_TROUBLE = {
     "Stažený originál nemá správnou velikost": "silent",
     "Nahrané video se nepodařilo ověřit": "silent",
 }
+# Presnejsi duvod pro appku 0.51 a novejsi, starsi zna jen ty nahore.
+COMPRESS_REASON = {
+    "Původní soubor je useknutý, část videa v něm chybí": "cut",
+    "Program ffmpeg na tomhle videu skončil chybou, originál zůstává": "broken",
+    "Převedené video je poškozené": "broken",
+    "Obraz se převodem pokazil, originál zůstává beze změny": "ruin",
+    "V převedeném videu chybí snímky": "frames",
+    "V převedeném videu chybí zvuk": "unlike",
+    "Převedené video má jinou délku než originál": "unlike",
+    "Převedené video má jiné rozlišení než originál": "unlike",
+    "Převedené video ztratilo HDR": "unlike",
+    "Převedené video ztratilo polohu": "unlike",
+    "Monument velké video po nahrání zahodil, originál zůstal. V Nastavení zapni síťovou složku, přes ni projde.": "folder",
+    "Monument video ze složky QuickImport nezařadil do knihovny": "unfiled",
+}
+
+
+def _compress_reason(text):
+    return next((why for known, why in COMPRESS_REASON.items() if text.startswith(known)), None)
 
 
 def _compress_trouble(text):
@@ -580,7 +602,8 @@ def _compress(link, p):
             st = app.compress_status()
             keep = ("id", "new_id", "name", "state", "size", "new_size", "score", "losses", "lost", "pictures", "halted")
             return dict({k: st[k] for k in ("ffmpeg", "gpu", "resting", "settling", "now", "past")},
-                        jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None) for j in st["jobs"]])
+                        jobs=[dict({k: j.get(k) for k in keep}, error=_compress_trouble(j["error"]) if j.get("error") else None,
+                                   reason=_compress_reason(j["error"]) if j.get("error") else None) for j in st["jobs"]])
         if do == "add":
             ids = _numbers(p.get("ids"))
             if not 0 < len(ids) <= MOST_VIDEOS:
@@ -592,6 +615,12 @@ def _compress(link, p):
             if not 0 < len(ids) <= MOST_VIDEOS:
                 raise LinkError("Špatný počet videí")
             return c.log_videos(ids)
+        if do in ("discard", "retry") and "ids" in p:       # vic najednou; ktere uz je v jinem stavu, se vynecha
+            ids, was = _numbers(p["ids"]), p.get("state")
+            if not 0 < len(ids) <= MOST_VIDEOS or not isinstance(was, str) or not was:
+                raise LinkError("Špatný počet videí")
+            video_compress.action(c, {"action": do, "ids": ids, "state": was})
+            return {}
         cid = _numbers([p.get("id")])[0]
         if do in ("replace", "discard", "retry", "undo", "accept_loss"):
             video_compress.action(c, {"action": do, "ids": [cid]})
@@ -711,9 +740,26 @@ def _kinds(link, p):
             "kinds": {k: v["kinds"][k] for k in photo_kinds.KINDS}}
 
 
+def _stamps(link, p):
+    """Fotky s razitkem telefonu. Ktere ma kopii bez nej nebo razitko neni, se pamatuje tady, aby to telefon i Studio vedely stejne."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if do == "list":
+        if not app.CAT:
+            return {"failed": "empty"}
+        v = stamps.lists(app)
+        return {k: v[k] for k in ("stamps", "stamped", "unread")}
+    if do == "mark" and type(p.get("id")) is int and p.get("as") in ("done", "no"):
+        try:
+            return stamps.mark(app, p["id"], p["as"])
+        except ValueError as e:
+            raise LinkError(str(e)) from None
+    raise LinkError("Neznámá akce")
+
+
 POSTS = {"/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
-         "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
+         "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}

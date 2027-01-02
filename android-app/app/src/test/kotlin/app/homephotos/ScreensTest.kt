@@ -1666,6 +1666,70 @@ class RetouchTest : Screens() {
     }
 }
 
+class StampsTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `photos with a stamp are gone through one by one`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val patch = File.createTempFile("patch", ".png").apply { outputStream().use { Bitmap.createBitmap(200, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val ids = app.home.link.value!!.cleanup.suggestions(null).all.filter { !it.video }.take(3).map { it.id }
+        studio.call("""{"patch": "$patch", "at": [40, 500, 200, 60, 800, 600], "stamps": $ids, "undated": [${ids[1]}],
+            "stamp": {"strokes": [{"r": 0.03, "p": [[0.05, 0.9], [0.3, 0.9]]}], "texts": ["Redmi Note 8 Pro"], "dates": [[1000000000, false]]}}""".replace("\n", " "))
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java] }
+            tap("Alba")
+            wait("Úklid")
+            tap("Úklid")
+            wait("Všechny roky")
+            rule.onNode(hasContentDescription("Co hledat")).performClick()
+            wait("Razítka ve fotkách")
+            tap("Razítka ve fotkách")
+            wait("Projít po jedné (3)")
+            wait("Text ještě není přečtený u fotek: 4")
+            shot("tz-razitka", 20)
+            tap("Projít po jedné (3)")
+            fun page() = model.pages.last() as Page.Retouching
+            val order = page().walk!!.photos.map { p -> p.id }
+            val saved = mutableListOf<Long>()
+            repeat(3) { n ->
+                val work = page().work
+                val id = work.item.id
+                until { work.state.value.run { phase == null && stamp != null || trouble != null } || work.edit.value.patches.isNotEmpty() && work.state.value.phase == null }
+                assertEquals(null, work.state.value.trouble)
+                when (id) {
+                    ids[1] -> {     // the date would be lost, so nothing is erased by itself
+                        until { sees("Monument správné datum téhle fotky nezná") }
+                        assertEquals(1, work.lines.value.size)
+                        shot("tz-razitko-datum", 20)
+                        rule.onNode(hasText("Není to razítko")).performClick()
+                    }
+                    else -> {
+                        until { work.edit.value.patches.size == 1 && sees("Vymazáno") }
+                        if (n == 0) shot("tz-razitko", 20)
+                        rule.onNode(hasText(if (n == 2) "Uložit kopii" else "Uložit kopii a další")).performClick()
+                        saved += id
+                    }
+                }
+                until { model.pages.last() != Page.Retouching(work, null) && (model.pages.last() as? Page.Retouching)?.work !== work }
+            }
+            assertEquals(ids, order)
+            until { studio.call("open") == "0" }
+            saved.forEach { id -> assertTrue(""""$id": "done"""" in studio.call("said")) }
+            assertTrue(""""${ids[1]}": "no"""" in studio.call("said"))
+            wait("Žádná fotka s razítkem nečeká")
+            tap("Ukázat hotové")
+            wait("Tyhle fotky už mají kopii bez razítka")
+        }
+    }
+}
+
 class RetouchStudioTest : Screens() {
     @Before
     fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
@@ -1744,6 +1808,16 @@ class RetouchStudioTest : Screens() {
             wait("Vymazáno")
             assertTrue(""""sent"""" in studio.call("edits"))
             shot("uc-vymazano", 20)
+            studio.call("""{"stamp": {"skip": "foreign"}}""")
+            run("Najít razítko", "Studio hledá razítko")
+            wait("nejspíš chrání cizí práci")
+            studio.call("""{"stamp": {"strokes": [{"r": 0.02, "p": [[0.1, 0.9], [0.3, 0.9]]}], "texts": ["Galaxy S20+"]}}""")
+            run("Najít razítko", "Studio hledá razítko")
+            wait("Našel jsem: Galaxy S20+")
+            shot("uc-razitko", 20)
+            assertEquals(1, work.lines.value.size)
+            rule.onNode(hasText("Zpět o tah")).performScrollTo().performClick()
+            assertEquals(emptyList<Line>(), work.lines.value)
 
             tab("Pozadí")
             run("Najít popředí", "Studio hledá popředí")

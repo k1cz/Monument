@@ -1143,4 +1143,27 @@
     <string name="choose_folders_text">Tick what to back up. Tap a folder to see everything inside.</string>
     <string name="news_show">What is new</string>
     <string name="news_hide">Hide what is new</string>
+    <string name="clean_stamps">Stamps in photos</string>
+    <string name="stamp_find">Find the stamp</string>
+    <string name="stamp_run">Studio is looking for a stamp</string>
+    <string name="stamp_found">Found: %1$s. Check the red area and tap Erase.</string>
+    <string name="stamp_foreign">The photo has a watermark that probably protects someone else\'s work. I do not offer to erase it.</string>
+    <string name="stamp_ai">There is only a label saying the picture was made with AI. I leave that alone.</string>
+    <string name="stamp_none">No phone stamp or date found.</string>
+    <string name="stamp_date">The Monument does not know the right date of this photo. You can take it from the picture.</string>
+    <string name="stamp_use">Use %1$s</string>
+    <string name="stamp_step">%1$d of %2$d. The original stays as it is.</string>
+    <string name="stamp_save">Save the copy</string>
+    <string name="stamp_save_next">Save the copy and go on</string>
+    <string name="stamp_skip">Skip</string>
+    <string name="stamp_no">This is not a stamp</string>
+    <string name="stamp_end">Done, no other photo with a stamp is waiting.</string>
+    <string name="stamps_text">A phone name, a date or an app label that the phone added to the photo. Watermarks of photographers and photo banks are not here.</string>
+    <string name="stamps_done_text">These photos already have a copy without the stamp. The originals are still here, move them to the trash if you do not want them.</string>
+    <string name="stamps_unread">The text of %1$d photos has not been read yet, so stamps in them are not found so far.</string>
+    <string name="stamps_walk">Go through one by one (%1$d)</string>
+    <string name="stamps_finished">Show finished</string>
+    <string name="stamps_back">Back to the waiting ones</string>
+    <string name="stamps_none">No photo with a stamp is waiting.</string>
+    <string name="stamps_none_done">Nothing here yet.</string>
 </resources>

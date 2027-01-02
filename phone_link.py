@@ -30,6 +30,7 @@ import phone_videos
 import photo_repair
 import qr_code
 import qwen_edit
+import stamps
 import tls_cert
 import updates
 import video_compress
@@ -402,7 +403,7 @@ EDIT_TROUBLE = dict(CUTOUT_TROUBLE, **{
     "Model se nepodařilo stáhnout z internetu": "download",
     "Model se nepodařilo stáhnout z internetu. Zkus to znovu, naváže se tam, kde to skončilo.": "download",
 })
-EDIT_STEPS = "load", "cut", "erase", "redraw", "color", "paint"
+EDIT_STEPS = "load", "cut", "erase", "stamps", "redraw", "color", "paint"
 
 
 def _edit(link, p):
@@ -427,6 +428,8 @@ def _edit(link, p):
             return photo_edit.cut(job, p.get("after"))
         if do == "erase":
             return photo_edit.erase(job, p.get("strokes"), p.get("after"))
+        if do == "stamps":
+            return photo_edit.stamps(app, job, p.get("after"))
         if do == "redraw":
             return photo_edit.redraw(job, p.get("text"), p.get("keep"), p.get("after"), p.get("model"))
         if do == "color":
@@ -711,9 +714,26 @@ def _kinds(link, p):
             "kinds": {k: v["kinds"][k] for k in photo_kinds.KINDS}}
 
 
+def _stamps(link, p):
+    """Fotky s razitkem telefonu. Ktere ma kopii bez nej nebo razitko neni, se pamatuje tady, aby to telefon i Studio vedely stejne."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if do == "list":
+        if not app.CAT:
+            return {"failed": "empty"}
+        v = stamps.lists(app)
+        return {k: v[k] for k in ("stamps", "stamped", "unread")}
+    if do == "mark" and type(p.get("id")) is int and p.get("as") in ("done", "no"):
+        try:
+            return stamps.mark(app, p["id"], p["as"])
+        except ValueError as e:
+            raise LinkError(str(e)) from None
+    raise LinkError("Neznámá akce")
+
+
 POSTS = {"/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
-         "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds}
+         "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
 MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}

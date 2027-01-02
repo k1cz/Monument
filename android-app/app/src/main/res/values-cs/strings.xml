@@ -1223,4 +1223,27 @@
     <string name="choose_folders_text">Zaškrtni, co se má zálohovat. Klepnutím na složku uvidíš celý její obsah.</string>
     <string name="news_show">Co je nového</string>
     <string name="news_hide">Skrýt, co je nového</string>
+    <string name="clean_stamps">Razítka ve fotkách</string>
+    <string name="stamp_find">Najít razítko</string>
+    <string name="stamp_run">Studio hledá razítko</string>
+    <string name="stamp_found">Našel jsem: %1$s. Zkontroluj červené místo a klepni na Vymazat.</string>
+    <string name="stamp_foreign">Na fotce je vodoznak, který nejspíš chrání cizí práci. Ten nenabízím.</string>
+    <string name="stamp_ai">Je tu jen popisek, že obrázek upravila AI. Ten nechávám být.</string>
+    <string name="stamp_none">Razítko telefonu ani datum jsem nenašel.</string>
+    <string name="stamp_date">Monument správné datum téhle fotky nezná. Můžeš ho vzít z obrázku.</string>
+    <string name="stamp_use">Použít %1$s</string>
+    <string name="stamp_step">%1$d z %2$d. Originál zůstane beze změny.</string>
+    <string name="stamp_save">Uložit kopii</string>
+    <string name="stamp_save_next">Uložit kopii a další</string>
+    <string name="stamp_skip">Přeskočit</string>
+    <string name="stamp_no">Není to razítko</string>
+    <string name="stamp_end">Hotovo, další fotka s razítkem nečeká.</string>
+    <string name="stamps_text">Název telefonu, datum nebo popisek aplikace, které na fotku přidal telefon. Vodoznaky fotografů a fotobank tu nejsou.</string>
+    <string name="stamps_done_text">Tyhle fotky už mají kopii bez razítka. Originály tu zůstávají, když je nechceš, můžeš je dát do koše.</string>
+    <string name="stamps_unread">Text ještě není přečtený u fotek: %1$d. Razítka na nich zatím chybí.</string>
+    <string name="stamps_walk">Projít po jedné (%1$d)</string>
+    <string name="stamps_finished">Ukázat hotové</string>
+    <string name="stamps_back">Zpátky na čekající</string>
+    <string name="stamps_none">Žádná fotka s razítkem nečeká.</string>
+    <string name="stamps_none_done">Zatím tu nic není.</string>
 </resources>

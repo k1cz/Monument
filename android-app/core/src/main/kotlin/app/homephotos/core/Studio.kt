@@ -56,14 +56,24 @@ class RepairFailed(val why: String) : DeviceException("Repair: $why", 200)
 class EditingFailed(val why: String) : DeviceException("Editing: $why", 200)
 
 /** What Studio can do with an open photo. */
-enum class Step(internal val word: String) { OPEN("load"), FRONT("cut"), ERASE("erase"), WORDS("redraw"), COLORS("color"), PAINT("paint") }
+enum class Step(internal val word: String) { OPEN("load"), FRONT("cut"), ERASE("erase"), STAMP("stamps"), WORDS("redraw"), COLORS("color"), PAINT("paint") }
 
 /** A piece of a photo painted by Studio: where it belongs on the photo of [photoWidth] x [photoHeight] points. [colors] only add color, [paint] is what a real thing was made of. */
 data class Patch(val id: Int, val x: Int, val y: Int, val width: Int, val height: Int, val photoWidth: Int, val photoHeight: Int, val colors: Boolean = false,
                  val paint: List<Line> = emptyList())
 
 /** The [phase] "done" means that the mask or the [patch] is ready. */
-class Edited(val phase: String, val part: Float, val patch: Patch?)
+class Edited(val phase: String, val part: Float, val patch: Patch?, val stamp: Stamp? = null)
+
+/** A stamp that the phone or the camera put on a photo: [lines] cover it, [texts] is what it says. */
+data class Stamp(val lines: List<Line>, val texts: List<String>, /** Why there is nothing to erase: "foreign" is somebody else's watermark, "ai" a label about AI. */ val skip: String?,
+                 /** The days it may say, when the device does not know the right one. */ val days: List<Day>)
+
+/** A wall time; [timed] when the hour is known too. */
+data class Day(val at: Long, val timed: Boolean)
+
+/** Photos with a stamp, those that have a copy without it already and how many Studio has not read yet. */
+data class Stamps(val waiting: Set<Long>, val done: Set<Long>, val unread: Int)
 
 /** The same for highlights. */
 class FilmFailed(val why: String) : DeviceException("Film: $why", 200)
@@ -382,6 +392,13 @@ class Studio(val pairing: StudioPairing) {
     /** Removes what the lines cover and paints there what may be behind it. */
     fun editErase(job: String, lines: List<Line>, after: List<Int>) = start(Step.ERASE, job, after) { strokes(lines) }
 
+    /** Looks for the name of the phone or a date stamped on the photo; the answer are lines for the eraser. */
+    fun editStamp(job: String, after: List<Int>) = try {
+        start(Step.STAMP, job, after)
+    } catch (e: DeviceException) {
+        throw if (e.status == 400) EditingFailed("old") else e
+    }
+
     /** Makes a real thing of what is painted. [words] say what it is, they may be empty. */
     fun editPaint(job: String, lines: List<Line>, words: String, after: List<Int>) = start(Step.PAINT, job, after) {
         strokes(lines)
@@ -423,7 +440,35 @@ class Studio(val pairing: StudioPairing) {
     }.run {
         text("error")?.let { if (text("phase") == "error") throw EditingFailed(it) }
         fun n(key: String) = long(key)?.toInt() ?: 0
-        Edited(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, long("id")?.let { Patch(it.toInt(), n("x"), n("y"), n("w"), n("h"), n("W"), n("H"), step == Step.COLORS) })
+        Edited(text("phase").orEmpty(), (this["part"] as? JsonPrimitive)?.floatOrNull ?: 0f, long("id")?.let { Patch(it.toInt(), n("x"), n("y"), n("w"), n("h"), n("W"), n("H"), step == Step.COLORS) },
+            if (step == Step.STAMP && text("phase") == "done") stamp() else null)
+    }
+
+    private fun JsonObject.stamp(): Stamp {
+        fun pair(v: JsonElement) = (v as? JsonArray)?.takeIf { it.size == 2 }
+        fun number(v: JsonElement) = (v as? JsonPrimitive)?.floatOrNull
+        return Stamp(list("strokes").mapNotNull { l ->
+            val o = l as? JsonObject ?: return@mapNotNull null
+            val points = o.list("p").mapNotNull { p -> pair(p)?.let { (x, y) -> (number(x) ?: return@let null) to (number(y) ?: return@let null) } }
+            Line((o["r"]?.let(::number)) ?: return@mapNotNull null, points.ifEmpty { return@mapNotNull null })
+        }, list("texts").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }, text("skip"),
+            if (!flag("undated")) emptyList() else list("dates").mapNotNull { d ->
+                pair(d)?.let { (at, timed) -> Day((at as? JsonPrimitive)?.longOrNull ?: return@let null, (timed as? JsonPrimitive)?.booleanOrNull == true) }
+            })
+    }
+
+    /** Photos of the library with a stamp, by the texts that Studio has read. It reads nothing from the device. */
+    fun stamps(serial: String): Stamps = task("stamps", "list", ::EditingFailed, client) { put("device", mark(serial)) }.run {
+        fun ids(key: String) = list(key).mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet()
+        Stamps(ids("stamps"), ids("stamped"), long("unread")?.toInt() ?: 0)
+    }
+
+    /** The photo has a copy without the stamp, or ([erased] is false) it is not a stamp. */
+    fun stampMark(photo: Long, erased: Boolean, serial: String) {
+        task("stamps", "mark", ::EditingFailed, client) {
+            photo(photo, serial)
+            put("as", if (erased) "done" else "no")
+        }
     }
 
     /** White is the foreground, turned the way the photo is shown. */

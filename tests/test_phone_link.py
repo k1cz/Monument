@@ -310,6 +310,30 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(self.ask("/link/motion", {"device": device}, key), (200, {"ids": [5, 9]}))
         self.assertEqual(self.ask("/link/motion", {"device": "jiny"}, key)[0], 409)
 
+    def test_phone_goes_through_stamps(self):
+        marked = []
+        def mark(app, cid, what):
+            if cid == 5:
+                raise ValueError("Položka neexistuje")
+            marked.append((cid, what))
+            return {"ok": True}
+        self.patch(pl.stamps, "lists", lambda app: {"stamps": [3, 1], "stamped": [2], "unread": 7, "info": {1: [5, 4, 3]}})
+        self.patch(pl.stamps, "mark", mark)
+        self.app.CAT = None
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        ask = lambda do, **p: self.ask("/link/stamps", dict({"device": device, "do": do}, **p), key)
+        self.assertEqual(ask("list"), (200, {"failed": "empty"}))
+        self.app.CAT = object()
+        self.assertEqual(ask("list"), (200, {"stamps": [3, 1], "stamped": [2], "unread": 7}))
+        self.assertEqual(ask("mark", id=3, **{"as": "done"})[0], 200)
+        self.assertEqual(ask("mark", id=1, **{"as": "no"})[0], 200)
+        for bad in ({"id": 5, "as": "no"}, {"id": "3", "as": "no"}, {"id": 3}, {"id": 3, "as": None}, {"id": True, "as": "no"}):
+            self.assertEqual(ask("mark", **bad)[0], 400, bad)
+        self.assertEqual(ask("delete")[0], 400)
+        self.assertEqual(ask("mark", id=3, device="jiny", **{"as": "no"})[0], 409)
+        self.assertEqual(marked, [(3, "done"), (1, "no")])
+
     def test_phone_learns_what_is_in_the_photos(self):
         pk, started = pl.photo_kinds, []
         seen = {"ready": True, "busy": False, "error": None, "todo": 0, "unread": 2, "rev": 1, "size": {1: 5}, "noface": [1], "stranger": [],

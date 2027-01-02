@@ -178,7 +178,7 @@ private const val THING = 200
 private val COLORS = listOf(Color.White, Color(0xFFE9E4DA), Color(0xFFBFC5CE), Color.Black, Color(0xFF26364D), Color(0xFF7FA8D1), Color(0xFF6F9A7B), Color(0xFFE8C46A), Color(0xFFD98C7A), Color(0xFFB48EAD))
 
 @Composable
-fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize().imePadding()) {
+fun RetouchScreen(model: Model, work: PhotoWork, walk: Walk? = null) = Column(Modifier.fillMaxSize().imePadding()) {
     val item by work.shown.collectAsStateWithLifecycle()
     val lines by work.lines.collectAsStateWithLifecycle()
     var brush by rememberSaveable { mutableIntStateOf(14) }
@@ -187,7 +187,7 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
     var rub by rememberSaveable { mutableStateOf(false) }
     val s by work.state.collectAsStateWithLifecycle()
     val edit by work.edit.collectAsStateWithLifecycle()
-    var part by rememberSaveable { mutableStateOf(Part.LOOK) }
+    var part by rememberSaveable { mutableStateOf(if (walk != null) Part.ERASE else Part.LOOK) }
     var ask by remember { mutableStateOf(false) }
     fun leave() {
         if (work.changed && !s.saving) ask = true else model.back()
@@ -254,12 +254,21 @@ fun RetouchScreen(model: Model, work: PhotoWork) = Column(Modifier.fillMaxSize()
             Part.CUT -> Cutting(work, edit)
             Part.BACK -> if (connected(model)) Background(work, s, edit, brush, { brush = it }, add) { add = it }
             Part.PAINT -> Painting(model, work, s, edit, ink, { ink = it; rub = false }, rub, { rub = it }, brush) { brush = it }
-            Part.ERASE -> if (connected(model)) Eraser(work, s, edit, lines.isNotEmpty(), brush) { brush = it }
+            Part.ERASE -> if (connected(model)) Eraser(model, work, s, edit, lines.isNotEmpty(), brush) { brush = it }
             Part.WORDS -> if (connected(model)) Words(model, work, s, edit, lines.isEmpty())
             Part.COLORS -> if (connected(model)) Colors(work, s, edit, lines.isEmpty())
         }
     }
-    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
+    if (walk != null) Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp), Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.stamp_step, walk.at + 1, walk.photos.size), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Button({ work.save(toDevice = true) { model.next(walk) } }, Modifier.fillMaxWidth(), !work.same(edit) && s.phase == null && lines.isEmpty()) {
+            Text(stringResource(if (walk.last) R.string.stamp_save else R.string.stamp_save_next))
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            TextButton({ model.next(walk) }, enabled = !s.saving) { Text(stringResource(R.string.stamp_skip)) }
+            TextButton({ work.noStamp { model.next(walk) } }, enabled = !s.saving) { Text(stringResource(R.string.stamp_no)) }
+        }
+    } else Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
         val ready = !work.same(edit) && s.phase == null && lines.isEmpty()
         val local = work.items.any { it.local != null } || edit.behind == Behind.CUT
         if (!local) Button({ work.save(toDevice = true) }, Modifier.weight(1f), ready) { Text(stringResource(R.string.retouch_to_device), maxLines = 1) }
@@ -700,10 +709,21 @@ private fun Mixing(ink: String, onDismiss: () -> Unit, onInk: (String) -> Unit) 
 }
 
 @Composable
-private fun Eraser(work: PhotoWork, s: Retouched, edit: Retouch, painted: Boolean, brush: Int, onBrush: (Int) -> Unit) {
-    Hint(R.string.eraser_text)
+private fun Eraser(model: Model, work: PhotoWork, s: Retouched, edit: Retouch, painted: Boolean, brush: Int, onBrush: (Int) -> Unit) {
+    val found = s.stamp
+    if (found == null) Hint(R.string.eraser_text)
+    else Text(if (found.lines.isNotEmpty()) stringResource(R.string.stamp_found, found.texts.joinToString(", "))
+        else stringResource(when (found.skip) { "foreign" -> R.string.stamp_foreign; "ai" -> R.string.stamp_ai; else -> R.string.stamp_none }),
+        Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+    if (s.days.isNotEmpty() && work.item.local == null) {
+        Hint(R.string.stamp_date)
+        Buttons {
+            s.days.forEach { d -> OutlinedButton({ model.editor.redate(mapOf(work.item.id to d.at)); work.dated() }, enabled = s.phase == null) { Text(stringResource(R.string.stamp_use, day(d.at, d.timed))) } }
+        }
+    }
     Buttons {
         Button(work::erase, enabled = painted && s.phase == null) { Text(stringResource(R.string.eraser_go)) }
+        OutlinedButton({ work.findStamp() }, enabled = s.phase == null) { Text(stringResource(R.string.stamp_find)) }
         OutlinedButton(work::unpaint, enabled = painted && s.phase == null) { Text(stringResource(R.string.line_back)) }
         Unpatch(work, s, edit)
     }

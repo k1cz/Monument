@@ -52,12 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.homephotos.core.Cleanup
 import app.homephotos.core.DeviceException
+import app.homephotos.core.EditingFailed
 import app.homephotos.core.Item
 import app.homephotos.core.Kinds
 import app.homephotos.core.KindsFailed
 import app.homephotos.core.Shelf
 import app.homephotos.core.ShrinkPast
 import app.homephotos.core.Sign
+import app.homephotos.core.Stamps
 import app.homephotos.core.Suggestions
 import coil3.SingletonImageLoader
 import java.time.LocalDateTime
@@ -119,7 +121,7 @@ class Comparing(private val home: Home, private val scope: CoroutineScope, priva
 }
 
 private enum class Sort(val title: Int) {
-    COPIES(R.string.clean_copies), KINDS(R.string.clean_kinds), SERIES(R.string.clean_series), BLURRY(R.string.clean_blurry), SHOTS(R.string.clean_shots), VIDEOS(R.string.clean_videos);
+    COPIES(R.string.clean_copies), KINDS(R.string.clean_kinds), SERIES(R.string.clean_series), BLURRY(R.string.clean_blurry), SHOTS(R.string.clean_shots), VIDEOS(R.string.clean_videos), STAMPS(R.string.clean_stamps);
 
     val compares get() = this == COPIES || this == SERIES || this == BLURRY
     val groups get() = this == COPIES || this == SERIES
@@ -146,6 +148,22 @@ class Sorting(private val home: Home, private val trouble: (DeviceException) -> 
             }
             start = false
             delay(1500)
+        }
+    }
+}
+
+/** Photos with a stamp of a phone; Studio is asked while the list is on the screen. */
+class Stamping(private val home: Home, private val trouble: (DeviceException) -> StudioTrouble) {
+    data class State(val stamps: Stamps? = null, val trouble: Int? = null)
+    private val _state = MutableStateFlow(State())
+    val state = _state.asStateFlow()
+
+    suspend fun load() {
+        val studio = home.studio.value ?: return
+        try {
+            _state.value = State(withContext(Dispatchers.IO) { studio.stamps(home.pairing?.who?.serial.orEmpty()) })
+        } catch (e: DeviceException) {
+            _state.update { it.copy(trouble = if (e is EditingFailed) (if (e.why == "old") R.string.shrink_old else R.string.studio_failed) else trouble(e).text) }
         }
     }
 }
@@ -179,7 +197,7 @@ private fun Suggestions.of(kind: Sort): List<Group> = when (kind) {
     Sort.BLURRY -> listOf(Group(blurry, emptySet(), false))
     Sort.SHOTS -> listOf(Group(screenshots, emptySet(), false))
     Sort.VIDEOS -> listOf(Group(videos, emptySet(), false))
-    Sort.KINDS -> listOf(Group(all, emptySet(), false))
+    Sort.KINDS, Sort.STAMPS -> listOf(Group(all, emptySet(), false))
 }
 
 /** Leaves only items that [which] wants. A group stays whole and goes by the photo that is to be kept. */
@@ -214,11 +232,15 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val smaller = remember(found, kind, past) { if (kind == Sort.VIDEOS) found?.videos.orEmpty().count(::done) else 0 }
     val seen by model.sorting.state.collectAsStateWithLifecycle()
     if (kind == Sort.KINDS && studio != null) LaunchedEffect(studio) { model.sorting.load() }
+    val stamps by model.stamps.state.collectAsStateWithLifecycle()
+    var finished by rememberSaveable { mutableStateOf(false) }
+    if (kind == Sort.STAMPS && studio != null) LaunchedEffect(studio) { model.stamps.load() }
     val sought = what ?: if (studio != null) What.DRAWN else What.WHATSAPP
     /** Everything but the month. */
-    val offered = remember(found, kind, past, small, sought, whom, seen, likeness, medium) {
+    val offered = remember(found, kind, past, small, sought, whom, seen, likeness, medium, stamps, finished) {
         val all = found?.of(kind).orEmpty()
         when (kind) {
+            Sort.STAMPS -> stamps.stamps?.run { if (finished) done else waiting }.orEmpty().let { ids -> all.only(kind) { it.id in ids } }
             Sort.VIDEOS -> all.only(kind) { small || !done(it) }
             Sort.COPIES -> all.filter { likeness.has(it.same) && medium.has(it.items[0]) }
             Sort.KINDS -> if (sought == What.ANY && whom == Whom.ANYONE) emptyList() else all.only(kind) { found!!.shows(it, sought, seen.kinds) && found!!.shows(it, whom) }
@@ -236,7 +258,7 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     // everything is in sight: a row that scrolls to the side hides what does not fit
     FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
         fun count(items: List<Item>) = "${items.size} · ${size(items.map { it.id })}"
-        Choice(R.string.clean_what, stringResource(kind.title), true, { Sort.entries.map { Option(it, stringResource(it.title)) } }) { kind = it; picked = emptyList() }
+        Choice(R.string.clean_what, stringResource(kind.title), true, { Sort.entries.filter { it != Sort.STAMPS || studio != null }.map { Option(it, stringResource(it.title)) } }) { kind = it; picked = emptyList() }
         @Composable
         fun named(y: Int?) = if (y == null) stringResource(R.string.all_years) else if (y == Cleanup.UNDATED) stringResource(R.string.no_date) else "$y"
         Choice(R.string.year, named(year), year != null, { (listOf(null) + years.orEmpty()).map { Option(it, named(it)) } }) {
@@ -295,9 +317,13 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
             TextButton({ small = !small }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (small) R.string.shrink_hide else R.string.shrink_show, smaller)) }
         }
         if (kind == Sort.KINDS) item { KindNotes(sought, whom, seen) }
+        if (kind == Sort.STAMPS) item {
+            StampNotes(stamps, finished, { finished = !finished; picked = emptyList() }, groups.flatMap { it.items }.size) { model.walk(groups.flatMap { it.items }, 0) }
+        }
         val filtered = month != null || kind == Sort.VIDEOS && maker != null || kind == Sort.COPIES && (likeness != Likeness.ALL || medium != Medium.ANY)
-        if (groups.isEmpty()) item {
-            Text(stringResource(if (kind == Sort.KINDS && sought == What.ANY && whom == Whom.ANYONE) R.string.kinds_choose
+        if (groups.isEmpty() && (kind != Sort.STAMPS || stamps.stamps != null)) item {
+            Text(stringResource(if (kind == Sort.STAMPS) (if (finished) R.string.stamps_none_done else R.string.stamps_none)
+                else if (kind == Sort.KINDS && sought == What.ANY && whom == Whom.ANYONE) R.string.kinds_choose
                 else if (kind == Sort.KINDS || filtered && f.of(kind).any { it.items.isNotEmpty() }) R.string.kinds_none
                 else if (kind.compares && f.compared == 0 && f.comparable > 0) R.string.not_compared else R.string.nothing_to_clean),
                 Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
@@ -322,7 +348,10 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                     row.forEach { i ->
                         Candidate(model, i, size(listOf(i.id)), keep = i.id == id && g.worse.isNotEmpty(), on = i.id in shown,
                             if (kind == Sort.VIDEOS) shrinkPast(i.name, past[i.id], false) else null, done(i), Modifier.weight(1f),
-                            { model.pages += Page.Viewer(g.items, g.items.indexOf(i), Shelf.Library) }) {
+                            {
+                                if (kind == Sort.STAMPS && !finished) model.walk(g.items, g.items.indexOf(i))
+                                else model.pages += Page.Viewer(g.items, g.items.indexOf(i), Shelf.Library)
+                            }) {
                             picked = if (i.id in picked) picked - i.id else picked + i.id
                         }
                     }
@@ -352,6 +381,10 @@ fun CleanupScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         picked = emptyList()
     }
 }
+
+@Composable
+fun day(at: Long, timed: Boolean) = if (timed) day(at) else LocalDateTime.ofEpochSecond(at, 0, ZoneOffset.UTC)
+    .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale()))
 
 @Composable
 private fun day(shot: Long) = LocalDateTime.ofEpochSecond(shot, 0, ZoneOffset.UTC)
@@ -405,6 +438,22 @@ private fun KindNotes(what: What, whom: Whom, seen: Sorting.State) = Column(Modi
         note(stringResource(R.string.kinds_guess))
     } else if (what == What.WHATSAPP) note(stringResource(R.string.kinds_whatsapp))
     if (whom != Whom.ANYONE) note(stringResource(R.string.kinds_nobody))
+}
+
+@Composable
+private fun StampNotes(state: Stamping.State, finished: Boolean, onFinished: () -> Unit, count: Int, onWalk: () -> Unit) = Column(Modifier.padding(16.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
+    @Composable
+    fun note(text: String, bad: Boolean = false) = Text(text, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    note(stringResource(if (finished) R.string.stamps_done_text else R.string.stamps_text))
+    state.trouble?.let { note(stringResource(it), true) }
+    val all = state.stamps
+    if (all == null) {
+        if (state.trouble == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        return@Column
+    }
+    if (all.unread > 0) note(stringResource(R.string.stamps_unread, all.unread))
+    if (!finished && count > 0) Button(onWalk) { Text(stringResource(R.string.stamps_walk, count)) }
+    if (finished || all.done.isNotEmpty()) TextButton(onFinished) { Text(stringResource(if (finished) R.string.stamps_back else R.string.stamps_finished)) }
 }
 
 @Composable

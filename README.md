@@ -424,6 +424,7 @@ the fine texture and grain are then copied from similar places of the same photo
 are replaced. With too little free memory on the graphics card it runs on the processor.
 Stamps in the library are found from the text that content search has already read (`stamps.py`), so the device is not asked for anything.
 Their exact place is read from the opened photo with the same text recognition (`stamp_find.py`). What you decided is kept in the git-ignored `stamps.json`.
+The Android app has both too; computing and the list stay in Studio (`/link/edit`, `/link/stamps`).
 Editing by text uses [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0, 16 GB with its language model,
 downloaded from huggingface.co on first use, SHA-256 checked, an interrupted download continues). The weights stay in RAM and go to the card one block at
 a time, so the card does not need room for the whole model. Large intermediate results are computed in strips that wait in RAM, so about 3 GB free on the card is enough. With less, a smaller picture is drawn (1 or 0.6 megapixels) and Studio says so. It takes about 14 GB of RAM and one to two minutes per edit on an RTX 5060. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer

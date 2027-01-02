@@ -4179,7 +4179,7 @@ const EN={
 'Monument k ní nemá náhled':'the Monument has no thumbnail for it','náhled nejde přečíst':'the thumbnail cannot be read',
 'Porovnání je hotové. Nešlo porovnat: {0}.':'Comparison finished. Could not compare: {0}.','Zařízení neodpovědělo, příště se to zkusí znovu.':'The device did not answer, they will be tried again next time.',
 'Pozor, z některých skupin nezůstane žádná fotka (počet skupin: {0}).':'Careful: some groups will have no photo left (groups: {0}).',
-'Hledám, co by šlo uklidit':'Looking for things to clean up','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Žádné další video, které by se vyplatilo zmenšit.':'No other video worth compressing.','Nic k uklizení.':'Nothing to clean up.',
+'Hledám, co by šlo uklidit':'Looking for things to clean up','Hledání se nepovedlo.':'The search failed.','Žádné snímky obrazovky.':'No screenshots.','Žádná videa.':'No videos.','Žádné další video, které by se vyplatilo zmenšit.':'No other video worth compressing.','Nic k uklizení.':'Nothing to clean up.',
 'Nejdřív je potřeba fotky porovnat. Spustíš to tlačítkem Porovnat fotky.':'The photos have to be compared first. Start it with the Compare photos button.',
 'Porovnáno {0} z {1}':'Compared {0} of {1}','zbývá asi {0} min':'about {0} min left','Pozastavit':'Pause','Porovnat fotky':'Compare photos','Pokračovat':'Continue',
 'Zařízení přestalo posílat náhledy. Porovnávání zkus spustit později.':'The device stopped sending thumbnails. Try comparing again later.',
@@ -4421,7 +4421,7 @@ function route(){
   if(!both&&!KEEPF)F=noFilter();
   if(!both){HITS=FOUND=null;$('#q').value='';qSeq++;}
   KEEPF=false;cvClose();ROUTE={v,id:id?+id:null};clearSel();PICKP=null;
-  if(v==='cleanup'&&CLEAN&&CLEAN.rev!==REV)cleanLoad();
+  if(v==='cleanup'){CERR=false;if(CLEAN&&CLEAN.rev!==REV)cleanLoad();}
   if(v==='best')window.bestStale?.();
   render();$('#photos').scrollTop=0;$('#page').scrollTop=0;
 }
@@ -4551,7 +4551,9 @@ function layout(){
     i=j;
   }
   cv.style.height=y+90+'px';
-  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.',best:window.bestEmpty?.()}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));cv.append(d);}
+  if(!LIST.length){const d=document.createElement('div');d.className='empty';d.textContent=t(HITS?'Nic takového v knihovně není. Zkus jiné slovo nebo jen rok.':{album:PREF.user&&album(ROUTE.id)?.ids.length?'Od tohohle uživatele tu nic není.':'Album je prázdné. Vyber fotky v knihovně a dej „Do alba“.',favorites:'Zatím žádné oblíbené.',trash:foreignView()?'Studio ukazuje jen tvůj koš. Koš jiného uživatele je vidět jen z jeho účtu.':'Koš je prázdný.',cleanup:foreignView()?'Uklízet jde jen vlastní fotky. Přepni nahoře v menu na sebe.':cleanEmpty(),memories:'V tyhle dny se v minulých letech nefotilo.',best:window.bestEmpty?.()}[filterCount()?'':ROUTE.v]||(PREF.user&&!filterCount()&&!PREF.fType?'Od tohohle uživatele tu nic není.':'Filtru nic neodpovídá.'));
+    if(ROUTE.v==='cleanup'&&CERR&&!foreignView()){d.textContent=t('Hledání se nepovedlo.');d.append(document.createElement('br'),button('Zkusit znovu',()=>{CERR=false;render();}));}
+    cv.append(d);}
   yearsBar();draw();
 }
 function rowAt(y){let lo=0,hi=ROWS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ROWS[m].y<=y)lo=m;else hi=m-1;}return lo;}
@@ -5002,19 +5004,19 @@ function pickAlbum(ids){
 /* ---- uklid ---- */
 /* Vyuziva mrizku knihovny: skupina podobnych fotek je v ni misto dne, vybrane fotky jdou do kose. */
 const CTABS=[['copies','Téměř stejné'],['kinds','Malůvky, WhatsApp, bez lidí'],['series','Série'],['blurry','Rozmazané'],['shots','Snímky obrazovky'],['videos','Největší videa'],['stamps','Razítka ve fotkách'],['bad','Nešlo porovnat']];
-let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false;
+let CLEAN=null,CGROUP=new Map(),CSCAN=null,CLOAD=false,CERR=false;    // CERR: hledani spadlo, dalsi pokus spousti az clovek
 const cleanTab=()=>CTABS[ROUTE.id||0]?.[0]||'copies';
 const inKinds=()=>ROUTE.v==='cleanup'&&cleanTab()==='kinds',sizeKey=()=>inKinds()?'kSize':'fSize'; // o malovance rozhoduje clovek podle nahledu, tam jsou proto velke
 const cleanGroups=()=>CLEAN&&['copies','series'].includes(cleanTab())?CLEAN[cleanTab()]:null;
 const mb=n=>n>=1073741824?(n/1073741824).toLocaleString(LOC,{maximumFractionDigits:1})+' GB':(n/1048576).toLocaleString(LOC,{maximumFractionDigits:n<10485760?1:0})+' MB';
 const cleanBytes=ids=>ids.reduce((sum,i)=>sum+(CLEAN.info[i]?.[0]||0),0);
 async function cleanLoad(){
-  if(CLOAD)return;CLOAD=true;
-  try{CLEAN=await api('/api/cleanup');if(!CLEAN.copies)CLEAN=null;}catch(e){fail(e);}
-  CLOAD=false;if(ROUTE.v==='cleanup'&&CLEAN){render();cvSync();}
+  if(CLOAD)return;CLOAD=true;CERR=false;
+  try{CLEAN=await api('/api/cleanup');if(!CLEAN.copies)CLEAN=null;}catch(e){CERR=!CLEAN;fail(e);}
+  CLOAD=false;if(ROUTE.v==='cleanup'&&(CLEAN||CERR)){render();cvSync();}
 }
 function cleanList(){
-  if(!CLEAN){cleanLoad();return [];}
+  if(!CLEAN){if(!CERR)cleanLoad();return [];}
   const g=cleanGroups();CGROUP=new Map();
   if(g)g.forEach((x,n)=>x.ids.forEach(i=>CGROUP.set(i,n)));
   // skupina patri cela do mesice navrzene fotky, takze ji obdobi nikdy nerozdeli

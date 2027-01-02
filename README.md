@@ -18,7 +18,7 @@ No cloud. No accounts. No dependencies — **Python standard library only** (con
 *Library timeline, the offline map, albums, and the full‑screen viewer. (Screenshots use made‑up demo data — your real photos never leave your device.)*
 
 ## Features
-The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, best of the year, highlights),
+The left menu has ten items. Pages that belong together share one and switch by tabs: **Memories** (on this day, best of the year, highlights, photo book),
 **Clean-up** (what to clean up, to approve, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
 (PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
 
@@ -183,6 +183,12 @@ The left menu has ten items. Pages that belong together share one and switch by 
   pictures and files whose name says another year are left out (favorites stay). Replace or remove what you do not like, add photos
   from anywhere with *To best of the year*, then make an album, a collage or a highlight video from it. Nothing is written to the
   Monument until you create the album; your changes are kept on this PC in the git‑ignored `best.json`
+- **Photo book** – *Photo book* on the best of a year, an album, a person, a trip or selected photos lays them out on pages with a
+  title page, chapters by day, month or year and captions with the date, place and people's ages. Click a photo to replace, remove
+  or swap it, drag to move the crop, change the layout or the text, undo any step. The result is a PDF for a print shop (A4 or
+  square, 300 dpi where the photo allows it, optional 3 mm bleed). Photos that fill a large part of a page are read as originals, in small parts
+  with breaks; for smaller ones the screen size is enough. Books stay on this PC in the git‑ignored `books.json`, nothing is
+  written to the Monument
 - **Highlights** – one click on a trip, album, person or a whole year makes a video: the app picks good photos and short
   video clips (favorites, people, sharpness, every day represented, no near-identical shots), you can swap any of them,
   add a title and your own music, and get a 1080p MP4 in a folder on the PC. Needs [ffmpeg](https://ffmpeg.org); on Windows
@@ -478,7 +484,7 @@ processor. The model cards do not name the training photos, so check that before
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
 (photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `people_match.py` + `people_match_page.py` + `people_worker.py` (suggesting who it is), `people_births.py` + `people_ages.py` + `people_ages_page.py` (birthdays, age, all faces of a person, face check), `thumb_fill.py` + `thumb_fill_page.py` (filling in thumbnails), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
-`highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `motion.py` (the file formats) +
+`highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `photo_book.py` + `photo_book_page.py` + `pdf_write.py` (photo book), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).
 
 Image sizes the device knows: `tn`, `fs` (screen size, playable MP4 for videos) and `orig`.

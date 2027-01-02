@@ -10,7 +10,7 @@ Nova fronta: pridat funkci do READ a popisek do work_page.py.
 """
 import time
 
-import ai_search, backup_check, copy_to_me, file_fix, motion_store, night, people_match, phone_videos, photo_edit, photo_kinds, photo_repair, photo_turns
+import ai_search, backup_check, copy_to_me, file_fix, motion_store, night, people_match, photo_book, phone_videos, photo_edit, photo_kinds, photo_repair, photo_turns
 import studio_log, thumb_fill, updates
 import video_compress as vc
 
@@ -174,6 +174,9 @@ def once(app):
         yield line("repair", True, part=r["part"] or None, off=r["phase"] != "load" or None)
     if photo_edit.cutting():
         yield line("edit", True, off=True)
+    b = photo_book.making()
+    if b:
+        yield line("book", True, part=b["done"] / b["total"], done=b["done"], total=b["total"])
     if photo_kinds._job["proc"]:
         yield line("kinds", True, off=True)
     who = people_match.MATCHER

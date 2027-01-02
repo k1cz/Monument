@@ -28,7 +28,7 @@ QUIET = 60              # jak dlouho smi prihlasene spojeni mlcet (s)
 MOST_UNKNOWN = 1 << 16  # kolik se od neprihlaseneho docte, nez se spojeni zavre
 VPN = [ipaddress.ip_network("100.64.0.0/10")]           # adresy, ktere rozdava treba Tailscale
 ONLY_HERE = {"/api/scan", "/api/raw", "/api/share", "/api/phones", "/api/phones_code", "/api/phone_code",
-             "/api/web", "/api/web_code", "/api/export_open", "/api/film_open", "/api/collage_open"}
+             "/api/web", "/api/web_code", "/api/export_open", "/api/film_open", "/api/collage_open", "/api/book_open"}
 ONLY_HERE_POST = ONLY_HERE | {"/api/config"}        # cteni nastaveni klic nevraci
 
 

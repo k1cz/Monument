@@ -22,6 +22,7 @@ import app_apk
 import approve
 import backup_check
 import best_year
+import photo_book
 import date_finder
 import ffmpeg_tool
 import highlights
@@ -848,6 +849,33 @@ def _best(link, p):
     return {k: v[k] for k in ("year", "ids", "count", "videos", "edited", "of", "fresh") if k in v}
 
 
+def _books(link, p):
+    """Fotoknihy ve Studiu: seznam, zalozeni z vybranych fotek, pridani dalsich a hotove PDF. Stranky se upravuji ve Studiu."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if not app.CAT or app.NEEDS_FULL:
+        return {"failed": "empty"}
+    try:
+        if do == "list":
+            return {"books": [dict({k: b[k] for k in ("id", "title", "sub", "pages", "photos", "cover", "at")},
+                                   pdf=b["made"]["size"] if b["made"] and b["made"]["here"] else None, old=bool(b["made"] and b["made"]["old"])) for b in photo_book.brief(app)]}
+        if do == "new":
+            return photo_book.create(app, {k: p[k] for k in ("ids", "title", "count", "person", "format", "density", "lang") if k in p})
+        if do == "add":
+            return {"added": photo_book.add(app, {"book": p.get("id"), "ids": p.get("ids")})["added"]}
+        if do == "pdf":
+            path, start = photo_book.pdf_of(p.get("id")), p.get("from", 0)
+            size = os.path.getsize(path)
+            if p.get("size") != size:           # mezitim vzniklo nove PDF
+                return {"failed": "changed"}
+            if type(start) is not int or not 0 <= start < size:
+                raise LinkError("Neplatná pozice")
+            return File(path, start, size, "application/pdf")
+    except (photo_book.BookError, app.OpError) as e:
+        raise LinkError(str(e)) from e
+    raise LinkError("Neznámá akce")
+
+
 def _approve(link, p):
     """Jasne navrhy data a otoceni, po jednom. Zapis je stejny jako ve Studiu, i s jeho pojistkami a vracenim."""
     _same_device(link, p)
@@ -932,12 +960,12 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/books": _books, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/books": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 # telefon jen na upravy: vlastni fotka z telefonu a nova verze appky

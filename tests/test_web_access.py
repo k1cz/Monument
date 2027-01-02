@@ -162,7 +162,7 @@ class WebAccessTest(unittest.TestCase):
     def test_every_blocked_address_exists(self):
         """Kdyby se adresa ve Studiu prejmenovala, zakaz by prestal platit potichu."""
         root, code = os.path.dirname(os.path.abspath(wa.__file__)), ""
-        for name in ("monument_studio.py", "phone_link.py", "updates.py", "collage.py"):
+        for name in ("monument_studio.py", "phone_link.py", "updates.py", "collage.py", "photo_book.py"):
             with open(os.path.join(root, name), encoding="utf-8") as f:
                 code += f.read()
         for path in wa.ONLY_HERE_POST - {"/api/web", "/api/web_code"}:

@@ -163,6 +163,12 @@ data class Kinds(val ready: Boolean, val busy: Boolean, val failed: Boolean, val
 /** The same for sorting by content. */
 class KindsFailed(val why: String) : DeviceException("Kinds: $why", 200)
 
+/**
+ * Who the faces could be, the best first, with whether it is likely. [odd] are photos of some of the faces (face to photo) with somebody else than the
+ * first person. Only a hint: nothing is ever named by it without the user.
+ */
+data class Guess(val ready: Boolean, val busy: Boolean, val people: List<Pair<Long, Boolean>>, val odd: Set<Pair<Long, Long>>)
+
 /** How the Monument is, as Studio sees it: it stops asking a device that is silent or has lost its [storage]. */
 data class Health(val well: Boolean, val storage: Boolean = false)
 
@@ -651,6 +657,23 @@ class Studio(val pairing: StudioPairing) {
             Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
     }
 
+    /** Who these faces could be. While it is busy, Studio wants to be asked again with the same ones. Null when it does not know how to tell. */
+    fun who(faces: List<Long>, serial: String): Guess? {
+        val r = try {
+            ask("who") {
+                put("device", mark(serial))
+                put("faces", numbers(faces.take(MOST_FACES)))
+            }
+        } catch (e: DeviceException) {
+            if (e.status == 404) return null
+            throw e
+        }
+        fun rows(key: String) = (r[key] as? JsonArray).orEmpty()
+        return Guess(r.flag("ready"), r.flag("busy"),
+            rows("people").mapNotNull { it as? JsonObject }.mapNotNull { p -> p.long("person")?.let { it to (p.text("level") == "likely") } }.take(3),
+            rows("odd").mapNotNull { o -> (o as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull }?.takeIf { it.size >= 2 }?.let { it[0] to it[1] } }.toSet())
+    }
+
     // ---- files that do not go to the device from the phone; Studio sends them the way that is set there ----
     /**
      * Sends the file to the computer, goes on where it ended the last time, and waits until the device lists it. [progress] counts what
@@ -815,6 +838,7 @@ class Studio(val pairing: StudioPairing) {
 
     companion object {
         private const val MOST_SMALL = 200
+        private const val MOST_FACES = 400
         const val HELLO = "link/hello"
         private const val MOST_TRIPS = 300      // so many surely fit in what Studio reads
 

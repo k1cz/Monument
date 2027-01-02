@@ -343,6 +343,17 @@ class Catalog(internal val db: Db, private val clid: String) {
     fun places(faces: Collection<Long>): List<Face> = if (faces.isEmpty()) emptyList() else
         shown(spots("g.id IN (${faces.joinToString()})").distinctBy { it.face to it.photo }.map { it to 1 }).sortedWith(compareBy({ -(it.sample.shot ?: 0) }, { it.sample.id }))
 
+    /** A face that is surely the person's, from about the time of [shot]: children change quickly. Of more faces from one time the largest. */
+    fun near(person: Long, shot: Long?): Face? {
+        val at = db.query("SELECT fc.content_id, c.shot, fc.width*fc.height FROM c_face g JOIN c_facecontent fc ON fc.face_id=+g.id JOIN c_content c ON c.id=fc.content_id " +
+            "AND c.type>0 AND c.deleted_at IS NULL WHERE g.person_id=? AND g.status=1 AND (? IS NULL OR c.shot IS NOT NULL) ORDER BY ABS(COALESCE(c.shot-?,0)), c.edited LIMIT 30", person, shot, shot) {
+            Triple(it.long(0)!!, it.long(1), it.double(2) ?: 0.0)
+        }
+        fun away(t: Long?) = if (t == null || shot == null) 0L else Math.abs(t - shot)
+        val photo = at.filter { away(it.second) <= away(at[0].second) + 60 * 86_400L }.maxByOrNull { it.third }?.first ?: return null
+        return shown(spots("g.person_id=? AND g.status=1 AND fc.content_id=?", person, photo).take(1).map { it to 1 }).firstOrNull()
+    }
+
     private class Spot(val face: Long, val photo: Long, val x: Double, val y: Double, val width: Double, val height: Double, val edited: Boolean)
 
     private fun spots(where: String, vararg args: Any?): List<Spot> =

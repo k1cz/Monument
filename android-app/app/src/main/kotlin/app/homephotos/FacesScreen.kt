@@ -406,7 +406,7 @@ private fun NameSheet(model: Model, faces: List<Face>, photos: Int, onDismiss: (
 @Composable
 private fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, onFlip: () -> Unit) {
     val name = pluralStringResource(R.plurals.items, face.count, face.count)
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onLongClick = onHold, onClick = onFlip).semantics { contentDescription = name; selected = on }) {
         FacePicture(model, face, Modifier.fillMaxSize())
         @Composable

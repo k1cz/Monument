@@ -32,6 +32,7 @@ import motion_store
 import night
 import backup_check
 import best_year
+import photo_book
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
@@ -3266,7 +3267,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.close_connection = True
 
-    def _file(self, path):
+    def _file(self, path, kind=None):
         """Posle fotku nebo video z pocitace po castech; Range kvuli pretaceni videa."""
         with open(path, "rb") as f:
             size = os.fstat(f.fileno()).st_size
@@ -3275,7 +3276,7 @@ class Handler(BaseHTTPRequestHandler):
             if m and a > b:
                 return self._send(416, b"", "text/plain", {"Content-Range": "bytes */{}".format(size)})
             self.send_response(206 if m else 200)
-            self.send_header("Content-Type", MIME[path.rsplit(".", 1)[-1].lower()])
+            self.send_header("Content-Type", kind or MIME[path.rsplit(".", 1)[-1].lower()])
             self.send_header("Content-Length", str(b - a + 1))
             self.send_header("Accept-Ranges", "bytes")
             if m:
@@ -3424,6 +3425,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, share_read.view(CONFIG))
         if p == "/best.js":
             return self._send(200, best_year.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/book.js":
+            return self._send(200, photo_book.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/api/book_photofile":
+            return self._send(*photo_book.photo(sys.modules[__name__], q, self._gone))
+        if p == "/api/book_file":
+            return self._file(photo_book.pdf_of(int(q["id"])), "application/pdf")
         if p == "/who.js":
             return self._send(200, people_match_page.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/ages.js":
@@ -3518,6 +3525,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, photo_edit.save(sys.modules[__name__], q, body))
         if u.path == "/api/edit_layer":     # telo je primo preostrena fotka
             return self._send(200, photo_edit.layer(urllib.parse.parse_qs(u.query).get("job", [""])[0], body))
+        if u.path == "/api/book_page":      # telo je hotova stranka fotoknihy
+            return self._send(200, photo_book.page({k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}, body))
         self._post(self.path, json.loads(body.decode("utf-8") or "{}"))
 
     def _post(self, p, payload):
@@ -3619,7 +3628,7 @@ class Handler(BaseHTTPRequestHandler):
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
                 or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
-                or people_ages.post(app, p, payload)
+                or people_ages.post(app, p, payload) or photo_book.post(app, p, payload)
                 or thumb_fill.post(app, p, payload))
         if done:
             return self._send(200, done)
@@ -4465,7 +4474,7 @@ addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();
 $('#back').onclick=()=>{location.hash=ROUTE.v==='faces'?'person/'+ROUTE.id:{person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
 const SECTIONS={people:[['people','Lidé'],['facecheck','Kontrola obličejů']],
-  memories:[['memories','V tento den'],['best','Nejlepší roku'],['films','Sestřihy']],
+  memories:[['memories','V tento den'],['best','Nejlepší roku'],['films','Sestřihy'],['book','Fotokniha']],
   cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
   backup:[['backup','Záloha z PC'],['copies','Kopie ke mně'],['copycheck','Kontrola záloh']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
@@ -4510,11 +4519,11 @@ function render(){
     if(v==='best')window.bestPage?.();
     if(v==='trash')trashActions();
     if(isPhotos()&&!['trash','map','cleanup'].includes(v))$('#actions').prepend(iconBtn(button('',()=>slideshow(0)),'play','Promítat'));
-    if(isPhotos()&&!['trash','map','cleanup','library','best'].includes(v)){filmAction();collageAction();}
+    if(isPhotos()&&!['trash','map','cleanup','library','best'].includes(v)){filmAction();collageAction();window.bookAction?.();}
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({book:()=>window.bookPage?.(),faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -4997,6 +5006,7 @@ function selChanged(){
     if(!['best','cleanup'].includes(ROUTE.v))window.bestBar?.(bar,ids);
     bar.append(button('Export',()=>exportDlg(ids)));
     if(ids.length>1)bar.append(button('Koláž / GIF',()=>collageDlg({ids,exact:true})));
+    if(window.bookDlg)bar.append(button('Do fotoknihy',()=>bookDlg({ids,exact:true})));
     const pics=ids.filter(i=>BYID.has(i)&&!BYID.get(i).v);
     if(window.editMany&&pics.length)bar.append(button('Upravit',()=>editMany(pics)));
     const vids=ids.filter(i=>BYID.get(i)?.v&&BYID.get(i).u===CAT.me);
@@ -6303,6 +6313,7 @@ if(LANG==='en'){
 <script src="/ages.js" onerror="LOST=true"></script>
 <script src="/thumbs.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
+<script src="/book.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
 </html>"""

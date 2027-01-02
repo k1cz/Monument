@@ -36,7 +36,7 @@ window.bestPage=()=>{
   const have=bSeen().length,lock=b=>{b.disabled=bBusy;return b;};
   lock(sel('Kolik toho vybrat',[...new Set([30,60,100,200,300,BEST.count])].sort((a,b)=>a-b),BEST.count,count=>bestDo({do:'set',count})));
   const box=(key,label)=>{const l=document.createElement('label'),i=document.createElement('input');l.className='check';i.type='checkbox';i.checked=BEST[key];i.onchange=()=>bestDo({do:'set',[key]:i.checked});lock(i);l.append(i,' ',Object.assign(document.createElement('span'),{textContent:t(label)}));act.append(l);};
-  act.append(lock(button('Vytvořit album',bestAlbum,'acc')),lock(button('Sestřih',()=>filmDlg({ids:bSeen(),exact:true},tf('Nejlepší z roku {0}',y),''))),lock(button('Koláž / GIF',()=>collageDlg({ids:bSeen(),title:String(y)}))));
+  act.append(lock(button('Vytvořit album',bestAlbum,'acc')),lock(button('Sestřih',()=>filmDlg({ids:bSeen(),exact:true},tf('Nejlepší z roku {0}',y),''))),lock(button('Koláž / GIF',()=>collageDlg({ids:bSeen(),title:String(y)}))),lock(button('Fotokniha',()=>bookDlg({ids:bSeen(),title:String(y),exact:true}))));
   box('videos','I videa');if(CAT.items.some(i=>i.u!==CAT.me))box('others','I fotky ostatních');
   if(BEST.edited&&have<BEST.count&&have<BEST.of)act.append(lock(button(tf('Doplnit do {0}',num(BEST.count)),async()=>{const d=await bestDo({do:'set'});if(d&&d.ids.length<=have)toast('Další vhodné už tu nejsou, výběr je kratší.');})));
   if(BEST.edited)act.append(lock(button('Navrhnout znovu',()=>ask(t('Navrhnout výběr znovu?'),tf('Tvoje úpravy výběru za rok {0} se zahodí. Fotky, alba ani hotová videa se nezmění.',y),t('Navrhnout znovu'),()=>bestDo({do:'reset'})),'ghost')));

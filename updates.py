@@ -17,6 +17,7 @@ import threading
 import time
 
 import ai_search
+import photo_book
 import photo_edit
 import photo_repair
 import photo_turns
@@ -82,6 +83,8 @@ def long_jobs():
         out.append("repair")
     if photo_edit.cutting():
         out.append("edit")
+    if photo_book.making():
+        out.append("book")
     turner = _turner()
     if films.setup["running"] or _app.FFMPEG_JOB.get("running") or turner and turner.heif["busy"]:
         out.append("install")

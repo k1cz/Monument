@@ -24,6 +24,7 @@ import backup_check
 import best_year
 import date_finder
 import ffmpeg_tool
+import find_people
 import highlights
 import motion_store
 import people_ages
@@ -275,6 +276,40 @@ def _find(link, p):
 def _look(link, p):
     hits = ai_search.find_look(_query(p), str(p.get("lang") or "")[:5])
     return {"hits": [h for h in hits if h[1] >= ai_search.LOOK_FLOOR][:MOST_HITS]}
+
+
+ASK_PART = ("kind", "at", "word", "ids", "alts", "not", "guess", "from", "to", "of", "n", "months", "days", "name", "value", "people", "unborn")
+
+
+def _ask(link, p):
+    """Hledani vetou (viz find_people.py): do "find" vrati hned, jak Studio dotaz pochopilo a co odpovida, do "look" pozdeji podobu obrazu.
+
+    Cisla znaku v "at" a "word" jsou kodove body Unicode v dotazu "q" z odpovedi. Prazdne "parts" = hledat postaru pres /link/find."""
+    _same_device(link, p)
+    q, do, app = _query(p), p.get("do"), link.app
+    if not app.CAT or app.NEEDS_FULL:
+        return {"failed": "empty"}
+    if do == "look":
+        return find_people.look(app, q, str(p.get("lang") or "")[:5])
+    if do != "find":
+        raise LinkError("Neznámá akce")
+    v = find_people.find(app, q)
+    out = {k: v[k] for k in ("q", "content", "hints", "ids", "named", "rule") if k in v}
+    out["parts"] = [{k: x[k] for k in ASK_PART if k in x} for x in v["parts"]]
+    if "text" in v:         # precteny text zustava v pocitaci
+        out.update(text=[{"id": r["id"]} for r in v["text"]], speech=[{"id": r["id"], "t": r["t"]} for r in v["speech"]])
+    return out
+
+
+def _nicks(link, p):
+    """Prezdivky lidi (radky [osoba, [prezdivky], cas]): vezme ty z telefonu a vrati vsechny, novejsi plati."""
+    mine, rows = _same_device(link, p), p.get("nicks")
+    if not isinstance(rows, list):
+        raise LinkError("Chybí seznam")
+    try:
+        return {"device": mine, "nicks": find_people.share(link.app, rows)}
+    except find_people.FindError as e:
+        raise LinkError(str(e)) from e
 
 
 def _same_device(link, p):
@@ -932,12 +967,12 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/ask": _ask, "/link/nicks": _nicks, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/nicks": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 # telefon jen na upravy: vlastni fotka z telefonu a nova verze appky

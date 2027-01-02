@@ -27,6 +27,7 @@ import ffmpeg_tool
 import collage
 import copy_to_me
 import file_fix
+import find_people
 import highlights
 import motion_store
 import night
@@ -2069,7 +2070,8 @@ def run_op(p):
                 people_marks.move(sys.modules[__name__], pids, left[0])
                 people_hidden.move(sys.modules[__name__], pids, left[0])
                 people_births.move(sys.modules[__name__], pids, left[0])
-        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError) as e:
+                find_people.move(sys.modules[__name__], pids, left[0])
+        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError, find_people.FindError) as e:
             out["warning"] = str(e)
     if p["op"] == "person_merge":
         # Kterou z osob zarizeni nechalo, neni zdokumentovane: pripadne vrat vybrane jmeno
@@ -3480,7 +3482,7 @@ class Handler(BaseHTTPRequestHandler):
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
             or night.get(p) or work.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q) \
-            or backup_check.get(app, p, q) or thumb_fill.get(app, p)
+            or backup_check.get(app, p, q) or thumb_fill.get(app, p) or find_people.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
         if found:
@@ -3621,7 +3623,7 @@ class Handler(BaseHTTPRequestHandler):
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
                 or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
                 or people_ages.post(app, p, payload) or photo_rule.post(app, p, payload)
-                or thumb_fill.post(app, p, payload))
+                or thumb_fill.post(app, p, payload) or find_people.post(app, p, payload))
         if done:
             return self._send(200, done)
         return self._send(404, {"error": "Nenalezeno"})
@@ -4494,7 +4496,7 @@ function render(){
   $('#photos').hidden=!ph||map;$('#page').hidden=!!ph;$('#tools').hidden=!ph;$('#years').hidden=!ph||map;$('#map').hidden=!ph||!map;
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';if(v==='best')$('#fGroup').hidden=true;$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
   $('#fSize').value=PREF[sizeKey()];$('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
-  if(!ph)$('#chips').hidden=$('#filt').hidden=true;
+  if(!ph)$('#chips').hidden=$('#filt').hidden=true;window.findBar?.();
   window.offersPage?.();
   $('#back').hidden=!['faces','album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
@@ -4608,7 +4610,7 @@ function loadImgs(){document.querySelectorAll('#canvas img[data-src]').forEach(m
 function rowEl(r){
   const d=document.createElement('div');d.style.top=r.y+'px';
   if(r.head){
-    d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>${ROUTE.v==='person'?window.ageHtml?.(ROUTE.id,r.s)||'':''}`;
+    d.className='gh';d.innerHTML=`${esc(r.head)} <span>${num(r.b-r.a)}</span>${ROUTE.v==='person'?window.ageHtml?.(ROUTE.id,r.s)||'':window.findAge?.(r.s)||''}`;
     if(cleanPick(d,r))return d;
     const all0=LIST.slice(r.a,r.b),pick=inKinds()?all0.filter(i=>!i.fav&&!INALB.has(i.id)):notMine(all0);if(!pick.length)return d;
     d.append(button(!inKinds()&&pick.length<all0.length?'Vybrat nezkopírované':'Vybrat vše',()=>{const ids=pick.map(i=>i.id),all=ids.every(i=>SEL.has(i));ids.forEach(i=>all?SEL.delete(i):SEL.add(i));selChanged();}));
@@ -6193,7 +6195,7 @@ async function refresh(){
   userSwitch();
   TRIPS=null;OF=new Map();c.people.forEach(p=>p.ids.forEach(i=>OF.has(i)?OF.get(i).push(p.id):OF.set(i,[p.id])));
   INALB=new Set(c.albums.flatMap(a=>a.ids));
-  if(HITS&&$('#q').value.trim())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
+  if(HITS&&$('#q').value.trim()&&!window.findAgain?.())try{HITS=new Set((await api('/api/search?q='+encodeURIComponent($('#q').value.trim()))).ids);}catch(e){}
   SEL.forEach(i=>{if(!BYID.has(i)&&!TRASH.some(t=>t.id===i))SEL.delete(i);});
   if(first||isPhotos()||['albums','deletedalbums','people','trips'].includes(ROUTE.v)){const sc=$('#photos').scrollTop,pg=$('#page').scrollTop;render();$('#photos').scrollTop=sc;$('#page').scrollTop=pg;selChanged();}
   cvSync();window.apSeen?.();window.agesSeen?.();
@@ -6302,6 +6304,7 @@ if(LANG==='en'){
 <script src="/kinds.js" onerror="LOST=true"></script>
 <script src="/who.js" onerror="LOST=true"></script>
 <script src="/ages.js" onerror="LOST=true"></script>
+<script src="/find.js" onerror="LOST=true"></script>
 <script src="/thumbs.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>

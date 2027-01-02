@@ -28,6 +28,7 @@ _lock = threading.RLock()
 _index = {"proc": None, "stages": {}, "error": None, "again": 0, "left": None, "key": None}
 _look = {"proc": None, "n": 0, "used": 0.0, "answers": {}, "ready": False, "error": None}
 _look_cond = threading.Condition()
+_look_pipe = threading.Lock()       # dotazy modelu se nesmi promichat
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS done(cid INTEGER, kind TEXT, ver TEXT, ok INTEGER, tries INTEGER, PRIMARY KEY(cid, kind));
@@ -263,10 +264,10 @@ def look_start():
     threading.Thread(target=follow, daemon=True).start()
 
 
-def find_look(q, lang="", timeout=90):
-    """[[id, shoda, cas], ...] od nejlepsi shody; poprve chvili trva, nez se model nacte."""
+def find_look(q, lang="", timeout=90, ids=None):
+    """[[id, shoda, cas], ...] od nejlepsi shody; poprve chvili trva, nez se model nacte. S ids jen z techhle polozek."""
     q = split_years(q)[0]
-    if not re.search(r"[^\W\d_]{2}", q):
+    if not re.search(r"[^\W\d_]{2}", q) or ids is not None and not ids:
         return []
     look_start()
     end = time.time() + timeout
@@ -276,9 +277,16 @@ def find_look(q, lang="", timeout=90):
             return []
         while not _look["ready"] and _look["proc"] is proc and time.time() < end:
             _look_cond.wait(1)
+        if not _look["ready"]:
+            raise RuntimeError(_look["error"] or "Hledání popisem neodpovědělo")
         _look["n"] += 1
         n = _look["n"]
-        _tell(proc, json.dumps({"n": n, "q": q, "lang": lang}))
+    ask = {"n": n, "q": q, "lang": lang}
+    if ids is not None:
+        ask["ids"] = sorted(ids)
+    with _look_pipe:        # mimo _look_cond: dlouhy seznam muze v roure cekat a odpovedi by nemel kdo cist
+        _tell(proc, json.dumps(ask))
+    with _look_cond:
         while n not in _look["answers"] and _look["proc"] is proc and time.time() < end:
             _look_cond.wait(1)
         m = _look["answers"].pop(n, None)

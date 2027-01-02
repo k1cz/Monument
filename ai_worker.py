@@ -559,8 +559,8 @@ class Vectors:
             self.cid = np.concatenate([self.cid, np.array([r[1] for r in rows], "int64")])
             self.t = np.concatenate([self.t, np.array([r[2] for r in rows], "float32")])
 
-    def best(self, q, limit=3000):
-        """[[id, shoda, cas], ...] od nejlepsiho; z videa jen jeho nejlepsi snimek.
+    def best(self, q, limit=3000, ids=None):
+        """[[id, shoda, cas], ...] od nejlepsiho; z videa jen jeho nejlepsi snimek. S ids jen z techhle polozek.
 
         Shoda je pocet smerodatnych odchylek nad prumerem knihovny: samotna podobnost ma pro kazdy dotaz jiny
         zaklad a mezi dotazy se neda srovnavat.
@@ -570,7 +570,11 @@ class Vectors:
             return []
         s = self.m @ q
         s = (s - s.mean()) / max(float(s.std()), 1e-6)
-        order = self.np.argsort(-s)[:limit * 4]
+        if ids is None:
+            order = self.np.argsort(-s)[:limit * 4]
+        else:       # meritko shody zustava z cele knihovny
+            mine = self.np.flatnonzero(self.np.isin(self.cid, self.np.array(ids, "int64")))
+            order = mine[self.np.argsort(-s[mine])]
         seen, out = set(), []
         for i in order:
             c = int(self.cid[i])
@@ -618,7 +622,7 @@ def look():
         try:
             if req.get("lang") == "cs" and czech is None:
                 czech = Czech()
-            say(n=req["n"], hits=vec.best(query_vector(net, czech if req.get("lang") == "cs" else None, req["q"])))
+            say(n=req["n"], hits=vec.best(query_vector(net, czech if req.get("lang") == "cs" else None, req["q"]), ids=req.get("ids")))
         except Exception as e:
             say(n=req["n"], error=str(e))
 

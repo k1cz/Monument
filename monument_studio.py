@@ -3803,7 +3803,7 @@ dialog input[type=range]{accent-color:var(--acc)}
 .stage .blur{position:absolute;inset:0;margin:auto;height:100%;filter:blur(8px);opacity:.6}
 .stage>button{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:46px;padding:0;border-radius:50%;font-size:24px;background:#0008;border-color:transparent;z-index:2}
 #vPrev{left:12px}#vNext{right:12px}
-/* informace pod fotkou: pevna vyska a pevna mista, aby pri listovani nic neskakalo a hodnoty sly porovnat */
+/* informace u fotky (na vysku pod ni, na sirku vpravo, viz orientation nize): pevna velikost a pevna mista, aby pri listovani nic neskakalo a hodnoty sly porovnat */
 #vInfo{height:186px;flex:none;overflow:auto;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:24px}
 #vInfo[hidden]{display:none}
 #vInfo dl{margin:0}#vInfo dt{color:var(--dim);font-size:12px}#vInfo dd{margin:1px 0 0;overflow-wrap:anywhere}
@@ -3948,6 +3948,13 @@ input::placeholder{color:#7f8798}
   .selbar{bottom:48px;width:calc(100% - 16px);max-width:none}
   #viewer .vtop{flex-wrap:wrap;gap:0;padding:4px 6px}#viewer .vtop .sp{order:1;flex:0 0 100%}#viewer .vtop .sp~button{order:2;flex:1;justify-content:center;padding:9px 0}
   #vTitle{flex:1;min-width:0}#vPos{padding-right:8px}.stage>button{width:40px;height:40px}#vPrev{left:4px}#vNext{right:4px}
+}
+/* na sirku jsou informace ve sloupci vpravo, aby fotka mela celou vysku; az za 760px, aby platily i pro mobil nalezato */
+@media(orientation:landscape){
+  #viewer .vbody{flex-direction:row}
+  #vInfo{width:clamp(210px,26vw,360px);height:auto;border-top:0;border-left:1px solid var(--line);flex-direction:column;gap:12px}
+  .vfacts,.vmore{flex:none;overflow:visible}.vfacts dl{grid-template-columns:minmax(0,1fr)}
+  .vpin{flex-wrap:wrap}.vpin span{white-space:normal;overflow-wrap:anywhere}
 }
 /* bez mysi neni jak na neco najet, proto je videt hned */
 @media(hover:none){#years button,#years .yms button{flex-shrink:0;flex-basis:26px;padding:0 6px}.cell .chk,.gh button{opacity:1}.cell .chk::before{content:"";position:absolute;inset:-9px}.cell:hover img.ld,.tile:hover .ph img{transform:none}}

@@ -11,7 +11,7 @@ Nova fronta: pridat funkci do READ a popisek do work_page.py.
 import time
 
 import ai_search, backup_check, copy_to_me, file_fix, motion_store, night, people_match, phone_videos, photo_edit, photo_kinds, photo_repair, photo_turns
-import studio_log, updates
+import studio_log, thumb_fill, updates
 import video_compress as vc
 
 ALIVE = 30              # hledani pohyblivych fotek nema rozdelanou polozku, pracuje, kdyz nejakou v teto dobe (s) dokoncilo
@@ -139,6 +139,15 @@ def motions(app):
         yield line("motion", run, left=len(m.queue), reason=why(app, "motion", app.may_start(m.asked), m.resting))
 
 
+def thumbs(app):
+    f = thumb_fill.FILL
+    if f and f.on:
+        run = f.running()
+        sleeps = f.night and not night.free()
+        yield line("thumbs", run, part=f.done / f.total if f.total else None, done=f.done if f.total else None, total=f.total or None, left=len(f.queue) or None,
+                   eta=f.pace and f.pace * len(f.queue) or None, reason=("night", night.NIGHT.s["from"]) if sleeps else why(app, "thumbs", app.may_start(f.asked), f.resting))
+
+
 def check(app):
     c = backup_check.CHECKER
     for one in list(c.copies) if c else ():
@@ -179,7 +188,7 @@ def once(app):
         yield line("install", True, off=True)
 
 
-READ = (once, phone, compress, turns, fixes, copies, backup, scan, index, check, motions)
+READ = (once, phone, compress, turns, fixes, copies, backup, scan, index, check, motions, thumbs)
 
 
 def brief(app):

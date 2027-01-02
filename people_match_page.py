@@ -132,7 +132,7 @@ function draw(){
   if(d.busy)last.push(d.of?tf('Studio se učí obličeje: {0} z {1}. Nabídka se průběžně doplňuje.',num(d.seen),num(d.of)):fs.length?'':tf('Studio hledá další obličeje, které patří k {0}…',name()));
   else if(!fs.length&&!d.why)last.push(tf('Další volné obličeje, které patří k {0}, teď nevidím.',name()));
   if(!d.busy&&d.missing)last.push(tf('U {0} obličejů to nejde poznat, protože jejich náhled v počítači ještě není.',num(d.missing)));
-  if(last.some(Boolean)){const p=say(last.filter(Boolean).join(' '));p.style.marginTop=fs.length?'10px':'';box.append(p);}
+  if(last.some(Boolean)){const p=say(last.filter(Boolean).join(' '));if(!d.busy&&d.missing){const a=document.createElement('a');a.href='#people';a.textContent=t('Doplnit náhledy');p.append(' ',a);}p.style.marginTop=fs.length?'10px':'';box.append(p);}
   placeCrops(box);box.scrollTop=top;[...box.querySelectorAll('.faces')].forEach((x,n)=>x.scrollTop=tops[n]||0);
 }
 /* Potvrzeni ceka WAIT sekund, aby slo vratit: Monument pridani najednou vratit neumi. */

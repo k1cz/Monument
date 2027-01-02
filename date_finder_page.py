@@ -12,6 +12,7 @@ Object.assign(EN,{
 'Nejspíš z akce {0}. Přesný čas se z podobných fotek poznat nedá, nastav ho ručně podle fotek z téže doby.':'Probably from the event of {0}. Similar photos do not tell the exact time, set it by hand using photos from the same time.','Akci ani čas se nepodařilo spolehlivě poznat.':'Neither the event nor the time could be recognized reliably.',
 'Nejspíš {0}':'Probably {0}','Jen zhruba: {0}':'Only roughly: {0}','Název souborů říká {0}.':'The file names say {0}.',
 'Odhad vychází z toho, {0}. Podobně určené období sedělo ve zkoušce asi v 9 případech z 10.':'The estimate is based on {0}. Periods found this way were right in about 9 of 10 trials.','Odhad vychází z toho, {0}. Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.':'The estimate is based on {0}. Periods this wide were right in about 8 of 10 trials.',
+'Takové období sedělo ve zkoušce asi v 9 případech z 10.':'Such periods were right in about 9 of 10 trials.','Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.':'Periods this wide were right in about 8 of 10 trials.',
 'kdy jsou vyfocení stejní lidé':'when the same people were photographed','kdy vznikly podobné fotky':'when similar photos were taken','kdy se fotilo stejným fotoaparátem':'when the same camera was used','co se nahrálo těsně před sérií a po ní':'what was uploaded just before and after the series','jaký den je v názvu souborů':'the day in the file names',
 'Fotky s datem, o které se odhad opírá':'Dated photos behind the estimate','stejní lidé':'same people','podobná fotka':'similar photo','nahráno vedle':'uploaded next to it',
 'Zkontrolovat':'Check','Nastavit ručně':'Set by hand','i s druhou kopií {0}':'{0} with the second copy','{0} h {1} min':'{0} h {1} min',
@@ -43,13 +44,21 @@ const dSpan=s=>s<3600?tf('{0} min',Math.round(s/60)):tf('{0} h {1} min',Math.flo
 const DBY={person:'kdy jsou vyfocení stejní lidé',look:'kdy vznikly podobné fotky',camera:'kdy se fotilo stejným fotoaparátem',beside:'co se nahrálo těsně před sérií a po ní',name:'jaký den je v názvu souborů'};
 const DREF={person:'stejní lidé',look:'podobná fotka',beside:'nahráno vedle'};
 /* Jen priblizne obdobi: jak je jiste, z ceho vyslo a fotky s datem, o ktere se opira. */
-function dPeriodText(p){
+function dPeriodParts(p){
   const fmt=(s,o)=>new Date(s*1000).toLocaleDateString(LOC,{timeZone:'UTC',...o}),months=p.end-p.start<730*86400;
   const part=s=>fmt(s,months?{month:'long',year:'numeric'}:{year:'numeric'}),a=part(p.start),b=part(p.end),span=a===b?a:tf('{0} až {1}',a,b);
-  const by=new Intl.ListFormat(LOC).format(Object.keys(DBY).filter(k=>p.by.includes(k)).map(k=>t(DBY[k])));
-  return [`<p${p.sure?'':' class="warn"'}><b>${esc(tf(p.sure?'Nejspíš {0}':'Jen zhruba: {0}',span))}</b>${p.named?' '+esc(tf('Název souborů říká {0}.',fmt(Date.UTC(2000,p.named[0]-1,p.named[1])/1000,{day:'numeric',month:'long'}))):''}</p>`,
+  return {head:tf(p.sure?'Nejspíš {0}':'Jen zhruba: {0}',span),name:p.named?tf('Název souborů říká {0}.',fmt(Date.UTC(2000,p.named[0]-1,p.named[1])/1000,{day:'numeric',month:'long'})):''};
+}
+function dPeriodText(p){
+  const {head,name}=dPeriodParts(p),by=new Intl.ListFormat(LOC).format(Object.keys(DBY).filter(k=>p.by.includes(k)).map(k=>t(DBY[k])));
+  return [`<p${p.sure?'':' class="warn"'}><b>${esc(head)}</b>${name?' '+esc(name):''}</p>`,
     `<p class="muted">${esc(tf(p.sure?'Odhad vychází z toho, {0}. Podobně určené období sedělo ve zkoušce asi v 9 případech z 10.':'Odhad vychází z toho, {0}. Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.',by))}</p>`,
-    p.refs.length?`<p class="muted" style="margin:0">${t('Fotky s datem, o které se odhad opírá')}:</p><div class="row">${p.refs.map(r=>`<figure><img alt="" ${dSrcOf(r.id)}><figcaption>${fmt(r.s,{dateStyle:'medium'})}<br>${t(DREF[r.why])}</figcaption></figure>`).join('')}</div>`:''];
+    p.refs.length?`<p class="muted" style="margin:0">${t('Fotky s datem, o které se odhad opírá')}:</p><div class="row">${p.refs.map(r=>`<figure><img alt="" ${dSrcOf(r.id)}><figcaption>${new Date(r.s*1000).toLocaleDateString(LOC,{timeZone:'UTC',dateStyle:'medium'})}<br>${t(DREF[r.why])}</figcaption></figure>`).join('')}</div>`:''];
+}
+/* Totez pro okno serie: co predvyplnit, nebo z jakych roku vybrat. */
+function dGuess(p){
+  const {head,name}=dPeriodParts(p);
+  return {s:p.guess,days:p.guess==null?p.days:[],text:[head+'.',name,t(p.sure?'Takové období sedělo ve zkoušce asi v 9 případech z 10.':'Takhle široké období sedělo ve zkoušce asi v 8 případech z 10.')].filter(Boolean).join(' ')};
 }
 function dSeriesText(g,r){
   const text=[],at=r.pins.map(p=>p.s);
@@ -77,7 +86,7 @@ function dSeries(list){
     c.className='card dser';c.dataset.key=g.key;
     c.innerHTML=`<h3>${items(g.count)}${extra?` <span class="muted">(${tf('i s druhou kopií {0}',num(n))})</span>`:''}</h3><p class="muted" style="overflow-wrap:anywhere">${esc(tf('{0} až {1}',name(g.ids[0]),name(g.ids[n-1])))} · ${t(DWHY[g.why])}</p><div class="row">${some.map(i=>`<img alt="" ${dSrcOf(i)}>`).join('')}</div><div class="say" aria-live="polite"><p class="muted">${t('Čeká na hledání')}</p></div><div class="opts" style="margin:0"></div>`;
     const say=c.querySelector('.say'),bar=c.querySelector('.opts');
-    const open=r=>seriesDlg(g.ids,{ids:g.ids,pins:r?.pins,day:r?.day??r?.period?.near,clock:g.clock,done:()=>dNext([])});
+    const open=r=>seriesDlg(g.ids,{ids:g.ids,pins:r?.pins,day:r?.day??r?.period?.near,guess:r?.period&&dGuess(r.period),clock:g.clock,done:()=>dNext([])});
     const act=r=>{
       const b=button(t(r?.pins?.length?'Zkontrolovat':'Nastavit ručně'),()=>open(r),r?.pins?.length?'acc':'');
       const k=button(t(g.why==='none'?'Nechat bez data':'Datum je správně'),async()=>{

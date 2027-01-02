@@ -182,6 +182,8 @@ class FinderTest(unittest.TestCase):
         self.assertTrue(p["sure"] and self.inside(p, "2006-10-20 12:00:00"))
         self.assertLess(p["end"] - p["start"], 70 * pd.DAY)
         self.assertEqual(p["by"], ["beside"])
+        self.assertTrue(p["start"] <= p["guess"] <= p["end"] and p["guess"] % pd.DAY == pd.DAY // 2)
+        self.assertEqual(p["days"], [])
         self.assertTrue(p["refs"] and all(p["start"] <= x["s"] <= p["end"] for x in p["refs"]))
         self.assertEqual(self.writes(), [])
 
@@ -207,6 +209,13 @@ class FinderTest(unittest.TestCase):
         self.index()
         p = df.propose(ms, 90000)["period"]
         self.assertEqual((p["named"], p["by"]), ((3, 8), ["name", "person"]))
+        self.assertIsNone(p["guess"])                       # rok vybere clovek
+        self.assertGreater(len(p["days"]), 1)
+        self.assertTrue(all(ms.time.gmtime(s)[1:4] == (3, 8, 12) and p["start"] <= s <= p["end"] for s in p["days"]))
+
+    def test_named_day_in_the_years_of_the_period(self):
+        days = dp._named_days((2, 29), at("2003-01-01 00:00:00"), at("2008-02-28 00:00:00"))
+        self.assertEqual(days, [at("2004-02-29 12:00:00")])
 
     def test_no_clue_means_no_period(self):
         self.library()

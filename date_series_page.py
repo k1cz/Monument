@@ -14,6 +14,7 @@ Object.assign(EN,{
 'Datum se mění v Monumentu. Vrátit ho jde hned nebo později v {0}, do souborů ho zapíšeš v {1}.':'The date changes on the Monument. You can undo it now or later in {0}, and write it into the files in {1}.',
 'Opravě data':'Fix dates','Opravách do souborů':'Fixes into files','Prázdné datum už Monument nejspíš vrátit neumí, opravit na jiné ho ale půjde.':'The Monument probably cannot bring back an empty date, but it can be changed to another one.',
 'Vyšlo by datum mimo rozsah od roku 1970 do dneška.':'A date would fall outside the range from 1970 to today.','Oprava skončila dřív, opraveno je {0} z {1}: {2}':'Fixing stopped early, {0} of {1} are fixed: {2}',
+'Přibližné datum.':'Approximate date.','Den a hodina jsou jen odhad, uprav je, jestli je znáš.':'The day and hour are only a guess, change them if you know them.','Vyber rok, ten z fotek jistě poznat nejde.':'Choose the year, the photos do not tell it for sure.','Zapsat přibližné datum ({0})':'Write the approximate date ({0})',
 'Opravovat jde jen vlastní fotky':'Only your own photos can be fixed',
 });
 document.head.insertAdjacentHTML('beforeend',`<style>
@@ -30,6 +31,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .serrow button{padding:0;flex:none;width:118px;overflow:hidden;text-align:left;border-width:2px}.serrow button img{display:block;width:100%;height:84px;object-fit:cover}.serrow button span{display:block;padding:2px 6px;font-size:11px;white-space:nowrap}
 .serrow .pair{width:200px}.serrow .pair.on{border-color:var(--acc)}#srPairs .serrow{height:118px}.serrow .pair i{display:flex;gap:2px}.serrow .pair img{width:50%;flex:1;min-width:0}
 .serset select,.serset input{margin-top:4px}
+#srGuess{margin:12px 0 0;padding:10px 12px;border-radius:8px;background:var(--panel2)}#srGuess b{color:#ffe2a0}#srGuess .opts{margin:8px 0 0}
 </style>`);
 const SER_PART=40,SER_SHOW=120,SER_STEPS=[1,10,60,300,900]; // zapis po castech, aby byl videt postup
 const serName=(a,b)=>(a.n||'').localeCompare(b.n||'','en',{numeric:true,sensitivity:'base'});
@@ -62,7 +64,8 @@ function serTimes(line,fixed,spread){
     return time(a)+gap(n)-gap(a);
   });
 }
-/* from = navrh ze stranky Oprava data: {pins: [{id, s, ref, at}], day, clock, done}, viz date_finder.py */
+/* from = navrh ze stranky Oprava data: {pins: [{id, s, ref, at}], day, guess, clock, done}, viz date_finder.py
+   guess = {s, days, text}: priblizny den k predvyplneni, nebo dny v ruznych letech, ze kterych clovek vybere */
 function seriesDlg(ids,from={}){
   const all=ids.map(i=>BYID.get(i)).filter(Boolean),list=all.filter(i=>i.u===CAT.me||CAT.me==null);
   if(!list.length)return fail(new Error('Opravovat jde jen vlastní fotky'));
@@ -73,11 +76,14 @@ function seriesDlg(ids,from={}){
   X.day=from.day??null;if(from.ids&&!from.clock)X.mode='name';
   X.mark=line()[0].it.id;
   if(pairs.length){X.touched=true;X.mark=pairs[0].id;(X.mode==='keep'?pairs.slice(0,1):pairs).forEach(p=>X.pins.set(p.id,p.s));}
+  else if(from.guess){X.touched=true;if(from.guess.s!=null)X.pins.set(X.auto=X.mark,from.guess.s);}
   else if(!from.ids&&BYID.get(X.mark).s!=null)X.pins.set(X.auto=X.mark,BYID.get(X.mark).s);
+  /* Plati porad jen predvyplneny odhad, clovek na datum jeste nesahl? */
+  const guessed=()=>from.guess?.s!=null&&X.pins.size===1&&[...X.pins.values()][0]===from.guess.s;
   const opts=[['name','Podle názvu souboru'],['stored','Jak jsou uložené v Monumentu'],...(keepable?[['keep','Nechat rozestupy, jen posunout']]:[])];
   const link=(href,text)=>`<a href="${href}">${t(text)}</a>`;
   openDlg(`<h2>${t('Opravit datum série')}</h2><p>${t('Klikni na fotku, u které datum znáš, a nastav ho. Takhle jich můžeš nastavit víc, třeba první a poslední. Ostatní se mezi ně rozloží, i přes půlnoc.')}${all.length>list.length?' '+tf('{0} od jiného uživatele se nezmění.',items(all.length-list.length)):''}</p>
-    <div class="serset"><label>${t('Datum označené fotky')}<input type="datetime-local" id="srDate" step="1" min="1970-01-02T00:00:00"></label>
+    <div id="srGuess" hidden></div><div class="serset" style="margin-top:12px"><label>${t('Datum označené fotky')}<input type="datetime-local" id="srDate" step="1" min="1970-01-02T00:00:00"></label>
     <label id="srLast">${t('Datum poslední fotky')}<input type="datetime-local" id="srEnd" step="1" min="1970-01-02T00:00:00"></label>
     <label>${t('Pořadí')}<select id="srMode">${opts.map(([k,n])=>`<option value="${k}">${t(n)}</option>`).join('')}</select></label>
     <label id="srGap">${t('Rozestup')}<select id="srStep">${SER_STEPS.map(s=>`<option value="${s}">${s<60?tf('{0} s',s):tf('{0} min',s/60)}</option>`).join('')}<option value="" hidden>${t('Podle nastavených fotek')}</option></select></label></div>
@@ -110,7 +116,7 @@ function seriesDlg(ids,from={}){
   let around='',ask=null,wait=0;
   /* Pas fotek, podle kterych jde cas poznat: z teze doby, a dokud se datum nevi, podobne oznacene. */
   function strip(p){
-    const at=p.find(x=>x.it.id===X.mark).s??X.day,mine=new Set(p.map(x=>x.it.id)),row=$('#srRow'),bar=row.lastChild;
+    const at=guessed()?X.day:p.find(x=>x.it.id===X.mark).s??X.day,mine=new Set(p.map(x=>x.it.id)),row=$('#srRow'),bar=row.lastChild;
     row.firstChild.src=img(X.mark);row.firstChild.alt=BYID.get(X.mark).n||'';
     const show=(key,l,text)=>{
       if(key!==around){around=key;bar.replaceChildren(...l.map(i=>{const b=button('',()=>{if(X.busy)return;pin(X.mark,i.s);paint();});b.type='button';b.dataset.s=i.s;b.title=i.n||'';b.innerHTML=`<img alt="" loading="lazy" src="${img(i.id)}"><span>${dWhen(i.s)}</span>`;return b;}));}
@@ -144,6 +150,15 @@ function seriesDlg(ids,from={}){
     box.firstChild.innerHTML=`<b>${t('Podle čeho')}.</b> ${t(keep?'Vlevo je fotka ze série, vpravo podobná fotka s datem. Klepnutím posuneš celou sérii podle jiné dvojice, rozestupy zůstanou.':'Vlevo je fotka ze série, vpravo podobná fotka s datem. Odklikni dvojice, které k sobě nepatří; časy ostatních fotek jsou jen odhad mezi nimi.')}`;
     box.querySelectorAll('[data-pair]').forEach(b=>{const on=X.pins.has(+b.dataset.pair);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.opacity=on||keep?1:.45;});
   }
+  function guessRow(){
+    const g=from.guess,box=$('#srGuess');if(!g)return;
+    const note=guessed()?['Přibližné datum.','Den a hodina jsou jen odhad, uprav je, jestli je znáš.']:g.days.length&&!X.pins.size?['','Vyber rok, ten z fotek jistě poznat nejde.']:['',''];
+    box.hidden=false;box.innerHTML=`${note[0]?`<b>${t(note[0])}</b> `:''}${esc(g.text)} ${t(note[1])}`;
+    if(!g.days.length)return;
+    const bar=document.createElement('div');bar.className='opts';
+    g.days.forEach(s=>{const on=X.pins.get(X.mark)===s,b=button(String(new Date(s*1000).getUTCFullYear()),()=>{if(X.busy)return;X.pins.clear();pin(X.mark,s);paint();},on?'on':'');b.type='button';b.setAttribute('aria-pressed',on);bar.append(b);});
+    box.append(bar);
+  }
   function paint(date=true,ending=true){
     const p=plan(),y=box.scrollTop,focus=document.activeElement?.dataset?.sr,me=p.find(x=>x.it.id===X.mark),last=p[p.length-1],clash=X.clash;
     if(date)inp.value=local(me.s);
@@ -151,22 +166,22 @@ function seriesDlg(ids,from={}){
     $('#srLast').hidden=X.mode==='keep'||p.length<2||last.it.id===X.mark;
     $('#srStep').value=X.spread?'':X.step;
     $('#srGap').hidden=X.mode==='keep';$('#srKeep').hidden=X.mode==='keep'||!X.good.length;
-    strip(p);pairRow();
+    strip(p);pairRow();guessRow();const rough=guessed();
     // nastavene fotky a konec musi byt videt, i kdyz jsou v dlouhe serii daleko
     const part=p.filter((x,n)=>n<SER_SHOW||n===p.length-1||x.it.id===X.mark||X.pins.has(x.it.id));
     const old=new Map([...box.querySelectorAll('button')].map(b=>[+b.dataset.sr,b]));
     box.replaceChildren(...part.map(x=>{
-      let b=old.get(x.it.id);const set=X.pins.has(x.it.id);
+      let b=old.get(x.it.id);const set=X.pins.has(x.it.id)&&!rough;
       if(!b){b=button('',()=>{if(X.busy)return;X.mark=x.it.id;paint();});b.type='button';b.dataset.sr=x.it.id;b.title=x.it.n||'';b.innerHTML=`<img alt="" loading="lazy" src="${img(x.it.id)}"><span></span>`;}
       b.classList.toggle('on',x.it.id===X.mark);b.setAttribute('aria-pressed',x.it.id===X.mark);
-      b.lastChild.innerHTML=`${set?`<b title="${t('nastaveno')}">📌 `:''}${x.s==null?'–':dWhen(x.s)}${set?'</b>':X.mode!=='keep'&&x.change&&pairs.length?` <i>${t('odhad')}</i>`:''}<small>${esc(x.it.n||'')}${x.it.s==null?'':'<br>'+(x.it.s!==x.s?esc(tf('původně {0}',dWhen(x.it.s))):X.bad.has(x.it.id)?'':t('už má datum'))}</small>`;
+      b.lastChild.innerHTML=`${set?`<b title="${t('nastaveno')}">📌 `:''}${x.s==null?'–':dWhen(x.s)}${set?'</b>':rough||X.mode!=='keep'&&x.change&&pairs.length?` <i>${t('odhad')}</i>`:''}<small>${esc(x.it.n||'')}${x.it.s==null?'':'<br>'+(x.it.s!==x.s?esc(tf('původně {0}',dWhen(x.it.s))):X.bad.has(x.it.id)?'':t('už má datum'))}</small>`;
       return b;
     }));
     box.scrollTop=y;if(focus)box.querySelector(`[data-sr="${focus}"]`)?.focus({preventScroll:true});
     const none=!X.pins.size,times=p.map(x=>x.s),lo=Math.min(...times),hi=Math.max(...times),out=!none&&(lo<=86400||hi>=Date.now()/1000+86400),n=p.filter(x=>x.change).length;
     const twins=X.mode==='name'&&new Set(times).size<p.length;
     sum.textContent=none?t('Zadej datum'):clash?tf('Nastavené časy nejdou po sobě: {0} má být po {1}.',clash[0].it.n,clash[1].it.n):out?t('Vyšlo by datum mimo rozsah od roku 1970 do dneška.'):[p.length>1?tf('Celá série: {0} až {1}.',dWhen(lo),dWhen(hi)):'',twins?t('Fotky se stejným názvem dostanou stejný čas.'):'',p.length>part.length?tf('Zobrazeno prvních {0} z {1}.',num(part.length),num(p.length)):''].filter(Boolean).join(' ');
-    ok.textContent=n?tf('Opravit {0}',items(n)):t('Opravit datum');ok.disabled=X.busy||none||!!clash||out||!n;
+    ok.textContent=n?tf(rough?'Zapsat přibližné datum ({0})':'Opravit {0}',items(n)):t('Opravit datum');ok.disabled=X.busy||none||!!clash||out||!n;
     const h=$('#srHints');h.innerHTML='';
     const own=me.it.s!=null&&me.it.s!==me.s?[{id:X.mark,s:me.it.s,label:t('původní datum')}]:[];
     X.hints.concat(own).forEach(g=>{const on=X.pins.get(g.id)===g.s,b=button('',()=>{if(X.busy)return;if(!own.includes(g))X.pins.clear();pin(X.mark=g.id,g.s);paint();},on?'on':'');b.type='button';b.setAttribute('aria-pressed',on);b.innerHTML=`${dWhen(g.s)}<span>${esc(g.label)}</span>`;h.append(b);});

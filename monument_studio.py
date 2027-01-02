@@ -62,6 +62,7 @@ import thumb_fill
 import photo_dates
 import photo_edit
 import photo_repair
+import photo_rule
 import phone_link
 import photo_kinds
 import photo_turns
@@ -3619,7 +3620,7 @@ class Handler(BaseHTTPRequestHandler):
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
                 or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
-                or people_ages.post(app, p, payload)
+                or people_ages.post(app, p, payload) or photo_rule.post(app, p, payload)
                 or thumb_fill.post(app, p, payload))
         if done:
             return self._send(200, done)

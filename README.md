@@ -126,8 +126,8 @@ The left menu has ten items. Pages that belong together share one and switch by 
   The device recognizes the people on the new photo by itself within minutes; the page checks once a minute and one
   button confirms all photos, including those where people are still missing. Studio itself remembers whoever the device
   did not find on the new photo
-- **Viewer** – large preview, video playback, arrow keys, **download original**. Photo details (the `I` key) open under
-  the picture and stay open while you move on; **Compare with others** (`P`) keeps the details of one item as a second
+- **Viewer** – large preview, video playback, arrow keys, **download original**. Photo details (the `I` key) open on
+  the right of the picture, or under it when the window is taller than wide, and stay open while you move on; **Compare with others** (`P`) keeps the details of one item as a second
   line, also across pages, e.g. a compressed video against its original in the trash
 - **Rotate** – buttons in the viewer or the `R` key (`Shift+R` the other way). A JPEG goes straight
   into a new file in one step through **Fixes into files**: downloaded, rotated without re-encoding, uploaded, and the

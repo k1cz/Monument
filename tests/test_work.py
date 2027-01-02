@@ -14,6 +14,7 @@ import backup_check                     # noqa: E402
 import file_fix                         # noqa: E402
 import monument_studio as ms            # noqa: E402
 import motion_store                     # noqa: E402
+import thumb_fill                       # noqa: E402
 import night                            # noqa: E402
 import pc_backup                        # noqa: E402
 import phone_videos                     # noqa: E402
@@ -27,7 +28,7 @@ class WorkTest(test_turns.TurnsTest):
     def setUp(self):
         super().setUp()
         for obj, name, value in ((ms, "COMPRESS", None), (ms, "BACKUP", None), (ms, "FILMS", None), (ms, "EXPORT_JOBS", {}), (ms.copy_to_me, "COPIER", None),
-                                 (file_fix, "FIXER", None), (motion_store, "STORE", None), (backup_check, "CHECKER", None), (phone_videos, "_videos", None),
+                                 (file_fix, "FIXER", None), (motion_store, "STORE", None), (thumb_fill, "FILL", None), (backup_check, "CHECKER", None), (phone_videos, "_videos", None),
                                  (night, "NIGHT", None), (ms, "may_start", lambda asked: self.calm), (ms, "HEALTH", ms.DeviceHealth()),
                                  (ai_search, "_index", dict(ai_search._index, proc=None, stages={}))):
             p = mock.patch.object(obj, name, value)

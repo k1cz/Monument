@@ -22,6 +22,9 @@ The left menu has ten items. Pages that belong together share one and switch by 
 **Clean-up** (what to clean up, to approve, video compression, fix dates, rotated photos, fixes into files, trash), **Backup and copies**
 (PC backup, copies to me) and **Settings** (general, device, API Explorer). A yellow number says how many things wait for you there.
 
+- **Work bar** – a bar at the bottom of every page says whether Studio is doing something right now, how far it is and how many items
+  wait for the Monument. A click opens the list of all tasks with their progress and, for the waiting ones, the reason. The bar only
+  reads what Studio already knows and never asks the device
 - **Library** – all photos & videos on a timeline, newest first, grouped by day or month, with a
   year strip for quick jumps; clicking a year also unfolds its months. Items without a usable date (no EXIF, camera clock reset) take the date
   from the file name; the rest go to a "no date" group at the end

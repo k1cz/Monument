@@ -222,6 +222,8 @@ class Home(val context: Application, private val vault: Vault, val journal: Jour
     var info by Setting("info", false)
     /** Changes of a photo by words are left to the second model of Studio. */
     var qwen by Setting("qwen", false)
+    /** A face was moved from one person to another at least once, and the device took it. */
+    var movedFace by Setting("moved_face", false)
     /** The user has decided what to do with the photos that were in the phone before. */
     var decided by Setting("decided", false)
     /** The device stopped answering during an upload. Nothing more is sent until the user says so. */

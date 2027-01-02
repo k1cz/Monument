@@ -54,6 +54,14 @@ The left menu has ten items. Pages that belong together share one and switch by 
   The page of a person offers more faces the local recognition on this computer thinks are theirs, with the year: the likely ones
   are preselected, the unsure ones stand apart. Nothing is added before you confirm, for 10 seconds it can still be taken back,
   and refused faces are not offered again. It reads only thumbnails already on the computer
+- **Birthdays and age** – enter a person's date of birth and their photos show how old they were. The dates stay in the git‑ignored
+  `births.json` and are never written to the device
+- **Faces** (on the page of a person) – every face merged into that person as a crop, the least similar first. Select the wrong ones and
+  remove them or give them to the right person; a face in more photos can be opened and only some of its photos taken out
+- **Face check** – goes through the confirmed faces of all named people and offers those that probably do not belong: dated before the
+  birth, closer to somebody else (siblings), unlike everybody known, or not matching the age, which often means a wrong date. Each comes
+  with a confirmed photo of both people to compare. Nothing changes until you decide, and a change can be taken back for 8 seconds.
+  Only photos whose thumbnail is on the computer can be checked; the page says how many that is
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them. The trash can be emptied, or selected
   items deleted for good; Studio first says how many go, how much space it frees and which are originals of replaced videos
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests
@@ -288,7 +296,7 @@ is sent). **New version** then appears at the top; it lists the merged changes a
 - Before the restart Studio waits for exports, highlights and photo repairs, then stops the queues and finishes the item in progress. The
   queues are on disk and go on about 10 minutes after the start, once the device has been answering well.
 - The update is a fast-forward only. With hand-changed files, local commits or another branch, Studio says so and changes nothing.
-  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `best.json`, `marks.json`, `stamps.json`, `hidden.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
+  Git-ignored files (`config.json`, `dates.json`, `covers.json`, `best.json`, `marks.json`, `stamps.json`, `hidden.json`, `births.json`, `phones.json`, `web_access.json`, `cache/`...) are not touched.
 - If the new version does not start, the previous one comes back by itself. A version that starts but is broken can be taken back in
   **Settings → Studio version**, or at `http://127.0.0.1:8787/update`, a page that works without the main one.
 - **Restart Studio** in the same place does the same without changing the version.
@@ -466,7 +474,7 @@ processor. The model cards do not name the training photos, so check that before
 `tests/try_people.py` measures the accuracy on faces already confirmed.
 
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `people_match.py` + `people_match_page.py` + `people_worker.py` (suggesting who it is), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `people_match.py` + `people_match_page.py` + `people_worker.py` (suggesting who it is), `people_births.py` + `people_ages.py` + `people_ages_page.py` (birthdays, age, all faces of a person, face check), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

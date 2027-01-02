@@ -26,6 +26,8 @@ import date_finder
 import ffmpeg_tool
 import highlights
 import motion_store
+import people_ages
+import people_births
 import people_hidden
 import people_marks
 import people_match
@@ -772,6 +774,42 @@ def _person(link, p):
         raise LinkError(str(e)) from e
 
 
+AGE_ITEM = ("person", "face", "ids", "n", "whole", "before", "other", "sure", "odd", "looks", "at", "own", "ref")
+
+
+def _ages(link, p):
+    """Narozeniny (radky [osoba, datum nebo null, cas], novejsi plati), obliceje cloveka a kontrola, jestli k nemu patri.
+    Zmenu obliceje posila Monumentu Studio, umi i to, co jeden pozadavek nezvladne (viz people_ages.change)."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if do == "born":
+        rows = p.get("born", [])
+        if not isinstance(rows, list) or len(rows) > MOST_MARKS:
+            raise LinkError("Chybí narozeniny")
+        try:
+            return {"born": people_births.share(app, rows)}
+        except people_births.BirthError as e:
+            raise LinkError(str(e)) from e
+    if do not in ("state", "start", "faces", "photos", "fine", "back", "change"):
+        raise LinkError("Neznámá akce")
+    if not app.CAT or app.NEEDS_FULL:
+        return {"failed": "empty"}
+    if do == "change" and app.WATCH.holds():
+        return {"failed": "down"}
+    try:
+        got = people_ages.act(app, p)
+    except app.OpError:
+        return {"failed": "refused"}
+    except (people_ages.AgeError, people_births.BirthError) as e:
+        raise LinkError(str(e)) from e
+    if do == "change":
+        return {"marked": got.get("marked", 0), "late": bool(got.get("warning"))}
+    if "items" in got:
+        return dict({k: got[k] for k in ("ready", "busy", "why", "done", "of", "people")}, at=got.get("at"),
+                    items=[{k: x[k] for k in AGE_ITEM} for x in got["items"]])
+    return got
+
+
 def _stamps(link, p):
     """Fotky s razitkem telefonu. Ktere ma kopii bez nej nebo razitko neni, se pamatuje tady, aby to telefon i Studio vedely stejne."""
     _same_device(link, p)
@@ -894,7 +932,7 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

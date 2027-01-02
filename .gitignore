@@ -12,6 +12,7 @@ covers.json
 best.json
 marks.json
 hidden.json
+births.json
 cache/
 logs/
 __pycache__/

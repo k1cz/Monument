@@ -2,7 +2,7 @@
 /* Hledani podle obsahu: nacita se za hlavnim skriptem a pouziva jeho funkce ($, api, t, tf, num, ...). */
 Object.assign(EN,{
 'Název, místo, lidé':'Name, place, people','Text na fotce':'Text in the photo','Zaznělo ve videu':'Said in the video','Nejpodobnější podle obrazu':'Closest match by picture',
-'Hledat: pes na pláži, účtenka, místo, osoba, 10/2021':'Search: dog on a beach, receipt, place, person, 10/2021',
+'Hledat: Anička ve 3 letech na pláži, účtenka, 10/2021':'Search: dog on a beach, receipt, place, person, 10/2021',
 ' · hledám podle obrazu…':' · searching by picture…',
 'Hledání podle obsahu':'Content search',
 'Najde fotky podle toho, co na nich je („pes na pláži“), podle textu na účtenkách a dokumentech a videa podle toho, co v nich zaznělo. Všechno běží na tomhle počítači, fotky ho neopustí.':'Finds photos by what is in them (“dog on a beach”), by the text on receipts and documents, and videos by what was said. Everything runs on this computer, the photos never leave it.',
@@ -20,7 +20,7 @@ Object.assign(EN,{
 const LOOK_FLOOR=2.5,LOOK_MAX=300; // o kolik odchylek nad prumerem knihovny a kolik fotek nejvys
 let AI={installed:false,done:{}},aiSeq=0;
 const aiOn=()=>AI.installed||Object.values(AI.done).some(d=>d[0]);
-async function aiStatus(){try{AI=await api('/api/ai');}catch(e){}$('#q').placeholder=t(aiOn()?'Hledat: pes na pláži, účtenka, místo, osoba, 10/2021':'Hledat: místo, 10/2021, osoba, název');return AI;}
+async function aiStatus(){try{AI=await api('/api/ai');}catch(e){}$('#q').placeholder=t(aiOn()?'Hledat: Anička ve 3 letech na pláži, účtenka, 10/2021':'Hledat: místo, 10/2021, osoba, název');return AI;}
 
 /* Nejdriv se ukaze, co je hned (nazvy, text, rec), popis obrazu dobehne za chvili. */
 async function aiFind(q,seq){

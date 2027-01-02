@@ -42,6 +42,7 @@ class StudioTest(unittest.TestCase):
         ms.people_marks.FILE = os.path.join(self.tmp.name, "marks.json")
         ms.people_hidden.FILE = os.path.join(self.tmp.name, "hidden.json")
         ms.people_births.FILE = os.path.join(self.tmp.name, "births.json")
+        ms.find_people.FILE = os.path.join(self.tmp.name, "nicks.json")
         ms.CONFIG.update(clid="1", auth="x", host="fake")
         ms.CAT, ms.PENDING, ms.NEEDS_FULL = None, None, True
         ms.VIEWS.clear()
@@ -1246,7 +1247,7 @@ class PageTest(unittest.TestCase):
             self.assertEqual(group, pages[0])       # the menu opens the first tab
         self.assertEqual(sorted(set(menu) | set(sum(tabs.values(), []))), sorted([
             "albums", "approve", "backup", "best", "cleanup", "compress", "copies", "copycheck", "dates", "device", "explorer", "facecheck", "favorites", "filefix",
-            "films", "library", "map", "memories", "people", "settings", "trash", "trips", "turns"]))
+            "films", "library", "map", "memories", "people", "settings", "smart", "trash", "trips", "turns"]))
 
 
 class ScanTest(unittest.TestCase):

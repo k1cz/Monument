@@ -10,9 +10,11 @@ web_access.json
 phone-app/
 covers.json
 best.json
+smart.json
 marks.json
 hidden.json
 births.json
+nicks.json
 cache/
 logs/
 __pycache__/

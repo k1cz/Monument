@@ -72,6 +72,7 @@ function bornDlg(p){
   dlg.querySelector('form').onsubmit=e=>{e.preventDefault();if($('#bDate').value)save($('#bDate').value);};
   if($('#bNo'))$('#bNo').onclick=()=>save(null);
 }
+window.bornDlg=bornDlg;
 /* ---- spolecne ---- */
 const name=id=>who(id)?.name||'?';
 const small=f=>`<span class="crop" data-box="${f.box.join()}"><img alt="" loading="lazy" src="${img(f.cid)}"></span>`;

@@ -60,6 +60,9 @@ def edit_spawn(kind, job, **spec):
         time.sleep(0.02)
     if job["stop"] or data.get("editing"):
         raise pl.photo_edit.EditError(data.get("editing") or "x")
+    if kind == "stamps":        # "stamp" is what was found
+        yield dict({"phase": "done", "strokes": [], "texts": [], "dates": [], "skip": None}, **data.get("stamp", {}))
+        return
     shutil.copyfile(data["mask" if kind == "cut" else "patch"], os.path.join(job["dir"], "mask.png" if kind == "cut" else f"patch_{spec['id']}.png"))
     yield dict({"phase": "done"}, **({} if kind == "cut" else dict(zip("xywhWH", data["at"]))))
 
@@ -135,7 +138,9 @@ class Compressor:
     def turn(self):
         self.now = []
         for j in self.jobs.values():
-            if j["state"] == "queued" and data.get("becomes"):
+            if j["state"] == "queued" and str(j["id"]) in data.get("errors", {}):
+                j.update(state="error", error=data["errors"][str(j["id"])])
+            elif j["state"] == "queued" and data.get("becomes"):
                 j.update(state=data["becomes"], new_size=3000000, score=95.4, losses=["telemetry"], pictures=1, error=data.get("error"))
             elif j["state"] == "queued" and not self.now:
                 self.now = [{"id": j["id"], "phase": "encode", "part": 0.4}]
@@ -149,7 +154,7 @@ class Compressor:
     def tell(what):
         def f(self, cid):
             self.told.append([what, cid])
-            if self.jobs.get(cid, {}).get("state") in (None, "done"):
+            if self.jobs.get(cid, {}).get("state") in (None, "done") and not (what == "discard" and cid in self.jobs):
                 raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
             if what == "replace" and cid in data.get("refuse", []):
                 raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
@@ -199,6 +204,13 @@ pl.photo_edit.spawn = edit_spawn
 pl.photo_edit.row = lambda app, cid: {"id": cid, "filename": "a.jpg"}
 pl.photo_edit.fetch = lambda app, job, c: job.update(load={"phase": "done"})
 pl.photo_edit.adopt = lambda job, raw: (edits.append(["sent", hashlib.sha1(raw).hexdigest()]), job.update(load={"phase": "done"}))
+pl.photo_edit.ai_env.ai_ready = lambda *a: data["describe"]
+pl.photo_edit.photo_dates.view = lambda app: ({i: {} for i in data.get("undated", [])}, data.get("undated", []))
+pl.photo_edit.photo_dates.held = lambda row: False
+# "stamps" are photos with one, "stamped" those that were said to have a copy without it
+pl.stamps.lists = lambda app: {"stamps": [i for i in data.get("stamps", []) if i not in said], "stamped": [i for i, w in said.items() if w == "done"], "unread": 4, "info": {}}
+pl.stamps.mark = lambda app, cid, what: said.update({cid: what}) or {"ok": True}
+said = {}
 pl.phone_videos.WAIT = 0.05
 pl.phone_videos.pc_backup.ALL = lambda: True
 
@@ -272,6 +284,14 @@ def kinds(app):
     return {"ready": True, "busy": busy, "error": None, "unread": 3, "todo": "later" in data, "kinds": dict({k: [] for k in pl.photo_kinds.KINDS}, **data.get("kinds", {}))}
 
 
+def who(link, p):
+    """Who the faces could be: {"who": [answers, one for each time it is asked, the last one stays]}."""
+    pl._same_device(link, p)
+    data.setdefault("asked", []).append(p["faces"])
+    return data["who"].pop(0) if len(data["who"]) > 1 else data["who"][0]
+
+
+pl.POSTS["/link/who"] = lambda link, p: who(link, p) if data.get("who") else {"ready": False, "busy": False, "seen": 0, "of": 0, "people": [], "odd": []}
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -299,11 +319,13 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":
         answer = json.dumps(edits)
+    elif line == "said":
+        answer = json.dumps(said)
     elif line == "open":
         answer = json.dumps(len(pl.photo_edit.JOBS))
     elif line == "saved":
@@ -325,7 +347,7 @@ for line in sys.stdin:
             ms.people_hidden.put(app, [face], person, on)
         if "trips" in new:      # chosen in Studio
             write(ms.COVERS_FILE, json.dumps({"trips": new.pop("trips")}))
-        if "share" in new or "kinds" in new and not app.CAT:
+        if "share" in new or ("kinds" in new or "stamps" in new) and not app.CAT:
             app.CAT = types.SimpleNamespace(tables={"content": {}})
         begin = new.pop("begin", [])     # on the page of Studio
         data.update(new)

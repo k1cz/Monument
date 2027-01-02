@@ -425,6 +425,7 @@ the fine texture and grain are then copied from similar places of the same photo
 are replaced. With too little free memory on the graphics card it runs on the processor.
 Stamps in the library are found from the text that content search has already read (`stamps.py`), so the device is not asked for anything.
 Their exact place is read from the opened photo with the same text recognition (`stamp_find.py`). What you decided is kept in the git-ignored `stamps.json`.
+The Android app has both too; computing and the list stay in Studio (`/link/edit`, `/link/stamps`).
 Editing by text uses [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0, 16 GB with its language model,
 downloaded from huggingface.co on first use, SHA-256 checked, an interrupted download continues). The weights stay in RAM and go to the card one block at
 a time, so the card does not need room for the whole model. Large intermediate results are computed in strips that wait in RAM, so about 3 GB free on the card is enough. With less, a smaller picture is drawn (1 or 0.6 megapixels) and Studio says so. It takes about 14 GB of RAM and one to two minutes per edit on an RTX 5060. The picture is drawn at up to 1.5 megapixels and enlarged to the size of the photo, so redrawn areas have softer
@@ -453,8 +454,16 @@ Sorting by content also reuses those image descriptions: `kind_worker.py` compar
 `photo_kinds.py` ("a colouring page", "a photo of a child"...), whose vectors are in `photo_kinds.bin`. It reads nothing from the
 device and needs no graphics card.
 
+Suggesting who an unnamed group of faces is: `people_worker.py` compares the faces with those already confirmed and prefers photos
+from about the same time. Faces come from the thumbnails, the vectors stay in `cache/people/` on the computer, and nobody is
+named without a click. It uses [AuraFace v1](https://huggingface.co/fal/AuraFace-v1) and
+[SFace](https://huggingface.co/opencv/face_recognition_sface) (both Apache 2.0) with
+[YuNet](https://huggingface.co/opencv/face_detection_yunet) (MIT), 300 MB downloaded when turned on, SHA-256 checked, on the
+processor. The model cards do not name the training photos, so check that before publishing a product with them.
+`tests/try_people.py` measures the accuracy on faces already confirmed.
+
 Files: `monument_studio.py` (server and UI), `pc_backup.py` (PC backup), `photo_repair.py` + `repair_worker.py`
-(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `world_map.py` (country outlines, Natural Earth, public domain),
+(photo restoration), `photo_edit.py` + `photo_edit.js` + `portrait.js` + `refocus.js` + `depth_photo.py` + `edit_worker.py` + `cutout_model.py` + `erase_fill.py` + `paint_edit.py` (photo editing), `stamps.py` + `stamp_find.py` + `stamps.js` (stamps in photos), `photo_turns.py` + `photo_turns_page.py` + `orientation_worker.py` (rotated photos), `photo_kinds.py` + `photo_kinds_page.py` + `kind_worker.py` (clean-up by content and people), `original_read.py` (gentle reading of originals), `share_read.py` + `share_page.py` (network folder), `quick_import.py` (large videos through QuickImport), `video_compress.py` (video compression), `fresh_video.py` (new videos stored compressed), `compress_checks.py` (optional checks), `trash_bin.py` + `trash_page.py` (emptying the trash), `video_source.py` (which device took a video), `video_tracks.py` (sensor tracks in compressed videos), `people_marks.py` (people the device did not see), `people_match.py` + `people_match_page.py` + `people_worker.py` (suggesting who it is), `world_map.py` (country outlines, Natural Earth, public domain),
 `tag_names.py` (Czech names of the device's tags), `ai_search.py`, `ai_search.js`, `ai_worker.py`, `ai_env.py` (content search), `highlights.py` +
 `highlights_page.py` (highlight videos), `best_year.py` + `best_year_page.py` (best of the year), `motion.py` (the file formats) +
 `motion_store.py` + `motion_page.py` (motion photos), `collage.py` + `collage_page.py` (collages and GIFs), `ffmpeg_tool.py` (finding, running and installing ffmpeg).

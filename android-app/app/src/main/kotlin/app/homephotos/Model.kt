@@ -51,6 +51,11 @@ enum class Tab(val title: Int, val icon: Int) {
     BACKUP(R.string.tab_backup, R.drawable.ic_backup),
 }
 
+/** Where one is among [photos]. */
+class Walk(val photos: List<Item>, val at: Int) {
+    val last get() = at == photos.size - 1
+}
+
 /** One step deeper than a tab; the last one is on the screen. */
 sealed interface Page {
     data class Photos(val shelf: Shelf, val title: String) : Page
@@ -74,7 +79,7 @@ sealed interface Page {
     /** Restoring a photo in Studio. */
     data class Repairing(val item: Item) : Page
     /** Changing the look of a photo into a new copy. */
-    data class Retouching(val work: PhotoWork) : Page
+    data class Retouching(val work: PhotoWork, val walk: Walk? = null) : Page
     /** Highlights made by Studio. */
     data object Films : Page
     data class Filming(val from: FilmSource, val title: String, val subtitle: String) : Page
@@ -176,6 +181,9 @@ class Model(app: Application) : AndroidViewModel(app) {
     val filming = Filming(home, viewModelScope, asking::trouble)
 
     val sorting = Sorting(home, asking::trouble)
+    val stamps = Stamping(home, asking::trouble)
+
+    val naming = Naming(viewModelScope, { act(it) }) { if (it is Page.Group && pages.lastOrNull() is Page.Group) pages[pages.lastIndex] = it else pages += it }
 
     val shrinking = Shrinking(home, viewModelScope, asking::trouble)
 
@@ -231,12 +239,13 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** Runs a change on the device and says so when it failed. */
-    fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
-        val link = home.link.value ?: return@launch
+    fun change(done: Int? = null, what: Actions.() -> Unit) = viewModelScope.launch(Dispatchers.IO) { act { what(); done } }
+
+    private suspend fun act(what: Actions.() -> Int?) {
+        val link = home.link.value ?: return
         try {
             link.device.wake()
-            link.actions.what()
-            done?.let { _messages.emit(it) }
+            link.actions.what()?.let { _messages.emit(it) }
         } catch (_: DeviceException) {
             _messages.emit(R.string.change_failed)
         }
@@ -271,9 +280,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** Gives faces to somebody, without the photos that are [wrong]. */
-    fun give(faces: List<Long>, name: String, wrong: List<Long>) = change {
-        val left = nameFaces(faces, name, wrong)
-        _messages.tryEmit(if (left == 0) R.string.who_saved else R.string.look_left)
+    fun give(faces: List<Long>, name: String, wrong: List<Long> = emptyList(), back: Page? = null) = naming.give(name, faces, back = back) {
+        if (nameFaces(faces, name, wrong) == 0) R.string.who_saved else R.string.look_left
     }
 
     /** Puts faces aside as unknown or [thrown] away, or offers them again. The device is not told, Studio is. */
@@ -379,7 +387,7 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun pause() = viewModelScope.launch(Dispatchers.IO) { home.pause() }
     fun cancelQueue() = viewModelScope.launch(Dispatchers.IO) { home.cancelQueue() }
-    fun drop(key: String) = viewModelScope.launch(Dispatchers.IO) { home.drop(listOf(key)) }
+    fun drop(keys: List<String>) = viewModelScope.launch(Dispatchers.IO) { home.drop(keys) }
 
     /** Picked by hand in a folder of the phone. */
     fun send(files: List<LocalFile>) = viewModelScope.launch(Dispatchers.IO) {
@@ -466,6 +474,17 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun retouch(vararg items: Item) {
         pages += Page.Retouching(PhotoWork(home, viewModelScope, items.toList(), asking::trouble, ::say))
+    }
+
+    /** Goes through photos with a stamp one by one, see [PhotoWork.findStamp]. */
+    fun walk(photos: List<Item>, at: Int) {
+        pages += Page.Retouching(PhotoWork(home, viewModelScope, listOf(photos[at]), asking::trouble, ::say, stamp = true), Walk(photos, at))
+    }
+
+    fun next(walk: Walk) {
+        if ((pages.lastOrNull() as? Page.Retouching)?.walk !== walk) return
+        back()
+        if (walk.last) say(R.string.stamp_end) else walk(walk.photos, walk.at + 1)
     }
 
     // ---- sharing ----

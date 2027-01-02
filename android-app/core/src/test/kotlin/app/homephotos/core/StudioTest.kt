@@ -185,6 +185,19 @@ class StudioTest {
         val got = File.createTempFile("got", ".png")
         studio.editPatch(job, 1, got)
         assertContentEquals(patch.readBytes(), got.readBytes())
+        fake.call("""{"stamp": {"strokes": [{"r": 0.01, "p": [[0.1, 0.9], [0.3, 0.9]]}, {"r": 1}], "texts": ["Galaxy S20+"], "dates": [[1000000000, false]]}, "undated": [8]}""")
+        studio.editStamp(job, listOf(1))
+        val stamp = Stamp(listOf(Line(.01f, listOf(.1f to .9f, .3f to .9f))), listOf("Galaxy S20+"), null, emptyList())
+        assertEquals(stamp, done(job, Step.STAMP).stamp)
+        fake.call("""{"undated": [7]}""")
+        studio.editStamp(job, emptyList())
+        assertEquals(stamp.copy(days = listOf(Day(1_000_000_000, false))), done(job, Step.STAMP).stamp)
+        assertEquals("empty", why { studio.stamps("serial") })
+        fake.call("""{"stamps": [7, 8, 9]}""")
+        studio.stampMark(7, true, "serial")
+        studio.stampMark(8, false, "serial")
+        assertEquals(Stamps(setOf(9), setOf(7), 4), studio.stamps("serial"))
+        assertFailsWith<OtherLibrary> { studio.stamps("other") }
         studio.editWords(job, "zima ❄", true, listOf(1))
         assertEquals(2, done(job, Step.WORDS).patch!!.id)
         studio.editColors(job, listOf(1, 2))
@@ -318,10 +331,15 @@ class StudioTest {
         fake.call("""{"kinds": {"draw": [1]}, "later": {"draw": [1, 2], "doc": [3], "other": [4]}}""")
         assertEquals(setOf(1L), studio.kinds(false, "serial").run { assertTrue(ready && !busy && !failed); assertEquals(3, unread); of["draw"] })
         assertTrue(studio.kinds(true, "serial").busy)
+        assertEquals(Guess(false, false, emptyList(), emptySet()), studio.who(listOf(5), "serial"))
+        fake.call("""{"who": [{"ready": true, "busy": true, "people": []}, {"ready": true, "busy": false, "people": [{"person": 12, "level": "likely"}, {"person": 7, "level": "maybe"}, {"x": 1}], "odd": [[5, 31, 0], [6]]}]}""")
+        assertTrue(studio.who((1L..500L).toList(), "serial")!!.busy)
+        assertEquals(Guess(true, false, listOf(12L to true, 7L to false), setOf(5L to 31L)), studio.who(listOf(5), "serial"))
         assertEquals(mapOf("draw" to setOf(1L, 2L), "graphic" to emptySet(), "screen" to emptySet(), "doc" to setOf(3L), "blank" to emptySet()), studio.kinds(false, "serial").of)
         assertFailsWith<OtherLibrary> { studio.kinds(true, "other") }
         fake.call("old")
         assertEquals("old", assertFailsWith<KindsFailed> { studio.kinds(true, "serial") }.why)
+        assertEquals(null, studio.who(listOf(5), "serial"))
     }
 
     @Test

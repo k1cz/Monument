@@ -11,10 +11,12 @@ import app.homephotos.core.Beauty
 import app.homephotos.core.Behind
 import app.homephotos.core.Cut
 import app.homephotos.core.Dates
+import app.homephotos.core.Day
 import app.homephotos.core.Deep
 import app.homephotos.core.Depth
 import app.homephotos.core.DeviceException
 import app.homephotos.core.EditFailed
+import app.homephotos.core.Edited
 import app.homephotos.core.EditingFailed
 import app.homephotos.core.Focus
 import app.homephotos.core.Item
@@ -26,6 +28,7 @@ import app.homephotos.core.Patch
 import app.homephotos.core.Portrait
 import app.homephotos.core.Problem
 import app.homephotos.core.Skin
+import app.homephotos.core.Stamp
 import app.homephotos.core.Step
 import app.homephotos.core.Stopped
 import app.homephotos.core.Studio
@@ -40,6 +43,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +57,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,7 +72,8 @@ data class Retouched(/** As it was opened, and with what Studio painted on it. *
                      val saving: Boolean = false, val note: Int? = null, val trouble: Int? = null, val report: Report? = null,
                      /** From left to right, null until they are looked for. */ val faces: List<Portrait>? = null, /** The one that is being changed. */ val face: Int = 0, val searching: Boolean = false,
                      val heads: List<Bitmap> = emptyList(), /** How each style would look on it. */ val styles: Map<Style, Bitmap> = emptyMap(),
-                     /** The phone kept the depth, so another place can be sharp. */ val deep: Boolean = false, val sharp: Sharp? = null, /** It could not be read. */ val blind: Boolean = false)
+                     /** The phone kept the depth, so another place can be sharp. */ val deep: Boolean = false, val sharp: Sharp? = null, /** It could not be read. */ val blind: Boolean = false,
+                     /** What was found when a stamp was looked for, until it is erased. */ val stamp: Stamp? = null, /** Dates on the photo that the device could use. */ val days: List<Day> = emptyList())
 
 /** The picture before the phone blurred it, how far things in it are and on which depth the phone [focused]. */
 class Sharp(val plain: Bitmap, val depth: Depth, val focused: Int)
@@ -81,7 +87,8 @@ private class Halted : Exception()
  * Changes one photo, or the look of more [items] at once, and saves the results as new ones; the originals are never touched. Everything is
  * counted in the phone, only what needs to understand or paint a photo is done by Studio. It lives as long as its page.
  */
-class PhotoWork(private val home: Home, private val scope: CoroutineScope, val items: List<Item>, private val trouble: (DeviceException) -> StudioTrouble, private val say: (Int) -> Unit) {
+class PhotoWork(private val home: Home, private val scope: CoroutineScope, val items: List<Item>, private val trouble: (DeviceException) -> StudioTrouble, private val say: (Int) -> Unit,
+                /** Look for a stamp at once and erase it. */ stamp: Boolean = false) {
     private val _shown = MutableStateFlow(items[0])
     /** The one that is on the screen. */
     val shown = _shown.asStateFlow()
@@ -112,12 +119,16 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     private var corrected: Pair<Pair<Bitmap, List<Line>>, Bitmap>? = null
     /** The foreground found for each set of patches, so that taking one back is quick. */
     private val masks = mutableMapOf<List<Int>, Bitmap>()
-    private val patches = File(home.context.cacheDir, "patches")
+    /** Its own place: the work before this one may be still cleaning up. */
+    private val patches = File(home.context.cacheDir, "patches/${turns.getAndIncrement() % 3}")
+    /** The patch that covers a stamp. */
+    private var stamped: Int? = null
 
     val ratio get() = _state.value.photo?.let { it.width.toFloat() / it.height } ?: item.ratio
 
     init {
         open()
+        if (stamp) scope.launch { if (state.first { it.photo != null || it.trouble != null }.photo != null && !closed) findStamp(erase = true) }
     }
 
     /** Shows another one of the photos; the look and the sliders stay. */
@@ -346,7 +357,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         _lines.value = emptyList()
         masking.value = false
         if (s.photo !== s.first) scope.launch { relay() }
-        _state.update { it.copy(mask = masks[emptyList()], note = null, trouble = null) }
+        _state.update { it.copy(mask = masks[emptyList()], note = null, trouble = null, stamp = null, days = emptyList()) }
     }
 
     // ---- faces ----
@@ -429,7 +440,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     private val used get() = _edit.value.patches.map { it.id }
 
     /** One work at a time. What it has to say when it is done is a [note]. */
-    private fun work(note: Int?, what: suspend (Studio) -> Unit) {
+    private fun work(note: Int?, then: () -> Unit = {}, what: suspend (Studio) -> Unit) {
         val studio = home.studio.value ?: return
         if (working?.isActive == true || _state.value.phase != null) return
         halted = false
@@ -464,6 +475,10 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 why = R.string.retouch_memory
             }
             _state.update { it.copy(phase = null, stops = false, trouble = why, note = said) }
+            if (why == null && !halted && !closed) {
+                working = null
+                then()
+            }
         }
     }
 
@@ -509,7 +524,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
     }
 
     /** Waits until the [step] is done. */
-    private suspend fun wait(studio: Studio, mark: String, step: Step, label: Int): Patch? {
+    private suspend fun wait(studio: Studio, mark: String, step: Step, label: Int): Edited {
         var silent = 0
         while (true) {
             if (halted) throw Halted()
@@ -520,7 +535,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
                 null
             }
             when (s?.phase) {
-                "done" -> return s.patch
+                "done" -> return s
                 "stopped" -> throw Halted()
                 null -> {}
                 else -> _state.update { it.copy(phase = PHASES[s.phase] ?: label, part = s.part) }
@@ -564,7 +579,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         val kept = _edit.value.patches.dropLast(instead)
         val new = try {
             ask { start(studio, mark, kept.map { it.id }) }
-            wait(studio, mark, step, label)?.copy(paint = paint) ?: throw IOException("No patch")
+            wait(studio, mark, step, label).patch?.copy(paint = paint) ?: throw IOException("No patch")
         } catch (e: DeviceException) {
             if (step != Step.PAINT) throw e
             throw if (e.status == 400) EditingFailed("old") else if (e is EditingFailed && e.why == "bare") EditingFailed("bare_paint") else e
@@ -574,7 +589,11 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
             patches.mkdirs()
             studio.editPatch(mark, new.id, file(new))
         }
-        if (step == Step.ERASE) _lines.value = emptyList()
+        if (step == Step.ERASE) {
+            if (_state.value.stamp?.lines?.any { it in _lines.value } == true) stamped = new.id
+            _lines.value = emptyList()
+            _state.update { it.copy(stamp = null) }
+        }
         val before = _state.value.mask
         _edit.update { it.copy(patches = kept + new) }
         relay()
@@ -606,6 +625,37 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         _state.update { it.copy(mask = null, stops = true) }
         val mask = masks[used] ?: front(studio)
         _state.update { it.copy(mask = mask) }
+    }
+
+    /** Covers the stamp of a phone or a camera with lines, so that it can be checked first. A date that the device lacks is not erased by itself. */
+    fun findStamp(erase: Boolean = false) = work(null, { if (erase && _state.value.run { stamp?.lines?.isNotEmpty() == true && days.isEmpty() }) erase() }) { studio ->
+        _state.update { it.copy(stamp = null) }
+        val mark = ready(studio)
+        val on = used
+        ask { studio.editStamp(mark, on) }
+        val found = wait(studio, mark, Step.STAMP, R.string.stamp_run).stamp ?: throw IOException("No answer")
+        _lines.update { old -> old.filter { it !in found.lines } + found.lines }
+        _state.update { it.copy(stamp = found, days = found.days) }
+    }
+
+    /** The date from the photo was used. */
+    fun dated() = _state.update { it.copy(days = emptyList()) }
+
+    /** What the user says about the stamp; Studio remembers it for the phone and for itself. */
+    private suspend fun tell(erased: Boolean): Boolean {
+        val studio = home.studio.value ?: return false
+        return try {
+            ask { studio.stampMark(item.id, erased, home.pairing?.who?.serial.orEmpty()) }
+            true
+        } catch (e: DeviceException) {
+            home.journal.add("Stamps: ${Journal.brief(e)}")
+            if (!erased) _state.update { it.copy(trouble = trouble(e).text) }
+            false
+        }
+    }
+
+    fun noStamp(then: () -> Unit) = scope.launch {
+        if (tell(erased = false) && !closed) then()
     }
 
     fun erase() {
@@ -675,7 +725,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
 
     // ---- saving ----
     /** Saves a new photo, [toDevice] or among the photos of this phone. */
-    fun save(toDevice: Boolean) {
+    fun save(toDevice: Boolean, then: () -> Unit = {}) {
         val e = _edit.value
         val s = _state.value
         if (s.phase != null || same(e) || _lines.value.isNotEmpty()) return
@@ -684,11 +734,14 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         scope.launch {
             val (note, why) = put(item, e, mask(e, s.mask), s.other, toDevice)
             if (note != null) saved = e.copy(auto = null)
+            // only a copy that is on the device counts, the original may go to the trash after it
+            if (note != null && toDevice && item.local == null && e.patches.any { it.id == stamped }) tell(erased = true)
             _state.update { it.copy(phase = null, saving = false, note = note, trouble = why) }
             if (closed) {
                 (note ?: why)?.let(say)
                 withContext(Dispatchers.IO) { patches.deleteRecursively() }
             }
+            else if (note != null) then()
             if (note != null && toDevice) withContext(Dispatchers.IO) { home.refresh() }
         }
     }
@@ -819,6 +872,7 @@ class PhotoWork(private val home: Home, private val scope: CoroutineScope, val i
         const val OTHER = 8_000_000L
         const val LEAST = 2_000_000L
         const val MOST = 60_000_000L
+        val turns = AtomicInteger()
         val PHASES = mapOf("load" to R.string.retouch_studio_load, "wait" to R.string.retouch_studio_wait, "download" to R.string.repair_download)
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -141,7 +142,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             is Page.Watching -> WatchScreen(model, page.film)
             Page.Shrinking -> saved.SaveableStateProvider("shrinking") { ShrinkingScreen(model) }
             is Page.Shrunk -> ShrunkScreen(model, page.id)
-            is Page.Retouching -> RetouchScreen(model, page.work)
+            is Page.Retouching -> key(page.work) { RetouchScreen(model, page.work, page.walk) }
             is Page.Repairing -> RepairScreen(model, page.item)
             Page.Computer -> StudioScreen(model)
             Page.Notes -> NotesScreen(model)
@@ -180,7 +181,10 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             }
         }
         // the pages with faces have more buttons at the bottom, and a message must not lie over them
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (page is Page.Loose || page is Page.Look || page is Page.Faces) 200.dp else 88.dp))
+        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = if (page is Page.Loose || page is Page.Look || page is Page.Faces) 200.dp else 88.dp)) {
+            SnackbarHost(snack)
+            NamedBar(model)
+        }
     }
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -158,9 +159,9 @@ class Shrinking(private val home: Home, private val scope: CoroutineScope, priva
     }
     fun accept(video: Long) = tell { it.shrinkAccept(video, serial()) }
     fun undo(video: Long) = tell { it.shrinkUndo(video, serial()) }
-    fun retry(video: Long) = tell { it.shrinkRetry(video, serial()) }
-    fun discard(video: Long) = discard(listOf(video))
-    fun discard(videos: List<Long>) = tell { studio -> videos.forEach { studio.shrinkDiscard(it, serial()) } }
+    fun retry(videos: List<Long>) = tell { it.shrinkRetry(videos, ShrinkState.ERROR, serial()) }
+    fun discard(video: Long) = tell { it.shrinkDiscard(video, serial()) }
+    fun discard(videos: List<Long>, state: ShrinkState) = tell { it.shrinkDiscard(videos, state, serial()) }
 
     private fun tell(telling: Int = 0, what: (Studio) -> Unit) {
         if (_state.value.working) return
@@ -266,10 +267,27 @@ private fun shrinkTrouble(why: String?) = when (why) {
     "changed" -> R.string.shrink_changed
     "trash" -> R.string.shrink_trash
     "refused" -> R.string.shrink_refused
+    "folder" -> R.string.shrink_folder
+    "unfiled" -> R.string.shrink_unfiled
+    "cut" -> R.string.shrink_cut
+    "broken" -> R.string.shrink_broken
+    "ruin" -> R.string.shrink_ruin
+    "frames" -> R.string.shrink_frames
+    "unlike" -> R.string.shrink_unlike
     "differs" -> R.string.shrink_differs
     "silent" -> R.string.film_silent
     "old" -> R.string.shrink_old
     else -> R.string.shrink_failed
+}
+
+/** Studio would only refuse these again. */
+private val HOPELESS = setOf("log", "cut", "interlaced")
+
+/** What to expect from another try, where it is known. */
+private fun shrinkAdvice(why: String?) = when (why) {
+    "unfiled" -> R.string.shrink_unfiled_more
+    "frames" -> R.string.shrink_frames_more
+    else -> null
 }
 
 private val PHASES = mapOf("download" to R.string.shrink_download, "encode" to R.string.shrink_encode, "check" to R.string.shrink_check,
@@ -366,6 +384,8 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     LaunchedEffect(Unit) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.shrinking.watch() } }
     var losing by remember { mutableStateOf<Shrunk?>(null) }
     var replacing by remember { mutableStateOf(emptyList<Shrunk>()) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var opening by remember { mutableStateOf<Item?>(null) }
     val shrinking = model.shrinking
     val idle = !s.working
 
@@ -417,33 +437,43 @@ fun ShrinkingScreen(model: Model) = Column(Modifier.fillMaxSize()) {
                 TextButton({ losing = v }, enabled = idle) { Text(stringResource(R.string.shrink_accept)) }
             }
         }
-        section(R.string.shrink_error, left[ShrinkState.ERROR]) { v ->
-            VideoRow(model, v) {
-                Text(stringResource(shrinkTrouble(v.error)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // a video in Log would be refused again
-                    if (v.error != "log") TextButton({ shrinking.retry(v.id) }, enabled = idle) { Text(stringResource(R.string.try_again)) }
-                    Remove(idle) { shrinking.discard(v.id) }
-                }
+        val failed = left[ShrinkState.ERROR].orEmpty()
+        if (failed.isNotEmpty()) item("failed") { Title(stringResource(R.string.shrink_error)) }
+        failed.groupBy { it.why }.entries.sortedByDescending { it.value.size }.forEach { (why, videos) ->
+            failures("$why", videos, { "${it.id}" }, picked, { picked = it }, {
+                Text(stringResource(shrinkTrouble(why)), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                shrinkAdvice(why)?.let { Small(stringResource(it)) }
+            }, idle, if (why in HOPELESS) null else { some -> shrinking.retry(some.map { it.id }) }, R.string.fail_remove, { some -> shrinking.discard(some.map { it.id }, ShrinkState.ERROR) }) { v ->
+                VideoLine(model, v, size(v.size)) { item -> if (why == "log" && item != null) TextButton({ opening = item }) { Text(stringResource(R.string.fail_open)) } }
             }
         }
         val send = left[ShrinkState.SEND].orEmpty()
         section(R.string.shrink_send, send, {
-            if (send.size > 1) OutlinedButton({ shrinking.discard(send.map { it.id }) }, enabled = idle) { Text(stringResource(R.string.shrink_stop_all, send.size)) }
+            if (send.size > 1) OutlinedButton({ shrinking.discard(send.map { it.id }, ShrinkState.SEND) }, enabled = idle) { Text(stringResource(R.string.shrink_stop_all, send.size)) }
         }) { v ->
             VideoRow(model, v) {
                 Gain(v)
                 TextButton({ shrinking.discard(v.id) }, enabled = idle) { Text(stringResource(R.string.stop)) }
             }
         }
-        section(R.string.shrink_queue, left[ShrinkState.QUEUED]) { v -> VideoRow(model, v) { Small(size(v.size)); Remove(idle) { shrinking.discard(v.id) } } }
-        section(R.string.shrink_nogain, left[ShrinkState.NOGAIN]) { v ->
-            VideoRow(model, v) { Small(stringResource(R.string.shrink_nogain_text)); Remove(idle) { shrinking.discard(v.id) } }
+        fun plain(title: Int, state: ShrinkState, note: Int? = null, text: @Composable (Shrunk) -> String) {
+            val videos = left[state] ?: return
+            section(title, videos, {
+                note?.let { Small(stringResource(it)) }
+                if (videos.size > 1) OutlinedButton({ shrinking.discard(videos.map { it.id }, state) }, enabled = idle) { Text(stringResource(R.string.fail_remove_all, videos.size)) }
+            }) { v ->
+                VideoLine(model, v, text(v), Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+                    IconButton({ shrinking.discard(v.id) }, enabled = idle) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.fail_remove_one, v.name), Modifier.size(20.dp)) }
+                }
+            }
         }
-        section(R.string.done, left[ShrinkState.DONE]) { v -> VideoRow(model, v) { Gain(v); Remove(idle) { shrinking.discard(v.id) } } }
+        plain(R.string.shrink_queue, ShrinkState.QUEUED) { size(it.size) }
+        plain(R.string.shrink_nogain, ShrinkState.NOGAIN, R.string.shrink_nogain_text) { size(it.size) }
+        plain(R.string.done, ShrinkState.DONE) { stringResource(R.string.shrink_gain, size(it.size), size(it.newSize), percent(it.size, it.newSize)) }
         if (ShrinkState.DONE in left) item("saved") { Small(stringResource(R.string.shrink_saved, size(left.getValue(ShrinkState.DONE).sumOf { it.size - it.newSize }))) }
         if (all.videos.isEmpty()) item("none") { Text(stringResource(R.string.shrink_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
+    opening?.let { LogDialog(model, it) { opening = null } }
     losing?.let { v ->
         Ask(stringResource(R.string.shrink_accept_title, v.name), stringResource(R.string.shrink_accept_text), stringResource(R.string.shrink_accept), { losing = null }) {
             shrinking.accept(v.id)
@@ -517,7 +547,7 @@ private fun LazyListScope.section(title: Int, videos: List<Shrunk>?, top: @Compo
     if (videos.isNullOrEmpty()) return
     item("t$title") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(title), Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Title(stringResource(title))
             top()
         }
     }
@@ -528,10 +558,10 @@ private fun LazyListScope.section(title: Int, videos: List<Shrunk>?, top: @Compo
 private fun size(bytes: Long) = Formatter.formatShortFileSize(LocalContext.current, bytes)
 
 @Composable
-private fun Small(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+fun Small(text: String, modifier: Modifier = Modifier) = Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 
 @Composable
-private fun Remove(enabled: Boolean, onClick: () -> Unit) = TextButton(onClick, enabled = enabled) { Text(stringResource(R.string.shrink_remove)) }
+private fun Title(text: String) = Text(text, Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
 
 /** How much smaller the video is and how close to the original. */
 @Composable
@@ -573,6 +603,18 @@ private fun VideoRow(model: Model, v: Shrunk, modifier: Modifier = Modifier, con
         Text(v.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         content()
     }
+}
+
+/** A video in one low row. */
+@Composable
+private fun VideoLine(model: Model, v: Shrunk, text: String, modifier: Modifier = Modifier, end: @Composable (Item?) -> Unit) {
+    val context = LocalContext.current
+    val device = model.home.link.collectAsStateWithLifecycle().value?.device
+    val found by read(model, v.shown) { l -> v.shown.firstNotNullOfOrNull(l.catalog::item) }
+    LowRow(v.name, text, modifier, {
+        val item = found
+        if (item != null && device != null) Picture(remember(item.id, item.version, device) { thumbnail(context, device, item) }, null, Modifier.fillMaxSize(), ContentScale.Crop)
+    }) { end(found) }
 }
 
 /** Both versions of one video. */

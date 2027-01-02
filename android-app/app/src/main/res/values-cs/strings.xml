@@ -775,7 +775,6 @@
     <string name="shrink_ready">Čeká na tvoje potvrzení</string>
     <string name="shrink_look">Porovnat</string>
     <string name="shrink_discard">Zahodit</string>
-    <string name="shrink_remove">Odebrat ze seznamu</string>
     <string name="shrink_review">Nepřeneslo se všechno</string>
     <string name="shrink_both">Na novém videu chybí: %1$s. V Monumentu jsou teď obě verze.</string>
     <string name="shrink_undo">Nechat originál</string>
@@ -1145,10 +1144,10 @@
         <item quantity="many">Počítač převzal %d videí a vymění je jedno po druhém.</item>
     </plurals>
     <plurals name="name_text">
-        <item quantity="one">%d obličej bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
-        <item quantity="few">%d obličeje budou patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
-        <item quantity="other">%d obličejů bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
-        <item quantity="many">%d obličejů bude patřit člověku, kterého vybereš. Přidání k někomu, kdo už mezi lidmi je, nejde vrátit najednou.</item>
+        <item quantity="one">%d obličej bude patřit člověku, kterého vybereš.</item>
+        <item quantity="few">%d obličeje budou patřit člověku, kterého vybereš.</item>
+        <item quantity="other">%d obličejů bude patřit člověku, kterého vybereš.</item>
+        <item quantity="many">%d obličejů bude patřit člověku, kterého vybereš.</item>
     </plurals>
     <plurals name="items">
         <item quantity="one">%d položka</item>
@@ -1223,4 +1222,74 @@
     <string name="choose_folders_text">Zaškrtni, co se má zálohovat. Klepnutím na složku uvidíš celý její obsah.</string>
     <string name="news_show">Co je nového</string>
     <string name="news_hide">Skrýt, co je nového</string>
+    <string name="clean_stamps">Razítka ve fotkách</string>
+    <string name="stamp_find">Najít razítko</string>
+    <string name="stamp_run">Studio hledá razítko</string>
+    <string name="stamp_found">Našel jsem: %1$s. Zkontroluj červené místo a klepni na Vymazat.</string>
+    <string name="stamp_foreign">Na fotce je vodoznak, který nejspíš chrání cizí práci. Ten nenabízím.</string>
+    <string name="stamp_ai">Je tu jen popisek, že obrázek upravila AI. Ten nechávám být.</string>
+    <string name="stamp_none">Razítko telefonu ani datum jsem nenašel.</string>
+    <string name="stamp_date">Monument správné datum téhle fotky nezná. Můžeš ho vzít z obrázku.</string>
+    <string name="stamp_use">Použít %1$s</string>
+    <string name="stamp_step">%1$d z %2$d. Originál zůstane beze změny.</string>
+    <string name="stamp_save">Uložit kopii</string>
+    <string name="stamp_save_next">Uložit kopii a další</string>
+    <string name="stamp_skip">Přeskočit</string>
+    <string name="stamp_no">Není to razítko</string>
+    <string name="stamp_end">Hotovo, další fotka s razítkem nečeká.</string>
+    <string name="stamps_text">Název telefonu, datum nebo popisek aplikace, které na fotku přidal telefon. Vodoznaky fotografů a fotobank tu nejsou.</string>
+    <string name="stamps_done_text">Tyhle fotky už mají kopii bez razítka. Originály tu zůstávají, když je nechceš, můžeš je dát do koše.</string>
+    <string name="stamps_unread">Text ještě není přečtený u fotek: %1$d. Razítka na nich zatím chybí.</string>
+    <string name="stamps_walk">Projít po jedné (%1$d)</string>
+    <string name="stamps_finished">Ukázat hotové</string>
+    <string name="stamps_back">Zpátky na čekající</string>
+    <string name="stamps_none">Žádná fotka s razítkem nečeká.</string>
+    <string name="stamps_none_done">Zatím tu nic není.</string>
+    <string name="fail_all">všechny (%1$d)</string>
+    <string name="fail_remove">Odebrat ze seznamu</string>
+    <string name="fail_remove_all">Odebrat všechny (%1$d)</string>
+    <string name="fail_remove_one">Odebrat %1$s ze seznamu</string>
+    <string name="fail_skip">Vynechat</string>
+    <string name="fail_open">Otevřít</string>
+    <string name="shrink_folder">Monument velké video po nahrání zahodil, originál zůstal. V Nastavení Studia zapni síťovou složku, přes ni projde.</string>
+    <string name="shrink_unfiled">Monument zmenšené video přes síťovou složku dostal, ale do knihovny ho nezařadil. Originál zůstal.</string>
+    <string name="shrink_unfiled_more">Když Monument stejné video odmítá opakovaně, další pokus nepomůže. Po odebrání ze seznamu zůstane, jak je.</string>
+    <string name="shrink_cut">Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny.</string>
+    <string name="shrink_broken">Program v počítači tohle video nedokázal převést bez chyby. Originál zůstal.</string>
+    <string name="shrink_ruin">Obraz se převodem pokazil. Originál zůstal.</string>
+    <string name="shrink_frames">Kontrola ve zmenšeném videu nenašla všechny snímky originálu, proto se nenahrálo. Originál zůstal.</string>
+    <string name="shrink_frames_more">Další pokus obvykle skončí stejně.</string>
+    <string name="shrink_unlike">Zmenšené video neodpovídá originálu, proto se nenahrálo. Originál zůstal.</string>
+    <string name="named_undo">Vrátit</string>
+    <string name="name_ask">Je to %1$s?</string>
+    <string name="name_ask_new">Přidat nového člověka %1$s?</string>
+    <string name="name_known">Takhle Monument zná člověka %1$s zhruba z té doby:</string>
+    <string name="name_years">roky %1$d až %2$d</string>
+    <string name="name_save">Uložit</string>
+    <string name="name_after">Vrátit to můžeš 10 sekund. Potom jde jméno odebrat už jen z jednotlivých fotek.</string>
+    <string name="name_after_new">Vrátit to můžeš 10 sekund. Potom už člověk zůstane a jde přejmenovat.</string>
+    <string name="year_none">Bez data</string>
+    <string name="who_hint">Podle Studia by to mohl být</string>
+    <string name="who_likely">nejspíš</string>
+    <string name="who_maybe">možná</string>
+    <string name="odd_out">Odškrtnout je</string>
+    <string name="odd_look">Prohlédnout všechny obličeje</string>
+    <plurals name="named">
+        <item quantity="one">%2$s: %1$d obličej</item>
+        <item quantity="few">%2$s: %1$d obličeje</item>
+        <item quantity="other">%2$s: %1$d obličejů</item>
+        <item quantity="many">%2$s: %1$d obličejů</item>
+    </plurals>
+    <plurals name="name_photos">
+        <item quantity="one">%d fotka</item>
+        <item quantity="few">%d fotky</item>
+        <item quantity="other">%d fotek</item>
+        <item quantity="many">%d fotek</item>
+    </plurals>
+    <plurals name="odd_text">
+        <item quantity="one">Podle Studia je na %d fotce někdo jiný.</item>
+        <item quantity="few">Podle Studia je na %d fotkách někdo jiný.</item>
+        <item quantity="other">Podle Studia je na %d fotkách někdo jiný.</item>
+        <item quantity="many">Podle Studia je na %d fotkách někdo jiný.</item>
+    </plurals>
 </resources>

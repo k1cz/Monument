@@ -1047,6 +1047,7 @@ class NamingTest : Screens() {
         val catalog by lazy { app.home.link.value!!.catalog }
         fun loose() = catalog.faceWork().loose.values.toList()
         val tile = hasContentDescription("polož", substring = true)
+        fun name(who: String) { wait("Je to $who?"); tap("Uložit") }
         ActivityScenario.launch(MainActivity::class.java).use {
             wait("Lidé")
             tap("Lidé")
@@ -1066,7 +1067,26 @@ class NamingTest : Screens() {
             tap("Pojmenovat…")
             wait("Jméno známého nebo nového")
             window("uj-jmeno")
+            // nothing is saved before it is confirmed, and then it can be taken back
             tap("Alena")
+            wait("Je to Alena?")
+            window("uja-potvrdit")
+            rule.onAllNodesWithText("Zpět").onLast().performClick()
+            rule.waitUntilDoesNotExist(hasText("Je to Alena?"), 10_000)
+            tap("Alena")
+            name("Alena")
+            wait("Alena: 2 obličeje")
+            shot("ujb-vratit", 60)
+            tap("Vrátit")
+            wait("které sem nepatří")
+            rule.waitUntil(10_000) { rule.onAllNodes(tile).fetchSemanticsNodes().size == faces.size }
+            assertEquals(before.size, catalog.groups().size)
+            rule.onAllNodes(tile)[1].performClick()
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].naming.patience = 500 }
+            tap("Pojmenovat…")
+            wait("Jméno známého nebo nového")
+            tap("Alena")
+            name("Alena")
             rule.waitUntil(20_000) { catalog.groups().size == before.size - 1 }
             assertTrue(catalog.people().first { it.name == "Alena" }.count > alena.count)
             assertEquals(listOf(faces[1]), catalog.loose(Loose.REFUSED).map { it.id } - 9003L)
@@ -1158,10 +1178,60 @@ class NamingTest : Screens() {
             tap("Pojmenovat…")
             wait("Jméno známého nebo nového")
             tap("Alena")
+            name("Alena")
             wait("Co s 1 vynechaným obličejem?")
             window("uq-vynechane")
             tap("Zahodit")
             rule.waitUntil(20_000) { catalog.loose(Loose.THROWN).map { f -> f.id } == listOf(single) && (catalog.loose(Loose.FREE) + catalog.loose(Loose.REFUSED)).none { f -> f.id == more } }
+        }
+    }
+}
+
+class SuggestedTest : Screens() {
+    @Test
+    fun `faces are by years, Studio suggests who it is and leaving the app saves the name`() = FakeStudio().use { studio ->
+        // one child in 2016 to 2018, and somebody else in one photo
+        val years = listOf(2016, 2016, 2017, 2018, 2018, 2018)
+        years.forEachIndexed { n, y -> server.call("""["photo", [${760 + n}], {"taken": "$y-07-1$n 18:30:00", "width": 1920, "height": 1080, "filename": "IMG_${760 + n}.jpg"}]""") }
+        server.call("""["person", [90, "Vendula"], {}]""")
+        server.call("""["person", [91, ""], {}]""")
+        server.call("""["photo", [770], {"taken": "2017-03-01 10:00:00", "width": 1920, "height": 1080, "filename": "IMG_770.jpg"}]""")
+        server.call("""["photo", [771], {"taken": "2025-03-01 10:00:00", "width": 1920, "height": 1080, "filename": "IMG_771.jpg"}]""")
+        server.call("""["face", [900, [770, 771], 90, 1], {}]""")
+        years.indices.forEach { n -> server.call("""["face", [${910 + n}, [${760 + n}], 91, 0], {}]""") }
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        studio.call("""{"who": [{"ready": true, "busy": true, "people": []}, {"ready": true, "busy": false, "people": [{"person": 90, "level": "likely"}], "odd": [[915, 765, 0]]}]}""")
+        val catalog = app.home.link.value!!.catalog
+        assertEquals(listOf(770L, 771L), listOf("2017-07-10", "2026-01-01").map { catalog.near(90, java.time.LocalDate.parse(it).toEpochDay() * 86_400)!!.sample.id })
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Group(91, false) }
+            wait("2018, před")
+            wait("2016, před")
+            wait("na 1 fotce někdo jiný")
+            shot("wa-roky", 40)
+            tap("Prohlédnout všechny obličeje")
+            wait("Vybráno 6 z 6")
+            wait("Odškrtnout je")
+            tap("Odškrtnout je")
+            wait("Vybráno 5 z 6")
+            shot("wb-odskrtnuto", 40)
+            tap("Pojmenovat…")
+            wait("Podle Studia by to mohl být")
+            wait("nejspíš · 2017")
+            window("wc-navrh")
+            rule.onNode(hasText("nejspíš", substring = true) and hasClickAction()).performClick()
+            wait("roky 2016 až 2018")
+            window("wd-potvrdit")
+            tap("Uložit")
+            wait("Vendula: 5 obličejů")
+            assertEquals(6, catalog.guesses(91).size)       // nothing is saved yet
+            wait("Co s 1 vynechaným obličejem?")
+            tap("Nabízet dál")
+            it.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            rule.waitUntil(20_000) { catalog.items(Shelf.OfPerson(90)).size == 7 }
+            assertEquals(listOf(915L), catalog.guesses(91).map { f -> f.id })
         }
     }
 }
@@ -1666,6 +1736,70 @@ class RetouchTest : Screens() {
     }
 }
 
+class StampsTest : Screens() {
+    @Before
+    fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
+
+    @Test
+    fun `photos with a stamp are gone through one by one`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val patch = File.createTempFile("patch", ".png").apply { outputStream().use { Bitmap.createBitmap(200, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val ids = app.home.link.value!!.cleanup.suggestions(null).all.filter { !it.video }.take(3).map { it.id }
+        studio.call("""{"patch": "$patch", "at": [40, 500, 200, 60, 800, 600], "stamps": $ids, "undated": [${ids[1]}],
+            "stamp": {"strokes": [{"r": 0.03, "p": [[0.05, 0.9], [0.3, 0.9]]}], "texts": ["Redmi Note 8 Pro"], "dates": [[1000000000, false]]}}""".replace("\n", " "))
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java] }
+            tap("Alba")
+            wait("Úklid")
+            tap("Úklid")
+            wait("Všechny roky")
+            rule.onNode(hasContentDescription("Co hledat")).performClick()
+            wait("Razítka ve fotkách")
+            tap("Razítka ve fotkách")
+            wait("Projít po jedné (3)")
+            wait("Text ještě není přečtený u fotek: 4")
+            shot("tz-razitka", 20)
+            tap("Projít po jedné (3)")
+            fun page() = model.pages.last() as Page.Retouching
+            val order = page().walk!!.photos.map { p -> p.id }
+            val saved = mutableListOf<Long>()
+            repeat(3) { n ->
+                val work = page().work
+                val id = work.item.id
+                until { work.state.value.run { phase == null && stamp != null || trouble != null } || work.edit.value.patches.isNotEmpty() && work.state.value.phase == null }
+                assertEquals(null, work.state.value.trouble)
+                when (id) {
+                    ids[1] -> {     // the date would be lost, so nothing is erased by itself
+                        until { sees("Monument správné datum téhle fotky nezná") }
+                        assertEquals(1, work.lines.value.size)
+                        shot("tz-razitko-datum", 20)
+                        rule.onNode(hasText("Není to razítko")).performClick()
+                    }
+                    else -> {
+                        until { work.edit.value.patches.size == 1 && sees("Vymazáno") }
+                        if (n == 0) shot("tz-razitko", 20)
+                        rule.onNode(hasText(if (n == 2) "Uložit kopii" else "Uložit kopii a další")).performClick()
+                        saved += id
+                    }
+                }
+                until { model.pages.last() != Page.Retouching(work, null) && (model.pages.last() as? Page.Retouching)?.work !== work }
+            }
+            assertEquals(ids, order)
+            until { studio.call("open") == "0" }
+            saved.forEach { id -> assertTrue(""""$id": "done"""" in studio.call("said")) }
+            assertTrue(""""${ids[1]}": "no"""" in studio.call("said"))
+            wait("Žádná fotka s razítkem nečeká")
+            tap("Ukázat hotové")
+            wait("Tyhle fotky už mají kopii bez razítka")
+        }
+    }
+}
+
 class RetouchStudioTest : Screens() {
     @Before
     fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
@@ -1744,6 +1878,16 @@ class RetouchStudioTest : Screens() {
             wait("Vymazáno")
             assertTrue(""""sent"""" in studio.call("edits"))
             shot("uc-vymazano", 20)
+            studio.call("""{"stamp": {"skip": "foreign"}}""")
+            run("Najít razítko", "Studio hledá razítko")
+            wait("nejspíš chrání cizí práci")
+            studio.call("""{"stamp": {"strokes": [{"r": 0.02, "p": [[0.1, 0.9], [0.3, 0.9]]}], "texts": ["Galaxy S20+"]}}""")
+            run("Najít razítko", "Studio hledá razítko")
+            wait("Našel jsem: Galaxy S20+")
+            shot("uc-razitko", 20)
+            assertEquals(1, work.lines.value.size)
+            rule.onNode(hasText("Zpět o tah")).performScrollTo().performClick()
+            assertEquals(emptyList<Line>(), work.lines.value)
 
             tab("Pozadí")
             run("Najít popředí", "Studio hledá popředí")
@@ -2377,6 +2521,69 @@ class ReplacingTest : Screens() {
             wait("Čeká na výměnu: 5")
             assertEquals(listOf(740, 741, 742, 743, 744, 745), replaced())
             shot("ti-predano", 20)
+        }
+    }
+}
+
+class FailuresTest : Screens() {
+    @Test
+    fun `videos that failed are settled by the reason`() = FakeStudio().use { studio ->
+        val media = (0..5).map { n -> server.call("""["photo", [${751 + n}], {"taken": "2025-07-12 18:30:5$n", "width": 1920, "height": 1080, "filesize": ${90_000_000 * (n + 1)}, "filename": "VID_${751 + n}.mp4", "type": 2, "duration": 75}]""") }
+        assertEquals(6, media.size)
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val unfiled = "Monument video ze složky QuickImport nezařadil do knihovny"
+        val log = "Video je natočené v Logu, zůstává v původní podobě"
+        studio.call("""{"errors": {"751": "$unfiled", "752": "$unfiled", "753": "$unfiled", "754": "$log", "755": "$log", "756": "V převedeném videu chybí snímky"}, "begin": [751, 752, 753, 754, 755, 756]}""")
+        fun told(what: String) = Regex(""""$what", (\d+)""").findAll(studio.call("shrunk")).map { it.groupValues[1].toInt() }.toList()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Shrinking }
+            wait("ale do knihovny ho nezařadil")
+            wait("nenašla všechny snímky")
+            assertEquals(1, rule.onAllNodesWithText("ale do knihovny ho nezařadil", substring = true).fetchSemanticsNodes().size)
+            shot("zx-nepovedlo", 20)
+            tap("Zkusit znovu všechny (3)")
+            wait("Hotovo")
+            assertEquals(listOf(751, 752, 753), told("retry"))
+            // only what is ticked
+            rule.onNode(hasText("VID_755.mp4") and hasClickAction()).performClick()
+            wait("Odebrat ze seznamu (1)")
+            tap("Odebrat ze seznamu (1)")
+            rule.waitUntilDoesNotExist(hasText("VID_755.mp4"), 10_000)
+            assertEquals(listOf(755), told("discard"))
+            tap("Otevřít")
+            wait("Video natočené v Logu")
+            tap("Zrušit")
+            rule.onNode(hasText("Odebrat všechny (3)")).performScrollTo().performClick()
+            rule.waitUntilDoesNotExist(hasText("VID_751.mp4"), 10_000)
+            assertEquals(listOf(755, 751, 752, 753), told("discard"))
+        }
+    }
+}
+
+class FailedFilesTest : Screens() {
+    @Test
+    fun `files that could not be sent are settled by the reason`() {
+        FakeMedia.install(*Array(4) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", ByteArray(2000 + n) { (it / 9 + n).toByte() }) })
+        start()
+        app.home.decided = true
+        val backup = app.home.link.value!!.backup
+        server.call("""["set", [], {"refuse": true}]""")
+        app.home.backUp()
+        assertEquals(4, backup.rows(State.FAILED).size)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Uploads }
+            wait("Vynechat všechny (4)")
+            shot("zx-nenahrano", 20)
+            rule.onNode(hasText("PXL_0.jpg") and hasClickAction()).performClick()
+            wait("Vynechat (1)")
+            tap("Vynechat (1)")
+            rule.waitUntilDoesNotExist(hasText("PXL_0.jpg"), 10_000)
+            assertEquals(3, backup.rows(State.FAILED).size)
+            server.call("""["set", [], {"refuse": false}]""")
+            tap("Zkusit znovu všechny (3)")
+            rule.waitUntil(20_000) { backup.rows(State.FAILED).isEmpty() }
         }
     }
 }

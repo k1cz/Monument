@@ -20,7 +20,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ai_search
 import app_apk
 import approve
+import backup_check
 import best_year
+import date_finder
 import ffmpeg_tool
 import highlights
 import motion_store
@@ -848,7 +850,51 @@ def _approve(link, p):
     return {}
 
 
-POSTS = {"/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+def _series(link, p):
+    """Serie fotek bez data: seznam, navrh pro jednu a zapis toho, co clovek v telefonu potvrdil."""
+    _same_device(link, p)
+    do, app = p.get("do"), link.app
+    if not app.CAT or app.NEEDS_FULL:
+        return {"failed": "empty"}
+    try:
+        if do == "list":
+            return {"series": [{k: g[k] for k in ("key", "ids", "count", "clock", "why")} for g in date_finder.groups(app)]}
+        if do == "look":
+            r = date_finder.propose(app, _numbers([p.get("key")])[0])
+            per = r.get("period")
+            return {"pins": [[x["id"], x["s"]] for x in r["pins"]], "sure": r["sure"], "day": r["day"], "until": r.get("until"), "shift": r["shift"],
+                    "period": per and {k: per[k] for k in ("start", "end", "sure", "guess", "near", "days", "refs", "by")}}
+        if do in ("keep", "back"):
+            photo_dates.keep(app, {"ids": _numbers(p.get("ids")), "on": do == "keep"})
+            return {}
+        if do != "set":
+            raise LinkError("Neznámá akce")
+        if app.WATCH.holds():
+            return {"failed": "down"}
+        return {"left": photo_dates.set_dates(app, {"items": p.get("items")})["failed"]}
+    except photo_dates.DateError as e:
+        return {"failed": "changed" if do == "look" else "refused"}
+
+
+def _check(link, p):
+    """Vysledek kontroly zaloh, jen ke cteni. Spousti a nastavuje se ve Studiu."""
+    _same_device(link, p)
+    k = backup_check.checker(link.app)
+    if "id" not in p:
+        v = k.status()
+        return {"ready": v["ready"], "mine": v["mine"], "copies": [dict({x: c[x] for x in ("id", "path", "want", "phase", "waiting", "n", "scanned", "finished", "error")},
+                                                                       done=c["job"]["done"], total=c["job"]["total"]) for c in v["copies"]]}
+    try:
+        c = k.get(p["id"])
+    except backup_check.CheckError:
+        return {"failed": "gone"}
+    if p.get("state") not in backup_check.STATES:
+        raise LinkError("Neznámý stav")
+    got = k.listing(c, p["state"], p.get("month"))
+    return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
+
+
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

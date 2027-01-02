@@ -1932,6 +1932,15 @@ def _person_review(p):
     return "PUT", "v2/person/{}".format(pid), body
 
 
+def _person_add(p):
+    """Prida k znamemu cloveku volne obliceje, at uz jsou v nepojmenovane skupine, nebo v zadne."""
+    pid, accept = _id(p, "person"), _ids(p, "accept")
+    with LOCK:
+        if not CAT.tables["person"].get(pid, {}).get("name"):
+            raise OpError("Tenhle člověk už mezi lidmi není")
+    return "PUT", "v2/person/{}".format(pid), {"acceptFaceIds": accept}
+
+
 def _person_merge(p):
     ids = list(dict.fromkeys(_ids(p)))
     if len(ids) < 2:
@@ -1959,6 +1968,7 @@ OPS = {
     "recover": lambda p: ("POST", "v2/content/recover", _ids(p)),
     "person_name": _person_name,
     "person_review": _person_review,
+    "person_add": _person_add,
     "person_merge": _person_merge,      # prvni id = osoba, ktera ma zustat
     "person_rename": lambda p: ("PUT", "v2/person/{}".format(_id(p, "person")), {"name": _name(p)}),
     "person_cover": lambda p: ("PUT", "v2/person/{}".format(_id(p, "person")), {"profilePhotoContentId": _id(p, "id")}),
@@ -2070,7 +2080,11 @@ def run_op(p):
                     sync()
                 except Exception:
                     out["stale"] = True
-    if p["op"] in ("person_name", "person_review", "person_merge", "person_cover", "person_remove"):
+    if p["op"] == "person_add" and not out.get("stale"):
+        with LOCK:
+            if any(CAT.tables["face"].get(f, {}).get("person_id") != p["person"] for f in p["accept"]):
+                out["warning"] = "Monument některé obličeje nepřidal, zůstaly v nabídce"
+    if p["op"] in ("person_name", "person_review", "person_add", "person_merge", "person_cover", "person_remove"):
         with LOCK:
             touched = set(re.findall(r"v2/person/(\d+)", " ".join(s[1] for s in steps)))
             for pid in {int(i) for i in touched} | {i for s in steps if isinstance(s[2], dict) for i in s[2].get("pids", ())}:
@@ -3844,7 +3858,7 @@ a{color:var(--link)}
 .faces.pick button{opacity:1}
 .faces.big{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}.faces.big img{display:block;width:100%;height:100%;object-fit:cover}
 .faces button.on{opacity:1;box-shadow:0 0 0 2px var(--acc)}
-.faces button .yr{position:absolute;left:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
+.faces button .yr{width:auto;height:auto;position:absolute;left:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .faces button em{position:absolute;right:4px;bottom:3px;font-style:normal;font-size:11px;background:#000b;border-radius:5px;padding:0 5px}
 .crop{display:block;position:relative;width:100%;height:100%;overflow:hidden;background:var(--panel2)}
 .crop img{position:absolute;max-width:none}
@@ -3973,6 +3987,7 @@ input::placeholder{color:#7f8798}
     <div class="tools" id="cleanBar" hidden></div>
     <div class="tools" id="cleanFilt" hidden></div>
     <div id="chips" hidden></div>
+    <div id="offers" hidden></div>
     <div class="mid"><div class="wrap">
       <div class="scroll" id="photos" tabindex="-1"><div id="canvas"></div></div>
       <div id="years"></div>
@@ -4468,6 +4483,7 @@ function render(){
   $('#q').hidden=$('#fBtn').hidden=v==='trash';$('#fSort').hidden=$('#fGroup').hidden=map||v==='cleanup';if(v==='best')$('#fGroup').hidden=true;$('#fSize').hidden=map;$('#fType').hidden=v==='cleanup';
   $('#fSize').value=PREF[sizeKey()];$('#cleanBar').hidden=$('#cleanFilt').hidden=!ph||v!=='cleanup';$('#photos').classList.toggle('cleanup',v==='cleanup');
   if(!ph)$('#chips').hidden=$('#filt').hidden=true;
+  window.offersPage?.();
   $('#back').hidden=!['album','deletedalbum','deletedalbums','person','trip'].includes(v);
   $('#actions').innerHTML='';$('#sub').textContent='';
   const T={library:'Knihovna',map:'Mapa',trips:'Výlety',memories:'Vzpomínky',albums:'Alba',deletedalbums:'Smazaná alba',people:'Lidé',favorites:'Oblíbené',cleanup:'Úklid',backup:'Záloha a kopie',settings:'Nastavení'};

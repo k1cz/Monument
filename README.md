@@ -50,7 +50,10 @@ The left menu has ten items. Pages that belong together share one and switch by 
 - **People** – name the groups of faces the device has found, confirm its guesses, merge, rename, change
   a person's photo, remove wrong photos, see who appears together. Faces you reject wait under **Rejected faces**, where you can
   name several at once. A group you mark as **Unknown** is no longer offered and waits under **Unknown people**, from where it can be
-  brought back. Studio remembers both in the git‑ignored `hidden.json`, so an answered offer stays gone
+  brought back. Studio remembers both in the git‑ignored `hidden.json`, so an answered offer stays gone.
+  The page of a person offers more faces the local recognition on this computer thinks are theirs, with the year: the likely ones
+  are preselected, the unsure ones stand apart. Nothing is added before you confirm, for 10 seconds it can still be taken back,
+  and refused faces are not offered again. It reads only thumbnails already on the computer
 - **Favorites** and **Trash** – star photos, move them to the trash and restore them. The trash can be emptied, or selected
   items deleted for good; Studio first says how many go, how much space it frees and which are originals of replaced videos
 - **Clean-up** – near-identical photos, bursts, blurry photos, screenshots and the largest videos. The app suggests

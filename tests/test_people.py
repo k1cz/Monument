@@ -73,7 +73,8 @@ class MatchTest(unittest.TestCase):
 
         def tell(do, **kw):
             self.seen.append((do, kw))
-            out = w.vectors(kw["rows"]) if do == "vectors" else w.forget(kw["keep"]) if do == "forget" else w.who(
+            out = w.vectors(kw["rows"]) if do == "vectors" else w.forget(kw["keep"]) if do == "forget" else w.offers(
+                *json.loads(json.dumps([kw["faces"], kw["refs"], kw["not"]]))) if do == "offers" else w.who(
                 **json.loads(json.dumps({"ask": kw["ask"], "refs": kw["refs"], "no": kw["not"]})))
             return json.loads(json.dumps(out))
         for name, value in (("_start", lambda: None), ("_tell", tell)):
@@ -120,6 +121,94 @@ class MatchTest(unittest.TestCase):
         with mock.patch.object(ms, "fetch_thumb", side_effect=ms.DeviceDown):
             d = self.wait([31])
         self.assertEqual((d["people"], d["seen"], d["of"]), ([], 0, 2))
+
+    def settle(self, pid, **kw):
+        end, out = time.time() + 10, self.m.person(pid, **kw)
+        while out["busy"]:
+            self.assertLess(time.time(), end)
+            time.sleep(0.01)
+            out = self.m.person(pid)
+        return out
+
+    def offered(self, pid):
+        return [f["id"] for f in self.settle(pid)["faces"]]
+
+    @unittest.skipUnless(np, "numpy is only in ai-env")
+    def test_person_gets_the_free_faces_that_look_like_them(self):
+        self.library()
+        self.dev.photo(20, "2020-05-02 10:00:00")
+        self.dev.photo(21, "2020-05-03 10:00:00")
+        self.truth.update({20: 1, 21: 1})
+        self.dev.face(40, [20])                     # v zadne skupine
+        self.dev.face(41, [21], 0, 100)             # uz ho nekdo odmitl
+        ms.sync()
+        for i in (7, 8, 20, 21):
+            ms.get_thumb(i)
+        self.pretend()
+        with mock.patch.object(ms, "fetch_thumb") as fetch:
+            self.assertEqual((sorted(self.offered(1)), self.offered(2)), ([31, 40], [32]))
+            self.assertFalse(fetch.called)          # z Monumentu se kvuli tomu nic necte
+        # odmitnuti plati jen pro toho cloveka a jde vratit; odlozeny oblicej se nenabizi nikomu
+        self.m.refuse(1, [40], True)
+        self.assertEqual(self.offered(1), [31])
+        self.m.refuse(1, [40], False)
+        self.assertEqual(sorted(self.offered(1)), [31, 40])
+        people_hidden.put(ms, [40], people_hidden.NOBODY)
+        self.assertEqual(self.offered(1), [31])
+        # potvrzeny oblicej z nabidky zmizi a priste uz patri mezi zname
+        self.assertEqual(ms.run_op({"op": "person_add", "person": 1, "accept": [31]}), {"ok": True})
+        self.assertEqual((self.offered(1), ms.CAT.tables["face"][31]["person_id"]), ([], 1))
+        self.assertEqual({r[0]["face_id"] for _, r in self.m.known()} & {31}, {31})
+
+    @unittest.skipUnless(np, "numpy is only in ai-env")
+    def test_long_learning_waits_for_the_person(self):
+        self.library()
+        self.pretend()
+        with mock.patch.object(pm, "SMALL", 2):
+            d = self.m.person(1)
+            self.assertEqual((d["busy"], d["why"], d["of"], self.m.thread), (False, "learn", 6, None))
+            self.assertEqual(self.settle(1, start=True)["missing"], 2)          # 31 ani 32 nemaji nahled
+
+    def test_few_photos_unknown_person_and_missing_model(self):
+        self.library()
+        with mock.patch.object(pm, "FEW", 4):
+            self.assertEqual(self.m.person(1)["why"], "few")
+        self.assertRaises(pm.WhoError, self.m.person, 3)        # skupina bez jmena
+        self.assertRaises(pm.WhoError, self.m.person, None)
+        with mock.patch.object(pm, "ready", return_value=False):
+            self.assertEqual(self.m.person(1)["why"], "install")
+
+    def test_offers_rest_after_a_crash(self):
+        self.library()
+        with mock.patch.object(self.m, "_start", side_effect=OSError("no program")) as start, mock.patch("sys.stdout", io.StringIO()):
+            self.settle(1)
+            self.assertEqual(self.settle(1)["why"], "down")
+            self.assertEqual(start.call_count, 1)
+
+    def test_phone_asks_for_a_person_and_refuses(self):
+        self.library()
+        link = mock.Mock(app=ms, serial=lambda: "")
+        with mock.patch.object(self.m, "person", return_value={"ready": True}) as person:
+            phone_link._person(link, {"person": 1, "do": "learn"})
+            phone_link._person(link, {"person": 1, "do": "list"})
+            phone_link._person(link, {"person": 1, "do": "no", "faces": [31]})
+        self.assertEqual([c.args for c in person.call_args_list], [(1, True), (1, False), (1, False)])
+        self.assertEqual(set(people_hidden.shown(ms)), {(31, 1)})
+        for bad in ({"person": 1, "do": "drop"}, {"person": 1, "do": "no"}, {"person": 9}):
+            self.assertRaises(phone_link.LinkError, phone_link._person, link, bad)
+        self.assertRaises(phone_link.NotAllowed, phone_link._allowed, "/link/person", {})
+
+    @unittest.skipUnless(np, "numpy is only in ai-env")
+    def test_only_a_clear_match_of_a_well_known_person_is_sure(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        w = pw.Worker(d.name, os.path.join(d.name, "v.db"))
+        self.addCleanup(w.db.close)
+        a, b = np.eye(4, dtype="float32")[:2]
+        w.have = {i: ("", v) for i, v in enumerate([a] * 10 + [b] * 9 + [a, b, pw.unit(a + b), np.eye(4, dtype="float32")[3]])}
+        refs = [[i, 1 if i < 10 else 2, 1e9] for i in range(19)]
+        got = w.offers({"1": [[19, 1e9]], "2": [[20, 1e9]], "3": [[21, 1e9]], "4": [[22, 1e9]]}, refs, {})["offers"]
+        self.assertEqual([o[:3] for o in got], [[1, 1, 1], [2, 2, 0]])       # 2 ma malo potvrzenych, 3 je pul na pul, 4 cizi
 
     def test_failed_program_ends_the_wait(self):
         self.library()

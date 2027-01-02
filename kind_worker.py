@@ -4,6 +4,7 @@
 
   sort      zaradi fotky z indexu hledani podle obsahu do skupin (malovanky, obrazovky, doklady...)
   prompts   prepocita photo_kinds.bin po zmene vet v photo_kinds.py; k tomu je potreba model hledani
+  cakes     totez pro birthday_cake.bin a vety v birthdays.py
 
 Zarazuje jen podle vektoru v indexu, ze zarizeni necte nic a kartu nepotrebuje.
 """
@@ -54,14 +55,17 @@ def sort(path):
     return len(todo)
 
 
-def prompts():
+def prompts(parts, path):
     from ai_worker import Look
     net = Look("text", "cpu")
-    np.concatenate([net.texts(v) for v in pk.PROMPTS.values()]).astype("<f2").tofile(pk.FILE)
+    np.concatenate([net.texts(v) for v in parts]).astype("<f2").tofile(path)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "prompts":
-        prompts()
+        prompts(pk.PROMPTS.values(), pk.FILE)
+    elif sys.argv[1] == "cakes":
+        import birthdays
+        prompts([birthdays.CAKES], birthdays.CAKE_FILE)
     else:
         print("sorted", sort(os.environ["AI_DB"]))

@@ -22,6 +22,7 @@ import app_apk
 import approve
 import backup_check
 import best_year
+import birthdays
 import date_finder
 import ffmpeg_tool
 import highlights
@@ -774,6 +775,17 @@ def _person(link, p):
         raise LinkError(str(e)) from e
 
 
+def _birthdays(link, p):
+    """Oslavy narozenin rok po roku a blizici se narozeniny (viz birthdays.change); do zarizeni se tu nic nezapisuje."""
+    _same_device(link, p)
+    if not link.app.CAT:
+        return {"failed": "empty"}
+    try:
+        return birthdays.change(link.app, {k: p[k] for k in ("do", "person", "year", "days", "on") if k in p})
+    except birthdays.PartyError as e:
+        raise LinkError(str(e)) from e
+
+
 AGE_ITEM = ("person", "face", "ids", "n", "whole", "before", "other", "sure", "odd", "looks", "at", "own", "ref")
 
 
@@ -932,7 +944,7 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/birthdays": _birthdays, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

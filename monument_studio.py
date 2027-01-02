@@ -32,6 +32,7 @@ import motion_store
 import night
 import backup_check
 import best_year
+import birthdays
 import pc_backup
 from collage_page import PAGE as COLLAGE_PAGE
 from compare_page import PAGE as COMPARE_PAGE
@@ -2068,7 +2069,8 @@ def run_op(p):
                 people_marks.move(sys.modules[__name__], pids, left[0])
                 people_hidden.move(sys.modules[__name__], pids, left[0])
                 people_births.move(sys.modules[__name__], pids, left[0])
-        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError) as e:
+                birthdays.move(sys.modules[__name__], pids, left[0])
+        except (people_marks.MarkError, people_hidden.HiddenError, people_births.BirthError, birthdays.PartyError) as e:
             out["warning"] = str(e)
     if p["op"] == "person_merge":
         # Kterou z osob zarizeni nechalo, neni zdokumentovane: pripadne vrat vybrane jmeno
@@ -3424,6 +3426,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, share_read.view(CONFIG))
         if p == "/best.js":
             return self._send(200, best_year.JS.encode("utf-8"), "text/javascript; charset=utf-8")
+        if p == "/birthdays.js":
+            return self._send(200, birthdays.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/who.js":
             return self._send(200, people_match_page.JS.encode("utf-8"), "text/javascript; charset=utf-8")
         if p == "/ages.js":
@@ -3619,7 +3623,7 @@ class Handler(BaseHTTPRequestHandler):
                 or photo_turns.post(app, p, payload) or phone_link.post(app, p, payload) or web_access.post(app, p, payload)
                 or night.post(p, payload) or watchdog.post(app, p, payload) or motion_store.post(app, p, payload) or photo_kinds.post(p)
                 or backup_check.post(app, p, payload) or best_year.post(app, p, payload) or stamps.post(app, p, payload) or people_match.post(app, p, payload)
-                or people_ages.post(app, p, payload)
+                or people_ages.post(app, p, payload) or birthdays.post(app, p, payload)
                 or thumb_fill.post(app, p, payload))
         if done:
             return self._send(200, done)
@@ -4465,7 +4469,7 @@ addEventListener('hashchange',()=>{TOUCHED=false;if(!(STALE&&freshen()))route();
 $('#back').onclick=()=>{location.hash=ROUTE.v==='faces'?'person/'+ROUTE.id:{person:'people',trip:'trips',deletedalbum:'deletedalbums'}[ROUTE.v]||'albums';};
 /* Stranky, ktere patri k sobe, maji v menu jednu polozku a prepinaji se zalozkami. Adresy stranek zustavaji. */
 const SECTIONS={people:[['people','Lidé'],['facecheck','Kontrola obličejů']],
-  memories:[['memories','V tento den'],['best','Nejlepší roku'],['films','Sestřihy']],
+  memories:[['memories','V tento den'],['birthdays','Narozeniny'],['best','Nejlepší roku'],['films','Sestřihy']],
   cleanup:[['cleanup','Co uklidit'],['approve','Ke schválení'],['compress','Komprese videí'],['dates','Oprava data'],['turns','Otočené fotky'],['filefix','Opravy do souborů'],['trash','Koš']],
   backup:[['backup','Záloha z PC'],['copies','Kopie ke mně'],['copycheck','Kontrola záloh']],
   settings:[['settings','Obecné'],['device','Zařízení'],['explorer','API Explorer']]};
@@ -4514,7 +4518,7 @@ function render(){
     if(v==='cleanup')cleanActions();
     if(isPhotos()&&!['trash','cleanup','deletedalbum'].includes(v))haveAction();
     if(v==='albums')albumsPage();else if(v==='deletedalbums')deletedAlbumsPage();else if(v==='people')peoplePage();else if(v==='trips')tripsPage();else if(v==='films')filmsPage();else buildList();
-  }else({faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),approve:()=>window.approvePage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
+  }else({faces:()=>window.facesPage?.(),facecheck:()=>window.faceCheckPage?.(),approve:()=>window.approvePage?.(),birthdays:()=>window.birthdaysPage?.(),dates:()=>window.datesPage?.(),copies:()=>window.copiesPage?.(),copycheck:()=>window.copyCheckPage?.(),filefix:()=>window.fileFixPage?.(),turns:()=>window.turnsPage?.(),backup:backupPage,compress:compressPage,device:devicePage,explorer:explorerPage,settings:settingsPage}[v]||(()=>{location.hash='library';}))();
 }
 function button(label,run,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=run;return b;}
 /* ikona s popiskem; popisek je i v title, protoze v uzkem okne zmizi */
@@ -6303,6 +6307,7 @@ if(LANG==='en'){
 <script src="/ages.js" onerror="LOST=true"></script>
 <script src="/thumbs.js" onerror="LOST=true"></script>
 <script src="/best.js" onerror="LOST=true"></script>
+<script src="/birthdays.js" onerror="LOST=true"></script>
 <script src="/backup_check.js" onerror="LOST=true"></script>
 </body>
 </html>"""

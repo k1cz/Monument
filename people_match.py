@@ -6,7 +6,7 @@ Pocita se jen v pocitaci (people_worker.py v ai-env/) a z nahledu. Potvrzene obl
 od Monumentu se ctou nejvys nahledy fotek, na ktere se clovek prave pta. Podoba obliceju je v cache/people/ (git ji ignoruje).
 Nic se samo nikomu neprirazuje, vysledek je jen nabidka.
 """
-import collections, contextlib, hashlib, http.client, json, os, subprocess, threading, time, urllib.request
+import collections, contextlib, hashlib, http.client, json, os, sqlite3, subprocess, threading, time, urllib.request
 
 import ai_env, people_hidden, studio_log
 
@@ -21,6 +21,12 @@ MOST_FACES = 400            # v jednom dotazu
 LOOK = 48                   # kolik fotek z vyberu se prohledne
 PART = 8                    # po kolika se prubezne odpovida
 CELL = 150                  # kolik potvrzenych obliceju jednoho cloveka z jednoho pulroku staci; s 20 se pletly deti
+EACH = 5                    # kolik fotek volneho obliceje staci k tomu, aby se poznalo, ci je
+STEP = 400                  # po kolika prectenych obliceji se nabidka u lidi prubezne prepocita
+SMALL = 300                 # tolik obliceju se docte samo (asi minuta); delsi uceni spousti clovek
+OFFERS = 200                # kolik obliceju se u cloveka nabidne najednou
+FEW = 3                     # s mene potvrzenymi obliceji se nenabizi nic
+REST = 60                   # s: po padu programu se nabidka hned nezkousi znovu
 FIRST = 240                 # bez tolika potvrzenych obliceju se jeste neodpovida (prochazi se stridave vsichni lide a obdobi)
 IDLE = 300                  # s: jak dlouho po posledni praci nechat program v pameti
 KEEP = 20                   # odpovedi v pameti
@@ -56,6 +62,9 @@ class Matcher:
     def __init__(self, app):
         self.app, self.cond, self.proc, self.thread, self.now = app, threading.Condition(), None, None, None
         self.jobs, self.todo = collections.OrderedDict(), collections.deque()
+        self.read, self.keys = {}, None         # {id: klic} uz spocitanych; stav souboru, ze ktereho jsou
+        self.offered, self.want = None, False   # nabidky pro vsechny lidi; ma se volne obliceje ucit cely cas?
+        self.counted, self.broken = (None, 0), 0
         self.learn = None           # kolik potvrzenych obliceju uz je prectenych a kolik jich ma byt
         self.setup = {"busy": False, "done": 0, "size": sum(m[2] for m in MODELS.values()), "error": None}
 
@@ -75,15 +84,32 @@ class Matcher:
     def _task(self, i, row):
         return [i, row[1], self.app.thumb_path(row[0]["content_id"]), row[3]]
 
+    def _have(self):
+        """Cisla fotek, jejichz nahled uz je na disku."""
+        try:
+            return {int(n[:-7]) for n in os.listdir(self.app.THUMB_DIR) if n.endswith("_tn.jpg") and n[:-7].isdigit()}
+        except OSError:
+            return set()
+
+    def free(self):
+        """({oblicej: [id, ...]}, radky, kolik obliceju zadny nahled nema): obliceje, ktere nikdo nepotvrdil, neodmitl ani neodlozil."""
+        app, have = self.app, self._have()
+        with app.LOCK:
+            faces, people = app.CAT.tables["face"], app.CAT.tables["person"]
+            away = {f for f, p in people_hidden.shown(app) if p == people_hidden.NOBODY}
+            rows = self._rows(lambda r, pid, ok: not ok and r.get("face_id") not in away and faces.get(r.get("face_id"), {}).get("status") == app.FACE_GUESS
+                              and not (people.get(pid) or {}).get("name"), None)
+        by, all_faces = collections.defaultdict(list), set()
+        for i, row in rows.items():
+            f = row[0]["face_id"]
+            all_faces.add(f)
+            if row[0]["content_id"] in have:
+                by[f].append((0, row[2] and int(row[2] // 86400), row[3][2] * row[3][3], i))
+        return {f: [r[3] for r in spread(v)[:EACH]] for f, v in by.items()}, rows, len(all_faces) - len(by)
+
     def known(self):
         """Potvrzene obliceje pojmenovanych lidi, stridave z ruznych lidi a obdobi, aby i nedokonceny seznam byl vyvazeny."""
-        have = set()
-        try:
-            for name in os.listdir(self.app.THUMB_DIR):
-                if name.endswith("_tn.jpg") and name[:-7].isdigit():
-                    have.add(int(name[:-7]))
-        except OSError:
-            pass
+        have = self._have()
         with self.app.LOCK:
             people = {k for k, p in self.app.CAT.tables["person"].items() if p.get("name")}
             rows = self._rows(lambda r, pid, ok: ok and pid in people, have)
@@ -135,7 +161,7 @@ class Matcher:
         with open(os.path.join(self.app.CACHE_DIR, "people", "worker.log"), "wb") as log:
             self.proc = subprocess.Popen([ai_env.ai_python(), "-u", os.path.join(ai_env.APP_DIR, "people_worker.py")], stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=log, cwd=ai_env.APP_DIR, creationflags=flags,
-                                         env=dict(os.environ, FACE_MODELS=folder(), FACE_DB=os.path.join(self.app.CACHE_DIR, "people", "vectors.db"),
+                                         env=dict(os.environ, FACE_MODELS=folder(), FACE_DB=self._file(),
                                                   PYTHONIOENCODING="utf-8", PYTHONUTF8="1"))
         self._read()
 
@@ -152,11 +178,12 @@ class Matcher:
 
     def _run(self):
         while True:
-            self.now = None
+            self.now, failed = None, False
             try:
                 self._start()
                 self._work()
             except Exception as e:
+                failed, self.broken = True, time.time()
                 studio_log.note("error", "People: {!r}".format(e), ("people", type(e).__name__))
                 with self.cond:
                     for j in [self.now] + [j for _, j in self.todo]:
@@ -174,39 +201,159 @@ class Matcher:
                 except subprocess.TimeoutExpired:
                     p.kill()
             with self.cond:
-                if not self.todo:
+                if failed or not self.todo and not self.want:
+                    self.want = False
                     self.thread = None
                     return
+
+    def _vectors(self, rows):
+        """Spocita, co z radku [(id, radek)] jeste chybi."""
+        rows = [(i, r) for i, r in rows if self.read.get(i) != r[1]]
+        if rows:
+            self._tell("vectors", rows=[self._task(i, r) for i, r in rows])
+            self.read.update((i, r[1]) for i, r in rows)
+
+    def _left(self, rows):
+        return [(i, r) for i, r in rows if self.read.get(i) != r[1]]
+
+    def _refs(self, known, without=()):
+        with self.app.LOCK:
+            names = {k for k, p in self.app.CAT.tables["person"].items() if p.get("name")}
+        return [[i, r[4], r[2]] for i, r in known if r[4] in names and r[0]["face_id"] not in without]
 
     def _work(self):
         with self.app.LOCK:
             keep = list(self.app.CAT.tables["facecontent"])
         self._tell("forget", keep=keep)
-        rev, refs, at = self.app.REV, self.known(), 0
+        self._load()
+        rev, free, fresh = None, None, 0
         while True:
             with self.cond:
-                if not self.todo and at >= len(refs):
-                    self.learn = None
-                    if not self.cond.wait_for(lambda: self.todo, IDLE):
-                        return
+                want = self.want
                 ask = self.todo[0] if self.todo else None
-            if ask and rev != self.app.REV:         # mezitim nekdo neco potvrdil; co uz je spocitane, se jen preskoci
-                rev, refs, at = self.app.REV, self.known(), 0
-            if ask and at >= min(FIRST, len(refs)):
+                idle = rev == self.app.REV and not ask and not left and (not want or free is not None and not more and not fresh)
+                if idle:
+                    self.learn = None
+                    self.want = False
+                    if not self.cond.wait_for(lambda: self.todo or self.want, IDLE):
+                        return
+                    continue
+            if rev != self.app.REV:         # mezitim nekdo neco potvrdil; co uz je spocitane, se neopakuje
+                rev, known = self.app.REV, self.known()
+                left, free, more, fresh = self._left(known), None, [], 0
+                whole = len(left)
+            if ask and len(known) - len(left) >= min(FIRST, len(known)):
                 with self.cond:
                     self.now = self.todo.popleft()[1]
-                self._answer(self.now, ask[0], refs)
+                self._answer(self.now, ask[0], known)
                 self.now = None
                 continue
-            self.learn = min(at, len(refs)), len(refs)
-            self._tell("vectors", rows=[self._task(*r) for r in refs[at:at + PART]])
-            at += PART
+            if want and free is None:
+                free, rows, missing = self.free()
+                order = sorted(free, key=lambda f: -len(free[f]))
+                more = self._left([(free[f][n], rows[free[f][n]]) for n in range(EACH) for f in order if n < len(free[f])])
+                whole, fresh = len(left) + len(more), 1
+            if left or more:
+                part = left or more
+                self.learn = whole - len(left) - len(more), whole
+                self._vectors(part[:PART])
+                del part[:PART]
+                fresh += PART
+            if want and not left and free is not None and fresh and (not more or fresh > STEP):
+                no = collections.defaultdict(list)
+                for f, p in people_hidden.shown(self.app):
+                    if f in free and p:
+                        no[f].append(p)
+                got = self._tell("offers", faces={f: [[i, rows[i][2]] for i in ids] for f, ids in free.items()}, refs=self._refs(known), **{"not": no})
+                self.offered = {"rev": rev, "rows": got["offers"], "seen": len(free), "missing": missing, "whole": not more}
+                fresh = 0
+
+    # ------- nabidka u cloveka -------
+    def _file(self):
+        return os.path.join(self.app.CACHE_DIR, "people", "vectors.db")
+
+    def _load(self):
+        """Ktere obliceje uz jsou spocitane, aby slo rict, kolik jich zbyva, i kdyz program nebezi."""
+        try:
+            st = os.stat(self._file())
+            if self.keys != (st.st_mtime_ns, st.st_size):
+                db = sqlite3.connect(self._file())
+                try:
+                    self.read = dict(db.execute("SELECT id, key FROM vec"))
+                finally:
+                    db.close()
+                self.keys = st.st_mtime_ns, st.st_size
+        except (OSError, sqlite3.Error):
+            self.read = {}
+
+    def _count(self):
+        """Kolik obliceju se jeste musi spocitat; pocita se jednou pro kazdou podobu katalogu."""
+        if self.counted[0] != self.app.REV:
+            rev = self.app.REV
+            self._load()
+            free, rows, _ = self.free()
+            self.counted = rev, len(self._left(self.known())) + len(self._left([(i, rows[i]) for ids in free.values() for i in ids]))
+        return self.counted[1]
+
+    def person(self, pid, start=False):
+        """Volne obliceje, ktere jsou nejspis tenhle clovek."""
+        app = self.app
+        out = {"ready": bool(app.CAT) and ready(), "busy": False, "why": None, "seen": 0, "of": 0, "missing": 0, "faces": []}
+        if not out["ready"]:
+            return dict(out, why="install")
+        with app.LOCK:
+            p = app.CAT.tables["person"].get(pid) if type(pid) is int else None
+            if not p or not p.get("name"):
+                raise WhoError("Tenhle člověk už mezi lidmi není")
+            mine = sum(1 for _, q, ok in app.face_links(app.CAT) if ok and q == pid)
+            rev = app.REV
+        if mine < FEW:
+            return dict(out, why="few")
+        o = self.offered
+        done = o is not None and o["rev"] == rev and o["whole"]
+        broken = self.broken and time.time() - self.broken < REST and not start and not self.want
+        if not done and not broken and not self.want:
+            left = self._count()
+            if left > SMALL and not start:
+                return dict(out, why="learn", of=left)
+            with self.cond:
+                self.want = True
+                if self.thread is None:
+                    self.thread = threading.Thread(target=self._run, daemon=True)
+                    self.thread.start()
+                self.cond.notify_all()
+        if o:       # po potvrzeni nebo odmitnuti plati zbytek stare nabidky, nez se spocita nova
+            out.update(seen=o["seen"], of=o["seen"], missing=o["missing"], faces=self._still([r for r in o["rows"] if r[1] == pid], pid))
+        if broken and not done:
+            out.update(why="down")
+        elif not done:
+            at, of = self.learn or (0, 0)
+            out.update(busy=True, why="learn", seen=at, of=of)
+        return out
+
+    def _still(self, rows, pid):
+        """Co je porad volne; katalog se od vypoctu mohl zmenit."""
+        app, out = self.app, []
+        with app.LOCK:
+            faces, people, away = app.CAT.tables["face"], app.CAT.tables["person"], people_hidden.shown(app)
+            for f, _, sure, _ in rows:
+                face = faces.get(f) or {}
+                if face.get("status") == app.FACE_GUESS and not (people.get(face.get("person_id")) or {}).get("name") and \
+                        (f, pid) not in away and (f, people_hidden.NOBODY) not in away:
+                    out.append({"id": f, "sure": bool(sure)})
+        return out[:OFFERS]
+
+    def refuse(self, pid, faces, on):
+        if not isinstance(faces, list) or not 0 < len(faces) <= MOST_FACES or not all(type(f) is int and f > 0 for f in faces) or type(pid) is not int or pid <= 0:
+            raise WhoError("Nejsou vybrané žádné obličeje")
+        try:
+            people_hidden.put(self.app, faces, pid, on)
+        except people_hidden.HiddenError as e:
+            raise WhoError(str(e)) from e
 
     def _answer(self, job, faces, refs):
         rows, seen = self.asked(faces), []
-        with self.app.LOCK:
-            names = {k for k, p in self.app.CAT.tables["person"].items() if p.get("name")}
-        refs = [[i, r[4], r[2]] for i, r in refs if r[4] in names and r[0]["face_id"] not in faces]
+        refs = self._refs(refs, faces)
         no = collections.defaultdict(list)
         for f, p in people_hidden.shown(self.app):
             if f in faces and p:
@@ -220,7 +367,7 @@ class Matcher:
                         part.append((i, row))
                 except self.app.DeviceDown:         # bez Monumentu staci nahledy, ktere uz tu jsou
                     pass
-            self._tell("vectors", rows=[self._task(i, r) for i, r in part])
+            self._vectors(part)
             seen += [[i, r[0]["face_id"], r[0]["content_id"], r[2]] for i, r in part]
             if seen:
                 got = self._tell("who", ask=seen, refs=refs, **{"not": no})
@@ -279,11 +426,30 @@ def matcher(app):
         return MATCHER
 
 
+def pictures(app, faces):
+    """Totez co one_per_face, ale s ukazkou, jejiz nahled uz na disku je, aby stranka nic necetla z Monumentu."""
+    have, wanted = matcher(app)._have(), {f["id"] for f in faces}
+    with app.LOCK:
+        live, by = {i["id"] for i in app.view_library()["items"]}, collections.defaultdict(list)
+        for r in app.CAT.tables["facecontent"].values():
+            if r.get("face_id") in wanted and r.get("content_id") in live:
+                by[r["face_id"]].append(r)
+        return [dict(app.face_box(max((r for r in by[f["id"]] if r["content_id"] in have), key=app.face_area)), f=f["id"], sure=f["sure"],
+                     n=len({r["content_id"] for r in by[f["id"]]}), y=app.years(by[f["id"]]))
+                for f in faces if any(r["content_id"] in have for r in by[f["id"]])]
+
+
 def post(app, path, p):
-    if path != "/api/who":
+    if path not in ("/api/who", "/api/person_offers"):
         return None
-    m = matcher(app)
-    if p.get("do") == "setup":
+    m, do = matcher(app), p.get("do")
+    if do == "setup":
         m.fetch()
-    out = m.ask(p["faces"]) if "faces" in p else {"ready": ready()}
+    if path == "/api/who":
+        out = m.ask(p["faces"]) if "faces" in p else {"ready": ready()}
+    else:
+        if do in ("no", "back"):
+            m.refuse(p.get("person"), p.get("faces"), do == "no")
+        out = m.person(p.get("person"), do == "learn")
+        out["faces"] = pictures(app, out["faces"])
     return out if out["ready"] else dict(out, setup=dict(m.setup, can=installed()))

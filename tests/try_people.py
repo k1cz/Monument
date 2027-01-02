@@ -145,3 +145,34 @@ for n, q in enumerate(groups):
         print("unnamed group of", len(q), "from", size[owner[q[0]]], "years", 1970 + int(y.min() / YEAR) if len(y) else None, 1970 + int(y.max() / YEAR) if len(y) else None, "alike", round(close(q[:48]), 2),
               "px", int(np.median(PX[q])), [(label[order[i]], round(float(s[i]), 2)) for i in np.argsort(-s)[:3]], [v for _, v in names[:1]], "odd", len(odd))
 print("unnamed groups of 3 and more:", len(groups), dict(levels))
+# offers on a person's page: single photos and small faces, people with few confirmed faces, and the same faces as strangers
+LEVELS = (pw.PERHAPS, (.5, .05), (.55, .1), pw.SURE, (.65, .1), (.7, .1))
+
+
+def offers(photos, few=None):
+    hit, lost = [], []
+    for q in tests:
+        p, q = owner[q[0]], q[:photos]
+        r = without(q, 2)
+        mine = r[owner[r] == p]
+        if few and len(mine) > few:
+            r = np.concatenate([r[owner[r] != p], rng.choice(mine, few, replace=False)])
+        for out, refs in ((hit, r), (lost, r[owner[r] != p])):
+            s = table(q, refs).mean(0)
+            i = np.argsort(-s)
+            out.append((s[i[0]], s[i[0]] - s[i[1]], order[i[0]] == p))
+    for lo, gap in LEVELS:
+        k, w = [x[2] for x in hit if x[0] >= lo and x[1] >= gap], [1 for x in lost if x[0] >= lo and x[1] >= gap]
+        print("  offers, photos {} known {}: score>={} gap>={}: shown {:.1%}, wrong {} of {}; strangers shown {} of {}".format(
+            photos, few or "all", lo, gap, len(k) / len(hit), len(k) - sum(k), len(k), len(w), len(lost)))
+
+
+for args in ((5,), (1,), (1, 3), (1, 10), (5, 10), (5, 30)):
+    offers(*args)
+free, top = collections.defaultdict(list), collections.Counter()
+for i in un:
+    free[face[i]].append(i)
+for q in free.values():
+    s = np.sort(table(q[:5], ref).mean(0))[::-1]
+    top.update(level for level in LEVELS if s[0] >= level[0] and s[0] - s[1] >= level[1])
+print("free faces:", len(free), "offered:", {str(k): top[k] for k in LEVELS})

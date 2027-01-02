@@ -1545,4 +1545,5 @@
         <item quantity="other">Prohlédnout %d fotek</item>
         <item quantity="many">Prohlédnout %d fotek</item>
     </plurals>
+    <string name="moved_first">Přesouvání a odebírání obličejů ještě není vyzkoušené na skutečném Monumentu. Napoprvé zkus jen jeden obličej a zkontroluj výsledek v Monumentu.</string>
 </resources>

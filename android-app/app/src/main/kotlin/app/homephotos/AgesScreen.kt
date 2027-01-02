@@ -95,8 +95,8 @@ class Belonging(private val home: Home, private val scope: CoroutineScope, priva
     class Move(val person: Long, val name: String, val to: Long?, val toName: String?, val faces: List<Long>, val face: Long?, val photos: List<Long>, val count: Int, val keys: Set<String>)
 
     data class State(val check: FaceCheck? = null, val person: Long = 0, val merged: List<Merged>? = null, /** Is not shown, before Studio says the same. */ val gone: Set<String> = emptySet(),
-                     /** Said to be right, can be taken back. */ val right: Suspect? = null, val moving: Boolean = false, val trouble: Int? = null)
-    private val _state = MutableStateFlow(State())
+                     /** Said to be right, can be taken back. */ val right: Suspect? = null, val moving: Boolean = false, val trouble: Int? = null, /** A move went well at least once. */ val proved: Boolean = false)
+    private val _state = MutableStateFlow(State(proved = home.movedFace))
     val state = _state.asStateFlow()
     private val _last = MutableStateFlow<Move?>(null)
     /** What can still be taken back. */
@@ -182,6 +182,10 @@ class Belonging(private val home: Home, private val scope: CoroutineScope, priva
                     val parts = listOfNotNull(m.faces.takeIf { it.isNotEmpty() }?.let { studio.moveFaces(m.person, m.to, it, serial()) },
                         m.photos.takeIf { it.isNotEmpty() }?.let { studio.movePhotos(m.person, m.to, m.face, it, serial()) })
                     parts.sumOf { it.marked } to parts.any { it.late }
+                }
+                if (done != null && !done.second) {
+                    home.movedFace = true
+                    _state.update { it.copy(proved = true) }
                 }
                 if (done != null) say(if (done.second) R.string.moved_late else if (done.first > 0) R.string.moved_marked else if (m.to != null) R.string.moved_to else R.string.moved_away)
                 changed()
@@ -297,6 +301,7 @@ fun MergedScreen(model: Model, page: Page.Merged) = Column(Modifier.fillMaxSize(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Small(stringResource(R.string.merged_text))
+                FirstMove(model)
                 Trouble(s) { again++ }
                 if (known == null && s.trouble == null || s.moving) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (known?.isEmpty() == true) Text(stringResource(R.string.no_faces))
@@ -350,6 +355,7 @@ fun MergedPhotosScreen(model: Model, page: Page.MergedPhotos) = Column(Modifier.
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Small(stringResource(R.string.merged_photos_text, page.name))
+                FirstMove(model)
                 Trouble(s) { again++ }
                 if (photos == null && s.trouble == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -386,11 +392,20 @@ private fun WhoseSheet(model: Model, person: Long, name: String, faces: List<Fac
         Column(Modifier.padding(bottom = 24.dp).imePadding()) {
             Text(stringResource(R.string.whose), Modifier.padding(24.dp, 0.dp, 24.dp, 4.dp), style = MaterialTheme.typography.titleMedium)
             Small(stringResource(R.string.whose_text), Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
+            FirstMove(model, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
             likely?.let { p -> Button({ onPick(p.id, p.name) }, Modifier.fillMaxWidth().padding(24.dp, 0.dp)) { Text(stringResource(R.string.who_yes, p.name)) } }
             OutlinedButton({ onPick(null, null) }, Modifier.fillMaxWidth().padding(24.dp, 0.dp, 24.dp, 4.dp)) { Text(stringResource(R.string.whose_nobody, name)) }
             People(model, person, onlyKnown = true, faces = faces) { to, toName -> onPick(to, toName) }
         }
     }
+
+/** Moving faces was tried only on a made-up device so far. It is said until the first one goes well. */
+@Composable
+private fun FirstMove(model: Model, modifier: Modifier = Modifier) {
+    val s by model.belonging.state.collectAsStateWithLifecycle()
+    if (!s.proved) Text(stringResource(R.string.moved_first), modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(12.dp, 8.dp),
+        MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+}
 
 @Composable
 private fun Trouble(s: Belonging.State, onAgain: () -> Unit) = s.trouble?.let {
@@ -432,6 +447,7 @@ fun SuspectsScreen(model: Model) = Column(Modifier.fillMaxSize()) {
         item("how") {
             Column(Modifier.padding(4.dp, 0.dp), Arrangement.spacedBy(8.dp)) {
                 Small(stringResource(R.string.suspects_text))
+                FirstMove(model)
                 Birthdays(model, names, born)
                 Trouble(s) { again(false) }
                 if (s.trouble == null || check != null) How(check, person, s.moving) { again(true) }

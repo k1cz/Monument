@@ -83,6 +83,8 @@ manufacturer's app. It is not made, endorsed or supported by Monument Labs.
   **to approve** one by one, with undo (`/link/approve`). Studio makes the changes, with the same checks as on its own pages.
   **Series without a date** get one at once from a guess that the user can change (`/link/series`, `SeriesPlan`), and the result of the **backup check** is shown
   with previews, only to look at (`/link/check`)
+- **Offers on the page of a person**: faces that Studio recognizes as theirs (`/link/person`), to confirm several at once or refuse for good (`OffersScreen.kt`).
+  Names are sent to the Monument by the phone, after a confirmation and ten seconds for taking it back
 - **Similar photos side by side** in Clean-up, both zoomed at once (`BesideScreen.kt`)
 - **Photo editing**: filters, sliders with an Auto button, crop, leveling, a new background, painting with a finger (Studio can make a real thing of it), an eraser that can also find the stamp of a phone by itself, changes described in words and colors for
   black and white photos, always saved as a new photo next to the original. Two fingers zoom in, one paints. It works for photos on the device and

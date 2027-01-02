@@ -2,6 +2,7 @@ package app.homephotos
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -171,10 +173,15 @@ fun PeopleScreen(model: Model) = Column {
 }
 
 @Composable
-fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, note: String? = null, picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
+fun Tile(name: String, count: Long, shape: Shape, onClick: () -> Unit, version: Long = 0, note: String? = null, on: Boolean = false, onHold: (() -> Unit)? = null,
+         picture: (Link) -> Any?) = Column(Modifier.clip(RoundedCornerShape(16.dp)).combinedClickable(onLongClick = onHold, onClick = onClick).semantics { selected = on }.padding(bottom = 4.dp)) {
     val link = LocalContext.current.home.link.value ?: return@Column
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    Box {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).padding(if (on) 8.dp else 0.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            AsyncImage(remember(link, name, count, version) { picture(link) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(4.dp).size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(4.dp),
+            MaterialTheme.colorScheme.onPrimary)
     }
     // names of people belong under the middle of a round picture
     val line = if (shape == CircleShape) Modifier.align(Alignment.CenterHorizontally) else Modifier

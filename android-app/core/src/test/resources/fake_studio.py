@@ -358,8 +358,21 @@ def check(link, p):
     return {"ids": months[p["month"]]} if "month" in p else {"months": [[m, len(ids)] for m, ids in sorted(months.items(), reverse=True)]}
 
 
+def person(link, p):
+    """"offers" are the answers, one for each time it is asked, the last one stays. What is refused is remembered as in Studio."""
+    pl._same_device(link, p)
+    if p["do"] in ("no", "back"):
+        ms.people_hidden.put(app, p["faces"], p["person"], p["do"] == "no")
+        answers.append([p["do"], p["person"], p["faces"]])
+        return {}
+    if p["do"] == "learn":
+        answers.append(["learn", p["person"]])
+    left = data.get("offers", [{"ready": False, "busy": False, "why": "install"}])
+    return left.pop(0) if len(left) > 1 else left[0]
+
+
 chosen, answers = {}, []
-pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve, "/link/series": series, "/link/check": check})
+pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve, "/link/series": series, "/link/check": check, "/link/person": person})
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -387,7 +400,7 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"], pl.POSTS["/link/series"], pl.POSTS["/link/check"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"], pl.POSTS["/link/series"], pl.POSTS["/link/check"], pl.POSTS["/link/person"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":

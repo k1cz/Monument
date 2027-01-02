@@ -92,6 +92,8 @@ sealed interface Page {
     /** What Studio works on. */
     data object Chores : Page
     data object Best : Page
+    /** Faces that Studio thinks are the person. */
+    data class Offers(val person: Long, val name: String) : Page
     data object Approving : Page
     /** Photos without a date that belong together. */
     data object SeriesList : Page
@@ -197,6 +199,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     val choosing = Choosing(home, viewModelScope, asking::trouble)
     val approving = Approving(home, viewModelScope, asking::trouble, ::refreshed)
     val dating = Dating(home, viewModelScope, asking::trouble, ::refreshed)
+    val offering = Offering(home, viewModelScope, asking::trouble)
     fun studioTrouble(e: DeviceException) = asking.trouble(e)
     private suspend fun refreshed() { withContext(Dispatchers.IO) { home.refresh(byUser = true) } }
 
@@ -302,11 +305,11 @@ class Model(app: Application) : AndroidViewModel(app) {
     }
 
     /** Puts faces aside as unknown or [thrown] away, or offers them again. The device is not told, Studio is. */
-    fun hide(faces: List<Long>, on: Boolean, thrown: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
+    fun hide(faces: List<Long>, on: Boolean, thrown: Boolean = false, quiet: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
         home.link.value?.catalog?.hidden?.put(faces, on, thrown) ?: return@launch
         home.changed()
         asking.shareNow()
-        _messages.emit(if (thrown) R.string.faces_thrown else if (on) R.string.faces_hidden else R.string.faces_offered)
+        if (!quiet) _messages.emit(if (thrown) R.string.faces_thrown else if (on) R.string.faces_hidden else R.string.faces_offered)
     }
 
     fun restart() = viewModelScope.launch(Dispatchers.IO) {

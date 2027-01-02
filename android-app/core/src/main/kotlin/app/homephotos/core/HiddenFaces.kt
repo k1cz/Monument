@@ -28,6 +28,12 @@ class HiddenFaces internal constructor(private val db: Db) {
         changes.incrementAndGet()
     }
 
+    /** Studio already knows that these faces are not the [person]. */
+    fun refused(faces: Collection<Long>, person: Long, on: Boolean) {
+        db.tx { faces.forEach { if (on) db.exec("INSERT OR IGNORE INTO b_hidden VALUES(?,?,1,1)", it, person) else db.exec("DELETE FROM b_hidden WHERE face=? AND person=?", it, person) } }
+        changes.incrementAndGet()
+    }
+
     /** What Studio does not know yet: the face and whether it is hidden. */
     fun unsent(): List<Pair<Long, Boolean>> = db.query("SELECT face, live FROM b_hidden WHERE sent=0 ORDER BY face") { it.long(0)!! to (it.long(1) == 1L) }
 

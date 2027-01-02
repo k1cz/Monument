@@ -1350,4 +1350,28 @@
         <item quantity="one">The date of %1$d photo will be changed: %2$s.</item>
         <item quantity="other">The date of %1$d photos will be changed. The first one: %2$s, the last one: %3$s.</item>
     </plurals>
+    <string name="offers">Studio found more: %1$d</string>
+    <string name="offers_all">Show all</string>
+    <string name="offers_open">Show</string>
+    <string name="offers_close">Hide</string>
+    <string name="offers_yes">Yes, it is (%1$d)</string>
+    <string name="offers_sure">probably</string>
+    <string name="offers_maybe">maybe</string>
+    <string name="offers_sure_n">Probably (%1$d)</string>
+    <string name="offers_maybe_n">Maybe (%1$d)</string>
+    <string name="offers_text">Choose the faces that are %1$s. Nothing is saved until you confirm it. A face with somebody else in some of its photos opens first.</string>
+    <string name="offers_asking">Asking Studio for more photos of this person…</string>
+    <string name="offers_busy">Studio is comparing faces: %1$d of %2$d</string>
+    <string name="offers_learn">Studio does not know the faces of your people yet.</string>
+    <string name="offers_learn_start">Start learning</string>
+    <string name="offers_install">To offer more photos here, turn on the recognition of faces in Studio on the page People.</string>
+    <string name="offers_few">There are too few confirmed photos of this person for Studio to recognize them.</string>
+    <string name="offers_none">Studio has found no other photos of this person.</string>
+    <string name="offers_failed">Studio could not find out.</string>
+    <string name="offers_refused">Will not be offered here again: %1$d</string>
+    <string name="offers_missing">Studio cannot judge %1$d more faces, it has no previews of them on the computer yet.</string>
+    <string name="groups_hide">Hide (%1$d)</string>
+    <string name="groups_hid">Hidden: %1$d. They are among the Unknown.</string>
+    <string name="groups_pick">Tick those you do not want to be asked about. The photos stay and you can bring them back from Unknown.</string>
+    <string name="offers_down">Recognizing faces has stopped on the computer.</string>
 </resources>

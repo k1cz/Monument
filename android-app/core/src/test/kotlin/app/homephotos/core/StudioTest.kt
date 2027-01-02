@@ -530,4 +530,19 @@ class StudioTest {
         assertEquals("old", assertFailsWith<SeriesFailed> { studio.series("serial") }.why)
         assertEquals("old", assertFailsWith<CheckFailed> { studio.checks("serial") }.why)
     }
+
+    @Test
+    fun `faces are offered for one person`() {
+        val studio = Studio(join())
+        assertEquals(Offers(false, false, "install", 0, 0, emptyList()), studio.offers(5, false, "serial"))
+        fake.call("""{"offers": [{"ready": true, "busy": true, "seen": 1, "of": 9, "faces": []}, {"ready": true, "busy": false, "why": null, "seen": 9, "of": 9, "faces": [{"id": 1, "sure": true, "odd": [7]}, {"id": 2, "sure": false}]}]}""")
+        assertEquals(Offers(true, true, null, 1, 9, emptyList()), studio.offers(5, true, "serial"))
+        assertEquals(listOf(Offer(1, true, listOf(7)), Offer(2, false, emptyList())), studio.offers(5, false, "serial").faces)
+        studio.refuse(5, listOf(1, 2), true, "serial")
+        assertEquals(setOf(1L to 5L, 2L to 5L), studio.hidden(emptyList(), "serial")!!.toSet())
+        studio.refuse(5, listOf(2), false, "serial")
+        assertEquals("""[["learn", 5], ["no", 5, [1, 2]], ["back", 5, [2]]]""", fake.call("answers"))
+        fake.call("old")
+        assertEquals("old", assertFailsWith<OffersFailed> { studio.offers(5, false, "serial") }.why)
+    }
 }

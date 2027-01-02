@@ -3,7 +3,7 @@
 JS = r"""'use strict';
 Object.assign(EN,{
 'Nejspíš:':'Most likely:','Možná:':'Maybe:','Porovnávám se známými lidmi…':'Comparing with known people…','Učím se známé obličeje ({0} z {1})…':'Learning the known faces ({0} of {1})…',
-'Nikomu známému se to nepodobá dost.':'This does not look enough like anyone known.','Odebrat odlišné ({0})':'Remove the different ones ({0})',
+'Nikomu pojmenovanému se to moc nepodobá, nejspíš je to někdo nový.':'This does not look much like anyone named, it is probably somebody new.','Odebrat odlišné ({0})':'Remove the different ones ({0})',
 'Označené obličeje vypadají jako někdo jiný než {0}.':'The marked faces look like somebody else than {0}.',
 'Studio umí navrhnout, kdo to je, podle už potvrzených obličejů. Počítá se jen v tomhle počítači.':'Studio can suggest who this is from faces already confirmed. It is computed on this computer only.',
 'Zapnout návrhy (stáhne {0} MB)':'Turn on suggestions (downloads {0} MB)','Stahuji model: {0} %':'Downloading the model: {0} %',
@@ -21,7 +21,7 @@ window.whoIsIt=async(faces,drop)=>{
     for(const [f,p] of o){const b=dlg.querySelector(`[data-f="${f}"]`);if(!b)continue;b.classList.add('other');const e=document.createElement('span');e.className='oth';e.textContent=(who(p)?.name||'')+'?';b.append(e);}};
   const show=d=>{
     const ps=d.people.map(x=>({...x,p:who(x.person)})).filter(x=>x.p?.name);box.textContent='';
-    if(!ps.length)return say(d.busy?d.learn?tf('Učím se známé obličeje ({0} z {1})…',num(d.learn[0]),num(d.learn[1])):t('Porovnávám se známými lidmi…'):t('Nikomu známému se to nepodobá dost.'));
+    if(!ps.length)return say(d.busy?d.learn?tf('Učím se známé obličeje ({0} z {1})…',num(d.learn[0]),num(d.learn[1])):t('Porovnávám se známými lidmi…'):t('Nikomu pojmenovanému se to moc nepodobá, nejspíš je to někdo nový.'));
     box.append(t(ps[0].level==='likely'?'Nejspíš:':'Možná:'));
     ps.forEach((x,n)=>{const b=button(x.p.name,()=>{$('#nName').value=x.p.name;nameHint();},n===0&&x.level==='likely'?'acc':'');b.type='button';box.append(b);});
     const other=Object.entries(d.other||{}).filter(([f])=>dlg.querySelector(`[data-f="${f}"]`));

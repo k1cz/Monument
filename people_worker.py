@@ -20,9 +20,8 @@ TOP = 3                     # s kolika nejpodobnejsimi potvrzenymi obliceji se p
 AWAY, YEARS = 0.05, 2       # oblicej z jine doby dostane az o tolik mensi podobnost; kolik let na to staci
 # Kdo ma MANY potvrzenych obliceju a zadny starsi, ten tehdy nejspis nebyl na svete (nebo ho rodina neznala). Par fotek muze mit spatne datum.
 MANY, EARLY, TOO_SOON = 150, 2, 0.15
-BEST = 0.5                  # o skupine rozhoduje lepsi polovina fotek; rozmazane a z profilu by ji jen kazily
 LIKELY = 0.5, 0.05          # podobnost a naskok pred dalsim clovekem, aby se dalo rict "nejspis"
-MAYBE = 0.3
+MAYBE = 0.35                # tolik mivaji i cizi lide, proto jen "mozna"
 ODD = 0.1                   # o kolik musi byt fotka podobnejsi nekomu jinemu, aby vycnivala
 SIDE = 320
 # kde ma mit zarovnany oblicej 112 x 112 oci, nos a koutky (usporadani ArcFace)
@@ -98,15 +97,9 @@ def similar(ask, when, refs, whose, then, people):
     return out
 
 
-def together(s):
-    """Podobnost cele skupiny kazdemu cloveku."""
-    k = max(1, int(np.ceil(len(s) * BEST)))
-    return np.sort(s, 0)[-k:].mean(0)
-
-
 def judge(s, people, banned=()):
     """s = podobnost [oblicej, clovek]. Vrati ([(clovek, "likely" nebo "maybe")], [(poradi obliceje, clovek nebo 0)])."""
-    whole = together(s)
+    whole = s.mean(0)
     order = [i for i in np.argsort(-whole) if people[i] not in banned]
     if not order or whole[order[0]] < MAYBE:
         return [], []

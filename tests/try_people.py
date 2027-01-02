@@ -48,7 +48,7 @@ print("faces", len(rows), "named", named.sum(), "no landmarks", round(float((SCO
 print("people", {label[p]: int((named & (owner == p)).sum()) for p in order}, "children", [label[p] for p in CHILD])
 
 # like people_match.known(): at most CELL faces of one person from half a year, from different days
-CELL, cells, ref = 20, collections.defaultdict(list), []
+CELL, cells, ref = 150, collections.defaultdict(list), []
 for i in np.flatnonzero(named):
     cells[owner[i], -1 if np.isnan(when[i]) else int(when[i] // (YEAR / 2))].append(i)
 for c in cells.values():
@@ -68,7 +68,7 @@ for p in order:
 
 
 def table(q, r, v="both"):
-    return pw.similar(V[v][q], when[q], V[v][r], owner[r], when[r], order)
+    return np.nan_to_num(pw.similar(V[v][q], when[q], V[v][r], owner[r], when[r], order), nan=-1)        # nobody left to compare with
 
 
 def without(q, days):
@@ -95,27 +95,23 @@ def rate(res):
 def run(days=2):
     out = []
     for q in tests:
-        s = pw.together(table(q, without(q, days)))
+        s = table(q, without(q, days)).mean(0)
         out.append((owner[q[0]], [order[i] for i in np.argsort(-s)], np.sort(s)[::-1], q))
     return out
 
 
-soon, best = pw.TOO_SOON, pw.BEST
-for pw.TOO_SOON, pw.BEST in ((0, 1), (soon, 1), (0, best), (soon, best), (soon, .25)):
-    r = run()
-    print("before the first photos -{} best part {}:".format(pw.TOO_SOON, pw.BEST), rate(r))
-pw.TOO_SOON, pw.BEST = soon, best
 res, by = run(), collections.defaultdict(list)
 for r in res:
     by[age(r[3])].append(r)
     by[label[r[0]]].append(r)
+print("all", rate(res))
 for k in sorted(by):
     print("  ", k, rate(by[k]), "mistaken for", dict(collections.Counter(label[x[1][0]] for x in by[k] if x[0] != x[1][0])))
 # the same when the right person is not among the named: a stranger
 strange = []
 for q in tests:
     r = without(q, 2)
-    s = np.sort(np.delete(pw.together(table(q, r)), order.index(owner[q[0]])))[::-1]
+    s = np.sort(np.delete(table(q, r).mean(0), order.index(owner[q[0]])))[::-1]
     strange.append(s)
 for lo in (.25, .3, .35, .4, .45, .5, .55, .6):
     for gap in (0, .05, .1):
@@ -138,12 +134,14 @@ print("alike inside confirmed groups of 10 and more:", np.round(np.percentile([c
 un = np.flatnonzero(~named & np.array([F[f]["status"] == 0 and not P.get(F[f]["person_id"], {}).get("name") for f in face]))
 groups = [un[owner[un] == p] for p, n in collections.Counter(owner[un]).most_common() if n >= 3]
 levels = collections.Counter()
+size = collections.Counter(F[r["face_id"]]["person_id"] for r in FC.values() if r["face_id"] in F)
+want = [int(x) for x in sys.argv[2:]]       # also show the unnamed groups with this many photos on the device
 for n, q in enumerate(groups):
     names, odd = pw.judge(table(q[:48], ref), order)
     levels[names[0][1] if names else "nobody"] += 1
-    if n < 15:
-        s = pw.together(table(q[:48], ref))
+    if n < 15 or size[owner[q[0]]] in want:
+        s = table(q[:48], ref).mean(0)
         y = when[q][~np.isnan(when[q])]
-        print("unnamed group of", len(q), "years", 1970 + int(y.min() / YEAR) if len(y) else None, 1970 + int(y.max() / YEAR) if len(y) else None, "alike", round(close(q[:48]), 2),
+        print("unnamed group of", len(q), "from", size[owner[q[0]]], "years", 1970 + int(y.min() / YEAR) if len(y) else None, 1970 + int(y.max() / YEAR) if len(y) else None, "alike", round(close(q[:48]), 2),
               "px", int(np.median(PX[q])), [(label[order[i]], round(float(s[i]), 2)) for i in np.argsort(-s)[:3]], [v for _, v in names[:1]], "odd", len(odd))
 print("unnamed groups of 3 and more:", len(groups), dict(levels))

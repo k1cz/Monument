@@ -24,7 +24,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 #offers{flex:none;padding:12px 18px;border-bottom:1px solid var(--line);max-height:65vh;overflow:auto}#offers p{margin:0;color:var(--dim)}
 #offers h3{margin:0 0 8px;font-size:14px}#offers h3 em{font-style:normal;color:var(--dim);font-weight:400;margin-left:6px}#offers .faces+h3{margin-top:12px}
 #offers .faces{max-height:none;margin:0;overflow:visible}#offers .faces.less{max-height:190px;overflow:auto}#offers .off1{position:relative}#offers .off1>button:first-child{width:100%;display:block}
-#offers .zoom{position:absolute;right:4px;top:4px;width:24px;height:24px;aspect-ratio:auto;padding:0;border-radius:6px;background:#000b;opacity:1;line-height:1}
+#offers .zoom{display:grid;place-items:center;position:absolute;right:4px;top:4px;width:24px;height:24px;aspect-ratio:auto;padding:0;border-radius:6px;background:#000b;opacity:1;line-height:1}
 #offers .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 </style>`);
 /* faces = nabizene obliceje, drop(f) = odskrtne oblicej. Jmeno se jen predvyplni, ulozi ho az clovek. */

@@ -1022,6 +1022,7 @@ class FacesTest : Screens() {
             rule.waitUntil(10_000) { rule.onAllNodes(faces).fetchSemanticsNodes().size == 5 }
             rule.onAllNodes(faces)[0].performClick()
             rule.onAllNodes(faces)[1].performClick()
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].naming.patience = 500 }
             wait("Ano, je")
             tap("Ano, je")
             rule.waitUntil(10_000) { guessed() == 3L to 3 }

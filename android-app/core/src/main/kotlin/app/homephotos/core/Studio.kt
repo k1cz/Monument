@@ -15,9 +15,11 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -717,6 +719,51 @@ class Studio(val pairing: StudioPairing) {
             put("kept", !yes)
         }
     }
+
+    fun series(serial: String): List<Series> = task("series", "list", ::SeriesFailed, client) { put("device", mark(serial)) }.list("series").mapNotNull { it as? JsonObject }.mapNotNull { g ->
+        Series(g.long("key") ?: return@mapNotNull null, g.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }, g.long("count")?.toInt() ?: 0, g.flag("clock"), g.text("why").orEmpty())
+    }
+
+    /** Studio compares the photos with the whole library, so it takes a while. */
+    fun seriesGuess(key: Long, serial: String): SeriesGuess = task("series", "look", ::SeriesFailed, patient) { put("device", mark(serial)); put("key", key) }.run {
+        fun numbers(a: List<JsonElement>?) = a.orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+        val p = get("period") as? JsonObject
+        SeriesGuess(list("pins").map { numbers(it as? JsonArray) }.filter { it.size == 2 }.associate { it[0] to it[1] }, flag("sure"), long("day"), long("until"), long("shift"), p?.run {
+            Period(long("start") ?: return@run null, long("end") ?: return@run null, flag("sure"), long("guess"), long("near") ?: return@run null, numbers(list("days")),
+                list("refs").mapNotNull { it as? JsonObject }.mapNotNull { r -> (r.long("id") ?: return@mapNotNull null) to r.text("why").orEmpty() })
+        })
+    }
+
+    /** Studio writes the dates to the device. Returns how many were not accepted. */
+    fun seriesSet(dates: Map<Long, Long>, serial: String): Int = task("series", "set", ::SeriesFailed, client) {
+        put("device", mark(serial))
+        put("items", buildJsonArray { dates.forEach { (id, s) -> add(buildJsonObject { put("id", id); put("s", s) }) } })
+    }.long("left")?.toInt() ?: 0
+
+    /** The dates are fine as they are, or ([on] is false) they should be offered again. */
+    fun seriesKeep(ids: List<Long>, on: Boolean, serial: String) {
+        task("series", if (on) "keep" else "back", ::SeriesFailed, client) { put("device", mark(serial)); put("ids", numbers(ids)) }
+    }
+
+    fun checks(serial: String): Checks = task("check", "state", ::CheckFailed, client) { put("device", mark(serial)) }.run {
+        Checks(flag("ready"), long("mine")?.toInt() ?: 0, list("copies").mapNotNull { it as? JsonObject }.mapNotNull { c ->
+            val n = c["n"] as? JsonObject
+            Checked(c.long("id") ?: return@mapNotNull null, c.text("path").orEmpty(), c.text("phase") != null, c.text("waiting") != null, (c.long("scanned") ?: 0) > 0, c.long("finished")?.takeIf { it > 0 },
+                c.text("error") != null, c.long("done") ?: 0, c.long("total") ?: 0, Checked.State.entries.associateWith { s -> n?.long(s.name.lowercase())?.toInt() ?: 0 }.filterValues { it > 0 })
+        })
+    }
+
+    private fun checked(id: Long, state: Checked.State, serial: String, month: String?) = task("check", "list", ::CheckFailed, client) {
+        put("device", mark(serial)); put("id", id); put("state", state.name.lowercase())
+        month?.let { put("month", it) }
+    }
+
+    /** Months ("2020-05", or "none") with photos in this state and how many, the newest first. */
+    fun checkMonths(id: Long, state: Checked.State, serial: String): List<Pair<String, Int>> = checked(id, state, serial, null).list("months").mapNotNull { m ->
+        (m as? JsonArray)?.takeIf { it.size == 2 }?.let { ((it[0] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null) to ((it[1] as? JsonPrimitive)?.intOrNull ?: 0) }
+    }
+
+    fun checkPhotos(id: Long, state: Checked.State, month: String, serial: String) = checked(id, state, serial, month).list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
 
     /** Who these faces could be. While it is busy, Studio wants to be asked again with the same ones. Null when it does not know how to tell. */
     fun who(faces: List<Long>, serial: String): Guess? {

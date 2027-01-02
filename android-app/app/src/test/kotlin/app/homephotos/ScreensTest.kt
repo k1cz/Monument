@@ -284,7 +284,7 @@ class QueueTest : Screens() {
         FakeMedia.install(*Array(5) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", ByteArray(20_000_000 + n) { (it / 9 + n).toByte() }) })
         start()
         app.home.decided = true
-        server.call("""["set", [], {"slow": 0.2}]""")
+        server.call("""["set", [], {"slow": 0.8}]""")         // so that the first file is still on its way when the button is pressed
         ActivityScenario.launch(MainActivity::class.java).use {
             val first = thread { app.home.backUp() }
             tap("Záloha")
@@ -1800,6 +1800,65 @@ class FromStudioTest : Screens() {
             until { model.approving.state.value.saved }
             shot("st-hotovo", 20)
             assertEquals("""[["date", ${ids[0]}, 1500000000], ["turn_ok", ${ids[2]}, 270], ["turn_back", ${ids[2]}, true], ["turn", ${ids[2]}, 270], ["turn", ${ids[1]}, 90]]""", studio.call("answers"))
+        }
+    }
+}
+
+class SeriesTest : Screens() {
+    @Test
+    fun `a series gets dates, other copies are looked at and similar photos are compared`() = FakeStudio().use { studio ->
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val all = app.home.link.value!!.library.items(Shelf.Library).filter { !it.video && it.mine && it.shot != null }
+        val ids = all.take(4).map { it.id }
+        fun one(key: Long, of: List<Long>) = """{"key": $key, "ids": $of, "count": ${of.size}, "clock": false, "why": "none"}"""
+        studio.call("""{"series": [${one(1, ids)}, ${one(2, ids.take(3))}], "guess": {"pins": [], "sure": false, "day": null, "until": null, "shift": null,
+            "period": {"start": 1170288000, "end": 1177804800, "sure": true, "guess": 1173528000, "near": 1173528000, "days": [], "refs": [{"id": ${all[5].id}, "s": 1173528000, "why": "look"}, {"id": ${all[6].id}, "s": 1173528000, "why": "person"}]}},
+            "copies": [{"id": 5, "path": "E:/Fotky", "want": false, "phase": null, "waiting": null, "n": {"missing": 2, "version": 1, "same": 1231}, "scanned": 1700000000, "finished": 1700000000, "error": null, "done": 0, "total": 0}],
+            "copied": {"missing": {"2020-05": [${ids[0]}, ${ids[1]}]}}}""".replace("\n", " "))
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun can(text: String) = rule.onAllNodes(hasText(text).and(isEnabled())).fetchSemanticsNodes().isNotEmpty()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.pages += Page.SeriesList }
+            until { sees("4 položky") }
+            shot("se-serie", 20)
+            tap("4 položky")
+            until { sees("Nejspíš únor 2007 – duben 2007") && can("Změnit") }
+            shot("se-odhad", 20)
+            tap("Změnit")
+            until { sees("Změní se datum u 4 fotek") }
+            window("se-potvrdit")
+            rule.onAllNodes(hasText("Změnit"))[1].performClick()
+            until { model.dating.state.value.run { written == null && series?.size == 1 } && model.pages.last() == Page.SeriesList }
+            assertEquals("""[["set", ${ids.mapIndexed { n, id -> listOf(id, 1173528000 + 60 * n) }}]]""", studio.call("answers"))
+            until { sees("3 položky") }
+            tap("3 položky")
+            until { can("Nechat") }
+            tap("Nechat")
+            until { sees("Série zůstane, jak je") && sees("Žádná série bez data tu není.") }
+            tap("Vrátit")
+            until { sees("3 položky") }
+
+            it.onActivity { model.back(); model.pages += Page.CopiesCheck }
+            until { sees("E:/Fotky") }
+            shot("se-kopie", 20)
+            tap("Chybí v kopii")
+            until { sees("květen 2020") && rule.onAllNodesWithContentDescription(all[0].name).fetchSemanticsNodes().isNotEmpty() }
+            shot("se-chybi", 20)
+
+            it.onActivity { model.back(); model.back(); model.pages += Page.Cleaning }
+            until { rule.onAllNodesWithText("Porovnat").fetchSemanticsNodes().isNotEmpty() }
+            shot("se-uklid", 20)
+            rule.onAllNodesWithText("Porovnat")[0].performClick()
+            until { sees("přiblížení platí pro obě") }
+            rule.onAllNodesWithText("Do koše")[1].performClick()
+            shot("se-vedle", 20)
+            it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
+            until { sees("1 · Přesunout do koše") }
+            assertEquals(Page.Cleaning, model.pages.last())
         }
     }
 }

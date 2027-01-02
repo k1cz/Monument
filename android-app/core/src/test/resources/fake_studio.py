@@ -332,8 +332,34 @@ def approve(link, p):
     return {}
 
 
+def series(link, p):
+    """"series" is the list, "guess" the proposal for any of them. Dates are written down, photos in "stuck" are not accepted."""
+    pl._same_device(link, p)
+    if p["do"] == "list":
+        gone = set()
+        for what, ids in [a for a in answers if a[0] in ("set", "keep", "back")]:
+            ids = frozenset(i[0] if what == "set" else i for i in ids)
+            gone = gone - {ids} if what == "back" else gone | {ids}
+        return {"series": [g for g in data["series"] if frozenset(g["ids"]) not in gone]} if "series" in data else {"failed": "empty"}
+    if p["do"] == "look":
+        return data["guess"]
+    answers.append([p["do"], [[i["id"], i["s"]] for i in p["items"]] if p["do"] == "set" else p["ids"]])
+    return {"left": len([i for i in p["items"] if i["id"] in data.get("stuck", [])])} if p["do"] == "set" else {}
+
+
+def check(link, p):
+    """"copies" are as Studio tells them, "copied" is {state: {month: [photos]}}."""
+    pl._same_device(link, p)
+    if "id" not in p:
+        return {"ready": True, "mine": 1234, "copies": data.get("copies", [])}
+    if p["id"] not in [c["id"] for c in data["copies"]]:
+        return {"failed": "gone"}
+    months = data["copied"].get(p["state"], {})
+    return {"ids": months[p["month"]]} if "month" in p else {"months": [[m, len(ids)] for m, ids in sorted(months.items(), reverse=True)]}
+
+
 chosen, answers = {}, []
-pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve})
+pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve, "/link/series": series, "/link/check": check})
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -361,7 +387,7 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"], pl.POSTS["/link/series"], pl.POSTS["/link/check"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":

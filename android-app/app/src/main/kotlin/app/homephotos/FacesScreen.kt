@@ -1,5 +1,6 @@
 package app.homephotos
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -44,6 +45,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +71,7 @@ import app.homephotos.core.Person
 import app.homephotos.core.Shelf
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Faces the device only guesses, to be confirmed or refused. */
@@ -96,13 +99,13 @@ fun FacesScreen(model: Model, page: Page.Faces) = Column(Modifier.fillMaxSize())
 }
 
 @Composable
-private fun Everything(all: List<Long>, picked: List<Long>, onPick: (List<Long>) -> Unit) {
+internal fun Everything(all: List<Long>, picked: List<Long>, onPick: (List<Long>) -> Unit) {
     val on = all.isNotEmpty() && picked.containsAll(all)
     if (all.size > 1) TextButton({ onPick(if (on) emptyList() else all) }) { Text(stringResource(if (on) R.string.select_none else R.string.select_all)) }
 }
 
 @Composable
-private fun FaceGrid(model: Model, text: String, faces: List<Face>, on: (Face) -> Boolean, modifier: Modifier, person: Long? = null, name: String = "", above: @Composable () -> Unit = {}, onFlip: (Face) -> Unit) =
+internal fun FaceGrid(model: Model, text: String, faces: List<Face>, on: (Face) -> Boolean, modifier: Modifier, person: Long? = null, name: String = "", above: @Composable () -> Unit = {}, onFlip: (Face) -> Unit) =
     LazyVerticalGrid(GridCells.Adaptive(104.dp), modifier, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -129,7 +132,7 @@ private fun FaceGrid(model: Model, text: String, faces: List<Face>, on: (Face) -
 
 /** A face can be in many photos, and the picture on its tile is only one of them. */
 @Composable
-private fun LookAll(model: Model, faces: List<Face>, person: Long?, name: String) {
+internal fun LookAll(model: Model, faces: List<Face>, person: Long?, name: String) {
     val photos = faces.sumOf { it.count }
     if (photos > faces.size) OutlinedButton({ model.pages += Page.Look(faces.map { it.id }, person, name) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 0.dp)) {
         Text(stringResource(R.string.look_all, photos))
@@ -245,14 +248,16 @@ fun PersonWork(model: Model, id: Long) {
             leadingIcon = { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) })
         AssistChip({ model.pages += Page.Loose(id, p.name) }, { Text(stringResource(R.string.more_faces)) }, leadingIcon = { Icon(painterResource(R.drawable.ic_add), null, Modifier.size(18.dp)) })
     }
+    if (p.name.isNotEmpty()) PersonOffers(model, id, p.name)
 }
 
 @Composable
-private fun PersonGrid(people: List<Person>, name: @Composable (Person) -> String, note: @Composable (Person) -> String?, above: @Composable () -> Unit, onClick: (Person) -> Unit) {
+private fun PersonGrid(people: List<Person>, name: @Composable (Person) -> String, note: @Composable (Person) -> String?, above: @Composable () -> Unit, modifier: Modifier = Modifier,
+                       picked: Collection<Long> = emptyList(), onHold: ((Person) -> Unit)? = null, onClick: (Person) -> Unit) {
     val context = LocalContext.current
-    LazyVerticalGrid(GridCells.Adaptive(104.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(104.dp), modifier, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { above() } }
-        items(people, key = { it.id }) { p -> Tile(name(p), p.count, CircleShape, { onClick(p) }, p.version, note(p)) { face(context, it.device, p) } }
+        items(people, key = { it.id }) { p -> Tile(name(p), p.count, CircleShape, { onClick(p) }, p.version, note(p), p.id in picked, onHold?.let { { it(p) } }) { face(context, it.device, p) } }
     }
 }
 
@@ -269,7 +274,7 @@ fun ChecksScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     PersonGrid(people.orEmpty(), { it.name }, { stringResource(R.string.to_check, it.guessed) }, { Note(R.string.checks_text) }) { model.pages += Page.Faces(it.id, it.name) }
 }
 
-/** Similar faces the device put together and nobody has named. */
+/** Similar faces the device put together and nobody has named. More groups can be picked and put aside at once. */
 @Composable
 fun GroupsScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     var aside by rememberSaveable { mutableStateOf(false) }
@@ -277,15 +282,58 @@ fun GroupsScreen(model: Model) = Column(Modifier.fillMaxSize()) {
     val both by read(model) { l -> l.catalog.groups() to l.catalog.groups(unknown = true) }
     val (new, unknown) = both ?: (null to null)
     val shown = (if (aside) unknown else new)?.filter { it.id !in away.groups }
-    Header(stringResource(R.string.who_unknown), model::back)
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    /** The faces put aside last and the number of their groups, to take it back. */
+    var last by remember { mutableStateOf<Pair<List<Long>, Int>?>(null) }
+    val scope = rememberCoroutineScope()
+    val catalog = model.home.link.collectAsStateWithLifecycle().value?.catalog
+    val on = picked.intersect(shown.orEmpty().map { it.id }.toSet())
+    fun stop() {
+        picking = false
+        picked = emptyList()
+    }
+    fun turn(tab: Boolean) {
+        aside = tab
+        stop()
+    }
+    fun move() {
+        val (from, hide) = aside to !aside
+        scope.launch {
+            val faces = withContext(Dispatchers.IO) { on.flatMap { id -> catalog?.guesses(id, from).orEmpty().map { it.id } } }
+            model.hide(faces, hide, quiet = hide)
+            last = if (hide) faces to on.size else null
+            stop()
+        }
+    }
+    BackHandler(picking, ::stop)
+    Header(stringResource(R.string.who_unknown), { if (picking) stop() else model.back() }) {
+        if (!shown.isNullOrEmpty()) TextButton({
+            if (!picking) picking = true else picked = if (on.size == shown.size) emptyList() else shown.map { it.id }
+        }) { Text(stringResource(if (!picking) R.string.select else if (on.size == shown.size) R.string.select_none else R.string.select_all)) }
+    }
     SyncStrip(model)
     PersonGrid(shown.orEmpty(), { stringResource(R.string.who_unknown) }, { null }, {
         if (aside || !unknown.isNullOrEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!aside, { aside = false }, { Text(stringResource(R.string.groups_new, new.orEmpty().size)) })
-            FilterChip(aside, { aside = true }, { Text(stringResource(R.string.groups_unknown, unknown.orEmpty().size)) })
+            FilterChip(!aside, { turn(false) }, { Text(stringResource(R.string.groups_new, new.orEmpty().size)) })
+            FilterChip(aside, { turn(true) }, { Text(stringResource(R.string.groups_unknown, unknown.orEmpty().size)) })
         }
-        Note(if (shown?.isEmpty() == true) R.string.groups_none else if (aside) R.string.groups_unknown_text else R.string.groups_text)
-    }) { model.pages += Page.Group(it.id, aside) }
+        Note(if (shown?.isEmpty() == true) R.string.groups_none else if (picking) R.string.groups_pick else if (aside) R.string.groups_unknown_text else R.string.groups_text)
+    }, Modifier.weight(1f), on, { picking = true; picked = (picked + it.id).distinct() }) {
+        if (picking) picked = if (it.id in picked) picked - it.id else picked + it.id else model.pages += Page.Group(it.id, aside)
+    }
+    val done = last
+    Row(Modifier.fillMaxWidth().padding(16.dp, 0.dp).navigationBarsPadding(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (picking) {
+            OutlinedButton(::stop, Modifier.weight(1f).padding(vertical = 8.dp)) { Text(stringResource(R.string.cancel)) }
+            Button(::move, Modifier.weight(1f).padding(vertical = 8.dp), enabled = on.isNotEmpty()) {
+                Text(if (aside) stringResource(R.string.offer_again) else stringResource(R.string.groups_hide, on.size))
+            }
+        } else if (done != null) {
+            Text(stringResource(R.string.groups_hid, done.second), Modifier.weight(1f))
+            TextButton({ model.hide(done.first, false); last = null }) { Text(stringResource(R.string.named_undo)) }
+        }
+    }
 }
 
 /** One such group: who it is, without the faces that do not belong there. After the answer comes the next one. */
@@ -404,7 +452,7 @@ private fun NameSheet(model: Model, faces: List<Face>, photos: Int, onDismiss: (
     }
 
 @Composable
-private fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, onFlip: () -> Unit) {
+internal fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, onFlip: () -> Unit) {
     val name = pluralStringResource(R.plurals.items, face.count, face.count)
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onLongClick = onHold, onClick = onFlip).semantics { contentDescription = name; selected = on }) {

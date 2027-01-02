@@ -1440,4 +1440,27 @@
         <item quantity="other">Změní se datum u %1$d fotek. První: %2$s, poslední: %3$s.</item>
         <item quantity="many">Změní se datum u %1$d fotek. První: %2$s, poslední: %3$s.</item>
     </plurals>
+    <string name="offers">Studio našlo další: %1$d</string>
+    <string name="offers_all">Ukázat všechny</string>
+    <string name="offers_open">Rozbalit</string>
+    <string name="offers_close">Sbalit</string>
+    <string name="offers_yes">Ano, je (%1$d)</string>
+    <string name="offers_sure">nejspíš</string>
+    <string name="offers_maybe">možná</string>
+    <string name="offers_sure_n">Nejspíš (%1$d)</string>
+    <string name="offers_maybe_n">Možná (%1$d)</string>
+    <string name="offers_text">Vyber obličeje, které patří k osobě %1$s. Nic se neuloží, dokud to nepotvrdíš. Obličej, kde je na některých fotkách někdo jiný, se nejdřív otevře.</string>
+    <string name="offers_asking">Ptám se Studia na další fotky téhle osoby…</string>
+    <string name="offers_busy">Studio porovnává obličeje: %1$d z %2$d</string>
+    <string name="offers_learn">Studio se obličeje tvých lidí ještě nenaučilo.</string>
+    <string name="offers_learn_start">Začít se učit</string>
+    <string name="offers_install">Aby se tu nabízely další fotky, zapni ve Studiu na stránce Lidé rozpoznávání obličejů.</string>
+    <string name="offers_few">Téhle osoby je potvrzených fotek zatím málo, Studio ji podle nich nepozná.</string>
+    <string name="offers_none">Další fotky téhle osoby Studio nenašlo.</string>
+    <string name="offers_failed">Studiu se to nepovedlo zjistit.</string>
+    <string name="offers_refused">Tady se už nenabídne: %1$d</string>
+    <string name="offers_missing">Dalších %1$d obličejů Studio neposoudí, jejich náhledy ještě v počítači nemá.</string>
+    <string name="groups_hide">Skrýt (%1$d)</string>
+    <string name="groups_hid">Skryto: %1$d. Najdeš je v Neznámých.</string>
+    <string name="groups_pick">Zaškrtni ty, na které se appka nemá ptát. Fotky zůstanou a z Neznámých jdou vrátit.</string>
 </resources>

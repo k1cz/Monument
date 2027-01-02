@@ -765,6 +765,18 @@ class Studio(val pairing: StudioPairing) {
 
     fun checkPhotos(id: Long, state: Checked.State, month: String, serial: String) = checked(id, state, serial, month).list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
 
+    /** What Studio offers for this person. With [learn] it starts to learn the faces that are known. */
+    fun offers(person: Long, learn: Boolean, serial: String): Offers = task("person", if (learn) "learn" else "list", ::OffersFailed, client) { put("device", mark(serial)); put("person", person) }.run {
+        Offers(flag("ready"), flag("busy"), text("why"), long("seen")?.toInt() ?: 0, long("of")?.toInt() ?: 0, list("faces").mapNotNull { it as? JsonObject }.mapNotNull { f ->
+            Offer(f.long("id") ?: return@mapNotNull null, f.flag("sure"), f.list("odd").mapNotNull { (it as? JsonPrimitive)?.longOrNull })
+        }, long("missing")?.toInt() ?: 0)
+    }
+
+    /** These faces are not the person, or ([no] is false) they may be offered again. Studio remembers it. */
+    fun refuse(person: Long, faces: List<Long>, no: Boolean, serial: String) {
+        task("person", if (no) "no" else "back", ::OffersFailed, client) { put("device", mark(serial)); put("person", person); put("faces", numbers(faces)) }
+    }
+
     /** Who these faces could be. While it is busy, Studio wants to be asked again with the same ones. Null when it does not know how to tell. */
     fun who(faces: List<Long>, serial: String): Guess? {
         val r = try {

@@ -131,6 +131,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Chores -> ChoresScreen(model)
             Page.Best -> saved.SaveableStateProvider("best") { BestScreen(model) }
             Page.Approving -> ApproveScreen(model)
+            is Page.Offers -> saved.SaveableStateProvider("$page") { OffersScreen(model, page) }
             Page.SeriesList -> saved.SaveableStateProvider("series") { SeriesListScreen(model) }
             is Page.Dated -> key(page.one.key) { SeriesScreen(model, page.one) }
             Page.CopiesCheck -> saved.SaveableStateProvider("copies") { CopiesCheckScreen(model) }

@@ -90,3 +90,11 @@ data class Checked(val id: Long, val path: String, val running: Boolean, val wai
 data class Checks(val ready: Boolean, val mine: Int, val copies: List<Checked>)
 
 class CheckFailed(val why: String) : DeviceException("Backup check: $why", 200)
+
+/** A face that could be the person's; in the photos [odd] Studio sees somebody else. */
+data class Offer(val face: Long, val sure: Boolean, val odd: List<Long>)
+
+/** Faces that could belong to one person, the most alike first. While it is [busy], Studio wants to be asked again. [why] says why there is nothing yet. */
+data class Offers(val ready: Boolean, val busy: Boolean, val why: String?, val seen: Int, val of: Int, val faces: List<Offer>, /** Faces Studio cannot judge, it has no previews of them. */ val missing: Int = 0)
+
+class OffersFailed(val why: String) : DeviceException("Offers: $why", 200)

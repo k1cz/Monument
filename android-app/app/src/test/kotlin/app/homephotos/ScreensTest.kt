@@ -1863,6 +1863,63 @@ class SeriesTest : Screens() {
     }
 }
 
+class OffersTest : Screens() {
+    @Test
+    fun `a person is offered more faces right above the photos`() = FakeStudio().use { studio ->
+        val years = listOf(2016, 2017, 2017, 2018, 2019, 2020)
+        years.forEachIndexed { n, y -> server.call("""["photo", [${760 + n}], {"taken": "$y-07-1$n 18:30:00", "width": 1920, "height": 1080, "filename": "IMG_${760 + n}.jpg"}]""") }
+        server.call("""["person", [90, "Vendula"], {}]""")
+        server.call("""["person", [91, ""], {}]""")
+        server.call("""["photo", [770], {"taken": "2017-03-01 10:00:00", "width": 1920, "height": 1080, "filename": "IMG_770.jpg"}]""")
+        server.call("""["face", [900, [770], 90, 1], {}]""")
+        years.indices.forEach { n -> server.call("""["face", [${910 + n}, ${if (n == 5) "[765, 764]" else "[${760 + n}]"}, ${if (n < 2) 91 else 0}, 0], {}]""") }
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        fun offer(face: Int, sure: Boolean, odd: String = "[]") = """{"id": $face, "sure": $sure, "odd": $odd}"""
+        studio.call("""{"offers": [{"ready": true, "busy": false, "why": "learn", "seen": 0, "of": 0, "faces": []}, {"ready": true, "busy": true, "seen": 30, "of": 90, "faces": []},
+            {"ready": true, "busy": false, "seen": 90, "of": 90, "missing": 7, "faces": [${offer(913, true)}, ${offer(910, true)}, ${offer(911, true)}, ${offer(900, true)}, ${offer(912, false)}, ${offer(914, false)}, ${offer(915, false, "[764]")}]}]}""".replace("\n", " "))
+        val catalog = app.home.link.value!!.catalog
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun tile(year: Int) = rule.onAllNodes(hasText("$year") and hasClickAction()).onFirst()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.naming.patience = 500; model.pages += Page.Photos(Shelf.OfPerson(90), "Vendula") }
+            until { sees("ještě nenaučilo") }
+            shot("of-uceni", 20)
+            tap("Začít se učit")
+            until { sees("30 z 90") }
+            shot("of-hleda", 20)
+            until { sees("Studio našlo další: 6") }      // the one that is hers already is left out
+            tile(2018).performClick()
+            tile(2016).performClick()
+            shot("of-nabidka", 20)
+            tap("Ano, je (2)")
+            wait("roky 2016 až 2018")
+            window("of-potvrdit")
+            tap("Uložit")
+            until { catalog.items(Shelf.OfPerson(90)).size == 3 && sees("Studio našlo další: 4") }
+            tile(2017).performClick()
+            tap(app.getString(R.string.faces_no))
+            until { sees("Studio našlo další: 3") && studio.call("answers").contains("no") }
+            tap("Vrátit")
+            until { sees("Studio našlo další: 4") }
+            tile(2017).performClick()
+            tap(app.getString(R.string.faces_no))
+            until { catalog.offered(90, listOf(911, 912)).size == 1 }
+            tap("Ukázat všechny")
+            until { model.pages.last() is Page.Offers && sees("Vyber obličeje") }
+            shot("of-vsechny", 20)
+            it.onActivity { model.back() }
+            studio.call("off")
+            it.onActivity { model.back(); model.pages += Page.Photos(Shelf.OfPerson(90), "Vendula") }
+            until { sees("Zkusit znovu") }
+            shot("of-vypnute", 20)
+        }
+    }
+}
+
 class StampsTest : Screens() {
     @Before
     fun memory() = shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 32 })
@@ -2874,5 +2931,37 @@ class WidgetTest : Screens() {
         fun until(now: String) = MemoriesWorker.untilMorning(ZonedDateTime.parse("$now[Europe/Prague]")).toMinutes()
         assertEquals(listOf(60L, 1440L, 480L), listOf("2026-12-25T07:00+01:00", "2026-12-25T08:00+01:00", "2026-12-26T00:00+01:00").map(::until))
         assertEquals(60L * 11, until("2026-03-28T20:00+01:00"))     // the clocks go forward that night
+    }
+}
+
+class PickGroupsTest : Screens() {
+    @Test
+    fun `more unnamed groups are put aside at once and brought back`() {
+        start()
+        val catalog = app.home.link.value!!.catalog
+        val all = catalog.groups().map { it.id }
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun tile(n: Int) = rule.onAllNodes(hasText("Kdo je to?") and hasClickAction())[n]
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Groups }
+            until { sees("položek") }
+            tile(0).performTouchInput { longClick() }
+            until { sees("Skrýt (1)") }
+            tile(2).performClick()
+            until { sees("Skrýt (2)") }
+            shot("sk-vyber", 20)
+            tap("Skrýt (2)")
+            until { sees("Skryto: 2") && catalog.groups().size == all.size - 2 }
+            assertEquals(setOf(all[0], all[2]), catalog.groups(unknown = true).map { it.id }.toSet())
+            shot("sk-skryto", 20)
+            tap("Vrátit")
+            until { catalog.groups().map { it.id } == all && !sees("Skryto:") }
+            tap("Vybrat")
+            tap("Vše")
+            until { sees("Skrýt (${all.size})") }
+            it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
+            until { sees("Vybrat") && !sees("Skrýt") }      // back only ends the picking
+        }
     }
 }

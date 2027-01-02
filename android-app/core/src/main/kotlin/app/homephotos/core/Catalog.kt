@@ -333,6 +333,11 @@ class Catalog(internal val db: Db, private val clid: String) {
     fun guesses(person: Long, unknown: Boolean = false): List<Face> = faces("g.person_id=? AND $OFFERED AND NOT ${if (unknown) AWAY else ASIDE} AND (g.status=0 OR g.status=1 AND EXISTS (SELECT 1 FROM c_person n " +
         "WHERE n.id=g.person_id AND COALESCE(n.name,'')=''))", person)
 
+    /** Those of [ids] that still belong to nobody and were not refused for the [person], in the same order. */
+    fun offered(person: Long, ids: List<Long>): List<Face> = if (ids.isEmpty()) emptyList() else
+        faces("g.id IN (${ids.joinToString()}) AND (g.status<>1 OR $GROUPED) AND NOT $ASIDE AND NOT EXISTS (SELECT 1 FROM b_hidden o WHERE o.face=g.id AND o.person=? AND o.live=1)", person)
+            .associateBy { it.id }.let { found -> ids.mapNotNull(found::get) }
+
     /** Faces of the group that were put aside. */
     internal fun aside(group: Long): List<Long> = db.query("SELECT g.id FROM c_face g WHERE g.person_id=? AND $ASIDE", group) { it.long(0)!! }
 

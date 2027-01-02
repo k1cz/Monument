@@ -1,4 +1,9 @@
 [
+ {"code": 57, "name": "0.55",
+  "cs": ["U osoby se přímo nad fotkami nabízejí další obličeje, které podle Studia patří k ní. Jde jich potvrdit víc najednou a odmítnuté se už nevrátí.",
+         "Kdo je to?: po přidržení nebo tlačítkem Vybrat jde zaškrtnout víc lidí a skrýt je najednou, i s možností vrátit."],
+  "en": ["The page of a person offers, right above the photos, other faces that Studio thinks are theirs. More of them can be confirmed at once, and refused ones do not come back.",
+         "Who is it?: hold one or press Select to tick more people and hide them at once, with undo."]},
  {"code": 56, "name": "0.54",
   "cs": ["Série bez data: Studio odhadne, kdy fotky vznikly, a po potvrzení dostanou datum všechny najednou.",
          "Porovnat: podobné fotky v Úklidu jdou ukázat vedle sebe a přiblížit obě zároveň.",

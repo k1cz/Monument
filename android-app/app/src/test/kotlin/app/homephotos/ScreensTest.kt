@@ -2455,6 +2455,69 @@ class ReplacingTest : Screens() {
     }
 }
 
+class FailuresTest : Screens() {
+    @Test
+    fun `videos that failed are settled by the reason`() = FakeStudio().use { studio ->
+        val media = (0..5).map { n -> server.call("""["photo", [${751 + n}], {"taken": "2025-07-12 18:30:5$n", "width": 1920, "height": 1080, "filesize": ${90_000_000 * (n + 1)}, "filename": "VID_${751 + n}.mp4", "type": 2, "duration": 75}]""") }
+        assertEquals(6, media.size)
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        val unfiled = "Monument video ze složky QuickImport nezařadil do knihovny"
+        val log = "Video je natočené v Logu, zůstává v původní podobě"
+        studio.call("""{"errors": {"751": "$unfiled", "752": "$unfiled", "753": "$unfiled", "754": "$log", "755": "$log", "756": "V převedeném videu chybí snímky"}, "begin": [751, 752, 753, 754, 755, 756]}""")
+        fun told(what: String) = Regex(""""$what", (\d+)""").findAll(studio.call("shrunk")).map { it.groupValues[1].toInt() }.toList()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Shrinking }
+            wait("ale do knihovny ho nezařadil")
+            wait("nenašla všechny snímky")
+            assertEquals(1, rule.onAllNodesWithText("ale do knihovny ho nezařadil", substring = true).fetchSemanticsNodes().size)
+            shot("zx-nepovedlo", 20)
+            tap("Zkusit znovu všechny (3)")
+            wait("Hotovo")
+            assertEquals(listOf(751, 752, 753), told("retry"))
+            // only what is ticked
+            rule.onNode(hasText("VID_755.mp4") and hasClickAction()).performClick()
+            wait("Odebrat ze seznamu (1)")
+            tap("Odebrat ze seznamu (1)")
+            rule.waitUntilDoesNotExist(hasText("VID_755.mp4"), 10_000)
+            assertEquals(listOf(755), told("discard"))
+            tap("Otevřít")
+            wait("Video natočené v Logu")
+            tap("Zrušit")
+            rule.onNode(hasText("Odebrat všechny (3)")).performScrollTo().performClick()
+            rule.waitUntilDoesNotExist(hasText("VID_751.mp4"), 10_000)
+            assertEquals(listOf(755, 751, 752, 753), told("discard"))
+        }
+    }
+}
+
+class FailedFilesTest : Screens() {
+    @Test
+    fun `files that could not be sent are settled by the reason`() {
+        FakeMedia.install(*Array(4) { n -> FakeMedia.Entry(n + 1L, "PXL_$n.jpg", ByteArray(2000 + n) { (it / 9 + n).toByte() }) })
+        start()
+        app.home.decided = true
+        val backup = app.home.link.value!!.backup
+        server.call("""["set", [], {"refuse": true}]""")
+        app.home.backUp()
+        assertEquals(4, backup.rows(State.FAILED).size)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            it.onActivity { a -> ViewModelProvider(a)[Model::class.java].pages += Page.Uploads }
+            wait("Vynechat všechny (4)")
+            shot("zx-nenahrano", 20)
+            rule.onNode(hasText("PXL_0.jpg") and hasClickAction()).performClick()
+            wait("Vynechat (1)")
+            tap("Vynechat (1)")
+            rule.waitUntilDoesNotExist(hasText("PXL_0.jpg"), 10_000)
+            assertEquals(3, backup.rows(State.FAILED).size)
+            server.call("""["set", [], {"refuse": false}]""")
+            tap("Zkusit znovu všechny (3)")
+            rule.waitUntil(20_000) { backup.rows(State.FAILED).isEmpty() }
+        }
+    }
+}
+
 class ShrinkTest : Screens() {
     @Test
     fun `a video is made smaller by Studio and replaced after it was compared`() = FakeStudio().use { studio ->

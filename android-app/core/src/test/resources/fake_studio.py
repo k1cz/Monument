@@ -138,7 +138,9 @@ class Compressor:
     def turn(self):
         self.now = []
         for j in self.jobs.values():
-            if j["state"] == "queued" and data.get("becomes"):
+            if j["state"] == "queued" and str(j["id"]) in data.get("errors", {}):
+                j.update(state="error", error=data["errors"][str(j["id"])])
+            elif j["state"] == "queued" and data.get("becomes"):
                 j.update(state=data["becomes"], new_size=3000000, score=95.4, losses=["telemetry"], pictures=1, error=data.get("error"))
             elif j["state"] == "queued" and not self.now:
                 self.now = [{"id": j["id"], "phase": "encode", "part": 0.4}]
@@ -152,7 +154,7 @@ class Compressor:
     def tell(what):
         def f(self, cid):
             self.told.append([what, cid])
-            if self.jobs.get(cid, {}).get("state") in (None, "done"):
+            if self.jobs.get(cid, {}).get("state") in (None, "done") and not (what == "discard" and cid in self.jobs):
                 raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")
             if what == "replace" and cid in data.get("refuse", []):
                 raise pl.video_compress.CompressError("Video už je v jiném stavu, obnov stránku")

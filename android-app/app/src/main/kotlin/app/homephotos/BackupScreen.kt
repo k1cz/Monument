@@ -352,12 +352,14 @@ private fun Files(model: Model, state: State, onDismiss: () -> Unit) = ModalBott
     Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         Text(stringResource(state.title), style = MaterialTheme.typography.titleMedium)
         state.explanation?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (again && !rows.isNullOrEmpty()) Button({ model.sendAgain(rows!!.map { it.key }); onDismiss() }) {
+        if (again && state != State.FAILED && !rows.isNullOrEmpty()) Button({ model.sendAgain(rows!!.map { it.key }); onDismiss() }) {
             Text(pluralStringResource(R.plurals.send_these, rows!!.size, rows!!.size))
         }
     }
-    LazyColumn {
-        items(rows.orEmpty(), key = { it.key }) { r ->
+    var picked by remember { mutableStateOf(emptyList<String>()) }
+    LazyColumn(Modifier.padding(top = 8.dp)) {
+        if (state == State.FAILED) failedFiles(model, rows.orEmpty(), picked) { picked = it }
+        else items(rows.orEmpty(), key = { it.key }) { r ->
             ListItem({ Text(r.name) }, leadingContent = { PhonePicture(r.key, Modifier.size(48.dp)) }, supportingContent = r.why?.let { { Text(reason(r)) } },
                 trailingContent = if (again) { { TextButton({ model.sendAgain(listOf(r.key)) }) { Text(stringResource(R.string.send)) } } } else null)
         }

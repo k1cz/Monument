@@ -112,7 +112,10 @@ enum class ShrinkState { QUEUED, READY, NOGAIN, ERROR, SEND, REVIEW, DONE }
  * it was confirmed, but the replacement of another one failed first. [newId] is the smaller video on the device.
  */
 data class Shrunk(val id: Long, val name: String, val state: ShrinkState, val size: Long, val newSize: Long, val score: Float?, val losses: List<String>, val lost: List<String>,
-                  val pictures: Int, val error: String?, val halted: Boolean = false, val newId: Long? = null) {
+                  val pictures: Int, val error: String?, val halted: Boolean = false, val newId: Long? = null,
+                  /** Says more than [error], with a Studio that knows more. */ val reason: String? = null) {
+    val why get() = reason ?: error
+
     /** Whose picture to show, the first that the device has. A replaced original loses its picture when the trash is emptied. */
     val shown get() = if (state == ShrinkState.DONE) listOfNotNull(newId, id) else listOf(id)
 
@@ -548,7 +551,7 @@ class Studio(val pairing: StudioPairing) {
             val o = j as? JsonObject ?: return@mapNotNull null
             val state = ShrinkState.entries.find { it.name.equals(o.text("state"), ignoreCase = true) } ?: return@mapNotNull null
             Shrunk(o.long("id") ?: return@mapNotNull null, o.text("name").orEmpty(), state, o.long("size") ?: 0, o.long("new_size") ?: 0, (o["score"] as? JsonPrimitive)?.floatOrNull,
-                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"), o.long("new_id"))
+                o.words("losses"), o.words("lost"), o.long("pictures")?.toInt() ?: 0, o.text("error"), o.flag("halted"), o.long("new_id"), o.text("reason"))
         }, list("now").mapNotNull { n ->
             val o = n as? JsonObject ?: return@mapNotNull null
             ShrinkStep(o.long("id") ?: return@mapNotNull null, o.text("phase").orEmpty(), (o["part"] as? JsonPrimitive)?.floatOrNull ?: 0f)
@@ -593,6 +596,22 @@ class Studio(val pairing: StudioPairing) {
 
     /** Stops the work or forgets it. Nothing changes on the device. */
     fun shrinkDiscard(video: Long, serial: String) = shrinkDo("discard", video, serial)
+
+    /** The same for more videos at once. Those that are no longer in the [state] are left alone. */
+    fun shrinkRetry(videos: List<Long>, state: ShrinkState, serial: String) = shrinkMany("retry", videos, state, serial)
+    fun shrinkDiscard(videos: List<Long>, state: ShrinkState, serial: String) = shrinkMany("discard", videos, state, serial)
+
+    private fun shrinkMany(what: String, videos: List<Long>, state: ShrinkState, serial: String) = videos.chunked(MOST_VIDEOS).forEach { some ->
+        try {
+            shrink(what, serial) {
+                put("ids", numbers(some))
+                put("state", state.name.lowercase())
+            }
+        } catch (e: DeviceException) {
+            if (e.status != 400) throw e
+            some.forEach { shrinkDo(what, it, serial) }       // an older Studio takes one at a time
+        }
+    }
 
     private fun shrinkDo(what: String, video: Long, serial: String) {
         shrink(what, serial) { put("id", video) }

@@ -775,7 +775,6 @@
     <string name="shrink_ready">Čeká na tvoje potvrzení</string>
     <string name="shrink_look">Porovnat</string>
     <string name="shrink_discard">Zahodit</string>
-    <string name="shrink_remove">Odebrat ze seznamu</string>
     <string name="shrink_review">Nepřeneslo se všechno</string>
     <string name="shrink_both">Na novém videu chybí: %1$s. V Monumentu jsou teď obě verze.</string>
     <string name="shrink_undo">Nechat originál</string>
@@ -1246,4 +1245,19 @@
     <string name="stamps_back">Zpátky na čekající</string>
     <string name="stamps_none">Žádná fotka s razítkem nečeká.</string>
     <string name="stamps_none_done">Zatím tu nic není.</string>
+    <string name="fail_all">všechny (%1$d)</string>
+    <string name="fail_remove">Odebrat ze seznamu</string>
+    <string name="fail_remove_all">Odebrat všechny (%1$d)</string>
+    <string name="fail_remove_one">Odebrat %1$s ze seznamu</string>
+    <string name="fail_skip">Vynechat</string>
+    <string name="fail_open">Otevřít</string>
+    <string name="shrink_folder">Monument velké video po nahrání zahodil, originál zůstal. V Nastavení Studia zapni síťovou složku, přes ni projde.</string>
+    <string name="shrink_unfiled">Monument zmenšené video přes síťovou složku dostal, ale do knihovny ho nezařadil. Originál zůstal.</string>
+    <string name="shrink_unfiled_more">Když Monument stejné video odmítá opakovaně, další pokus nepomůže. Po odebrání ze seznamu zůstane, jak je.</string>
+    <string name="shrink_cut">Původní soubor je useknutý, část videa v něm chybí. Zůstává beze změny.</string>
+    <string name="shrink_broken">Program v počítači tohle video nedokázal převést bez chyby. Originál zůstal.</string>
+    <string name="shrink_ruin">Obraz se převodem pokazil. Originál zůstal.</string>
+    <string name="shrink_frames">Kontrola ve zmenšeném videu nenašla všechny snímky originálu, proto se nenahrálo. Originál zůstal.</string>
+    <string name="shrink_frames_more">Další pokus obvykle skončí stejně.</string>
+    <string name="shrink_unlike">Zmenšené video neodpovídá originálu, proto se nenahrálo. Originál zůstal.</string>
 </resources>

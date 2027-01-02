@@ -623,6 +623,26 @@ class PhoneLinkTest(unittest.TestCase):
                 source += f.read()
         for text in pl.COMPRESS_TROUBLE:
             self.assertRegex(source, r'((CompressError|Unavailable|BackupError|NotFiled)\(|LOG = )"' + re.escape(text) + '[":]')
+        for text in pl.COMPRESS_REASON:
+            self.assertRegex(source, r'((CompressError|NotFiled)\(|(CUT|BROKEN|RUIN) = )"' + re.escape(text))
+        self.assertEqual([pl._compress_reason(t) for t in (pl.video_compress.CUT, pl.video_compress.BROKEN, pl.video_compress.RUIN, "C:/tajna")], ["cut", "broken", "ruin", None])
+
+    def test_phone_settles_more_videos_at_once(self):
+        told = []
+        c = types.SimpleNamespace(jobs={1: {"state": "error"}, 2: {"state": "send"}, 3: {"state": "error"}}, retry=lambda i: told.append(["retry", i]), discard=lambda i: told.append(["discard", i]),
+                                  replace=lambda ids: told.append(["replace", ids]))
+        self.app.get_compress, self.app.OpError = lambda: c, ms.OpError
+        self.link.switch(True)
+        key, device = self.pair(), self.link.serial()
+        ask = lambda do, **p: self.ask("/link/compress", dict({"device": device, "do": do}, **p), key)[0]
+        self.assertEqual(ask("retry", ids=[1, 2, 3, 4], state="error"), 200)
+        self.assertEqual(told, [["retry", 1], ["retry", 3]])
+        self.assertEqual(ask("discard", ids=[2], state="send"), 200)
+        self.assertEqual(told[2:], [["discard", 2]])
+        for bad in ({"ids": []}, {"ids": [1]}, {"ids": [1], "state": ""}, {"ids": list(range(101)), "state": "error"}, {"ids": "1", "state": "error"}):
+            self.assertEqual(ask("discard", **bad), 400, bad)
+        self.assertEqual(ask("replace", ids=[1, 3], state="ready"), 400)        # original se nahrazuje jen po jednom
+        self.assertEqual(len(told), 3)
 
     def test_film_is_made_only_the_way_the_page_does_it(self):
         folder = os.path.dirname(pl.FILE)

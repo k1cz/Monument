@@ -775,7 +775,6 @@
     <string name="shrink_ready">Waiting for your confirmation</string>
     <string name="shrink_look">Compare</string>
     <string name="shrink_discard">Discard</string>
-    <string name="shrink_remove">Remove from the list</string>
     <string name="shrink_review">Not everything was carried over</string>
     <string name="shrink_both">Missing on the new video: %1$s. Both versions are in the Monument now.</string>
     <string name="shrink_undo">Keep the original</string>
@@ -1166,4 +1165,19 @@
     <string name="stamps_back">Back to the waiting ones</string>
     <string name="stamps_none">No photo with a stamp is waiting.</string>
     <string name="stamps_none_done">Nothing here yet.</string>
+    <string name="fail_all">all (%1$d)</string>
+    <string name="fail_remove">Remove from the list</string>
+    <string name="fail_remove_all">Remove all (%1$d)</string>
+    <string name="fail_remove_one">Remove %1$s from the list</string>
+    <string name="fail_skip">Leave out</string>
+    <string name="fail_open">Open</string>
+    <string name="shrink_folder">The Monument threw the large video away after the upload, the original has stayed. Turn on the network folder in the settings of Studio, it gets through that way.</string>
+    <string name="shrink_unfiled">The Monument got the smaller video over the network folder but did not put it in the library. The original has stayed.</string>
+    <string name="shrink_unfiled_more">When the same video is refused again and again, another try does not help. Removed from the list, it stays as it is.</string>
+    <string name="shrink_cut">The original file is cut off and a part of the video is missing. It stays as it is.</string>
+    <string name="shrink_broken">The program in the computer could not convert this video without an error. The original has stayed.</string>
+    <string name="shrink_ruin">The picture got damaged by the conversion. The original has stayed.</string>
+    <string name="shrink_frames">The check did not find all frames of the original in the smaller video, so it was not uploaded. The original has stayed.</string>
+    <string name="shrink_frames_more">Another try usually ends the same.</string>
+    <string name="shrink_unlike">The smaller video does not match the original, so it was not uploaded. The original has stayed.</string>
 </resources>

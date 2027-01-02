@@ -26,6 +26,7 @@ import date_finder
 import ffmpeg_tool
 import highlights
 import motion_store
+import growing
 import people_ages
 import people_births
 import people_hidden
@@ -848,6 +849,18 @@ def _best(link, p):
     return {k: v[k] for k in ("year", "ids", "count", "videos", "edited", "of", "fresh") if k in v}
 
 
+def _growing(link, p):
+    """Jak jsme rostli: z kazdeho veku nejlepsi fotka, vybrane jsou spolecne se Studiem. Do zarizeni se tu nic nezapisuje."""
+    _same_device(link, p)
+    if not link.app.CAT or link.app.NEEDS_FULL:
+        return {"failed": "empty"}
+    try:
+        got = growing.act(link.app, {k: p[k] for k in ("do", "people", "step", "person", "n", "id") if k in p})
+    except growing.GrowError as e:
+        raise LinkError(str(e)) from e
+    return {k: v for k, v in got.items() if k != "check"}       # ostrost zjistuje jen stranka Studia
+
+
 def _approve(link, p):
     """Jasne navrhy data a otoceni, po jednom. Zapis je stejny jako ve Studiu, i s jeho pojistkami a vracenim."""
     _same_device(link, p)
@@ -932,7 +945,7 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/growing": _growing, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi

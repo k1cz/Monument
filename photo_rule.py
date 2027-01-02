@@ -21,7 +21,7 @@ Pravidlo je slovnik, kazdy klic je nepovinny a plati vsechny najednou:
 
 Cist obsah znamena chvili pocitat na karte. Delane je to proto v pozadi a vysledek se pamatuje, do te doby je ve "waiting" proc neni hotovo.
 """
-import bisect, datetime, hashlib, json, os, re, threading, time
+import bisect, calendar, datetime, hashlib, json, os, re, threading, time
 
 import ai_env, ai_search, people_births, safe_file
 
@@ -171,12 +171,9 @@ def _seconds(d):
 
 
 def _later(born, months):
-    """Den, kdy je nekomu tolik mesicu; kdo se narodil 29. 2., ma v beznem roce narozeniny 1. 3."""
+    """Den, kdy je nekomu tolik mesicu; v kratsim mesici posledni den, stejne jako vek na strance (people_ages_page.py)."""
     y, m = divmod(born.year * 12 + born.month - 1 + months, 12)
-    try:
-        return datetime.date(y, m + 1, born.day)
-    except ValueError:
-        return datetime.date(y + (m == 11), (m + 1) % 12 + 1, 1)
+    return datetime.date(y, m + 1, min(born.day, calendar.monthrange(y, m + 1)[1]))
 
 
 def _span(born, a):

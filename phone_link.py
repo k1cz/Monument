@@ -22,6 +22,8 @@ import app_apk
 import approve
 import backup_check
 import best_year
+import photo_rule
+import smart_albums
 import date_finder
 import ffmpeg_tool
 import highlights
@@ -848,6 +850,17 @@ def _best(link, p):
     return {k: v[k] for k in ("year", "ids", "count", "videos", "edited", "of", "fresh") if k in v}
 
 
+def _smart(link, p):
+    """Chytra alba, spolecna se Studiem. Prikazy jsou v smart_albums.act(), do zarizeni se tu nic nezapisuje."""
+    _same_device(link, p)
+    if not link.app.CAT:
+        return {"failed": "empty"}
+    try:
+        return smart_albums.act(link.app, dict(p, brief=True))
+    except (smart_albums.SmartError, photo_rule.RuleError) as e:
+        raise LinkError(str(e)) from e
+
+
 def _approve(link, p):
     """Jasne navrhy data a otoceni, po jednom. Zapis je stejny jako ve Studiu, i s jeho pojistkami a vracenim."""
     _same_device(link, p)
@@ -932,12 +945,12 @@ def _check(link, p):
     return got if "months" in got else {"ids": [x["id"] for x in got["items"]]}
 
 
-POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
+POSTS = {"/link/series": _series, "/link/check": _check, "/link/work": _work, "/link/best": _best, "/link/smart": _smart, "/link/approve": _approve, "/link/who": _who, "/link/person": _person, "/link/ages": _ages, "/link/status": _status, "/link/monument": _monument, "/link/find": _find, "/link/look": _look, "/link/trips": _trips, "/link/repair": _repair, "/link/film": _film,
          "/link/app": _app, "/link/app_file": _app_file, "/link/compress": _compress, "/link/video": _video, "/link/small": _small,
          "/link/marks": _marks, "/link/hidden": _hidden, "/link/cutout": _cutout, "/link/edit": _edit, "/link/motion": _motion, "/link/kinds": _kinds, "/link/stamps": _stamps}
 # kusy souboru jako hola data: co s nimi
 PARTS = {"/link/video_part": lambda link, video, start, raw: phone_videos.videos(link.app).part(video, start, raw), "/link/edit_part": _edit_part}
-MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
+MOST = {"/link/trips": MOST_TRIPS, "/link/marks": MOST_MARKS, "/link/hidden": MOST_MARKS, "/link/film": MOST_FILM, "/link/best": MOST_FILM, "/link/smart": MOST_FILM, "/link/edit": MOST_EDIT, "/link/small": 1 << 16}
 
 
 # telefon jen na upravy: vlastni fotka z telefonu a nova verze appky

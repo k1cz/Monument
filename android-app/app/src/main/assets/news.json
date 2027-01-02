@@ -1,4 +1,11 @@
 [
+ {"code": 58, "name": "0.56",
+  "cs": ["Narozeniny: u osoby jde zadat datum narození a u fotek se pak ukazuje věk.",
+         "Obličeje osoby: všechny, které Monument u člověka sloučil. Špatné jde vybrat a odebrat nebo dát někomu jinému.",
+         "Podezřelé obličeje: Studio ukáže ty, které ke svým lidem nejspíš nepatří, a rozhodneš ty. Přesun jde 8 vteřin vrátit."],
+  "en": ["Birthdays: a date of birth can be set for a person, and photos then show the age.",
+         "Faces of a person: all that the Monument put together. Wrong ones can be chosen and removed or given to somebody else.",
+         "Suspicious faces: Studio shows those that probably do not belong to their people, and you decide. A move can be taken back for 8 seconds."]},
  {"code": 57, "name": "0.55",
   "cs": ["U osoby se přímo nad fotkami nabízejí další obličeje, které podle Studia patří k ní. Jde jich potvrdit víc najednou a odmítnuté se už nevrátí.",
          "Kdo je to?: po přidržení nebo tlačítkem Vybrat jde zaškrtnout víc lidí a skrýt je najednou, i s možností vrátit."],

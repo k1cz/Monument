@@ -205,19 +205,7 @@ fun FaceWorkCards(model: Model, work: FaceWork) = Column(verticalArrangement = A
     val context = LocalContext.current
     val device = model.home.link.collectAsStateWithLifecycle().value?.device
     @Composable
-    fun Card(icon: Int, title: Int, text: String, page: Page, below: @Composable () -> Unit = {}) =
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { model.pages += page }.padding(16.dp, 12.dp),
-            Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(icon), null, Modifier.size(24.dp), MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
-                    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-                Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            below()
-        }
+    fun Card(icon: Int, title: Int, text: String, page: Page, below: @Composable () -> Unit = {}) = WorkCard(icon, stringResource(title), text, below) { model.pages += page }
     if (work.groups.isNotEmpty() || work.checks.isEmpty()) Card(R.drawable.ic_people, R.string.who_unknown,
         if (work.groups.isEmpty()) stringResource(R.string.groups_none) else pluralStringResource(R.plurals.groups_wait, work.groups.size, work.groups.size), Page.Groups) {
         if (device != null && work.groups.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -234,7 +222,22 @@ fun FaceWorkCards(model: Model, work: FaceWork) = Column(verticalArrangement = A
     val free = work.loose.getValue(Loose.FREE)
     val refused = work.loose.getValue(Loose.REFUSED)
     if (work.loose.values.sum() > 0) Card(R.drawable.ic_add, R.string.loose, stringResource(R.string.loose_wait, free, refused), Page.Loose())
+    SuspectsCard(model)
 }
+
+@Composable
+internal fun WorkCard(icon: Int, title: String, text: String, below: @Composable () -> Unit = {}, onClick: () -> Unit) =
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).padding(16.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp), MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        below()
+    }
 
 private const val FEW = 5
 
@@ -247,6 +250,7 @@ fun PersonWork(model: Model, id: Long) {
         if (p.guessed > 0) AssistChip({ model.pages += Page.Faces(id, p.name) }, { Text(stringResource(R.string.check_guesses, p.guessed)) },
             leadingIcon = { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) })
         AssistChip({ model.pages += Page.Loose(id, p.name) }, { Text(stringResource(R.string.more_faces)) }, leadingIcon = { Icon(painterResource(R.drawable.ic_add), null, Modifier.size(18.dp)) })
+        if (p.name.isNotEmpty()) PersonAge(model, id, p.name)
     }
     if (p.name.isNotEmpty()) PersonOffers(model, id, p.name)
 }
@@ -452,7 +456,7 @@ private fun NameSheet(model: Model, faces: List<Face>, photos: Int, onDismiss: (
     }
 
 @Composable
-internal fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, onFlip: () -> Unit) {
+internal fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit, label: String? = face.year?.toString(), onFlip: () -> Unit) {
     val name = pluralStringResource(R.plurals.items, face.count, face.count)
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onLongClick = onHold, onClick = onFlip).semantics { contentDescription = name; selected = on }) {
@@ -460,7 +464,7 @@ internal fun FaceTile(model: Model, face: Face, on: Boolean, onHold: () -> Unit,
         @Composable
         fun Label(text: String, at: Alignment) = Text(text, Modifier.align(at).padding(4.dp).background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(4.dp, 1.dp), Color.White,
             style = MaterialTheme.typography.labelSmall)
-        face.year?.let { Label("$it", Alignment.BottomStart) }
+        label?.let { Label(it, Alignment.BottomStart) }
         if (face.count > 1) Label("${face.count}×", Alignment.BottomEnd)
         if (on) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .3f)))
         if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.padding(6.dp).size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp),

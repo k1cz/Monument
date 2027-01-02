@@ -1,5 +1,6 @@
 package app.homephotos
 
+import androidx.compose.ui.test.hasScrollAction
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
@@ -2962,6 +2963,81 @@ class PickGroupsTest : Screens() {
             until { sees("Skrýt (${all.size})") }
             it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
             until { sees("Vybrat") && !sees("Skrýt") }      // back only ends the picking
+        }
+    }
+}
+
+class AgesTest : Screens() {
+    @Test
+    fun `the age is shown, and wrong faces leave a person only after a while`() = FakeStudio().use { studio ->
+        server.call("""["person", [90, "Vendula"], {}]""")
+        server.call("""["person", [92, "Ema"], {}]""")
+        (2013..2018).forEachIndexed { n, y ->
+            server.call("""["photo", [${760 + n}], {"taken": "$y-07-1$n 18:30:00", "width": 1920, "height": 1080, "filename": "IMG_${760 + n}.jpg"}]""")
+            server.call("""["face", [${910 + n}, [${760 + n}], ${if (n == 5) 92 else 90}, 1], {}]""")
+        }
+        start()
+        val (computer, code) = fromStudioCode(studio.call("code"))!!
+        app.home.setStudio(Studio.join(computer, code, "Pixel", "serial"))
+        fun at(n: Int) = """"cid": ${760 + n}, "box": [4000, 3000, 1000, 2000], "s": 0"""
+        fun merged(n: Int, gap: Double, odd: Boolean) = """{"f": ${910 + n}, "n": 1, ${at(n)}, "gap": $gap, "odd": $odd}"""
+        fun item(n: Int, more: String) = """{"person": 90, "face": ${910 + n}, "ids": [${760 + n}], "n": 1, "whole": true, "before": false, "other": 0, "sure": true, "odd": false, "looks": null, "at": {${at(n)}}, "own": {${at(3)}}, "ref": 0, $more}"""
+            .let { s -> s.replace(Regex(""""(before|other|looks|ref)": [^,{}]+, (?=.*"\1": )"""), "") }
+        studio.call("""{"merged": {"90": [${merged(0, 0.1, true)}, ${merged(1, -0.2, false)}, ${merged(2, 0.0, false)}, ${merged(3, -0.4, false)}, ${merged(4, -0.1, false)}]},
+            "check": [{"ready": true, "busy": false, "why": "learn", "done": 0, "of": 9, "at": null, "people": {"90": [0, 5]}, "items": []}, {"ready": true, "busy": true, "why": null, "done": 3, "of": 9, "at": null, "people": {}, "items": []},
+            {"ready": true, "busy": false, "why": null, "done": 9, "of": 9, "at": 1.0, "people": {"90": [5, 5], "92": [1, 3]}, "items": [${item(0, """"before": true""")}, ${item(4, """"other": 92, "ref": {${at(5)}}""")}, ${item(2, """"looks": 7.2""")}]}]}""".replace("\n", " "))
+        fun until(what: () -> Boolean) = rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); rule.mainClock.advanceTimeBy(20); what() }
+        fun sees(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun press(text: String) = rule.onAllNodes(hasText(text) and hasClickAction()).onFirst().performScrollTo().performClick()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            lateinit var model: Model
+            it.onActivity { a -> model = ViewModelProvider(a)[Model::class.java]; model.belonging.patience = 600_000; model.pages += Page.Photos(Shelf.OfPerson(90), "Vendula") }
+            until { sees("Narozeniny") }
+            it.onActivity { model.bornOn(90, LocalDate.of(2014, 1, 31)) }
+            until { sees("teď ") && sees("3 roky") }
+            shot("ve-osoba", 20)
+            val photo = app.home.link.value!!.catalog.item(762)!!
+            it.onActivity { model.pages += Page.Viewer(listOf(photo), 0, Shelf.Library) }
+            until { rule.onAllNodes(hasContentDescription("Kdo je na fotce")).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(hasContentDescription("Kdo je na fotce")).performClick()
+            until { sees("Vendula, 1 rok a 5 měsíců") }
+            shot("ve-fotka", 20)
+
+            it.onActivity { model.back(); model.pages += Page.Merged(90, "Vendula") }
+            until { sees("před narozením") }
+            rule.onAllNodes(hasText("před narozením") and hasClickAction()).onFirst().performClick()
+            until { sees("Nepatří sem (1)") }
+            shot("ve-obliceje", 20)
+            tap("Nepatří sem (1)")
+            until { sees("Jen odebrat") }
+            tap("Jen odebrat od osoby Vendula")
+            until { sees("Odebírám od osoby Vendula: 1") && !sees("před narozením") }
+            shot("ve-vratit", 20)
+            tap("Vrátit")
+            until { sees("před narozením") }
+            assertEquals("[]", studio.call("answers"))
+
+            it.onActivity { model.back(); model.pages += Page.Suspects }
+            until { sees("ještě nenaučilo") }
+            tap("Začít se učit")
+            until { sees("3 z 9") }
+            until { sees("Podobá se jinému (1)") }
+            shot("ve-kontrola", 20)
+            rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Je to Ema"))
+            shot("ve-karta", 20)
+            press("Je to Ema")
+            until { sees("Přesouvám k osobě Ema: 1") && !sees("Je to Ema") }
+            it.onActivity { model.belonging.now() }
+            until { studio.call("answers") == """[["start"], ["change", 90, 92, [914]]]""" }
+            until { !sees("Přesouvám") && !model.belonging.state.value.moving }
+            press("Je to Vendula")
+            until { "fine" in studio.call("answers") && sees("Označeno jako správné") }
+            studio.call("off")
+            it.onActivity { model.back() }
+            until { sees("Přidat další obličeje") }
+            it.onActivity { model.pages += Page.Suspects }
+            until { sees("Zkusit znovu") }
+            shot("ve-vypnute", 20)
         }
     }
 }

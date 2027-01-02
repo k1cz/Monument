@@ -425,6 +425,8 @@ private fun TitleRow(row: Row.Title, first: Boolean) {
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(pluralStringResource(R.plurals.items, row.count, row.count), Modifier.alignByBaseline(), MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelMedium)
+        // on the page of a person how old they were then
+        if (!row.year) ageOn(LocalBorn.current, row.day?.let(LocalDate::ofEpochDay))?.let { Text(it, Modifier.alignByBaseline(), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
     }
 }
 

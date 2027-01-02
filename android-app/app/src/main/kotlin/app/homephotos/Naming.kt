@@ -109,19 +109,25 @@ class Naming(private val scope: CoroutineScope, private val send: suspend (Actio
 fun NamedBar(model: Model, modifier: Modifier = Modifier) {
     val last by model.naming.last.collectAsStateWithLifecycle()
     val n = last ?: return
+    WaitingBar(n, pluralStringResource(R.plurals.named, n.faces.size, n.faces.size, n.name), model.naming.patience, model.naming::undo, modifier)
+}
+
+/** What is about to be sent, and how long it can still be taken back. */
+@Composable
+internal fun WaitingBar(what: Any, text: String, patience: Long, onUndo: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.padding(12.dp).fillMaxWidth(), MaterialTheme.shapes.medium, MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp) {
         Column {
             Row(Modifier.padding(16.dp, 4.dp, 4.dp, 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Text(pluralStringResource(R.plurals.named, n.faces.size, n.faces.size, n.name), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                TextButton(model.naming::undo) { Text(stringResource(R.string.named_undo), color = MaterialTheme.colorScheme.inversePrimary) }
+                Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onUndo) { Text(stringResource(R.string.named_undo), color = MaterialTheme.colorScheme.inversePrimary) }
             }
-            Left(n, model.naming.patience)
+            Left(what, patience)
         }
     }
 }
 
 @Composable
-private fun Left(n: Naming.Named, patience: Long) {
+private fun Left(n: Any, patience: Long) {
     var left by remember(n) { mutableIntStateOf(20) }
     LaunchedEffect(n) {
         while (left > 0) {

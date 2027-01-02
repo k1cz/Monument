@@ -61,13 +61,13 @@ fun Who.shown(): String = name?.let { if (sure) it else stringResource(R.string.
 
 /** Frames around faces with the name under each. They stay on the faces when the photo is enlarged, the names keep their size. */
 @Composable
-fun Names(marks: Marks, scale: () -> Float, shift: () -> Offset, onFace: (Who) -> Unit) {
+fun Names(marks: Marks, age: @Composable (Who) -> String?, scale: () -> Float, shift: () -> Offset, onFace: (Who) -> Unit) {
     val shown = marks.faces.filter { it.box != null }
     Layout({
         shown.forEach { m ->
             val color = if (m.name != null && m.sure) MaterialTheme.colorScheme.primary else Color.White
             Box(Modifier.border(2.dp, color, RoundedCornerShape(8.dp)).clickable { onFace(m) })
-            Text(m.shown(), Modifier.background(Color(0xCC000000), RoundedCornerShape(6.dp)).clickable { onFace(m) }.padding(8.dp, 4.dp).widthIn(max = 160.dp),
+            Text(listOfNotNull(m.shown(), age(m)).joinToString(", "), Modifier.background(Color(0xCC000000), RoundedCornerShape(6.dp)).clickable { onFace(m) }.padding(8.dp, 4.dp).widthIn(max = 200.dp),
                 color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
         }
     }, Modifier.fillMaxSize()) { parts, limits ->

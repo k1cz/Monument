@@ -156,7 +156,7 @@ private fun time(wall: Long) = LocalDateTime.ofEpochSecond(wall, 0, ZoneOffset.U
 /** Offers dates that are known already, so that nothing has to be typed when it is not necessary. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, onDone: (Map<Long, Long>) -> Unit) {
+internal fun DateSheet(model: Model, photos: List<Item>, onDismiss: () -> Unit, onDone: (Map<Long, Long>) -> Unit) {
     val first = remember { photos.mapNotNull { it.shot }.minOrNull() }
     val stored by read(model) { l -> photos.associate { it.id to l.catalog.taken(it.id) } }
     val original by read(model) { l -> photos.singleOrNull()?.let { l.redate.original(it.id) } }

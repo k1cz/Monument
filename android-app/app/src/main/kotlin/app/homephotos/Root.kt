@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -120,7 +121,10 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
         when (page) {
             is Page.Viewer -> ViewerScreen(model, page)
             is Page.Photos -> saved.SaveableStateProvider("${page.shelf}") {
-                PhotosScreen(model, page.shelf, page.title, onBack = model::back, above = (page.shelf as? Shelf.OfPerson)?.let { { PersonWork(model, it.id) } })
+                val person = page.shelf as? Shelf.OfPerson
+                CompositionLocalProvider(LocalBorn provides person?.let { born(model)[it.id] }) {
+                    PhotosScreen(model, page.shelf, page.title, onBack = model::back, above = person?.let { { PersonWork(model, it.id) } })
+                }
             }
             Page.Pairing -> PairScreen(model)
             Page.Uploads -> UploadsScreen(model)
@@ -141,6 +145,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Checks -> saved.SaveableStateProvider("checks") { ChecksScreen(model) }
             Page.Groups -> saved.SaveableStateProvider("groups") { GroupsScreen(model) }
             is Page.Group -> GroupScreen(model, page)
+            is Page.Merged -> saved.SaveableStateProvider("$page") { MergedScreen(model, page) }
+            is Page.MergedPhotos -> saved.SaveableStateProvider("$page") { MergedPhotosScreen(model, page) }
+            Page.Suspects -> saved.SaveableStateProvider("suspects") { SuspectsScreen(model) }
             is Page.Look -> saved.SaveableStateProvider("$page") { LookScreen(model, page) }
             is Page.Loose -> saved.SaveableStateProvider("$page") { LooseScreen(model, page) }
             is Page.Making -> saved.SaveableStateProvider("collage") { CollageScreen(model, page) }
@@ -192,6 +199,7 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = if (page is Page.Loose || page is Page.Look || page is Page.Faces) 200.dp else 88.dp)) {
             SnackbarHost(snack)
             NamedBar(model)
+            MovedBar(model)
         }
     }
 }

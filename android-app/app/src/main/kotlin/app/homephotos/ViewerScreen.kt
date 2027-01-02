@@ -99,6 +99,7 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
     val marks by read(model, item.id, now?.version, who) { l -> if (who) l.faces.of(item.id)?.let { item.id to it } else null }
     var chosen by remember { mutableStateOf<Who?>(null) }
     val moves = moves(model, item)
+    val born = born(model)
     val log = page.shelf != Shelf.Trash && shotInLog(model, item)
     var opening by remember(item.id) { mutableStateOf(false) }
     val motion = remember(item.id) { MotionState() }
@@ -129,9 +130,9 @@ fun ViewerScreen(model: Model, page: Page.Viewer) {
                 val here = items[n]
                 val faces = marks?.takeIf { who && bars && page.shelf != Shelf.Trash && it.first == here.id && here.id !in turning }?.second
                 if (here.video) {
-                    if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, null, {}, {}, {})
+                    if (n == pager.settledPage) Video(device, here) else Zoomable(device, here, thumbnailOnly = true, 0, null, { null }, {}, {}, {})
                 } else Zoomable(device, here, thumbnailOnly = false,
-                    turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
+                    turning[here.id]?.takeIf { it.version == here.version }?.by ?: 0, faces, { w -> ageOn(born[w.person], here.date) }, { chosen = it }, onTap = { bars = !bars }, onZoom = { if (n == pager.currentPage) zoomed = it })
             }
             motion.clip?.let { MotionPlayer(it) { failed -> motion.clip = null; if (failed) model.say(R.string.motion_failed) } }
             val found = people == item.id && page.shelf != Shelf.Trash
@@ -161,9 +162,10 @@ private fun Bars(model: Model, shelf: Shelf, item: Item, info: Boolean, onInfo: 
     Box(Modifier.weight(1f))
     if (!item.video) more()
     // faces whose place in an edited photo is not known
+    val born = born(model)
     faces?.faces?.filter { it.box == null }?.takeIf { it.isNotEmpty() }?.let { list ->
         Row(Modifier.fillMaxWidth().background(Color(0x99000000)).horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp)) {
-            list.forEach { m -> AssistChip({ onFace(m) }, { Text(m.shown()) }) }
+            list.forEach { m -> AssistChip({ onFace(m) }, { Text(listOfNotNull(m.shown(), ageOn(born[m.person], item.date)).joinToString()) }) }
         }
     }
     val local = item.local
@@ -213,7 +215,7 @@ private fun dateTime(shot: Long): String = LocalDateTime.ofEpochSecond(shot, 0, 
     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale()))
 
 @Composable
-private fun Zoomable(device: Device?, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, onFace: (Who) -> Unit, onTap: () -> Unit,
+private fun Zoomable(device: Device?, item: Item, thumbnailOnly: Boolean, turned: Int, faces: Marks?, age: @Composable (Who) -> String?, onFace: (Who) -> Unit, onTap: () -> Unit,
                      onZoom: (Boolean) -> Unit) = Box(Modifier.fillMaxSize()) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
@@ -258,7 +260,7 @@ private fun Zoomable(device: Device?, item: Item, thumbnailOnly: Boolean, turned
             translationY = shift.y
         },
         ContentScale.Fit)
-    if (faces != null) Names(faces, { scale }, { shift }, onFace)
+    if (faces != null) Names(faces, age, { scale }, { shift }, onFace)
 }
 
 @OptIn(UnstableApi::class)

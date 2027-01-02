@@ -18,8 +18,8 @@ android {
         applicationId = "app.homephotos"
         minSdk = 29
         targetSdk = 36      // 37 adds a separate permission for the local network, to be done together
-        versionCode = 57
-        versionName = "0.55"
+        versionCode = 58
+        versionName = "0.56"
     }
     // The signing key stays out of the repository: pass its properties file with -Pkey=/path/key.properties
     val key = providers.gradleProperty("key").orNull?.let { path ->

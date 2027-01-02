@@ -2,6 +2,7 @@ package app.homephotos.core
 
 import java.io.Closeable
 import java.io.File
+import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -529,6 +530,65 @@ class StudioTest {
         fake.call("old")
         assertEquals("old", assertFailsWith<SeriesFailed> { studio.series("serial") }.why)
         assertEquals("old", assertFailsWith<CheckFailed> { studio.checks("serial") }.why)
+    }
+
+    @Test
+    fun `birthdays are the same on both sides`() {
+        val studio = Studio(join())
+        var clock = 5000L
+        val births = Births(JdbcDb()) { clock }
+        fun share() = births.merge(studio.births(births.all(), "serial")!!)
+        val day = LocalDate.of(2016, 2, 29)
+        births.put(50, day)
+        assertFalse(share())
+        fake.call("""{"born": [[50, "2016-03-01", 4000], [51, "1950-01-02", 10]]}""")      // older than what the phone says
+        assertTrue(share())
+        assertEquals(mapOf(50L to day, 51L to LocalDate.of(1950, 1, 2)), births.days())
+        fake.call("""{"born": [[50, null, 9000]]}""")
+        assertTrue(share())
+        births.put(50, day)
+        assertEquals(9001, births.all().last().at)
+        assertFalse(share())
+        assertFailsWith<OtherLibrary> { studio.births(births.all(), "other") }
+        fake.call("old")
+        assertEquals(null, studio.births(births.all(), "serial"))
+    }
+
+    @Test
+    fun `an age is in full months and years`() {
+        fun age(born: String, on: String) = Age.of(LocalDate.parse(born), LocalDate.parse(on))
+        assertEquals(Age(0, 0, 0), age("2016-05-31", "2016-05-31"))
+        assertEquals(Age(0, 0, 29), age("2016-05-31", "2016-06-29"))
+        assertEquals(Age(0, 1, 0), age("2016-05-31", "2016-06-30"))
+        assertEquals(Age(0, 11, 0), age("2016-05-31", "2017-05-30"))
+        assertEquals(Age(5, 0, 0), age("2016-02-29", "2021-02-28"))
+        assertTrue(age("2016-05-31", "2016-05-30").unborn)
+    }
+
+    @Test
+    fun `suspicious faces are checked and moved`() {
+        val studio = Studio(join())
+        assertEquals("install", studio.suspects(false, "serial").why)
+        val box = """"box": [1000, 2000, 300, 400], "s": 86400"""
+        fake.call("""{"check": [{"ready": true, "busy": false, "why": null, "done": 9, "of": 9, "at": 1.5, "people": {"5": [9, 12]}, "items": [{"person": 5, "face": 70, "ids": [1, 2], "n": 2, "whole": true, "before": false, "other": 6,
+            "sure": true, "odd": false, "looks": 3.5, "at": {"cid": 1, $box}, "own": {"cid": 3, $box}, "ref": 0}]}],
+            "merged": {"5": [{"f": 70, "n": 2, "cid": 1, $box, "y": [1970], "gap": 0.1, "odd": true}, {"f": null, "n": 1, "cid": 4, "box": [1, 2, 3, 4], "s": null, "y": null, "gap": null, "odd": false}]},
+            "places": {"70": [{"cid": 1, $box, "odd": true}]}, "moved": {"marked": 2}}""".replace("\n", " "))
+        fun crop(face: Long?, photo: Long, count: Int = 1) = Crop(face, photo, 1000.0, 2000.0, 300.0, 400.0, count)
+        val check = studio.suspects(true, "serial")
+        assertEquals(listOf(Suspect(5, 70, listOf(1, 2), 2, whole = true, before = false, other = 6, sure = true, odd = false, looks = 3.5, at = crop(70, 1), own = crop(null, 3), ref = null)), check.items)
+        assertEquals(mapOf(5L to (9 to 12)) to true, check.people to check.at)
+        assertEquals(listOf(Merged(crop(70, 1, 2), 86400, 0.1, true), Merged(Crop(null, 4, 1.0, 2.0, 3.0, 4.0), null, null, false)), studio.merged(5, "serial"))
+        assertEquals(listOf(Merged(crop(70, 1), 86400, null, true)), studio.mergedPhotos(5, 70, "serial"))
+        studio.rightFace(5, listOf(1, 2), true, "serial")
+        assertEquals(emptyList(), studio.suspects(false, "serial").items)
+        studio.rightFace(5, listOf(1, 2), false, "serial")
+        assertEquals(1, studio.suspects(false, "serial").items.size)
+        fake.call("""{"stays": "refused"}""")
+        assertEquals("refused", assertFailsWith<AgesFailed> { studio.moveFaces(5, 6, listOf(70), "serial") }.why)
+        assertEquals(Moved(2, false), studio.moveFaces(5, 6, listOf(70), "serial"))
+        studio.movePhotos(5, null, null, listOf(4), "serial")
+        assertEquals("""[["start"], ["fine", 5, [1, 2]], ["back", 5, [1, 2]], ["change", 5, 6, [70]], ["change", 5, null, null, [4]]]""", fake.call("answers"))
     }
 
     @Test

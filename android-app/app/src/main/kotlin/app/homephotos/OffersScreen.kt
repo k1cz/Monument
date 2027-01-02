@@ -208,7 +208,7 @@ fun PersonOffers(model: Model, id: Long, name: String) {
 @Composable
 private fun OfferTile(model: Model, f: Face, about: app.homephotos.core.Offer?, on: Boolean, id: Long, name: String, onFlip: () -> Unit) {
     val look = { model.pages += if (f.count > 1) Page.Look(listOf(f.id), id, name) else Page.Viewer(listOf(f.sample), 0, Shelf.Library) }
-    FaceTile(model, f, on, look, if (about?.odd.isNullOrEmpty() || f.count < 2) onFlip else look)
+    FaceTile(model, f, on, look, onFlip = if (about?.odd.isNullOrEmpty() || f.count < 2) onFlip else look)
 }
 
 /** All offers for the person, the sure ones apart from the others. */

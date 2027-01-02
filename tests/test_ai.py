@@ -1,6 +1,7 @@
 """Spusteni:  python -m unittest discover tests   (modely nejsou potreba)"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -15,6 +16,11 @@ import ai_env           # noqa: E402
 import ai_search as ai  # noqa: E402
 import ai_worker as aw  # noqa: E402
 import monument_studio as ms  # noqa: E402
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 
 class AiTest(unittest.TestCase):
@@ -230,6 +236,45 @@ class AiTest(unittest.TestCase):
         with mock.patch.object(ai_env, "READY_FILE", os.path.join(self.tmp.name, "none")):
             self.assertFalse(ai.status()["installed"])
             self.assertEqual(ai.find_look("pes"), [])
+
+    @unittest.skipUnless(np, "numpy is only in ai-env")
+    def test_pictures_are_ranked_within_the_given_ones(self):
+        ix = self.indexer()
+        for item, v in zip(self.items, ((1, 0), (0.6, 0.8), (0, 1))):
+            ix.save("look", item, vecs=[(-1, np.array(v))])
+        vec = aw.Vectors()
+        self.addCleanup(vec.db.close)
+        q = np.array((1, 0), "float32")
+        whole = vec.best(q)
+        self.assertEqual([h[0] for h in whole], [1, 2, 3])
+        self.assertEqual(vec.best(q, ids=[3, 2, 99]), whole[1:])        # the score stays comparable with the whole library
+        self.assertEqual(vec.best(q, limit=1, ids=[3, 2]), whole[1:2])
+
+    def test_long_list_and_long_answers_do_not_block_each_other(self):
+        code = ("import json, sys\nprint(json.dumps({'ready': True}), flush=True)\n"
+                "for line in sys.stdin:\n r = json.loads(line)\n print(json.dumps({'n': r['n'], 'hits': [[i, 1, 0] for i in r.get('ids') or []]}), flush=True)\n")
+        open(ai.db_file(), "w").close()
+        kids = []
+
+        def spawn(mode):
+            kids.append(subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            return kids[-1]
+        with mock.patch.object(ai, "_spawn", spawn), mock.patch.object(ai_env, "ai_ready", lambda: True):
+            self.assertEqual(ai.find_look("pes", ids=set()), [])
+            self.assertEqual(kids, [])
+            out = {}
+            ths = [threading.Thread(target=lambda k=k: out.update({k: ai.find_look("pes", timeout=20, ids=range(k, 60000))}), daemon=True) for k in range(4)]
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join(30)
+            self.assertEqual({k: (v[0][0], len(v)) for k, v in out.items()}, {k: (k, 60000 - k) for k in range(4)})
+            kids[0].stdin.close()
+            kids[0].wait(10)
+            end = time.time() + 5
+            while ai._look["proc"] and time.time() < end:
+                time.sleep(0.01)
+            kids[0].stdout.close()
 
     def test_items_need_a_catalog(self):
         with mock.patch.object(ms, "CAT", None), self.assertRaises(ms.OpError):

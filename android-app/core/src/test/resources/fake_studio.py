@@ -292,6 +292,48 @@ def who(link, p):
 
 
 pl.POSTS["/link/who"] = lambda link, p: who(link, p) if data.get("who") else {"ready": False, "busy": False, "seen": 0, "of": 0, "people": [], "odd": []}
+
+
+def work(link, p):
+    """"work" is what is going on, as Studio tells it."""
+    pl._same_device(link, p)
+    return data.get("work", {"down": False, "jobs": []})
+
+
+def best(link, p):
+    """"best" are photos of any year, those that do not fit in "count" come when something is swapped."""
+    pl._same_device(link, p)
+    if "best" not in data:
+        return {"failed": "empty"}
+    b, do = chosen.setdefault(p["year"], {"ids": None, "out": [], "count": 3, "videos": True}), p.get("do")
+    ids = b["ids"] if b["ids"] is not None else data["best"][:b["count"]]
+    if do == "set":
+        b.update(count=p["count"], videos=p["videos"])
+        ids = data["best"][:b["count"]]
+    elif do in ("remove", "swap"):
+        b["out"] += p["ids"]
+        more = [i for i in data["best"] if i not in b["out"] and i not in ids]
+        b["ids"] = ids = [i for i in p["seen"] if i not in p["ids"]] + (more[:len(p["ids"])] if do == "swap" else [])
+    elif do == "reset":
+        b.update(ids=None, out=[])
+        ids = data["best"][:b["count"]]
+    return {"year": p["year"], "ids": ids, "count": b["count"], "videos": b["videos"], "edited": b["ids"] is not None, "of": len(data["best"])}
+
+
+def approve(link, p):
+    """"approve" is the list; the answers are written down, those in "refuse" fail once."""
+    pl._same_device(link, p)
+    if p["do"] == "list":
+        return data.get("approve", {"failed": "empty"})
+    if p["id"] in data.get("refuse", []):
+        data["refuse"].remove(p["id"])
+        return {"failed": "refused"}
+    answers.append([p["do"], p["id"], p.get("s", p.get("deg", p.get("kept")))])
+    return {}
+
+
+chosen, answers = {}, []
+pl.POSTS.update({"/link/work": work, "/link/best": best, "/link/approve": approve})
 pl.photo_kinds.view = kinds
 pl.photo_kinds.start = lambda: sorting.append("busy")
 app.WATCH = types.SimpleNamespace(phone=lambda: data.get("monument", {"state": "ok"}),
@@ -319,11 +361,13 @@ for line in sys.stdin:
     elif line == "hidden":
         answer = json.dumps(sorted(ms.people_hidden.shown(app)))
     elif line == "old":         # a version that did not share trips
-        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"]
+        del pl.POSTS["/link/trips"], pl.POSTS["/link/repair"], pl.POSTS["/link/film"], pl.POSTS["/link/app"], pl.POSTS["/link/compress"], pl.POSTS["/link/marks"], pl.POSTS["/link/hidden"], pl.POSTS["/link/video"], pl.POSTS["/link/small"], pl.POSTS["/link/motion"], pl.POSTS["/link/cutout"], pl.POSTS["/link/edit"], pl.POSTS["/link/kinds"], pl.POSTS["/link/who"], pl.POSTS["/link/stamps"], pl.POSTS["/link/work"], pl.POSTS["/link/best"], pl.POSTS["/link/approve"]
     elif line == "taken":
         answer = json.dumps(taken)
     elif line == "edits":
         answer = json.dumps(edits)
+    elif line == "answers":
+        answer = json.dumps(answers)
     elif line == "said":
         answer = json.dumps(said)
     elif line == "open":

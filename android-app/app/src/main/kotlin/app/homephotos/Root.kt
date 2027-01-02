@@ -128,6 +128,9 @@ fun Root(model: Model) = Surface(Modifier.fillMaxSize()) {
             Page.Memories -> saved.SaveableStateProvider("memories") { MemoriesScreen(model) }
             Page.Trips -> saved.SaveableStateProvider("trips") { TripsScreen(model) }
             is Page.Map -> saved.SaveableStateProvider("$page") { MapScreen(model, page) }
+            Page.Chores -> ChoresScreen(model)
+            Page.Best -> saved.SaveableStateProvider("best") { BestScreen(model) }
+            Page.Approving -> ApproveScreen(model)
             Page.Cleaning -> saved.SaveableStateProvider("cleaning") { CleanupScreen(model) }
             is Page.Faces -> FacesScreen(model, page)
             Page.Checks -> saved.SaveableStateProvider("checks") { ChecksScreen(model) }

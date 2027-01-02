@@ -143,7 +143,7 @@ class Sorting(private val home: Home, private val trouble: (DeviceException) -> 
                 _state.value = State(kinds)
                 if (!kinds.busy) return
             } catch (e: DeviceException) {
-                _state.update { it.copy(trouble = if (e is KindsFailed) (if (e.why == "old") R.string.shrink_old else R.string.studio_failed) else trouble(e).text) }
+                _state.update { it.copy(trouble = if (e is KindsFailed) (if (e.why == "old") R.string.shrink_old else StudioTrouble.FAILED.text) else trouble(e).text) }
                 return
             }
             start = false
@@ -163,7 +163,7 @@ class Stamping(private val home: Home, private val trouble: (DeviceException) ->
         try {
             _state.value = State(withContext(Dispatchers.IO) { studio.stamps(home.pairing?.who?.serial.orEmpty()) })
         } catch (e: DeviceException) {
-            _state.update { it.copy(trouble = if (e is EditingFailed) (if (e.why == "old") R.string.shrink_old else R.string.studio_failed) else trouble(e).text) }
+            _state.update { it.copy(trouble = if (e is EditingFailed) (if (e.why == "old") R.string.shrink_old else StudioTrouble.FAILED.text) else trouble(e).text) }
         }
     }
 }

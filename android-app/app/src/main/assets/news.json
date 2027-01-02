@@ -1,4 +1,11 @@
 [
+ {"code": 55, "name": "0.53",
+  "cs": ["Co Studio dělá: v Albech a v Záloze je vidět, na čem počítač pracuje a kolik věcí čeká na Monument.",
+         "Nejlepší roku: výběr fotek z roku, výměna těch, které nechceš, a z výběru album, koláž nebo sestřih.",
+         "Ke schválení: jasné návrhy data a otočení jednu po druhé na celou obrazovku, s možností vrátit."],
+  "en": ["What Studio is doing: Albums and Backup show what the computer works on and how much waits for the Monument.",
+         "Best of the year: a choice of photos from a year, swapping those you do not want, and an album, a collage or a highlight video made of it.",
+         "To approve: clear proposals of dates and turns one after another on the whole screen, with undo."]},
  {"code": 54, "name": "0.52",
   "cs": ["Obličeje jsou seřazené podle let a u každého je rok fotky.",
          "Jméno se před uložením potvrzuje a potom jde 10 sekund vrátit.",

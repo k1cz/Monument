@@ -657,6 +657,67 @@ class Studio(val pairing: StudioPairing) {
             Kinds.SEEN.associateWith { k -> (kinds[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet() })
     }
 
+    fun chores(serial: String): Chores = ask("work") { put("device", mark(serial)) }.run {
+        Chores(flag("down"), list("jobs").mapNotNull { it as? JsonObject }.map { j ->
+            fun n(key: String) = j.long(key) ?: 0
+            Chore(j.text("k").orEmpty(), j.flag("run"), (n("wait") + n("filing")).toInt(), (j["part"] as? JsonPrimitive)?.floatOrNull, j.long("done"), j.long("total"), j.long("left"),
+                j.text("why"), (j["until"] as? JsonPrimitive)?.contentOrNull, j.flag("stuck"))
+        })
+    }
+
+    private fun best(year: Int, what: String?, serial: String, body: JsonObjectBuilder.() -> Unit = {}): Best {
+        val r = try {
+            ask("best") {
+                put("device", mark(serial))
+                put("year", year)
+                what?.let { put("do", it) }
+                body()
+            }
+        } catch (e: DeviceException) {
+            throw when (e.status) {
+                404 -> BestFailed("old")
+                409 -> OtherLibrary()
+                else -> e
+            }
+        }
+        r.text("failed")?.let { throw BestFailed(it) }
+        return Best(year, r.list("ids").mapNotNull { (it as? JsonPrimitive)?.longOrNull }, r.long("count")?.toInt() ?: 0, r.flag("videos"), r.flag("edited"), r.long("of")?.toInt() ?: 0, r.long("fresh")?.toInt())
+    }
+
+    fun best(year: Int, serial: String) = best(year, null, serial)
+    fun bestSet(year: Int, count: Int, videos: Boolean, serial: String) = best(year, "set", serial) { put("count", count); put("videos", videos) }
+    /** Takes [ids] out; with [swap] others come instead of them. [seen] is what the user had on the screen, from then on it stays as it is. */
+    fun bestDrop(year: Int, ids: Collection<Long>, swap: Boolean, seen: List<Long>, serial: String) =
+        best(year, if (swap) "swap" else "remove", serial) { put("ids", numbers(ids)); put("seen", numbers(seen)) }
+    /** Back to the suggestion. */
+    fun bestReset(year: Int, serial: String) = best(year, "reset", serial)
+
+    fun proposals(serial: String): Proposals = task("approve", "list", ::ApproveFailed, client) { put("device", mark(serial)) }.run {
+        fun rows(key: String) = list(key).mapNotNull { it as? JsonObject }
+        val other = get("other") as? JsonObject
+        Proposals(flag("down"), rows("dates").mapNotNull { d -> Proposal.Redated(d.long("id") ?: return@mapNotNull null, d.long("old"), d.long("s") ?: return@mapNotNull null, d.long("ref"), d.flag("rough"), d.flag("timed")) } +
+            rows("turns").mapNotNull { t -> Proposal.Turned(t.long("id") ?: return@mapNotNull null, t.long("deg")?.toInt() ?: return@mapNotNull null) },
+            other?.long("dates")?.toInt() ?: 0, other?.long("turns")?.toInt() ?: 0)
+    }
+
+    /** The proposal is right, or ([yes] is false) the photo is fine as it is. Studio makes the change. */
+    fun approve(p: Proposal, yes: Boolean, serial: String) {
+        val kind = if (p is Proposal.Redated) "date" else "turn"
+        task("approve", if (yes) kind else kind + "_ok", ::ApproveFailed, client) {
+            photo(p.id, serial)
+            if (p is Proposal.Redated) put("s", p.to)
+            if (p is Proposal.Turned) put("deg", p.degrees)
+        }
+    }
+
+    /** Takes the answer back; [yes] is what it was. */
+    fun approveBack(p: Proposal, yes: Boolean, serial: String) {
+        task("approve", if (p is Proposal.Redated) "date_back" else "turn_back", ::ApproveFailed, client) {
+            photo(p.id, serial)
+            put("kept", !yes)
+        }
+    }
+
     /** Who these faces could be. While it is busy, Studio wants to be asked again with the same ones. Null when it does not know how to tell. */
     fun who(faces: List<Long>, serial: String): Guess? {
         val r = try {

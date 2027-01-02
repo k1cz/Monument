@@ -104,6 +104,11 @@ private fun Shortcuts(model: Model) {
             Tool(model, Page.Cleaning, R.string.cleanup, R.drawable.ic_cleanup)
             Tool(model, Page.Photos(Shelf.Trash, stringResource(R.string.trash)), R.string.trash, R.drawable.ic_trash)
         }
+        if (studio != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tool(model, Page.Best, R.string.best, R.drawable.ic_star)
+            Tool(model, Page.Approving, R.string.approve, R.drawable.ic_check)
+        }
+        if (studio != null) ChoresCard(model)
         if (studio != null) ShrinkCard(model)
     }
 }

@@ -47,6 +47,7 @@ import compress_checks
 import video_compress
 import video_source
 import watchdog
+import work
 from highlights_page import PAGE as FILM_PAGE
 from pc_backup import MIME, Backup, BackupError, FileBody, name_key
 from tag_names import TAG_CS
@@ -3304,7 +3305,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, device_info())
         if p == "/api/status":
             return self._send(200, dict(SYNC, rev=REV, needs_full=NEEDS_FULL, build=BUILD, update=updates.brief(), night=night.brief(),
-                                         guard=WATCH.brief()))
+                                         guard=WATCH.brief(), work=work.brief(sys.modules[__name__])))
         if p == "/api/catalog":
             if CAT is None:
                 return self._send(200, {"ready": False})
@@ -3445,7 +3446,7 @@ class Handler(BaseHTTPRequestHandler):
         app = sys.modules[__name__]
         found = photo_repair.get(app, p, q) or photo_edit.get(app, p, q) or photo_dates.get(app, p, q, self._gone) or copy_to_me.get(app, p, q) \
             or file_fix.get(app, p, q) or photo_turns.get(app, p, q) or phone_link.get(app, p, q) or web_access.get(app, p, q) or updates.get(p) \
-            or night.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q) \
+            or night.get(p) or work.get(p) or watchdog.get(app, p) or approve.get(app, p) or motion_store.get(app, p, q) \
             or backup_check.get(app, p, q)
         if not found and p in ("/api/kinds", "/api/kinds_status"):
             return self._send(200, photo_kinds.get(app, p))
@@ -3709,7 +3710,7 @@ body.sel .cell:hover .zoom,body.sel .cell .zoom:focus-visible{display:block}
 #years button:hover{color:var(--txt)}
 #years button.on{color:var(--acc);font-weight:700}
 #years .yms{display:contents}#years .yms button{font-size:10.5px;flex-basis:20px}
-.selbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;box-shadow:0 8px 30px #000a;z-index:20;width:max-content;max-width:calc(100% - 24px)}
+.selbar{position:absolute;left:50%;bottom:54px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;box-shadow:0 8px 30px #000a;z-index:20;width:max-content;max-width:calc(100% - 24px)}
 .selbar b{padding:0 8px;font-variant-numeric:tabular-nums}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;align-items:start}
 .tile{background:none;border:0;padding:0;text-align:left;border-radius:10px;min-width:0;white-space:normal}
@@ -3780,7 +3781,7 @@ dialog input[type=range]{accent-color:var(--acc)}
 .vpin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vmore{flex:2;min-width:0;overflow:auto}.vmore dt:not(:first-child){margin-top:9px}
 a{color:var(--link)}
-#toasts{position:fixed;right:18px;bottom:84px;z-index:100;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+#toasts{position:fixed;right:18px;bottom:120px;z-index:100;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .toast{background:#262b36;border:1px solid var(--line);border-radius:10px;padding:10px 14px;box-shadow:0 6px 24px #0009;display:flex;gap:12px;align-items:center;max-width:90vw}
 .toast.err{background:#4a1f27;border-color:#7d3440}
 ::-webkit-scrollbar{width:11px;height:11px}
@@ -3909,7 +3910,7 @@ input::placeholder{color:#7f8798}
   .gh{white-space:nowrap;overflow:hidden;font-size:13px}.gh span{font-size:12px}.gh button{position:sticky;right:0;flex:none;margin-left:auto}
   .tiles,.tiles.wide,.tiles.round{grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:16px 12px}
   .card{padding:14px}.kv{grid-template-columns:minmax(80px,2fr) 3fr}
-  .selbar{bottom:10px;width:calc(100% - 16px);max-width:none}
+  .selbar{bottom:48px;width:calc(100% - 16px);max-width:none}
   #viewer .vtop{flex-wrap:wrap;gap:0;padding:4px 6px}#viewer .vtop .sp{order:1;flex:0 0 100%}#viewer .vtop .sp~button{order:2;flex:1;justify-content:center;padding:9px 0}
   #vTitle{flex:1;min-width:0}#vPos{padding-right:8px}.stage>button{width:40px;height:40px}#vPrev{left:4px}#vNext{right:4px}
 }
@@ -3971,6 +3972,7 @@ input::placeholder{color:#7f8798}
         <div id="mapCredit"></div></div>
     </div><aside id="filt" aria-label="Filtry" hidden></aside></div>
     <div class="selbar" id="selbar" hidden></div>
+    <footer id="work"><div id="wkMore" hidden></div><button id="wkBar" aria-expanded="false" aria-controls="wkMore"><i id="wkDot"></i><span id="wkText">Připojuji</span><span id="wkProg" hidden><i></i></span><span id="wkWait"></span><span id="wkArrow" aria-hidden="true">▴</span></button></footer>
   </main>
 </div>
 
@@ -4364,7 +4366,7 @@ const items=n=>unit(n,'items');
 let VER=new Map(); // id -> verze obrazku; po otoceni se zmeni a prohlizec nevezme stary z cache
 const img=(id,size)=>`/api/img?id=${id}&size=${size||'tn'}${VER.has(id)?'&v='+VER.get(id):''}`;
 async function api(path,body,signal){
-  let r,d;const key={},start=Date.now(),took=()=>((Date.now()-start)/1000).toFixed(1)+' s';
+  let r,d;const start=Date.now(),key={start,send:body!==undefined},took=()=>((Date.now()-start)/1000).toFixed(1)+' s';
   OPEN.set(key,path);const late=setTimeout(()=>pageLog(path+' still waiting after '+took()+', open requests: '+[...OPEN.values()].slice(0,10).join(' ')),15000);
   try{
     r=await fetch(path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
@@ -6172,7 +6174,7 @@ async function poll(){
   try{
     const s=await api('/api/status'),n=$('#note');
     if(s.build!==BUILD)STALE=true;
-    window.updateSeen?.(s.update);window.nightSeen?.(s.night);window.guardSeen?.(s.guard);
+    window.updateSeen?.(s.update);window.nightSeen?.(s.night);window.guardSeen?.(s.guard);window.workSeen?.(s);
     if(s.guard&&s.guard.state!=='ok')s.error=null;
     if(STALE&&freshen()||window.LOST&&mend())return;
     if(DOWN){DOWN=false;if(!$('#page').hidden&&!$('#page').innerText.trim())render();}
@@ -6181,9 +6183,10 @@ async function poll(){
     n.hidden=!(s.error||(s.running&&s.full));n.classList.toggle('err',!!s.error);
     n.textContent=s.error?tf('Synchronizace se nepovedla, později to zkusím znovu. {0}',s.error):tf('Stahuji celý katalog: {0} %.',pct)+(CAT?t(' Do té doby vidíš starší stav a alba nejde měnit.'):'');
     if(STALE){n.hidden=false;n.className='note';n.textContent=t('Studio je aktualizované, tahle stránka je ze starší verze.')+' ';n.append(button(t('Načíst znovu'),()=>location.reload()));}
+    if(!document.hidden&&s.work?.some(j=>j.run))wait=2500;
     if(s.running)wait=1200;
     if(s.rev!==REV&&s.rev>0&&!BUSY)await refresh();
-  }catch(e){DOWN=true;const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
+  }catch(e){DOWN=true;window.workSeen?.(null);const n=$('#note');n.hidden=false;n.className='note err';n.textContent=e.message;}
   pollT=setTimeout(poll,wait);
 }
 $('#syncBtn').onclick=()=>api('/api/sync',{}).then(poll,fail);
@@ -6245,6 +6248,7 @@ if(LANG==='en'){
 <script src="/updates.js" onerror="LOST=true"></script>
 <script src="/night.js" onerror="LOST=true"></script>
 <script src="/guard.js" onerror="LOST=true"></script>
+<script src="/work.js" onerror="LOST=true"></script>
 <script src="/approve.js" onerror="LOST=true"></script>
 <script src="/share.js" onerror="LOST=true"></script>
 <script src="/fresh.js" onerror="LOST=true"></script>

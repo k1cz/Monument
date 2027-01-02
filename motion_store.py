@@ -32,6 +32,7 @@ class Store:
         self.on, self.seen, self.rev = False, {}, 0         # seen = {id: [otisk souboru, 1 = pohybliva, 0 = ne]}
         self.asked, self.bad, self.resting, self.unsaved = False, 0, 0, 0
         self.queue, self.queued = [], None
+        self.worked = -1e9      # kdy (monotonic) se naposledy zkontrolovala fotka, pro listu s prubehem
         self.fetching = threading.Lock()
         try:
             with open(self.file, encoding="utf-8") as f:
@@ -205,7 +206,7 @@ class Store:
         try:
             with self.app.DEVICE_TURN:
                 self.check(cid)
-            self.bad = 0
+            self.bad, self.worked = 0, time.monotonic()
         except (OSError, http.client.HTTPException) as e:
             gone = isinstance(e, urllib.error.HTTPError) and e.code < 500
             self.bad += 0 if gone else 1

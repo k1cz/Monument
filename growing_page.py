@@ -24,7 +24,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .gwPic .gwSwap{position:absolute;right:6px;bottom:6px;padding:3px 9px;font-size:12px;background:#000b;color:#fff;border-color:#fff4}
 .gw figcaption{margin-top:4px;font-size:12px;color:var(--dim);line-height:1.35;overflow-wrap:anywhere}.gw figcaption b{color:var(--txt);font-weight:500}.gw figcaption .bad{display:block;color:var(--bad)}
 .gwNone{display:grid;place-items:center;height:100%;padding:8px;text-align:center;font-size:12px;color:var(--dim)}
-.gw.fit .crop img,.faces.fit .crop img{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain}
+.gw.fit .crop img,.faces.fit .crop img{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}
 </style>`);
 (()=>{
 const MOST=4,ZOOM=2.1,CROP=1.35;            // kolikrat vetsi okoli obliceje je videt; o kolik ho zvetsuje uz placeCrops

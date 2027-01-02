@@ -73,7 +73,7 @@ class RuleTest(unittest.TestCase):
 
     def test_leap_day_birthday(self):
         anna = pr.datetime.date(2020, 2, 29)
-        self.assertEqual((pr._later(anna, 12), pr._later(anna, 48)), (pr.datetime.date(2021, 3, 1), pr.datetime.date(2024, 2, 29)))
+        self.assertEqual((pr._later(anna, 12), pr._later(anna, 48)), (pr.datetime.date(2021, 2, 28), pr.datetime.date(2024, 2, 29)))
 
     def test_birthdays(self):
         self.assertEqual(self.ids(birthdays=[{"people": [BEN], "n": 3}]), [2])

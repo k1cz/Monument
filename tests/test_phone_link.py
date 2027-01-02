@@ -333,6 +333,25 @@ class PhoneLinkTest(unittest.TestCase):
             self.assertNotIn(path, pl.EDITS)
             self.assertEqual(self.ask(path, {"device": "x", "do": "list", "year": 2020}, key)[0], 409)
 
+    def test_phone_uses_smart_albums(self):
+        self.link.switch(True)
+        key, device = self.pair(), {"device": hashlib.sha256(b"S1").hexdigest()}
+        self.app.CAT = None
+        self.assertEqual(self.ask("/link/smart", dict(device, do="list"), key)[1], {"failed": "empty"})
+        self.app.CAT, told = object(), []
+
+        def act(app, p):
+            told.append(p)
+            if p["do"] == "save":
+                raise pl.photo_rule.RuleError("Chybí pravidlo")
+            return {"albums": []}
+        self.patch(pl.smart_albums, "act", act)
+        self.assertEqual(self.ask("/link/smart", dict(device, do="list"), key), (200, {"albums": []}))
+        self.assertTrue(told[0]["brief"])
+        self.assertEqual(self.ask("/link/smart", dict(device, do="save"), key)[0], 400)
+        self.assertEqual(self.ask("/link/smart", {"device": "jiny", "do": "list"}, key)[0], 409)
+        self.assertNotIn("/link/smart", pl.EDITS)
+
     def test_phone_looks_at_the_backup_check(self):
         self.link.switch(True)
         key, device = self.pair(), {"device": hashlib.sha256(b"S1").hexdigest()}

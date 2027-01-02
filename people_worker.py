@@ -17,9 +17,12 @@ import numpy as np
 
 YEAR = 365.25 * 86400
 TOP = 3                     # s kolika nejpodobnejsimi potvrzenymi obliceji se porovnava
-AWAY, YEARS = 0.1, 4        # oblicej z jine doby dostane az o tolik mensi podobnost; kolik let na to staci
-LIKELY = 0.45, 0.1          # podobnost a naskok pred dalsim clovekem, aby se dalo rict "nejspis"
-MAYBE = 0.25
+AWAY, YEARS = 0.05, 2       # oblicej z jine doby dostane az o tolik mensi podobnost; kolik let na to staci
+# Kdo ma MANY potvrzenych obliceju a zadny starsi, ten tehdy nejspis nebyl na svete (nebo ho rodina neznala). Par fotek muze mit spatne datum.
+MANY, EARLY, TOO_SOON = 150, 2, 0.15
+BEST = 0.5                  # o skupine rozhoduje lepsi polovina fotek; rozmazane a z profilu by ji jen kazily
+LIKELY = 0.5, 0.05          # podobnost a naskok pred dalsim clovekem, aby se dalo rict "nejspis"
+MAYBE = 0.3
 ODD = 0.1                   # o kolik musi byt fotka podobnejsi nekomu jinemu, aby vycnivala
 SIDE = 320
 # kde ma mit zarovnany oblicej 112 x 112 oci, nos a koutky (usporadani ArcFace)
@@ -36,8 +39,9 @@ class Net:
         import onnxruntime as ort
         self.cv2, opt = cv2, ort.SessionOptions()
         opt.log_severity_level, opt.intra_op_num_threads = 3, max(1, (os.cpu_count() or 4) // 2)
-        self.net = ort.InferenceSession(os.path.join(folder, "auraface.onnx"), opt, providers=["CPUExecutionProvider"])
-        self.name = self.net.get_inputs()[0].name
+        # dva modely dohromady byly pri mereni presnejsi nez kterykoli sam; kazdy chce jinak pripraveny obrazek
+        self.nets = [(ort.InferenceSession(os.path.join(folder, n), opt, providers=["CPUExecutionProvider"]), off, by)
+                     for n, off, by in (("auraface.onnx", 127.5, 127.5), ("sface.onnx", 0, 1))]
         # OpenCV na Windows neotevre cestu s diakritikou, proto model z pameti
         with open(os.path.join(folder, "yunet.onnx"), "rb") as f:
             self.find = cv2.FaceDetectorYN.create("onnx", np.frombuffer(f.read(), "uint8"), np.empty(0, "uint8"), (SIDE, SIDE), 0.3)
@@ -69,8 +73,9 @@ class Net:
         img = self.cv2.imdecode(np.fromfile(path, "uint8"), 1)
         if img is None:
             return None
-        x = (self.aligned(img, box)[:, :, ::-1].astype("float32").transpose(2, 0, 1) - 127.5) / 127.5
-        return unit(sum(self.net.run(None, {self.name: np.ascontiguousarray(v)[None]})[0][0] for v in (x, x[:, :, ::-1])))
+        x = self.aligned(img, box)[:, :, ::-1].astype("float32").transpose(2, 0, 1)
+        return unit(np.concatenate([unit(sum(net.run(None, {net.get_inputs()[0].name: np.ascontiguousarray((v - off) / by)[None]})[0][0]
+                                             for v in (x, x[:, :, ::-1]))) for net, off, by in self.nets]))
 
 
 def open_db(path):
@@ -84,12 +89,24 @@ def similar(ask, when, refs, whose, then, people):
     s = ask @ refs.T
     d = np.abs(when[:, None] - then[None]) / YEAR
     s = s - AWAY * np.minimum(np.where(np.isnan(d), YEARS, d) / YEARS, 1)
-    return np.stack([np.sort(s[:, whose == p], 1)[:, -TOP:].mean(1) for p in people], 1)
+    out = np.stack([np.sort(s[:, whose == p], 1)[:, -TOP:].mean(1) for p in people], 1)
+    for n, p in enumerate(people):
+        t = then[whose == p]
+        t = t[~np.isnan(t)]
+        if len(t) >= MANY:
+            out[when < np.percentile(t, EARLY) - YEAR, n] -= TOO_SOON
+    return out
+
+
+def together(s):
+    """Podobnost cele skupiny kazdemu cloveku."""
+    k = max(1, int(np.ceil(len(s) * BEST)))
+    return np.sort(s, 0)[-k:].mean(0)
 
 
 def judge(s, people, banned=()):
     """s = podobnost [oblicej, clovek]. Vrati ([(clovek, "likely" nebo "maybe")], [(poradi obliceje, clovek nebo 0)])."""
-    whole = s.mean(0)
+    whole = together(s)
     order = [i for i in np.argsort(-whole) if people[i] not in banned]
     if not order or whole[order[0]] < MAYBE:
         return [], []

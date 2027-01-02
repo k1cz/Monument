@@ -13,13 +13,15 @@ import sys
 
 import numpy as np
 
+sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
+import people_worker as pw          # noqa: E402
+
 HERE = os.path.abspath(sys.argv[1])
 YEAR = 365.25 * 86400
 T = json.load(open(os.path.join(os.path.dirname(HERE), "catalog.json"), encoding="utf-8"))
 T = T.get("tables", T)
 C, F, FC, P = ({r["id"]: r for r in (T[t].values() if isinstance(T[t], dict) else T[t])} for t in ("content", "face", "facecontent", "person"))
 Z = np.load(os.path.join(HERE, "vectors.npz"))
-TOP = 3
 
 
 def unit(a):
@@ -40,110 +42,108 @@ named = np.array([F[f]["status"] == 1 and bool(P.get(F[f]["person_id"], {}).get(
 owner = np.array([F[f]["person_id"] or 0 for f in face])
 order = [p for p, _ in collections.Counter(owner[named]).most_common()]
 label = {p: "P{}".format(n + 1) for n, p in enumerate(order)}
-born = {p: np.nanpercentile(when[named & (owner == p)], 2) for p in order}      # first photos: a child's age is counted from them
+born = {p: np.nanpercentile(when[named & (owner == p)], 2) for p in order}      # the first photos: a child's age is counted from them
 CHILD = [p for p in order if (named & (owner == p)).sum() >= 300 and born[p] > 1420070400]        # first seen after 2015
 print("faces", len(rows), "named", named.sum(), "no landmarks", round(float((SCORE == 0).mean()), 3), "px median", np.median(PX))
 print("people", {label[p]: int((named & (owner == p)).sum()) for p in order}, "children", [label[p] for p in CHILD])
 
+# like people_match.known(): at most CELL faces of one person from half a year, from different days
+CELL, cells, ref = 20, collections.defaultdict(list), []
+for i in np.flatnonzero(named):
+    cells[owner[i], -1 if np.isnan(when[i]) else int(when[i] // (YEAR / 2))].append(i)
+for c in cells.values():
+    day, left = collections.Counter(), []
+    for i in sorted(c, key=lambda i: -PX[i]):
+        d = None if np.isnan(when[i]) else when[i] // 86400
+        left.append((day[d], -PX[i], i))
+        day[d] += 1
+    ref += [i for _, _, i in sorted(left)[:CELL]]
+ref = np.array(sorted(ref))
+print("compared with", len(ref), {label[p]: int((owner[ref] == p).sum()) for p in order})
 rng = np.random.default_rng(0)
-ref = np.flatnonzero(named)
-
-
-def scores(q, refs, v, a, b):
-    """{person: score of the whole group q}"""
-    s = V[v][q] @ V[v][refs].T
-    if a:
-        d = np.abs(when[q][:, None] - when[refs][None]) / YEAR
-        s = s - a * np.minimum(np.where(np.isnan(d), b, d) / b, 1)
-    out = {}
-    for p in order:
-        m = s[:, owner[refs] == p]
-        if m.shape[1]:
-            k = min(TOP, m.shape[1])
-            out[p] = float(np.sort(m, 1)[:, -k:].mean())
-    return out
-
-
-def refs_for(q, strict):
-    r = ref[face[ref] != face[q[0]]]
-    if strict:          # nothing from the same days either
-        d = np.abs(when[r][:, None] - when[q][None]) / 86400
-        r = r[~(np.nan_to_num(d, nan=1e9) < strict).any(1)]
-    return r
-
-
-# tested groups: every person equally, so that the most photographed ones do not hide the others
 tests = []
 for p in order:
     fs = np.unique(face[named & (owner == p)])
     tests += [np.flatnonzero(face == f)[:24] for f in rng.permutation(fs)[:150 if p in CHILD else 60]]
-half = rng.random(len(tests)) < .5
+
+
+def table(q, r, v="both"):
+    return pw.similar(V[v][q], when[q], V[v][r], owner[r], when[r], order)
+
+
+def without(q, days):
+    """Nothing from the same group and the same days."""
+    r = ref[face[ref] != face[q[0]]]
+    d = np.abs(when[r][:, None] - when[q][None]) / 86400
+    return r[~(np.nan_to_num(d, nan=1e9) < days).any(1)]
 
 
 def age(q):
     p = owner[q[0]]
-    if p not in CHILD or np.isnan(when[q]).all():
-        return "adults" if p not in CHILD else "child, no date"
+    if p not in CHILD:
+        return "adults"
+    if np.isnan(when[q]).all():
+        return "child, no date"
     y = (np.nanmedian(when[q]) - born[p]) / YEAR
-    return "child 0-1" if y < 1 else "child 1-3" if y < 3 else "child 3-6" if y < 6 else "child 6+"
-
-
-def run(which, v, a, b, strict):
-    out = []
-    for q in which:
-        s = scores(q, refs_for(q, strict), v, a, b)
-        best = sorted(s, key=s.get, reverse=True)
-        out.append((owner[q[0]], best, s, q))
-    return out
+    return "child 0-3" if y < 3 else "child 3-6" if y < 6 else "child 6+"
 
 
 def rate(res):
     return "top1 {:.1%} top3 {:.1%} n={}".format(np.mean([o == b[0] for o, b, _, _ in res]), np.mean([o in b[:3] for o, b, _, _ in res]), len(res))
 
 
-tune, last = [t for t, h in zip(tests, half) if h], [t for t, h in zip(tests, half) if not h]
-best = None
-for v in V:
-    for a, b in ((0, 1), (.05, 2), (.1, 2), (.1, 4), (.2, 4)):
-        r = run(tune, v, a, b, 2)
-        x = np.mean([o == c[0] for o, c, _, _ in r])
-        print("tune", v, a, b, rate(r))
-        if best is None or x > best[0]:
-            best = x, v, a, b
-_, v, a, b = best
-print("chosen", v, a, b)
-for strict in (0, 2, 30):
-    res = run(last, v, a, b, strict)
-    print("== hidden days around:", strict, rate(res))
-    by, per = collections.defaultdict(list), collections.defaultdict(list)
-    for r in res:
-        by[age(r[3])].append(r)
-        per[label[r[0]]].append(r)
-    for k in sorted(by):
-        print("  ", k, rate(by[k]))
-    for k in sorted(per):
-        print("  ", k, rate(per[k]), "mistaken for", dict(collections.Counter(label[x[1][0]] for x in per[k] if x[0] != x[1][0])))
-# how sure: margin and score, and the same when the right person is not among the named (a stranger)
-res = run(tests, v, a, b, 2)
-known = [(s[c[0]], s[c[0]] - s[c[1]], o == c[0], age(q)) for o, c, s, q in res]
+def run(days=2):
+    out = []
+    for q in tests:
+        s = pw.together(table(q, without(q, days)))
+        out.append((owner[q[0]], [order[i] for i in np.argsort(-s)], np.sort(s)[::-1], q))
+    return out
+
+
+soon, best = pw.TOO_SOON, pw.BEST
+for pw.TOO_SOON, pw.BEST in ((0, 1), (soon, 1), (0, best), (soon, best), (soon, .25)):
+    r = run()
+    print("before the first photos -{} best part {}:".format(pw.TOO_SOON, pw.BEST), rate(r))
+pw.TOO_SOON, pw.BEST = soon, best
+res, by = run(), collections.defaultdict(list)
+for r in res:
+    by[age(r[3])].append(r)
+    by[label[r[0]]].append(r)
+for k in sorted(by):
+    print("  ", k, rate(by[k]), "mistaken for", dict(collections.Counter(label[x[1][0]] for x in by[k] if x[0] != x[1][0])))
+# the same when the right person is not among the named: a stranger
 strange = []
-for o, c, s, q in res:
-    c = [x for x in c if x != o]
-    strange.append((s[c[0]], s[c[0]] - s[c[1]]))
-for lo in np.arange(.1, .75, .05):
-    for gap in (0, .05, .1, .15):
-        k = [x for x in known if x[0] >= lo and x[1] >= gap]
-        if k:
-            kids = [x for x in k if x[3].startswith("child 0") or x[3].startswith("child 1")]
-            print("score>={:.2f} gap>={:.2f}: shown {:.0%} right {:.1%} small children {} right {:.1%}; strangers shown {:.0%}".format(
-                lo, gap, len(k) / len(known), np.mean([x[2] for x in k]), len(kids), np.mean([x[2] for x in kids]) if kids else 0,
-                np.mean([x[0] >= lo and x[1] >= gap for x in strange])))
-# groups nobody has named yet: only how sure the answers would be
+for q in tests:
+    r = without(q, 2)
+    s = np.sort(np.delete(pw.together(table(q, r)), order.index(owner[q[0]])))[::-1]
+    strange.append(s)
+for lo in (.25, .3, .35, .4, .45, .5, .55, .6):
+    for gap in (0, .05, .1):
+        k = [x for x in res if x[2][0] >= lo and x[2][0] - x[2][1] >= gap]
+        kids = [x for x in k if age(x[3]) == "child 0-3"]
+        print("score>={} gap>={}: shown {:.0%} right {:.1%}, children 0-3 {} right {:.1%}; strangers shown {:.0%}".format(lo, gap, len(k) / len(res),
+              np.mean([x[0] == x[1][0] for x in k]), len(kids), np.mean([x[0] == x[1][0] for x in kids]) if kids else 0,
+              np.mean([s[0] >= lo and s[0] - s[1] >= gap for s in strange])))
+
+
+def close(q):
+    """How alike the photos of a group are to each other: median of the 3 nearest other photos."""
+    s = V["both"][q] @ V["both"][q].T
+    np.fill_diagonal(s, -1)
+    return float(np.median(np.sort(s, 1)[:, -3:].mean(1)))
+
+
+print("alike inside confirmed groups of 10 and more:", np.round(np.percentile([close(q) for q in tests if len(q) >= 10] or [0], (5, 25, 50, 75)), 2))
+# groups nobody has named yet: how sure the answers would be, all of them
 un = np.flatnonzero(~named & np.array([F[f]["status"] == 0 and not P.get(F[f]["person_id"], {}).get("name") for f in face]))
-for p, n in collections.Counter(owner[un]).most_common(12):
-    q = un[owner[un] == p]
-    s = scores(q[:40], ref, v, a, b)
-    c = sorted(s, key=s.get, reverse=True)[:3]
-    one = collections.Counter(label[max(t, key=t.get)] for t in (scores(q[i:i + 1], ref, v, a, b) for i in range(min(40, len(q)))))
-    y = when[q][~np.isnan(when[q])]
-    print("unnamed group of", n, "years", sorted({1970 + int(x / YEAR) for x in y}), [(label[x], round(s[x], 2)) for x in c], "single photos", dict(one))
+groups = [un[owner[un] == p] for p, n in collections.Counter(owner[un]).most_common() if n >= 3]
+levels = collections.Counter()
+for n, q in enumerate(groups):
+    names, odd = pw.judge(table(q[:48], ref), order)
+    levels[names[0][1] if names else "nobody"] += 1
+    if n < 15:
+        s = pw.together(table(q[:48], ref))
+        y = when[q][~np.isnan(when[q])]
+        print("unnamed group of", len(q), "years", 1970 + int(y.min() / YEAR) if len(y) else None, 1970 + int(y.max() / YEAR) if len(y) else None, "alike", round(close(q[:48]), 2),
+              "px", int(np.median(PX[q])), [(label[order[i]], round(float(s[i]), 2)) for i in np.argsort(-s)[:3]], [v for _, v in names[:1]], "odd", len(odd))
+print("unnamed groups of 3 and more:", len(groups), dict(levels))

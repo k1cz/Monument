@@ -10,9 +10,11 @@ import collections, contextlib, hashlib, http.client, json, os, subprocess, thre
 
 import ai_env, people_hidden, studio_log
 
-MODELS = {      # soubor: (adresa, sha256, velikost); AuraFace v1 Apache 2.0, YuNet MIT
+MODELS = {      # soubor: (adresa, sha256, velikost); AuraFace v1 a SFace Apache 2.0, YuNet MIT
     "auraface.onnx": ("https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx",
                       "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60", 260694151),
+    "sface.onnx": ("https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx",
+                   "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79", 38696353),
     "yunet.onnx": ("https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
                    "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4", 232589)}
 MOST_FACES = 400            # v jednom dotazu
